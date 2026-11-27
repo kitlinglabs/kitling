@@ -4478,6 +4478,7 @@ dependencies = [
  "engine",
  "flate2",
  "harnesses",
+ "objc2-foundation 0.3.2",
  "rusqlite",
  "serde",
  "serde_json",

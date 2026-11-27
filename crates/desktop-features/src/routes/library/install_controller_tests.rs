@@ -654,3 +654,37 @@ fn a_trust_request_with_a_malformed_digest_opens_nothing() {
         Some("policy-digest")
     );
 }
+
+/// A delivery choice the Library refuses tells the person: Use Kitling's version on a copy no
+/// longer listed ends in one error notification, never only a log line.
+#[gpui::test]
+fn a_refused_delivery_choice_shows_an_error_notification(cx: &mut gpui::TestAppContext) {
+    use crate::test_harness::{TempLibrary, open_library, settle_library};
+    let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+    let (view, cx) = open_library(cx, &library);
+    settle_library(cx);
+    let notices = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|window, cx| {
+            gpui_component::Root::read(window, cx)
+                .notification
+                .read(cx)
+                .notifications()
+                .len()
+        })
+    };
+    let before = notices(cx);
+    view.update_in(cx, |view, window, cx| {
+        view.library.update(cx, |library, cx| {
+            library.submit_target_choice(
+                engine::mutations::LibraryMutation::TakeOverCopies {
+                    resource_id: desktop_app::test_id("resource-1"),
+                    target_ids: vec!["codex:user:user".into()],
+                },
+                window,
+                cx,
+            );
+        });
+    });
+    settle_library(cx);
+    assert_eq!(notices(cx), before + 1, "the refusal is shown");
+}

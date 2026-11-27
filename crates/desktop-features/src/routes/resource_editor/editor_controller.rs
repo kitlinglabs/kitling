@@ -122,7 +122,8 @@ impl ResourceEditorController {
                 | ResourceRouteEvent::DeletionsEnded
                 | ResourceRouteEvent::ManageHarnesses
                 | ResourceRouteEvent::ShowProject(_)
-                | ResourceRouteEvent::OpenEvalSheet(_) => {}
+                | ResourceRouteEvent::OpenEvalSheet(_)
+                | ResourceRouteEvent::OpenResource(_) => {}
             },
         )];
         subscriptions.push(cx.subscribe_in(

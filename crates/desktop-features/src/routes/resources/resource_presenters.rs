@@ -569,11 +569,14 @@ pub(crate) fn taken_file_mutation(
 pub(crate) const USE_KITLINGS_VERSION: &str = "Use Kitling's version";
 /// The action that leaves the user's own copy as it is.
 pub(crate) const KEEP_THEIRS: &str = "Keep theirs";
+/// The action that opens the other Resource whose copy already uses this one's name.
+pub(crate) const OPEN_OTHER_RESOURCE: &str = "Open";
 
 /// "Claude Code has its own copy": one line for each of the user's own copies automatic
 /// delivery leaves alone, naming the harnesses that read it, in the detail's order; "Couldn't
-/// update the copy Codex reads" for one Kitling could not update. Why it could not is the
-/// line's description ([`taken_copy_reasons`]).
+/// update the copy Codex reads" for one Kitling could not update (why is the line's
+/// description, [`taken_copy_reasons`]); "Claude Code: the skill “fix-lint” already uses this
+/// name" where another Resource's copy holds the place ([`taken_copy_holders`]).
 pub(crate) fn taken_copy_lines(detail: &engine::read_models::ResourceDetail) -> Vec<String> {
     detail
         .taken_copies
@@ -600,7 +603,7 @@ pub(crate) fn taken_copy_lines(detail: &engine::read_models::ResourceDetail) -> 
                 [one] => (*one).to_owned(),
                 [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
             };
-            match copy.reason {
+            match &copy.reason {
                 engine::read_models::TakenCopyReason::OwnEdits if names.len() > 1 => {
                     format!("{harnesses} have their own copy")
                 }
@@ -610,13 +613,18 @@ pub(crate) fn taken_copy_lines(detail: &engine::read_models::ResourceDetail) -> 
                 engine::read_models::TakenCopyReason::CouldntUpdate(_) => {
                     format!("Couldn't update the copy {harnesses} reads")
                 }
+                engine::read_models::TakenCopyReason::NameInUse(other) => format!(
+                    "{harnesses}: the {} “{}” already uses this name",
+                    resource_kind_label(other.kind).to_lowercase(),
+                    domain::trust::visible_text(&other.name)
+                ),
             }
         })
         .collect()
 }
 
 /// Why Kitling could not update each taken copy, in [`taken_copy_lines`]'s order; `None` for a
-/// copy that holds the user's own edits.
+/// copy that holds the user's own edits or another Resource's copy.
 pub(crate) fn taken_copy_reasons(
     detail: &engine::read_models::ResourceDetail,
 ) -> Vec<Option<String>> {
@@ -624,7 +632,8 @@ pub(crate) fn taken_copy_reasons(
         .taken_copies
         .iter()
         .map(|copy| match &copy.reason {
-            engine::read_models::TakenCopyReason::OwnEdits => None,
+            engine::read_models::TakenCopyReason::OwnEdits
+            | engine::read_models::TakenCopyReason::NameInUse(_) => None,
             engine::read_models::TakenCopyReason::CouldntUpdate(reason) => {
                 Some(domain::trust::visible_text(reason))
             }
@@ -632,9 +641,25 @@ pub(crate) fn taken_copy_reasons(
         .collect()
 }
 
+/// The other Resource whose copy holds each taken copy's place, in [`taken_copy_lines`]'s
+/// order: its line offers Open (that Resource) and Keep theirs, never Use Kitling's version.
+pub(crate) fn taken_copy_holders(
+    detail: &engine::read_models::ResourceDetail,
+) -> Vec<Option<domain::identifiers::ResourceId>> {
+    detail.taken_copies.iter().map(copy_holder).collect()
+}
+
+fn copy_holder(copy: &engine::read_models::TakenCopy) -> Option<domain::identifiers::ResourceId> {
+    match &copy.reason {
+        engine::read_models::TakenCopyReason::NameInUse(other) => Some(other.resource_id.clone()),
+        engine::read_models::TakenCopyReason::OwnEdits
+        | engine::read_models::TakenCopyReason::CouldntUpdate(_) => None,
+    }
+}
+
 /// What the `index`th taken copy line's `choice` submits, if that line is still there: Use
-/// Kitling's version takes the copy over at every Target that reads it, and Keep theirs stops
-/// sending the Resource to each of those Targets.
+/// Kitling's version takes the copy over at every Target that reads it (never another
+/// Resource's copy), and Keep theirs stops sending the Resource to each of those Targets.
 pub(crate) fn taken_copy_mutations(
     detail: &engine::read_models::ResourceDetail,
     index: usize,
@@ -645,6 +670,7 @@ pub(crate) fn taken_copy_mutations(
     };
     let resource_id = detail.resource.id.clone();
     match choice {
+        TakenFileChoice::Replace if copy_holder(copy).is_some() => Vec::new(),
         TakenFileChoice::Replace => vec![engine::mutations::LibraryMutation::TakeOverCopies {
             resource_id,
             target_ids: copy.target_ids.clone(),
@@ -662,25 +688,53 @@ pub(crate) fn taken_copy_mutations(
     }
 }
 
-/// "Take over these copies (N)", shown above the taken copy lines when there is more than one,
-/// and the one mutation that takes every one of them over.
+/// "Take over these copies (N)", shown above the taken copy lines when more than one can be
+/// taken over (another Resource's copy never can), and the one mutation that takes every one
+/// of them over.
 pub(crate) fn take_over_all_copies(
     detail: &engine::read_models::ResourceDetail,
 ) -> Option<(String, engine::mutations::LibraryMutation)> {
-    let count = detail.taken_copies.len();
+    let copies = detail
+        .taken_copies
+        .iter()
+        .filter(|copy| copy_holder(copy).is_none())
+        .collect::<Vec<_>>();
+    let count = copies.len();
     (count > 1).then(|| {
         (
             format!("Take over these copies ({count})"),
             engine::mutations::LibraryMutation::TakeOverCopies {
                 resource_id: detail.resource.id.clone(),
-                target_ids: detail
-                    .taken_copies
+                target_ids: copies
                     .iter()
                     .flat_map(|copy| copy.target_ids.iter().cloned())
                     .collect(),
             },
         )
     })
+}
+
+/// What a delivery choice (Use Kitling's version, Keep theirs, Take over these copies, Replace,
+/// Send) that changed nothing says: the action, then the Library's reason.
+pub(crate) fn delivery_choice_failed(
+    mutation: &engine::mutations::LibraryMutation,
+    reason: &str,
+) -> String {
+    use engine::mutations::LibraryMutation;
+    let action = match mutation {
+        LibraryMutation::TakeOverCopies { .. } => "Couldn’t use Kitling’s version",
+        LibraryMutation::ExcludeTarget { .. } => "Couldn’t keep their copy",
+        LibraryMutation::ReplaceInstructionFile { .. } => "Couldn’t replace the file",
+        LibraryMutation::IncludeTarget { .. } => "Couldn’t send it there",
+        LibraryMutation::ApproveFiles { .. } => "Couldn’t allow the permissions",
+        _ => "Couldn’t make that change",
+    };
+    let reason = domain::trust::visible_text(reason.trim().trim_end_matches('.'));
+    if reason.is_empty() {
+        format!("{action}. Try again.")
+    } else {
+        format!("{action}: {reason}.")
+    }
 }
 
 /// The S4b state of a Target an enabled harness plugin provides.

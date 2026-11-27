@@ -916,6 +916,30 @@ fn details_and_views() -> Result<Vec<Scenario>, InvalidScenarioId> {
         .expect(Expectation::Present(
             Query::role(RoleName::Link).named("Take over these copies (2)"),
         )),
+        // A Skill `fix-lint` holds the folder in Kitling's plugin where Claude Code would read
+        // the Fix Lint Command: the Command's details name the Skill there, with Open and Keep
+        // theirs, and never Use Kitling's version.
+        Scenario::new(
+            ScenarioRoute::Resources,
+            "detail-name-in-use",
+            Seed::NameInUse,
+        )?
+        .act(Act::WaitMs(3_000))
+        .act(Act::Click(row("Fix Lint, Command in the Library")))
+        .act(Act::WaitMs(500))
+        .expect(Expectation::Present(
+            Query::role(RoleName::Native(gpui::Role::Group))
+                .named("Claude Code: the skill “fix-lint” already uses this name"),
+        ))
+        .expect(Expectation::Present(Query::role(RoleName::Link).named(
+            crate::routes::resources::resource_presenters::OPEN_OTHER_RESOURCE,
+        )))
+        .expect(Expectation::Present(Query::role(RoleName::Link).named(
+            crate::routes::resources::resource_presenters::KEEP_THEIRS,
+        )))
+        .expect(Expectation::Absent(Query::role(RoleName::Link).named(
+            crate::routes::resources::resource_presenters::USE_KITLINGS_VERSION,
+        ))),
         // Copies an older Kitling made by mistake are offered once, after the Library opens:
         // each listed, with Keep and Remove 2 extra copies.
         Scenario::new(
@@ -964,11 +988,12 @@ fn details_and_views() -> Result<Vec<Scenario>, InvalidScenarioId> {
             .expect(Expectation::Absent(Query::role(RoleName::Native(
                 gpui::Role::Dialog,
             )))),
-        // A copy changed in the harness blocks the delete: the sentence says where, its row
-        // says why with Show in Finder, and Check again replaces Delete.
-        delete_sheet("delete-blocked", Seed::ProjectChangesToCommit)?
-            .expect(Expectation::Present(button("Check again")))
-            .expect(Expectation::Absent(button("Delete skill")))
+        // A copy changed in the harness doesn't stop the delete: the sentence says it goes to
+        // the Trash, its row says so with Show in Finder, and Delete everywhere sits beside
+        // Cancel, which keeps focus.
+        delete_sheet("delete-changed-copy", Seed::ProjectChangesToCommit)?
+            .expect(Expectation::Present(button("Delete everywhere")))
+            .expect(Expectation::Absent(button("Check again")))
             .expect(Expectation::Present(Query {
                 id: Some("delete-sheet-blocking".to_owned()),
                 ..Query::default()

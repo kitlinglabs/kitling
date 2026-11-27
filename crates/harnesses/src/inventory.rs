@@ -130,6 +130,18 @@ impl HarnessEnvironment {
         }
     }
 
+    /// The folder that stands in for the Trash in a hermetic environment (a fixture home, or the
+    /// `KITLING_HARNESS_HOME` the verify sandbox sets): `.Trash` under its home, so only the
+    /// process's real environment ever reaches the person's own Trash. `None` for that real
+    /// environment, which uses the system Trash. Every hermetic environment has a home.
+    #[must_use]
+    pub fn sandbox_trash_folder(&self) -> Option<PathBuf> {
+        if self.managed == ManagedRoot::System {
+            return None;
+        }
+        self.home_dir.as_ref().map(|home| home.join(".Trash"))
+    }
+
     /// Creates the default harness layout below a known home directory.
     #[must_use]
     pub fn for_home(home_dir: impl Into<PathBuf>) -> Self {

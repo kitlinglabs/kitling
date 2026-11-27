@@ -33,6 +33,7 @@ where
             ids,
             clock,
             copy_equivalence: None,
+            command_copy_equivalence: None,
         }
     }
 
@@ -41,6 +42,20 @@ where
     #[must_use]
     pub const fn with_copy_equivalence(mut self, equivalence: super::CopyEquivalence) -> Self {
         self.copy_equivalence = Some(equivalence);
+        self
+    }
+
+    /// Adoption takes a Skill in Kitling's own plugin folder that `equivalence` finds is a
+    /// same-named Command as delivery writes it there as a copy of that Command, Kitling's to
+    /// update, instead of a new Skill. A new copy of a Command that `equivalence` finds is the
+    /// Command as delivery writes it for the copy's Harness (another Harness's format, which may
+    /// hold less than the Library version) is Kitling's to update too, not the user's own.
+    #[must_use]
+    pub const fn with_command_copy_equivalence(
+        mut self,
+        equivalence: super::CommandCopyEquivalence,
+    ) -> Self {
+        self.command_copy_equivalence = Some(equivalence);
         self
     }
 

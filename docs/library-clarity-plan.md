@@ -63,7 +63,8 @@ cleaned up.
 delete, as specified above, with one wording change: when every copy is in a Project the
 sentence reads "…from your Library and Claude Code in comfy-app.", and one blocking copy shows no
 reason line because the sentence already gives it. Scenarios `delete-locations`,
-`delete-blocked`, `delete-return-cancels` and `delete-escape` replace `delete-confirm`;
+`delete-changed-copy` (renamed from `delete-blocked` once a changed copy could go to the
+Trash), `delete-return-cancels` and `delete-escape` replace `delete-confirm`;
 `resources/delete-locations-open` (seed `claude_code_and_codex`: Code Review in Claude Code's and
 Codex's folders, "Show 2 folders" open) and `usage/delete-bulk` (seed
 `claude_code_many_sessions`: twelve sessions, two Suggested to delete rows selected, "Delete 2
@@ -288,7 +289,7 @@ describes). Verify: `cargo xtask verify --changed`.
 Tests: presenter tests for the sentence (none, one harness, harnesses plus Projects, blocked,
 bulk); a controller test that the plan is fetched before the sheet and refetched when stale;
 `deletion.rs` tests for project ids and reasons. Verify scenarios: replace `delete-confirm` with
-`delete-locations`, `delete-locations-open`, `delete-blocked`, `delete-bulk`.
+`delete-locations`, `delete-locations-open`, `delete-changed-copy`, `delete-bulk`.
 
 ## Phase 3: say which folder couldn't be read
 

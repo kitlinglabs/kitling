@@ -67,6 +67,7 @@ mod sources;
 mod taken_instruction;
 #[cfg(feature = "test-hooks")]
 pub mod test_hooks;
+mod trash;
 mod upstream;
 mod usage;
 
@@ -137,6 +138,8 @@ pub struct SqliteLibraryBackend {
     /// Harness folders a delivery mutation just wrote, shared by every execution lane and the
     /// runtime's watcher, which drops their echo.
     own_harness_writes: own_writes::OwnHarnessWrites,
+    /// Where a copy that changed in a harness goes when the person deletes it anyway.
+    trash: trash::Trash,
     runtime_evidence: Vec<(HarnessId, HarnessRuntimeEvidence)>,
     token_footprints_initialized: bool,
     #[cfg(test)]
@@ -267,6 +270,7 @@ impl SqliteLibraryBackend {
             data_root.clone(),
             harness_environment.home_dir().map(Path::to_path_buf),
         );
+        let trash = trash::Trash::for_environment(&harness_environment);
         Self {
             data_root,
             harness_environment,
@@ -276,6 +280,7 @@ impl SqliteLibraryBackend {
             source_inventory: source_reconciliation::SourceInventory::default(),
             plugins: plugin_cache::PluginCache::default(),
             own_harness_writes: own_writes::OwnHarnessWrites::default(),
+            trash,
             runtime_evidence: Vec::new(),
             token_footprints_initialized: false,
             #[cfg(test)]
@@ -296,6 +301,15 @@ impl SqliteLibraryBackend {
     #[must_use]
     pub fn with_own_harness_writes(mut self, writes: own_writes::OwnHarnessWrites) -> Self {
         self.own_harness_writes = writes;
+        self
+    }
+
+    /// Moves the copies that changed in a harness and that the person deletes anyway into
+    /// `folder` instead of the Trash the harness environment chose (the system Trash for the
+    /// process's own environment, its home's `.Trash` for a hermetic one).
+    #[must_use]
+    pub fn with_trash_folder(mut self, folder: impl Into<PathBuf>) -> Self {
+        self.trash = trash::Trash::Folder(folder.into());
         self
     }
 

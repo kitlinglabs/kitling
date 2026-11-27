@@ -69,6 +69,31 @@ pub fn agent_instructions(resource: &Resource) -> String {
         .parse_body(&resource.entrypoint_content, body_key)
 }
 
+/// A Command's body without a header that only Kitling's fields fill.
+///
+/// That is when the Resource is in a command format Kitling writes (a Harness that takes
+/// Commands as files in it) and the header holds only what Kitling writes there: that format's
+/// fields and invocation keys. Such a header is the Resource's description and invocation policy
+/// as one Harness reads them, not content, so another Harness's file takes the body and writes
+/// the fields its own way. `None` otherwise: the entrypoint is the content.
+pub fn command_body(resource: &Resource) -> Option<String> {
+    let command = crate::spec::registry::HarnessRegistry::current()
+        .specs()
+        .filter_map(|spec| spec.command.as_ref())
+        .find(|command| command.native_format == Some(resource.format) && !command.user.as_skill)?;
+    let (header, body) =
+        domain::skill_frontmatter::split_skill_frontmatter(&resource.entrypoint_content)?;
+    header
+        .iter()
+        .filter(|line| !line.trim().is_empty() && !line.starts_with([' ', '\t']))
+        .all(|line| {
+            let key = line.split_once(':').map_or(line.as_str(), |(key, _)| key);
+            command.fields.iter().any(|field| field.key == key)
+                || crate::invocation_keys::is_invocation_frontmatter_key(key)
+        })
+        .then(|| body.trim().to_owned())
+}
+
 /// Where a leading `---` frontmatter block lies, by the one boundary rule every reader and
 /// writer of frontmatter uses.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

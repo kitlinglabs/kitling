@@ -26,6 +26,17 @@ thiserror.workspace = true
 tracing.workspace = true
 uuid.workspace = true
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# The system Trash a changed copy deleted anyway goes to (`trash`): `NSFileManager`, not Finder,
+# so no Automation permission prompt.
+objc2-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "NSError",
+    "NSFileManager",
+    "NSString",
+    "NSURL",
+] }
+
 [dev-dependencies]
 criterion.workspace = true
 rusqlite = { version = "0.42", features = ["bundled"] }

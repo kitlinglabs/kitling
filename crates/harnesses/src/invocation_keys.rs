@@ -28,6 +28,14 @@ pub fn same_apart_from_invocation_keys(
     keys.neutral(entrypoint_path, left) == keys.neutral(entrypoint_path, right)
 }
 
+/// Whether `key` is an entrypoint frontmatter key some Harness reads its invocation policy from.
+pub(crate) fn is_invocation_frontmatter_key(key: &str) -> bool {
+    InvocationKeys::registered()
+        .frontmatter
+        .iter()
+        .any(|known| known == key)
+}
+
 struct InvocationKeys {
     frontmatter: Vec<String>,
     /// Supplemental path to its model-invocation key (`section.leaf`).
@@ -61,8 +69,8 @@ impl InvocationKeys {
         }
     }
 
-    /// Each file without its invocation fields, keyed by path; whitespace around a
-    /// frontmatter body is not content.
+    /// Each file without its invocation fields, keyed by path; whitespace around the
+    /// entrypoint's body is not content.
     fn neutral(&self, entrypoint_path: &str, files: &[(&str, &[u8])]) -> BTreeMap<String, Vec<u8>> {
         files
             .iter()
@@ -80,11 +88,11 @@ impl InvocationKeys {
     }
 
     fn neutral_entrypoint(&self, content: &[u8]) -> Vec<u8> {
-        let Some((mut header, body)) = std::str::from_utf8(content)
-            .ok()
-            .and_then(split_skill_frontmatter)
-        else {
+        let Ok(text) = std::str::from_utf8(content) else {
             return content.to_vec();
+        };
+        let Some((mut header, body)) = split_skill_frontmatter(text) else {
+            return text.trim().as_bytes().to_vec();
         };
         for key in &self.frontmatter {
             set_frontmatter_field(&mut header, key, None);
@@ -165,6 +173,11 @@ mod tests {
             "SKILL.md",
             &[("SKILL.md", SKILL)],
             &[("SKILL.md", described)],
+        ));
+        assert!(same_apart_from_invocation_keys(
+            "fix.md",
+            &[("fix.md", b"Fix it.\n")],
+            &[("fix.md", b"\nFix it.")],
         ));
     }
 

@@ -124,6 +124,348 @@ fn delete_resource_removes_clean_install_and_adopted_source_once() -> Result<(),
     Ok(())
 }
 
+/// A harness copy that differs from the Library only by an invocation key (here Cursor's
+/// `disable-model-invocation: true`) is the copy adoption already treats as Kitling's to update,
+/// so deleting the Resource everywhere removes it too instead of waiting on it as a change.
+#[test]
+fn a_copy_that_differs_only_by_invocation_keys_is_deleted() -> Result<(), Box<dyn Error>> {
+    let library = tempdir()?;
+    let home = tempdir()?;
+    let shared = home.path().join(".agents/skills/zero-cost");
+    let cursor = home.path().join(".cursor/skills/zero-cost");
+    fs::create_dir_all(&shared)?;
+    fs::create_dir_all(&cursor)?;
+    fs::write(
+        shared.join("SKILL.md"),
+        "---\nname: zero-cost\ndescription: Zero-cost abstractions\n---\n\n# Zero cost\n",
+    )?;
+    fs::write(
+        cursor.join("SKILL.md"),
+        "---\nname: zero-cost\ndescription: Zero-cost abstractions\ndisable-model-invocation: true\n---\n\n# Zero cost\n",
+    )?;
+    let environment = HarnessEnvironment::for_home(home.path());
+    let discovery = discover_native_resources(&environment, &[])?;
+    let coordinator = LibraryCoordinator::new(
+        LibraryId::from_u128(1),
+        SqliteLibraryBackend::new(library.path(), environment),
+        CoordinatorConfig::default(),
+    );
+    coordinator.execute(LibraryCommand::Mutate {
+        generation: coordinator.current_generation()?,
+        mutation: LibraryMutation::AdoptNativeResources {
+            candidates: discovery.candidates.into_boxed_slice(),
+        },
+    })?;
+    let snapshot = load_test_snapshot(library.path())?;
+    let [resource] = snapshot.resources.as_slice() else {
+        return Err(format!("expected one Resource, got {:?}", snapshot.resources).into());
+    };
+
+    let CommandResult::ResourceDeletionPlan { plan, .. } =
+        coordinator.execute(LibraryCommand::PrepareResourceDeletion {
+            generation: coordinator.current_generation()?,
+            resource_id: storage::test_support::test_id::<ResourceId>(resource.id.clone()),
+            precondition: current_precondition(&coordinator, &resource.id)?,
+        })?
+    else {
+        return Err("deletion plan did not complete".into());
+    };
+    assert!(
+        plan.is_executable(),
+        "deletion plan blocked: {:?}",
+        plan.artifacts
+    );
+    coordinator.execute(LibraryCommand::Mutate {
+        generation: coordinator.current_generation()?,
+        mutation: LibraryMutation::DeleteResource {
+            plan: Box::new(plan),
+        },
+    })?;
+    assert!(!shared.exists(), "the shared copy is removed");
+    assert!(!cursor.exists(), "Cursor's copy is removed");
+    assert!(load_test_snapshot(library.path())?.resources.is_empty());
+    Ok(())
+}
+
+/// A copy that changed in a harness holds content the Library can't give back, so a plain
+/// deletion plan waits on it. Once the person confirms deleting it anyway, the matching copies
+/// are removed as usual and the changed copy goes to the Trash with its bytes intact, so a wrong
+/// click can still be undone. An unconfirmed plan never touches it.
+#[test]
+fn a_confirmed_changed_copy_goes_to_the_trash() -> Result<(), Box<dyn Error>> {
+    let library = tempdir()?;
+    let home = tempdir()?;
+    let trash = tempdir()?;
+    let shared = home.path().join(".agents/skills/sheets");
+    let opencode = home.path().join(".config/opencode/skills/sheets");
+    fs::create_dir_all(&shared)?;
+    fs::create_dir_all(&opencode)?;
+    let library_text = "---\nname: sheets\ndescription: Spreadsheets\n---\n\n# Sheets\n";
+    let changed_text =
+        "---\nname: sheets\ndescription: Spreadsheets\n---\n\n# Sheets\n\nAn older version.\n";
+    fs::write(shared.join("SKILL.md"), library_text)?;
+    fs::write(opencode.join("SKILL.md"), library_text)?;
+    let environment = HarnessEnvironment::for_home(home.path());
+    let coordinator = LibraryCoordinator::new(
+        LibraryId::from_u128(1),
+        SqliteLibraryBackend::new(library.path(), environment.clone())
+            .with_trash_folder(trash.path()),
+        CoordinatorConfig::default(),
+    );
+    coordinator.execute(LibraryCommand::Mutate {
+        generation: coordinator.current_generation()?,
+        mutation: LibraryMutation::AdoptNativeResources {
+            candidates: discover_native_resources(&environment, &[])?
+                .candidates
+                .into_boxed_slice(),
+        },
+    })?;
+    // OpenCode's copy changes after adoption, as an older install or an edit would leave it.
+    fs::write(opencode.join("SKILL.md"), changed_text)?;
+    let snapshot = load_test_snapshot(library.path())?;
+    let [resource] = snapshot.resources.as_slice() else {
+        return Err(format!("expected one Resource, got {:?}", snapshot.resources).into());
+    };
+
+    let CommandResult::ResourceDeletionPlan { mut plan, .. } =
+        coordinator.execute(LibraryCommand::PrepareResourceDeletion {
+            generation: coordinator.current_generation()?,
+            resource_id: storage::test_support::test_id::<ResourceId>(resource.id.clone()),
+            precondition: current_precondition(&coordinator, &resource.id)?,
+        })?
+    else {
+        return Err("deletion plan did not complete".into());
+    };
+    assert!(
+        !plan.is_executable(),
+        "a changed copy waits until the person confirms it: {:?}",
+        plan.artifacts
+    );
+    plan.confirm_changed_copies();
+    assert!(
+        plan.is_executable(),
+        "confirmed plan still blocked: {:?}",
+        plan.artifacts
+    );
+    coordinator.execute(LibraryCommand::Mutate {
+        generation: coordinator.current_generation()?,
+        mutation: LibraryMutation::DeleteResource {
+            plan: Box::new(plan),
+        },
+    })?;
+
+    assert!(!shared.exists(), "the matching copy is removed");
+    assert!(!opencode.exists(), "the changed copy leaves its folder");
+    let trashed = fs::read_dir(trash.path())?
+        .map(|entry| entry.map(|entry| entry.path()))
+        .collect::<Result<Vec<_>, _>>()?;
+    let [trashed] = trashed.as_slice() else {
+        return Err(format!("expected only the changed copy in the Trash, got {trashed:?}").into());
+    };
+    assert_eq!(fs::read_to_string(trashed.join("SKILL.md"))?, changed_text);
+    assert!(load_test_snapshot(library.path())?.resources.is_empty());
+    Ok(())
+}
+
+/// A changed copy the person confirmed must still hold what they were shown: one that changed
+/// again since the plan stops the whole deletion before anything is removed or trashed.
+#[test]
+fn a_confirmed_copy_that_changed_again_stops_the_deletion() -> Result<(), Box<dyn Error>> {
+    let library = tempdir()?;
+    let home = tempdir()?;
+    let trash = tempdir()?;
+    let shared = home.path().join(".agents/skills/sheets");
+    let opencode = home.path().join(".config/opencode/skills/sheets");
+    fs::create_dir_all(&shared)?;
+    fs::create_dir_all(&opencode)?;
+    let library_text = "---\nname: sheets\ndescription: Spreadsheets\n---\n\n# Sheets\n";
+    fs::write(shared.join("SKILL.md"), library_text)?;
+    fs::write(opencode.join("SKILL.md"), library_text)?;
+    let environment = HarnessEnvironment::for_home(home.path());
+    let coordinator = LibraryCoordinator::new(
+        LibraryId::from_u128(1),
+        SqliteLibraryBackend::new(library.path(), environment.clone())
+            .with_trash_folder(trash.path()),
+        CoordinatorConfig::default(),
+    );
+    coordinator.execute(LibraryCommand::Mutate {
+        generation: coordinator.current_generation()?,
+        mutation: LibraryMutation::AdoptNativeResources {
+            candidates: discover_native_resources(&environment, &[])?
+                .candidates
+                .into_boxed_slice(),
+        },
+    })?;
+    fs::write(
+        opencode.join("SKILL.md"),
+        format!("{library_text}\nAn edit.\n"),
+    )?;
+    let snapshot = load_test_snapshot(library.path())?;
+    let [resource] = snapshot.resources.as_slice() else {
+        return Err(format!("expected one Resource, got {:?}", snapshot.resources).into());
+    };
+    let CommandResult::ResourceDeletionPlan { mut plan, .. } =
+        coordinator.execute(LibraryCommand::PrepareResourceDeletion {
+            generation: coordinator.current_generation()?,
+            resource_id: storage::test_support::test_id::<ResourceId>(resource.id.clone()),
+            precondition: current_precondition(&coordinator, &resource.id)?,
+        })?
+    else {
+        return Err("deletion plan did not complete".into());
+    };
+    plan.confirm_changed_copies();
+    let edited_again = format!("{library_text}\nAn edit, and another.\n");
+    fs::write(opencode.join("SKILL.md"), &edited_again)?;
+
+    let rejected = coordinator.execute(LibraryCommand::Mutate {
+        generation: coordinator.current_generation()?,
+        mutation: LibraryMutation::DeleteResource {
+            plan: Box::new(plan),
+        },
+    });
+    assert!(
+        matches!(
+            &rejected,
+            Err(CoordinatorError::Backend {
+                source: SqliteLibraryBackendError::Index(LibraryError::Conflict(message)),
+                ..
+            }) if message == "native source changed after deletion was prepared"
+        ),
+        "{rejected:?}"
+    );
+    assert!(shared.join("SKILL.md").is_file(), "the matching copy stays");
+    assert_eq!(fs::read_to_string(opencode.join("SKILL.md"))?, edited_again);
+    assert_eq!(
+        fs::read_dir(trash.path())?.count(),
+        0,
+        "nothing was trashed"
+    );
+    assert_eq!(load_test_snapshot(library.path())?.resources.len(), 1);
+    Ok(())
+}
+
+/// The plan for the Cursor fixture's Resource once its delivered copy holds `edited` instead of
+/// what Kitling wrote, confirmed for the Trash; and that copy's folder.
+fn confirmed_edited_delivery(
+    coordinator: &LibraryCoordinator<SqliteLibraryBackend>,
+    resource: &domain::resource::Resource,
+    edited: &str,
+) -> Result<(engine::insights::deletion::ResourceDeletionPlan, PathBuf), Box<dyn Error>> {
+    let CommandResult::ResourceDeletionPlan { plan, .. } =
+        coordinator.execute(LibraryCommand::PrepareResourceDeletion {
+            generation: coordinator.current_generation()?,
+            resource_id: storage::test_support::test_id::<ResourceId>(resource.id.clone()),
+            precondition: current_precondition(coordinator, &resource.id)?,
+        })?
+    else {
+        return Err("deletion plan did not complete".into());
+    };
+    let delivered = PathBuf::from(&plan.artifacts[0].display_path);
+    fs::write(delivered.join("SKILL.md"), edited)?;
+    let CommandResult::ResourceDeletionPlan { mut plan, .. } =
+        coordinator.execute(LibraryCommand::PrepareResourceDeletion {
+            generation: coordinator.current_generation()?,
+            resource_id: storage::test_support::test_id::<ResourceId>(resource.id.clone()),
+            precondition: current_precondition(coordinator, &resource.id)?,
+        })?
+    else {
+        return Err("deletion plan did not complete".into());
+    };
+    assert!(!plan.is_executable(), "{:?}", plan.artifacts);
+    plan.confirm_changed_copies();
+    assert!(plan.is_executable(), "{:?}", plan.artifacts);
+    Ok((plan, delivered))
+}
+
+/// A copy Kitling delivered and the person then edited is theirs too: confirmed, it goes to the
+/// Trash with their edit (a fixture home's own `.Trash`, never the person's), and the Resource
+/// and its receipt are deleted.
+#[test]
+fn a_confirmed_edited_delivery_goes_to_the_trash() -> Result<(), Box<dyn Error>> {
+    let (library, home, resource, _, coordinator) = setup_installed_cursor_resource()?;
+    let edited = "---\nname: edited\n---\n\nThe person's note.\n";
+    let (plan, delivered) = confirmed_edited_delivery(&coordinator, &resource, edited)?;
+    coordinator.execute(LibraryCommand::Mutate {
+        generation: coordinator.current_generation()?,
+        mutation: LibraryMutation::DeleteResource {
+            plan: Box::new(plan),
+        },
+    })?;
+
+    assert!(!delivered.exists(), "the edited copy leaves Cursor");
+    let trashed = fs::read_dir(home.path().join(".Trash"))?
+        .map(|entry| entry.map(|entry| entry.path()))
+        .collect::<Result<Vec<_>, _>>()?;
+    let [trashed] = trashed.as_slice() else {
+        return Err(format!("expected only the edited copy in the Trash, got {trashed:?}").into());
+    };
+    assert_eq!(fs::read_to_string(trashed.join("SKILL.md"))?, edited);
+    let after = load_test_snapshot(library.path())?;
+    assert!(after.resources.is_empty());
+    assert!(after.installation_receipts.is_empty());
+    Ok(())
+}
+
+/// An interrupted deletion that confirmed a changed copy: a copy still holding the confirmed
+/// bytes was not touched, so the deletion can be marked failed; one already in the Trash counts
+/// as removed, a removal in progress left for review.
+#[test]
+fn removal_recovery_counts_a_trashed_copy_as_removed() -> Result<(), Box<dyn Error>> {
+    for (point, recommendation, observed) in [
+        (
+            FailurePoint::TargetWritten,
+            RecoveryRecommendation::Failed,
+            RecoveryTargetObservation::InSync,
+        ),
+        (
+            FailurePoint::NativeArtifactRemoved,
+            RecoveryRecommendation::Review,
+            RecoveryTargetObservation::Missing,
+        ),
+    ] {
+        let (library, home, resource, _, coordinator) = setup_installed_cursor_resource()?;
+        let (plan, delivered) =
+            confirmed_edited_delivery(&coordinator, &resource, "The person's note.\n")?;
+        let backend =
+            SqliteLibraryBackend::new(library.path(), HarnessEnvironment::for_home(home.path()));
+        backend.inject_failure(point);
+        let failed = LibraryCoordinator::new(
+            LibraryId::from_u128(1),
+            backend,
+            CoordinatorConfig::default(),
+        );
+        let result = failed.execute(LibraryCommand::Mutate {
+            generation: failed.current_generation()?,
+            mutation: LibraryMutation::DeleteResource {
+                plan: Box::new(plan),
+            },
+        });
+        assert!(
+            matches!(result, Err(CoordinatorError::Backend { .. })),
+            "{point:?}: {result:?}"
+        );
+        assert_eq!(
+            delivered.exists(),
+            point == FailurePoint::TargetWritten,
+            "{point:?}"
+        );
+        let operation = LibraryStore::open(library.path())?
+            .operations(Some(OperationLedgerState::RecoveryRequired))?
+            .into_iter()
+            .find(|record| recovery::is_removal(&record.kind))
+            .ok_or("recovery missing")?;
+        let inspection =
+            SqliteLibraryBackend::new(library.path(), HarnessEnvironment::for_home(home.path()))
+                .inspect_operation(&operation)?;
+        assert_eq!(
+            (inspection.recommendation, inspection.target),
+            (recommendation, observed),
+            "{point:?}: {inspection:?}"
+        );
+    }
+    Ok(())
+}
+
 #[test]
 fn shared_symlink_availability_removal_keeps_the_library_resource() -> Result<(), Box<dyn Error>> {
     let library = tempdir()?;
@@ -1077,6 +1419,7 @@ fn a_copy_that_stops_a_deletion_says_why() -> Result<(), Box<dyn Error>> {
         source.real_path = real.to_string_lossy().into_owned();
         let view = crate::deletion::source_deletion_view(
             &[],
+            None,
             &resource,
             &source,
             &allowed_roots,

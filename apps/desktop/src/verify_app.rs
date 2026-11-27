@@ -209,7 +209,8 @@ impl VerifyApp for KitlingVerify {
                 | Seed::EveryHarness
                 | Seed::ClaudeCodePlugins
                 | Seed::MoveReplacedSkill
-                | Seed::MoveBatchedReview => ClaudeCodeFolder::Installed,
+                | Seed::MoveBatchedReview
+                | Seed::NameInUse => ClaudeCodeFolder::Installed,
                 Seed::SuggestedProjects => ClaudeCodeFolder::Kept,
                 _ => ClaudeCodeFolder::Absent,
             },
@@ -224,6 +225,9 @@ impl VerifyApp for KitlingVerify {
         }
         if frame.scenario.seed == Seed::NumberedCopies {
             seed_numbered_copies(frame.data_dir, &home)?;
+        }
+        if frame.scenario.seed == Seed::NameInUse {
+            seed_name_in_use(frame.data_dir, &home)?;
         }
         seed_agent_history(frame.scenario.seed == Seed::SuggestedProjects, cx)?;
         if frame.scenario.seed == Seed::ClaudeCodeSkills {
@@ -410,7 +414,8 @@ fn choose_seeded_harnesses(seed: &Seed, cx: &mut App) {
         | Seed::ClaudeCodeManySessions
         | Seed::ClaudeCodePlugins
         | Seed::MoveReplacedSkill
-        | Seed::MoveBatchedReview => &[HarnessId::ClaudeCode],
+        | Seed::MoveBatchedReview
+        | Seed::NameInUse => &[HarnessId::ClaudeCode],
         // Both chosen, so Kitling would deliver Code Review to each, over their own copies,
         // and checks Pi's folder, where `Seed::BrokenLinks` left a broken link.
         Seed::TakenCopies | Seed::BrokenLinks => &[HarnessId::Cursor, HarnessId::Pi],
@@ -452,6 +457,7 @@ fn plan(
         | Seed::TakenCopies
         | Seed::BrokenLinks
         | Seed::NumberedCopies
+        | Seed::NameInUse
         | Seed::EveryHarness
         | Seed::ClaudeCodePlugins
         | Seed::MoveReplacedSkill
@@ -1333,6 +1339,83 @@ fn seed_numbered_copies(library: &Path, home: &Path) -> Result<(), HookError> {
         )?;
     }
     adopt_harness_folders(library, home, [domain::harness::HarnessId::Codex])
+}
+
+/// Adds a Skill `fix-lint`, the fixture's Fix Lint Command's name, and installs it into
+/// Kitling's plugin for Claude Code (`skills/kitling/skills/fix-lint`), the folder Claude Code
+/// would read the Command from too ([`Seed::NameInUse`]).
+fn seed_name_in_use(library: &Path, home: &Path) -> Result<(), HookError> {
+    use domain::resource::ResourceKind;
+    use engine::commands::{CommandResult, LibraryCommand};
+    storage::authoring::ResourceAuthoring::default().create_resource(
+        library,
+        domain::inputs::CreateResourceInput {
+            name: "fix-lint".to_owned(),
+            description: "Fix the lint findings in a change.".to_owned(),
+            kind: ResourceKind::Skill,
+            content: "# Fix lint\n\nRun the linter and fix what it reports.\n".to_owned(),
+            tags: Vec::new(),
+            invocation_policy: domain::resource::InvocationPolicy::default(),
+        },
+    )?;
+    let skill_id = storage::library_store::LibraryStore::open(library)?
+        .authoritative_snapshot()?
+        .resources
+        .into_iter()
+        .find(|resource| resource.kind == ResourceKind::Skill && resource.name == "fix-lint")
+        .ok_or("the Fix Lint skill was not created")?
+        .id
+        .clone();
+    let host = runtime::harness_host::HarnessHost::at_home(
+        home,
+        true,
+        [domain::harness::HarnessId::ClaudeCode],
+    );
+    let runtime = host.open_library(engine::ids::LibraryLocation {
+        id: engine::ids::LibraryId::from_u128(1),
+        root: library.to_path_buf(),
+    })?;
+    let generation = || runtime.coordinator().current_generation();
+    runtime.execute(LibraryCommand::ObservePlugins {
+        generation: generation()?,
+    })?;
+    let CommandResult::Resource { detail, .. } = runtime.execute(LibraryCommand::ReadResource {
+        generation: generation()?,
+        resource_id: skill_id.clone(),
+    })?
+    else {
+        return Err("reading the Fix Lint skill returned another result".into());
+    };
+    let claude = detail
+        .targets
+        .iter()
+        .find(|target| {
+            target.harness == domain::harness::HarnessId::ClaudeCode
+                && target.scope == domain::resource::Scope::User
+        })
+        .ok_or("Claude Code is not a Target")?;
+    let CommandResult::TargetInstallPlan { plan, .. } =
+        runtime.execute(LibraryCommand::PrepareInstallPlan {
+            generation: generation()?,
+            resource_id: skill_id,
+            target_id: claude.id.to_string(),
+            expected_target_root: claude
+                .install_root(ResourceKind::Skill)
+                .to_string_lossy()
+                .into_owned(),
+            precondition: detail.precondition(),
+            targets: None,
+        })?
+    else {
+        return Err("planning the Fix Lint skill returned another result".into());
+    };
+    runtime.execute(LibraryCommand::Mutate {
+        generation: generation()?,
+        mutation: engine::mutations::LibraryMutation::Install {
+            plan: Box::new(plan.into_plan()),
+        },
+    })?;
+    Ok(())
 }
 
 /// Adopts what `harnesses` hold in the sandbox's `home` into the frame's Library, as a full

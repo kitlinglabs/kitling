@@ -976,3 +976,88 @@ fn a_command_kept_in_place_with_leading_comments_edits_the_header_after_them()
     }
     Ok(())
 }
+
+/// A Command in `OpenCode`'s command format holding `content`, which the model never runs.
+fn opencode_command(content: &str) -> std::result::Result<Resource, Box<dyn std::error::Error>> {
+    let mut fields =
+        resource_with(ResourceKind::Command, "Fix the lint findings.", content).into_fields();
+    fields.format = RepresentationFormat::OpenCodeCommandMarkdown;
+    fields.invocation_policy.allow_model_invocation = false;
+    Ok(Resource::try_from_fields(fields)?)
+}
+
+/// A Command in a command format Kitling writes reaches another Harness with its body alone
+/// when its header holds only what Kitling writes there (the description and invocation
+/// keys); any other header is kept as content.
+#[test]
+fn a_command_in_another_harnesss_format_is_delivered_with_its_body_only()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    let content =
+        "---\ndescription: Fix the lint findings.\nautoinvoke: false\n---\n\nFix every lint.\n";
+    let command = opencode_command(content)?;
+    let bundle = entrypoint_bundle(&command)?;
+    for (harness, expected) in [
+        (HarnessId::OpenCode, content),
+        (
+            HarnessId::Pi,
+            "---\ndescription: Fix the lint findings.\ndisable-model-invocation: true\n---\n\nFix every lint.\n",
+        ),
+        (HarnessId::Codex, "Fix every lint.\n"),
+        (
+            HarnessId::Cursor,
+            "---\ndisable-model-invocation: true\n---\n\nFix every lint.\n",
+        ),
+    ] {
+        let artifact = render(&command, &bundle, &target(harness))?;
+        assert_eq!(
+            String::from_utf8(artifact.files[0].content.clone())?,
+            expected,
+            "{harness:?}"
+        );
+    }
+    let with_agent =
+        "---\ndescription: Fix the lint findings.\nagent: build\n---\n\nFix every lint.\n";
+    let command = opencode_command(with_agent)?;
+    let artifact = render(
+        &command,
+        &entrypoint_bundle(&command)?,
+        &target(HarnessId::Codex),
+    )?;
+    assert_eq!(
+        String::from_utf8(artifact.files[0].content.clone())?,
+        with_agent
+    );
+    Ok(())
+}
+
+/// A Command's copy holds what delivery writes for its Harness apart from the invocation keys,
+/// only at the file delivery names.
+#[test]
+fn a_command_copy_holds_what_delivery_writes_for_its_harness()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    let command = opencode_command(
+        "---\ndescription: Fix the lint findings.\nautoinvoke: false\n---\n\nFix every lint.\n",
+    )?;
+    let file = "internal-maintenance.md";
+    let policy_changed =
+        "---\ndescription: Fix the lint findings.\nautoinvoke: true\n---\n\nFix every lint.\n";
+    for (harness, path, copy, holds) in [
+        (HarnessId::OpenCode, file, policy_changed, true),
+        (HarnessId::OpenCode, file, "Fix every lint.\n", false),
+        (HarnessId::Codex, file, "Fix every lint.", true),
+        (
+            HarnessId::Codex,
+            file,
+            "Fix every lint, then lint again.\n",
+            false,
+        ),
+        (HarnessId::Codex, "other.md", "Fix every lint.\n", false),
+    ] {
+        assert_eq!(
+            holds_delivered_command(&command, harness, Scope::User, &[(path, copy.as_bytes())]),
+            holds,
+            "{harness:?} {path} {copy:?}"
+        );
+    }
+    Ok(())
+}

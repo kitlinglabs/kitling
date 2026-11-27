@@ -37,11 +37,13 @@ use storage::{
     library_store::{LibraryStore, OperationLedgerState},
 };
 
-/// How much a review state stops a deletion: Blocked over Modified over Clean over Missing.
+/// How much a review state stops a deletion: Blocked over Modified over Clean over Missing. A
+/// review never finds a confirmed changed copy (the person confirms a plan afterwards); it ranks
+/// as the change it was.
 const fn deletion_state_rank(state: DeletionArtifactState) -> u8 {
     match state {
         DeletionArtifactState::Blocked => 3,
-        DeletionArtifactState::Modified => 2,
+        DeletionArtifactState::Modified | DeletionArtifactState::ConfirmedChanged => 2,
         DeletionArtifactState::Clean => 1,
         DeletionArtifactState::Missing => 0,
     }
@@ -194,9 +196,12 @@ fn link_only_view(alias: &Path, target: PathBuf, allowed_roots: &[PathBuf]) -> S
     }
 }
 
+/// `library` is the Resource's current files: a Skill copy that holds them apart from the
+/// invocation fields Kitling writes for each Harness is Kitling's, as adoption already treats it.
 #[allow(clippy::too_many_lines)]
 pub(super) fn source_deletion_view(
     recoverable_digests: &[String],
+    library: Option<&engine::canonical_bundle::CanonicalBundle>,
     resource: &domain::resource::Resource,
     source: &NativeSourceRef,
     allowed_roots: &[PathBuf],
@@ -300,8 +305,10 @@ pub(super) fn source_deletion_view(
         _ => return blocked(target, DeletionBlock::CantInspect),
     };
     // The copy is Kitling's to remove only while it holds content the Library can give back:
-    // the Resource as it is now or one of its recoverable revisions. Anything else is the
-    // user's. A missing copy is compared against the Resource as it is now.
+    // the Resource as it is now or one of its recoverable revisions, or the Resource as it is
+    // now apart from the invocation fields Kitling writes per Harness. Anything else is the
+    // user's. A missing copy is compared against the Resource as it is now. A recoverable copy
+    // is still described by its own bytes, so removal verifies exactly what was reviewed.
     let (state, reference) = if current.is_empty() {
         (
             engine::insights::deletion::DeletionArtifactState::Missing,
@@ -309,7 +316,10 @@ pub(super) fn source_deletion_view(
         )
     } else {
         let manifest = current_manifest(&artifact_root, &current);
-        let state = if copy_is_recoverable(resource, recoverable_digests, &manifest) {
+        let state = if copy_is_recoverable(resource, recoverable_digests, &manifest)
+            || library.is_some_and(|library| {
+                copy_matches_apart_from_invocation_keys(resource, library, &artifact_root, &current)
+            }) {
             engine::insights::deletion::DeletionArtifactState::Clean
         } else {
             engine::insights::deletion::DeletionArtifactState::Modified
@@ -462,6 +472,47 @@ fn copy_is_recoverable(
     }
     files.extend(library_supplemental);
     matches(&files)
+}
+
+/// Whether a Skill copy (its `current` entries under `artifact_root`) holds the Library's
+/// current files apart from every Harness's invocation fields. A file that cannot be read, or
+/// that no longer holds what was inspected, keeps the copy the user's.
+fn copy_matches_apart_from_invocation_keys(
+    resource: &domain::resource::Resource,
+    library: &engine::canonical_bundle::CanonicalBundle,
+    artifact_root: &Path,
+    current: &[TargetArtifactEntry],
+) -> bool {
+    if resource.kind != domain::resource::ResourceKind::Skill {
+        return false;
+    }
+    let Some(copy) = current
+        .iter()
+        .map(|entry| {
+            let content = fs::read(&entry.path).ok()?;
+            if sha256(&content) != entry.digest {
+                return None;
+            }
+            Some((relative_path(artifact_root, &entry.path)?, content))
+        })
+        .collect::<Option<Vec<_>>>()
+    else {
+        return false;
+    };
+    let copy = copy
+        .iter()
+        .map(|(path, content)| (path.as_str(), content.as_slice()))
+        .collect::<Vec<_>>();
+    let library = library
+        .files()
+        .iter()
+        .map(|file| (file.relative_path.as_str(), file.content.as_slice()))
+        .collect::<Vec<_>>();
+    harnesses::invocation_keys::same_apart_from_invocation_keys(
+        &resource.entrypoint_path,
+        &library,
+        &copy,
+    )
 }
 
 fn current_manifest(artifact_root: &Path, current: &[TargetArtifactEntry]) -> Vec<ResourceFile> {
@@ -863,21 +914,34 @@ impl SqliteLibraryBackend {
     /// Kitling's, not the person's). A failed read leaves only the Resource as it is now, so
     /// fewer copies count as Kitling's.
     pub(super) fn recoverable_digests(&self, resource: &domain::resource::Resource) -> Vec<String> {
+        self.recoverable_content(resource).0
+    }
+
+    /// [`Self::recoverable_digests`] and the Library files they were rendered from, which
+    /// deletion also compares a copy with apart from invocation fields.
+    fn recoverable_content(
+        &self,
+        resource: &domain::resource::Resource,
+    ) -> (
+        Vec<String>,
+        Option<engine::canonical_bundle::CanonicalBundle>,
+    ) {
         let mut digests = self
             .with_index_store(|store| store.recoverable_bundle_digests(&resource.id))
             .unwrap_or_else(|error| {
                 tracing::warn!(resource_id = %resource.id, error = %error, "could not read revisions");
                 Vec::new()
             });
-        if let Some(bundle) = self.rendering_bundle(resource) {
+        let bundle = self.rendering_bundle(resource);
+        if let Some(bundle) = &bundle {
             digests.extend(
                 resource
                     .sources
                     .iter()
-                    .filter_map(|source| rendered_copy_digest(resource, &bundle, source)),
+                    .filter_map(|source| rendered_copy_digest(resource, bundle, source)),
             );
         }
-        digests
+        (digests, bundle)
     }
 
     /// The Library files of `resource` that rendering reads, when it has harness copies to
@@ -909,6 +973,7 @@ impl SqliteLibraryBackend {
             native_source_removal_roots(&self.harness_environment, projects, source);
         source_deletion_view(
             recoverable,
+            None,
             resource,
             source,
             &allowed_roots,
@@ -966,12 +1031,45 @@ impl SqliteLibraryBackend {
                 expected_fingerprint: Some(expected_fingerprint),
             });
         }
-        let recoverable = self.recoverable_digests(resource);
+        // A changed copy is described by its own bytes, as a changed source copy is, so deleting
+        // it anyway moves exactly what the person was shown to the Trash. A copy that cannot be
+        // read that way is blocked.
+        for artifact in &mut artifacts {
+            if artifact.state != DeletionArtifactState::Modified {
+                continue;
+            }
+            let Some((target, owner)) = installations
+                .iter()
+                .find(|installation| {
+                    installation.linked_alias.is_none()
+                        && artifact
+                            .installation_ids
+                            .iter()
+                            .any(|id| *id == installation.id)
+                })
+                .and_then(|owner| {
+                    targets
+                        .iter()
+                        .find(|target| target.id == owner.target_id)
+                        .map(|target| (target, owner))
+                })
+            else {
+                continue;
+            };
+            if let Ok(fingerprint) = harnesses::workflow::changed_copy_fingerprint(target, owner) {
+                artifact.expected_fingerprint = Some(fingerprint);
+            } else {
+                artifact.state = DeletionArtifactState::Blocked;
+                artifact.reason = Some(DeletionBlock::CantInspect);
+            }
+        }
+        let (recoverable, library) = self.recoverable_content(resource);
         for source in &resource.sources {
             let allowed_roots =
                 native_source_removal_roots(&self.harness_environment, projects, source);
             let view = source_deletion_view(
                 &recoverable,
+                library.as_ref(),
                 resource,
                 source,
                 &allowed_roots,
@@ -1162,13 +1260,14 @@ impl SqliteLibraryBackend {
             )));
         }
 
-        let recoverable = self.recoverable_digests(&resource);
+        let (recoverable, library) = self.recoverable_content(&resource);
         let mut source_alias_removals = Vec::new();
         for source in &selected_sources {
             let allowed_roots =
                 native_source_removal_roots(&self.harness_environment, &projects, source);
             let view = source_deletion_view(
                 &recoverable,
+                library.as_ref(),
                 &resource,
                 source,
                 &allowed_roots,
@@ -1189,6 +1288,7 @@ impl SqliteLibraryBackend {
                 native_source_removal_roots(&self.harness_environment, &projects, source);
             let view = source_deletion_view(
                 &recoverable,
+                library.as_ref(),
                 &resource,
                 source,
                 &allowed_roots,
@@ -1414,7 +1514,7 @@ impl SqliteLibraryBackend {
         // Kitling's own delivery adopted back by mistake leaves without its sources: they are
         // another Resource's delivered copy (or Kitling's plugin folder), so only the metadata
         // that tracked them goes. Only such an echo may be deleted by a plan without them.
-        let recoverable = self.recoverable_digests(&resource);
+        let (recoverable, library) = self.recoverable_content(&resource);
         let detach_sources = !resource.sources.is_empty()
             && plan
                 .artifacts
@@ -1430,6 +1530,7 @@ impl SqliteLibraryBackend {
                     native_source_removal_roots(&self.harness_environment, &projects, source);
                 let view = source_deletion_view(
                     &recoverable,
+                    library.as_ref(),
                     &resource,
                     source,
                     &allowed_roots,
@@ -1473,6 +1574,16 @@ impl SqliteLibraryBackend {
         let mut source_removals =
             Vec::<(HarnessTarget, domain::installation::InstallationReceipt)>::new();
         let mut source_alias_removals = Vec::<(PathBuf, PathBuf, PathBuf)>::new();
+        // Copies that changed in a harness and that the person confirmed deleting anyway: each
+        // goes to the Trash with the fingerprint the plan recorded, and the links of a linked
+        // pair that lead to one leave without their own content check.
+        let mut trash_moves = Vec::<(
+            HarnessTarget,
+            domain::installation::InstallationReceipt,
+            String,
+        )>::new();
+        let mut changed_copy_links =
+            Vec::<(HarnessTarget, domain::installation::InstallationReceipt)>::new();
         for (artifact_root, receipts) in &grouped {
             let artifact_id = sha256(artifact_root.as_bytes());
             let planned = plan
@@ -1523,12 +1634,16 @@ impl SqliteLibraryBackend {
                         "native artifact appeared after deletion was prepared".to_owned(),
                     )));
                 }
-                if planned.expected_fingerprint.as_deref() != Some(receipt_fingerprint.as_str()) {
+                let confirmed_change = planned.state == DeletionArtifactState::ConfirmedChanged;
+                if !confirmed_change
+                    && planned.expected_fingerprint.as_deref() != Some(receipt_fingerprint.as_str())
+                {
                     return Err(SqliteLibraryBackendError::Index(LibraryError::Conflict(
                         "native artifact fingerprint changed after deletion was prepared"
                             .to_owned(),
                     )));
                 }
+                let mut aliases = Vec::new();
                 for receipt in receipts
                     .iter()
                     .filter(|receipt| receipt.linked_alias.is_some())
@@ -1541,7 +1656,7 @@ impl SqliteLibraryBackend {
                                 "linked alias target is no longer available".to_owned(),
                             ))
                         })?;
-                    receipt_removals.push((alias_target.clone(), (*receipt).clone()));
+                    aliases.push((alias_target.clone(), (*receipt).clone()));
                 }
                 let owner = receipts
                     .iter()
@@ -1559,7 +1674,26 @@ impl SqliteLibraryBackend {
                             "linked owner target is no longer available".to_owned(),
                         ))
                     })?;
-                receipt_removals.push((owner_target.clone(), (*owner).clone()));
+                if confirmed_change {
+                    // The first verification: the copy still holds the changed bytes the person
+                    // confirmed, or nothing of the Resource is removed.
+                    let current =
+                        harnesses::workflow::changed_copy_fingerprint(owner_target, owner).ok();
+                    let Some(expected) = planned
+                        .expected_fingerprint
+                        .clone()
+                        .filter(|expected| current.as_ref() == Some(expected))
+                    else {
+                        return Err(SqliteLibraryBackendError::Index(LibraryError::Conflict(
+                            "native artifact changed after deletion was prepared".to_owned(),
+                        )));
+                    };
+                    changed_copy_links.extend(aliases);
+                    trash_moves.push((owner_target.clone(), (*owner).clone(), expected));
+                } else {
+                    receipt_removals.extend(aliases);
+                    receipt_removals.push((owner_target.clone(), (*owner).clone()));
+                }
             }
             removed_roots.insert(artifact_root.clone());
         }
@@ -1577,13 +1711,18 @@ impl SqliteLibraryBackend {
                         "native source changed after deletion was prepared".to_owned(),
                     ))
                 })?;
+            // A confirmed changed copy must still be the change the plan recorded: the view's
+            // fingerprint is the copy's bytes now.
+            let states_agree = match planned.state {
+                DeletionArtifactState::Clean | DeletionArtifactState::Missing => true,
+                DeletionArtifactState::ConfirmedChanged => {
+                    view.state == DeletionArtifactState::Modified
+                }
+                DeletionArtifactState::Modified | DeletionArtifactState::Blocked => false,
+            };
             if planned.display_path != artifact_root
                 || planned.expected_fingerprint != view.expected_fingerprint
-                || !matches!(
-                    planned.state,
-                    engine::insights::deletion::DeletionArtifactState::Clean
-                        | engine::insights::deletion::DeletionArtifactState::Missing
-                )
+                || !states_agree
             {
                 return Err(SqliteLibraryBackendError::Index(LibraryError::Conflict(
                     "native source changed after deletion was prepared".to_owned(),
@@ -1618,6 +1757,21 @@ impl SqliteLibraryBackend {
                     source_removals.push((target.clone(), installation.clone()));
                 }
                 engine::insights::deletion::DeletionArtifactState::Modified
+                    if planned.state == DeletionArtifactState::ConfirmedChanged =>
+                {
+                    let (Some(target), Some(installation), Some(expected)) = (
+                        view.target.as_ref(),
+                        view.installation.as_ref(),
+                        view.expected_fingerprint.as_ref(),
+                    ) else {
+                        return Err(SqliteLibraryBackendError::Index(LibraryError::Invalid(
+                            "changed native source is unavailable".to_owned(),
+                        )));
+                    };
+                    trash_moves.push((target.clone(), installation.clone(), expected.clone()));
+                }
+                engine::insights::deletion::DeletionArtifactState::Modified
+                | engine::insights::deletion::DeletionArtifactState::ConfirmedChanged
                 | engine::insights::deletion::DeletionArtifactState::Blocked => {
                     return Err(SqliteLibraryBackendError::Index(LibraryError::Invalid(
                         "native source is not safe to remove".to_owned(),
@@ -1627,11 +1781,25 @@ impl SqliteLibraryBackend {
             removed_roots.insert(artifact_root);
         }
 
+        if !trash_moves.is_empty() && !self.trash.is_available() {
+            return Err(SqliteLibraryBackendError::Index(LibraryError::Invalid(
+                "there is no Trash to move the changed copies to on this system".to_owned(),
+            )));
+        }
+
         // Persist the external-effect intent before touching the first native root. If a later
         // adapter call fails (or the process crashes), the mutation is already past the safe
         // terminal-failure checkpoint and recovery can inspect the bounded operation details.
         self.checkpoint_external_effect(operation)?;
 
+        // Changed copies go first: a Trash move that fails leaves every copy in place.
+        for (target, installation, expected) in &trash_moves {
+            harnesses::workflow::trash_changed_copy(target, installation, expected, |path| {
+                self.trash.move_item(path)
+            })?;
+            #[cfg(test)]
+            self.maybe_inject_failure(FailurePoint::NativeArtifactRemoved)?;
+        }
         for (target, installation) in &receipt_removals {
             self.harness_target_gateway.remove(target, installation)?;
             #[cfg(test)]
@@ -1641,6 +1809,9 @@ impl SqliteLibraryBackend {
             harnesses::workflow::remove_installation(target, installation)?;
             #[cfg(test)]
             self.maybe_inject_failure(FailurePoint::NativeArtifactRemoved)?;
+        }
+        for (target, receipt) in &changed_copy_links {
+            harnesses::linked_delivery::remove_link_to_changed_copy(target, receipt)?;
         }
         remove_source_aliases(&source_alias_removals)?;
 
@@ -1663,7 +1834,8 @@ impl SqliteLibraryBackend {
                         .is_some_and(|link| link.through_folder)
                 })
                 .count()
-                + source_removals.len(),
+                + source_removals.len()
+                + trash_moves.len(),
         })
     }
 }

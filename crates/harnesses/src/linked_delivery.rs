@@ -1004,6 +1004,30 @@ pub fn remove_linked_installation(
             &receipt.artifact_root,
         )));
     }
+    remove_link_to_changed_copy(target, receipt)
+}
+
+/// Removes the link a linked alias's `receipt` records to a copy the person changed and
+/// confirmed deleting.
+///
+/// The caller moves that copy to the Trash itself: the link must still lead to the recorded
+/// owner, but the owner's content is not checked. A Target reading the copy through its own
+/// Project folder owns no link, so nothing is removed for it.
+///
+/// # Errors
+///
+/// Returns an error when the receipt does not match its Target or is not a linked alias, or the
+/// link no longer leads to the recorded owner.
+pub fn remove_link_to_changed_copy(
+    target: &HarnessTarget,
+    receipt: &InstallationReceipt,
+) -> Result<()> {
+    if receipt.target_id != target.id {
+        return Err(HarnessError::ReceiptTargetMismatch);
+    }
+    if receipt.harness != target.harness || receipt.scope != target.scope {
+        return Err(HarnessError::ReceiptTargetMismatch);
+    }
     let link = receipt
         .linked_alias
         .as_ref()

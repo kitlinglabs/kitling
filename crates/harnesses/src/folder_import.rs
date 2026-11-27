@@ -107,6 +107,20 @@ pub fn read_plugin_folder(
     Ok((files, skipped))
 }
 
+/// Reads a harness copy to keep as a version: a skill folder, or one file (an agent, a command,
+/// or a Markdown skill), through the same entry checks as a skill folder.
+///
+/// # Errors
+///
+/// Returns a typed error for anything but a readable folder or file within the bundle limits.
+pub fn read_copy(path: &Path) -> Result<Vec<DiscoveryFile>, FolderImportError> {
+    let (files, _) = read_checked_entries(path)?;
+    if files.is_empty() {
+        return Err(FolderImportError::NoEntrypoint);
+    }
+    Ok(files)
+}
+
 /// The files of the folder at `path` that pass the entry checks, and the entries left out; an
 /// oversized file refuses the whole folder.
 fn read_checked_folder(
@@ -120,6 +134,14 @@ fn read_checked_folder(
     if !metadata.is_dir() {
         return Err(FolderImportError::NotAFolder);
     }
+    read_checked_entries(path)
+}
+
+/// The files at `path` (a folder or one file) that pass the entry checks, and the entries left
+/// out; an oversized file refuses the whole read.
+fn read_checked_entries(
+    path: &Path,
+) -> Result<(Vec<DiscoveryFile>, Vec<SkippedEntry>), FolderImportError> {
     let mut checks = EntryChecks::new(
         BundleLimits::STANDARD,
         EntryOptions {

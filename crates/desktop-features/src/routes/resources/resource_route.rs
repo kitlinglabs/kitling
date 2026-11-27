@@ -441,6 +441,9 @@ pub(crate) enum ResourceRouteEvent {
     ShowProject(String),
     /// More actions → Add eval or Edit eval: Evals opens with the skill's eval sheet.
     OpenEvalSheet(ResourceId),
+    /// The details asked to show another Resource (the one whose copy already uses this one's
+    /// name).
+    OpenResource(ResourceId),
 }
 
 /// Window-local Resources route entity: owns the inspector workflow, its detail delivery, the

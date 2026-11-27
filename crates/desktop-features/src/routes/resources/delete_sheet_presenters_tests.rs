@@ -175,10 +175,16 @@ fn harnesses_and_projects_are_named_and_counted() {
     assert_eq!(show_folders(folders.len()), "Show 3 folders");
 }
 
-/// A changed copy blocks the delete: the sentence says why, its row sits first with its reason,
-/// and Check again replaces Delete.
+fn blocked(mut artifact: DeletionArtifactPlan) -> DeletionArtifactPlan {
+    artifact.state = DeletionArtifactState::Blocked;
+    artifact.reason = Some(DeletionBlock::OutsideAllowedRoots);
+    artifact
+}
+
+/// A changed copy doesn't stop the delete: the sentence says it goes to the Trash, its row sits
+/// first saying so, and the button is Delete everywhere.
 #[test]
-fn a_changed_copy_blocks_it_and_says_where() {
+fn a_changed_copy_goes_to_the_trash() {
     let members = [skill(
         "Code Review",
         vec![
@@ -197,7 +203,8 @@ fn a_changed_copy_blocks_it_and_says_where() {
     let body = sheet_body(&members, &[], HOME);
     assert_eq!(
         sentence(&body),
-        "Can’t delete it yet: 1 copy changed in Codex."
+        "Removes it from your Library, Claude Code and Codex. The copy changed in Codex goes to \
+         the Trash; the rest can’t be undone."
     );
     let SheetBody::Ready {
         blocking, folders, ..
@@ -210,10 +217,58 @@ fn a_changed_copy_blocks_it_and_says_where() {
             .iter()
             .map(|row| (row.path.as_str(), row.reason.as_deref()))
             .collect::<Vec<_>>(),
-        [("~/.codex/skills/code-review", None)],
-        "the only blocking row leaves its reason to the sentence"
+        [(
+            "~/.codex/skills/code-review",
+            Some("Changed in Codex · goes to the Trash")
+        )]
     );
     assert_eq!(folders.len(), 1, "the clean copy is still listed");
+    assert_eq!(
+        sheet_action(&members),
+        SheetAction::Delete {
+            label: "Delete everywhere".to_owned(),
+            enabled: true
+        }
+    );
+}
+
+/// Several changed copies are counted in the sentence.
+#[test]
+fn several_changed_copies_go_to_the_trash() {
+    let members = [skill(
+        "X",
+        vec![
+            changed(copy("/Users/ada/.codex/skills/x", &[HarnessId::Codex], &[])),
+            changed(copy(
+                "/Users/ada/.claude/skills/x",
+                &[HarnessId::ClaudeCode],
+                &[],
+            )),
+        ],
+    )];
+    assert_eq!(
+        sentence(&sheet_body(&members, &[], HOME)),
+        "Removes it from your Library, Claude Code and Codex. The 2 copies changed in Claude \
+         Code and Codex go to the Trash; the rest can’t be undone."
+    );
+}
+
+/// A changed copy beside a blocked one still can't go: Check again.
+#[test]
+fn a_changed_and_a_blocked_copy_still_block() {
+    let members = [skill(
+        "X",
+        vec![
+            changed(copy("/Users/ada/.codex/skills/x", &[HarnessId::Codex], &[])),
+            blocked(copy(
+                "/Users/ada/.claude/skills/x",
+                &[HarnessId::ClaudeCode],
+                &[],
+            )),
+        ],
+    )];
+    assert!(sentence(&sheet_body(&members, &[], HOME)).starts_with("Can’t delete it yet: "));
+    assert_eq!(members[0].deletable_plan(), None);
     assert_eq!(sheet_action(&members), SheetAction::CheckAgain);
 }
 
@@ -247,8 +302,8 @@ fn every_block_reads_as_a_clause() {
     }
 }
 
-/// In bulk the sentence covers the members that can go, a blocked member gets one line, and the
-/// button counts only the rest.
+/// In bulk a member with only changed copies goes too, saying so; a blocked member gets one
+/// line, and the button counts only the rest.
 #[test]
 fn bulk_counts_the_rest_and_names_a_blocked_member() {
     let members = [
@@ -268,9 +323,17 @@ fn bulk_counts_the_rest_and_names_a_blocked_member() {
                 &[],
             )],
         ),
+        skill(
+            "Lint",
+            vec![blocked(copy(
+                "/Users/ada/.cursor/skills/lint",
+                &[HarnessId::Cursor],
+                &[],
+            ))],
+        ),
         skill("Commit Message", Vec::new()),
     ];
-    assert_eq!(delete_title(&members), "Delete 3 skills everywhere?");
+    assert_eq!(delete_title(&members), "Delete 4 skills everywhere?");
     let body = sheet_body(&members, &[], HOME);
     let SheetBody::Ready {
         sentence,
@@ -283,17 +346,21 @@ fn bulk_counts_the_rest_and_names_a_blocked_member() {
     };
     assert_eq!(
         sentence,
-        "Removes them from your Library and Claude Code. This can’t be undone."
+        "Removes them from your Library, Claude Code and Codex. The copy changed in Codex goes \
+         to the Trash; the rest can’t be undone."
     );
     assert_eq!(
         member_lines,
-        ["Code Review can’t be deleted yet: changed in Codex."]
+        [
+            "Code Review: the copy changed in Codex goes to the Trash.",
+            "Lint can’t be deleted yet: outside the folders Kitling can delete from."
+        ]
     );
-    assert_eq!(folders.len(), 1);
+    assert_eq!(folders.len(), 2);
     assert_eq!(
         sheet_action(&members),
         SheetAction::Delete {
-            label: "Delete 2 skills".to_owned(),
+            label: "Delete 3 skills".to_owned(),
             enabled: true
         }
     );

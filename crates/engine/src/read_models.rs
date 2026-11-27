@@ -543,6 +543,18 @@ pub enum TakenCopyReason {
     OwnEdits,
     /// Kitling tried to update the copy and could not; the reason as planning reported it.
     CouldntUpdate(String),
+    /// Another Resource of the same name already holds the folder or file this one would be
+    /// delivered to (Claude Code reads Commands and Skills from one plugin folder per name).
+    /// Kitling never writes one Resource's version over another's copy.
+    NameInUse(OtherResource),
+}
+
+/// Another Resource in the Library, as a taken copy names it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OtherResource {
+    pub resource_id: ResourceId,
+    pub name: String,
+    pub kind: ResourceKind,
 }
 
 /// A Target an enabled harness plugin already provides the Resource to.

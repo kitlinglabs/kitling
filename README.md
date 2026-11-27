@@ -45,12 +45,17 @@ when none is saved.
 
 The fixture library at `apps/desktop/tests/fixtures/library` is not checked in. Generate it from
 `apps/desktop/tests/fixtures/library-source` with `cargo xtask fixtures`; edit the source, not the
-database. Copy it before passing it to `--data-dir`, because opening it in place rewrites it:
+database. Copy it before passing it to `--data-dir`, because opening it in place rewrites it.
+
+`--data-dir` only chooses the Library. Kitling still finds and delivers to the harness folders in
+your home (`~/.claude`, `~/.codex`, …), so a test Library writes its skills and commands into your
+real tools. Point `KITLING_HARNESS_HOME` at a scratch home to keep them there:
 
 ```console
 cargo xtask fixtures
 cp -R apps/desktop/tests/fixtures/library /tmp/kitling-fixture
-cargo run --locked -p kitling -- --data-dir /tmp/kitling-fixture
+mkdir -p /tmp/kitling-fixture-home
+KITLING_HARNESS_HOME=/tmp/kitling-fixture-home cargo run --locked -p kitling -- --data-dir /tmp/kitling-fixture
 ```
 
 Besides the library and the install targets you choose, the app writes:

@@ -10,8 +10,8 @@ use crate::routes::library::source_presenters::{SourceAction, SourceLine};
 use crate::routes::resources::resource_inspector::ResourceInspectorView;
 use crate::routes::resources::resource_presenters::{
     COPY_EDITED, COPY_REMOVED, DeliveryException, FollowBanner, InstallationFact, KEEP_THEIRS,
-    PluginLine, PluginLineState, REMOVE_COPY, REMOVING_COPY, ResourceLocation, TakenFileChoice,
-    USE_KITLINGS_VERSION, USE_UPDATE, delivery_exception_copy, resource_locations,
+    OPEN_OTHER_RESOURCE, PluginLine, PluginLineState, REMOVE_COPY, REMOVING_COPY, ResourceLocation,
+    TakenFileChoice, USE_KITLINGS_VERSION, USE_UPDATE, delivery_exception_copy, resource_locations,
     resource_locations_label, unnamed_attention,
 };
 use desktop_ui::primitives::button::toolbar_button;
@@ -836,12 +836,16 @@ pub(super) struct TakenCopies {
 pub(super) struct TakenCopyLine {
     pub(super) text: SharedString,
     pub(super) reason: Option<SharedString>,
+    /// Another Resource's copy holds the place: the line offers Open (that Resource) in place
+    /// of Use Kitling's version.
+    pub(super) held_by_other: bool,
 }
 
 /// "Claude Code has its own copy · Use Kitling's version · Keep theirs": automatic delivery
 /// leaves the user's own copy alone. Use Kitling's version keeps their copy as a version and
 /// writes the Library's over it; Keep theirs stops sending the Resource there. A copy Kitling
-/// could not update shows why on hover.
+/// could not update shows why on hover. Where another Resource's copy holds the place ("Claude
+/// Code: the skill “fix-lint” already uses this name"), Open shows that Resource instead.
 fn taken_copy_line(
     index: usize,
     line: &TakenCopyLine,
@@ -872,11 +876,21 @@ fn taken_copy_line(
             ),
             None => this.child(text),
         })
-        .child(choice(
-            "resource-taken-copy-use",
-            USE_KITLINGS_VERSION,
-            ResourceDetailEvent::TakenCopy(index, TakenFileChoice::Replace),
-        ))
+        .map(|this| {
+            if line.held_by_other {
+                this.child(choice(
+                    "resource-taken-copy-open",
+                    OPEN_OTHER_RESOURCE,
+                    ResourceDetailEvent::OpenTakenCopyHolder(index),
+                ))
+            } else {
+                this.child(choice(
+                    "resource-taken-copy-use",
+                    USE_KITLINGS_VERSION,
+                    ResourceDetailEvent::TakenCopy(index, TakenFileChoice::Replace),
+                ))
+            }
+        })
         .child(choice(
             "resource-taken-copy-keep",
             KEEP_THEIRS,

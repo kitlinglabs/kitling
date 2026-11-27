@@ -52,9 +52,13 @@ where
     /// Adopts a native-resource batch under one Library lock and one authoritative publication.
     ///
     /// Inputs are planned in order against one evolving snapshot, so later candidates observe
-    /// resources and source links accepted earlier in the same batch. Validation and conflict
-    /// failures are returned in their input positions without preventing other valid candidates
-    /// from committing. Lock, recovery, filesystem, and publication failures abort the complete
+    /// resources and source links accepted earlier in the same batch. Of copies of one name and
+    /// kind, the fullest is planned first and becomes the Resource's version (the one stating
+    /// most about the Resource, [`AdoptedResourceInput::declared`]); a possible delivered copy
+    /// of a Command ([`AdoptedResourceInput::delivered_command_harness`]) is planned after the
+    /// rest, once the Command it may join is there. Validation and conflict failures are
+    /// returned in their input positions without preventing other valid candidates from
+    /// committing. Lock, recovery, filesystem, and publication failures abort the complete
     /// batch.
     ///
     /// # Errors
@@ -86,7 +90,12 @@ where
         let mut canonical_changes = Vec::new();
         let mut snapshot_changed = false;
 
-        for input in inputs {
+        let (delivered_copies, mut rest): (Vec<_>, Vec<_>) = inputs
+            .into_iter()
+            .enumerate()
+            .partition(|(_, input)| input.delivered_command_harness.is_some());
+        fullest_copies_first(&mut rest);
+        for (position, input) in rest.into_iter().chain(delivered_copies) {
             match self.prepare_native_adoption(
                 (data_root, prepared.as_slice()),
                 &mut snapshot,
@@ -106,9 +115,9 @@ where
                     }
                     snapshot_changed |= adoption.changes_snapshot;
                     prepared.push(adoption);
-                    planned_outcomes.push(Ok(prepared_index));
+                    planned_outcomes.push((position, Ok(prepared_index)));
                 }
-                Err(error) => planned_outcomes.push(Err(error)),
+                Err(error) => planned_outcomes.push((position, Err(error))),
             }
         }
 
@@ -138,9 +147,10 @@ where
             commit_authority_with_files(&mut session, &snapshot, &writes, &origins, &self.ids)?;
         }
 
+        planned_outcomes.sort_by_key(|(position, _)| *position);
         Ok(planned_outcomes
             .into_iter()
-            .map(|outcome| outcome.map(|index| prepared[index].resource.clone()))
+            .map(|(_, outcome)| outcome.map(|index| prepared[index].resource.clone()))
             .collect())
     }
 
@@ -223,12 +233,48 @@ where
             files,
             sources,
             linked_resource_id,
+            delivered_command_harness,
+            declared: _,
         } = input;
         let name = validate_name(&input_name)?;
         let slug = slugify(&name);
         let description = validate_description(&input_description)?;
         let (bundle, manifest, entrypoint_content) = adopted_bundle(files, &entrypoint_path)?;
         let bundle_digest = BundleDigest::of_manifest(&manifest);
+        // A Command Kitling delivered as a skill into its own plugin folder is that Command's
+        // copy: the one the Command already tracks there, whatever its bytes, or one holding the
+        // same-named Command as delivery writes it. Any other Skill there stays a Skill.
+        let delivered_command = delivered_command_harness
+            .filter(|_| kind == ResourceKind::Skill)
+            .and_then(|harness| {
+                let linked = linked_resource_id
+                    .as_ref()
+                    .and_then(|id| snapshot.resources.iter().position(|r| &r.id == id));
+                match linked {
+                    Some(index) if snapshot.resources[index].kind != ResourceKind::Command => None,
+                    Some(index) if same_source_identity(&snapshot.resources[index], &sources) => {
+                        Some(index)
+                    }
+                    _ => snapshot.resources.iter().position(|resource| {
+                        resource.kind == ResourceKind::Command
+                            && resource.slug == slug
+                            && may_share_resource(resource, &sources, guards)
+                            && self.holds_delivered_command(
+                                (data_root, batch),
+                                resource,
+                                (harness, domain::resource::Scope::User),
+                                &bundle,
+                            )
+                    }),
+                }
+            });
+        let (kind, linked_resource_id) = match delivered_command {
+            Some(index) => (
+                ResourceKind::Command,
+                Some(snapshot.resources[index].id.to_string()),
+            ),
+            None => (kind, linked_resource_id),
+        };
         let sources = sources
             .into_iter()
             .map(|mut source| {
@@ -322,7 +368,9 @@ where
             // deletion guard keyed on the baseline treats the difference as their edit. A new
             // copy that differs only by the fields Kitling writes for each Harness (its
             // invocation keys) is Kitling's instead: its own digest stays its baseline, so
-            // delivery updates it for as long as it stays as adopted.
+            // delivery updates it for as long as it stays as adopted. So is a new copy of a
+            // Command that holds what delivery writes for its Harness, whose format may carry
+            // less than the Library version (a Codex prompt is the body alone).
             let differs = !bundle_manifests_match(&resource.files, &manifest)
                 && !delivered_by_kitling(snapshot, &resource, &manifest);
             let library_digest = BundleDigest::of_manifest(&resource.files).to_string();
@@ -333,12 +381,22 @@ where
             };
             let kitlings = differs
                 && !sources.iter().all(is_known)
-                && self.holds_library_files(
-                    (data_root, batch),
-                    &resource,
-                    &entrypoint_path,
-                    &bundle,
-                );
+                && (delivered_command.is_some()
+                    || self.holds_library_files(
+                        (data_root, batch),
+                        &resource,
+                        &entrypoint_path,
+                        &bundle,
+                    )
+                    || (kind == ResourceKind::Command
+                        && sources.iter().any(|source| {
+                            self.holds_delivered_command(
+                                (data_root, batch),
+                                &resource,
+                                (source.harness, source.scope),
+                                &bundle,
+                            )
+                        })));
             let sources = sources
                 .into_iter()
                 .map(|mut source| {
@@ -478,6 +536,32 @@ where
             .collect::<Vec<_>>();
         equivalence(entrypoint_path, &library, &copy)
     }
+
+    /// Whether the copy `bundle` holds `command` as delivery writes it into `harness`'s Commands
+    /// at `scope`: the version an earlier input of this `batch` adopted, or the Library's. A
+    /// Command whose files cannot be read is not compared, and the copy stays apart from it.
+    fn holds_delivered_command(
+        &self,
+        (data_root, batch): (&Path, &[PreparedNativeAdoption]),
+        command: &Resource,
+        (harness, scope): (domain::harness::HarnessId, domain::resource::Scope),
+        bundle: &[BundleContent],
+    ) -> bool {
+        let Some(equivalence) = self.command_copy_equivalence else {
+            return false;
+        };
+        let copy = pairs(bundle);
+        if let Some(written) = batch
+            .iter()
+            .rev()
+            .find(|adoption| adoption.writes_canonical && adoption.resource.id == command.id)
+        {
+            return equivalence(&written.resource, harness, scope, &copy);
+        }
+        let mut command = command.clone();
+        hydrate_for_write(data_root, &mut command).is_ok()
+            && equivalence(&command, harness, scope, &copy)
+    }
 }
 
 fn pairs(files: &[BundleContent]) -> Vec<(&str, &[u8])> {
@@ -485,6 +569,28 @@ fn pairs(files: &[BundleContent]) -> Vec<(&str, &[u8])> {
         .iter()
         .map(|file| (file.relative_path.as_str(), file.content.as_slice()))
         .collect()
+}
+
+/// Puts the fullest of the copies of one name and kind first, so it becomes the Resource's
+/// version and the rest join it: the copy stating most about the Resource
+/// ([`AdoptedResourceInput::declared`]). A Codex prompt is the body alone, so the same Command's
+/// `OpenCode` file, which also states its description and invocation policy, goes first. Equally
+/// full copies keep the batch order (discovery orders candidates by Harness, then location).
+/// Each group stays where its first copy was, and the order is otherwise kept.
+fn fullest_copies_first(inputs: &mut Vec<(usize, AdoptedResourceInput)>) {
+    let mut groups = HashMap::new();
+    let mut keyed = std::mem::take(inputs)
+        .into_iter()
+        .enumerate()
+        .map(|(index, entry)| {
+            let group = *groups
+                .entry((entry.1.kind, slugify(&entry.1.name)))
+                .or_insert(index);
+            (group, entry)
+        })
+        .collect::<Vec<_>>();
+    keyed.sort_by_key(|(group, (_, input))| (*group, std::cmp::Reverse(input.declared.fullness())));
+    inputs.extend(keyed.into_iter().map(|(_, entry)| entry));
 }
 
 /// The description an adopted Resource takes: the one its source declares or derives, or its

@@ -102,6 +102,8 @@ fn adopted_input(name: &str, content: &str, source_id: &str) -> AdoptedResourceI
             &format!("/native/{source_id}"),
         )],
         linked_resource_id: None,
+        delivered_command_harness: None,
+        declared: domain::discovery::DeclaredMetadata::default(),
     }
 }
 

@@ -1259,6 +1259,69 @@ fn taken_copy_choices_submit_their_own_mutations() {
     );
 }
 
+/// A copy another Resource holds names that Resource on its line ("Claude Code: the skill
+/// “fix-lint” already uses this name"), offers Open on it, and never Use Kitling's version,
+/// alone or in Take over these copies.
+#[test]
+fn a_copy_another_resource_holds_names_it_and_is_never_taken_over() {
+    let mut detail = taken_copies_detail();
+    let skill = desktop_app::test_id::<domain::identifiers::ResourceId>("skill-1");
+    detail.taken_copies[1].reason =
+        engine::read_models::TakenCopyReason::NameInUse(engine::read_models::OtherResource {
+            resource_id: skill.clone(),
+            name: "fix-lint".into(),
+            kind: domain::resource::ResourceKind::Skill,
+        });
+    assert_eq!(
+        taken_copy_lines(&detail)[1],
+        "Claude Code: the skill “fix-lint” already uses this name"
+    );
+    assert_eq!(taken_copy_reasons(&detail), [None, None]);
+    assert_eq!(taken_copy_holders(&detail), [None, Some(skill)]);
+    assert!(taken_copy_mutations(&detail, 1, TakenFileChoice::Replace).is_empty());
+    assert_eq!(
+        taken_copy_mutations(&detail, 1, TakenFileChoice::Keep),
+        [engine::mutations::LibraryMutation::ExcludeTarget {
+            resource_id: desktop_app::test_id("resource-1"),
+            target_id: "claude-code:user:user".into(),
+        }]
+    );
+    assert_eq!(
+        take_over_all_copies(&detail),
+        None,
+        "one copy can be taken over"
+    );
+}
+
+/// A delivery choice that changed nothing says which, then the Library's reason.
+#[test]
+fn a_failed_delivery_choice_says_what_and_why() {
+    let resource_id = desktop_app::test_id::<domain::identifiers::ResourceId>("resource-1");
+    let take_over = engine::mutations::LibraryMutation::TakeOverCopies {
+        resource_id: resource_id.clone(),
+        target_ids: vec!["claude-code:user:user".into()],
+    };
+    let keep = engine::mutations::LibraryMutation::ExcludeTarget {
+        resource_id,
+        target_id: "claude-code:user:user".into(),
+    };
+    assert_eq!(
+        delivery_choice_failed(
+            &take_over,
+            "the skill “fix-lint” already uses this name there"
+        ),
+        "Couldn’t use Kitling’s version: the skill “fix-lint” already uses this name there."
+    );
+    assert_eq!(
+        delivery_choice_failed(&take_over, "the copy could not be read."),
+        "Couldn’t use Kitling’s version: the copy could not be read."
+    );
+    assert_eq!(
+        delivery_choice_failed(&keep, ""),
+        "Couldn’t keep their copy. Try again."
+    );
+}
+
 /// One banner per paused or waiting state, in words, with the actions that state offers; a
 /// skill that follows its source as usual shows none.
 #[test]

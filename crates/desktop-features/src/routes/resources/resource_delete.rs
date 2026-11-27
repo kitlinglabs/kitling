@@ -624,9 +624,12 @@ impl ResourceRoute {
             .iter()
             .zip(sheet.contexts())
             .filter_map(|(member, context)| {
-                member
-                    .deletable_plan()
-                    .map(|plan| (context.clone(), member.name.clone(), plan.clone()))
+                member.deletable_plan().map(|plan| {
+                    // Pressing Delete sends each changed copy the sheet showed to the Trash.
+                    let mut plan = plan.clone();
+                    plan.confirm_changed_copies();
+                    (context.clone(), member.name.clone(), plan)
+                })
             })
             .collect::<Vec<_>>();
         self.close_delete_sheet(window, cx);

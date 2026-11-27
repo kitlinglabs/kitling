@@ -95,6 +95,25 @@ pub struct DiscoveryCandidate {
     pub invocation_policy: InvocationPolicy,
 }
 
+/// What a copy's own files state about its Resource.
+///
+/// Discovery otherwise derives the description from the body and takes the Harness's default
+/// invocation policy. Of copies of one Resource in several Harness formats, the one stating more
+/// is the fuller version: an `OpenCode` command states both, a Codex prompt neither.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct DeclaredMetadata {
+    pub description: bool,
+    pub invocation_policy: bool,
+}
+
+impl DeclaredMetadata {
+    /// How many of the two the copy states.
+    #[must_use]
+    pub fn fullness(self) -> u8 {
+        u8::from(self.description) + u8::from(self.invocation_policy)
+    }
+}
+
 /// Read-only native discovery output. Adoption is a separate application command.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DiscoveryScan {

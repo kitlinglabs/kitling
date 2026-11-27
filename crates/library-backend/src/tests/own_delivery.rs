@@ -363,6 +363,8 @@ fn an_echo_of_a_delivery_leaves_and_keeps_the_copy_it_came_from() -> Result<(), 
                 &delivered.to_string_lossy(),
             )],
             linked_resource_id: None,
+            delivered_command_harness: None,
+            declared: domain::discovery::DeclaredMetadata::default(),
         },
     )?;
     assert_ne!(echo.id, original.id);

@@ -21,8 +21,9 @@ use crate::routes::resources::resource_presenters::{
     InstallationFact, NOT_INSTALLED_ANYWHERE_LABEL, RESOURCE_CONTENT_HORIZONTAL_PADDING_PX,
     TakenFileChoice, delivery_exception, display_home, follow_banner, has_duplicate_leading_title,
     installation_facts, override_file_lines, plugin_lines, render_resource_edit_status,
-    resource_detail_not_installed_anywhere, take_over_all_copies, taken_copy_lines,
-    taken_copy_mutations, taken_copy_reasons, taken_file_lines, taken_file_mutation,
+    resource_detail_not_installed_anywhere, take_over_all_copies, taken_copy_holders,
+    taken_copy_lines, taken_copy_mutations, taken_copy_reasons, taken_file_lines,
+    taken_file_mutation,
 };
 use crate::routes::resources::selection::Selection;
 use crate::routes::resources::version_history::VersionHistory;
@@ -128,6 +129,9 @@ pub(crate) enum ResourceDetailEvent {
     TakenCopy(usize, TakenFileChoice),
     /// "Take over these copies (N)": Use Kitling's version for every taken copy.
     TakeOverAllCopies,
+    /// A taken copy another Resource holds: Open shows that Resource, by the line's position
+    /// among the detail's taken copies.
+    OpenTakenCopyHolder(usize),
 }
 
 pub(crate) struct ResourceDetailView {
@@ -192,9 +196,11 @@ impl DetailDerivations {
                 lines: taken_copy_lines(detail)
                     .into_iter()
                     .zip(taken_copy_reasons(detail))
-                    .map(|(text, reason)| facts::TakenCopyLine {
+                    .zip(taken_copy_holders(detail))
+                    .map(|((text, reason), holder)| facts::TakenCopyLine {
                         text: text.into(),
                         reason: reason.map(SharedString::from),
+                        held_by_other: holder.is_some(),
                     })
                     .collect(),
                 take_over_all: take_over_all_copies(detail)
@@ -1074,18 +1080,27 @@ impl super::ResourceRoute {
                     });
                 }
             }
-            ResourceDetailEvent::AllowPermissions => self.allow_declined_permissions(cx),
+            ResourceDetailEvent::AllowPermissions => self.allow_declined_permissions(window, cx),
             ResourceDetailEvent::RemovePluginCopy(index) => {
                 self.request_plugin_copy_removal(index, window, cx);
             }
-            ResourceDetailEvent::IncludeTarget(index) => self.include_target(index, cx),
+            ResourceDetailEvent::IncludeTarget(index) => self.include_target(index, window, cx),
             ResourceDetailEvent::TakenFile(index, choice) => {
-                self.choose_for_taken_file(index, choice, cx);
+                self.choose_for_taken_file(index, choice, window, cx);
             }
             ResourceDetailEvent::TakenCopy(index, choice) => {
-                self.choose_for_taken_copy(index, choice, cx);
+                self.choose_for_taken_copy(index, choice, window, cx);
             }
-            ResourceDetailEvent::TakeOverAllCopies => self.take_over_all_copies(cx),
+            ResourceDetailEvent::TakeOverAllCopies => self.take_over_all_copies(window, cx),
+            ResourceDetailEvent::OpenTakenCopyHolder(index) => {
+                if let Some(holder) = self
+                    .selected_detail()
+                    .and_then(|detail| taken_copy_holders(detail).into_iter().nth(index))
+                    .flatten()
+                {
+                    cx.emit(super::ResourceRouteEvent::OpenResource(holder));
+                }
+            }
         }
     }
 }
@@ -1093,17 +1108,17 @@ impl super::ResourceRoute {
 impl super::ResourceRoute {
     /// Allows exactly the permissions the selected Resource was installed without, as the app.
     /// The line goes once the Library's next detail lists none.
-    fn allow_declined_permissions(&self, cx: &mut Context<Self>) {
+    fn allow_declined_permissions(&self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(mutation) = self.selected_detail().and_then(allow_declined_mutation) else {
             return;
         };
         self.library.update(cx, |library, cx| {
-            library.submit_target_choice(mutation, cx);
+            library.submit_target_choice(mutation, window, cx);
         });
     }
 
     /// A deselected Target's Send, by its position in the detail's excluded Targets.
-    fn include_target(&self, index: usize, cx: &mut Context<Self>) {
+    fn include_target(&self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some((resource_id, target_id)) = self.selected_detail().and_then(|detail| {
             detail
                 .excluded_target_ids
@@ -1113,13 +1128,19 @@ impl super::ResourceRoute {
             return;
         };
         self.library.update(cx, |library, cx| {
-            library.include_target(resource_id, target_id, cx);
+            library.include_target(resource_id, target_id, window, cx);
         });
     }
 
     /// Submits Replace or Keep for the `index`th taken instruction file. The line goes once the
     /// Library's next detail no longer names the file as taken.
-    fn choose_for_taken_file(&self, index: usize, choice: TakenFileChoice, cx: &mut Context<Self>) {
+    fn choose_for_taken_file(
+        &self,
+        index: usize,
+        choice: TakenFileChoice,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(mutation) = self
             .selected_detail()
             .and_then(|detail| taken_file_mutation(detail, index, choice))
@@ -1127,31 +1148,37 @@ impl super::ResourceRoute {
             return;
         };
         self.library.update(cx, |library, cx| {
-            library.submit_target_choice(mutation, cx);
+            library.submit_target_choice(mutation, window, cx);
         });
     }
 
     /// Submits Use Kitling's version or Keep theirs for the `index`th taken copy. The line goes
     /// once the Library's next detail no longer lists the copy.
-    fn choose_for_taken_copy(&self, index: usize, choice: TakenFileChoice, cx: &mut Context<Self>) {
+    fn choose_for_taken_copy(
+        &self,
+        index: usize,
+        choice: TakenFileChoice,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let mutations = self
             .selected_detail()
             .map(|detail| taken_copy_mutations(detail, index, choice))
             .unwrap_or_default();
         self.library.update(cx, |library, cx| {
             for mutation in mutations {
-                library.submit_target_choice(mutation, cx);
+                library.submit_target_choice(mutation, window, cx);
             }
         });
     }
 
     /// "Take over these copies (N)": Use Kitling's version for every taken copy at once.
-    fn take_over_all_copies(&self, cx: &mut Context<Self>) {
+    fn take_over_all_copies(&self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((_, mutation)) = self.selected_detail().and_then(take_over_all_copies) else {
             return;
         };
         self.library.update(cx, |library, cx| {
-            library.submit_target_choice(mutation, cx);
+            library.submit_target_choice(mutation, window, cx);
         });
     }
 }

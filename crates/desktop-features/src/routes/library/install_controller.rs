@@ -529,31 +529,50 @@ impl LibrarySessionController {
         &self,
         resource_id: ResourceId,
         target_id: String,
-        cx: &Context<Self>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) {
         self.submit_target_choice(
             LibraryMutation::IncludeTarget {
                 resource_id,
                 target_id,
             },
+            window,
             cx,
         );
     }
 
-    /// Submits the user's delivery choice for one Target of one Resource (Send, or a taken
-    /// instruction file's Replace or Keep). The detail shows the outcome when it is read again.
-    pub(crate) fn submit_target_choice(&self, mutation: LibraryMutation, cx: &Context<Self>) {
-        let operation = match self.session.submit_mutation(mutation) {
+    /// Submits the user's delivery choice for one Target of one Resource (Send, a taken
+    /// instruction file's Replace or Keep, a taken copy's Use Kitling's version or Keep theirs).
+    /// The detail shows the outcome when it is read again; a choice that changed nothing says
+    /// why in an error notification.
+    pub(crate) fn submit_target_choice(
+        &self,
+        mutation: LibraryMutation,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let operation = match self.session.submit_mutation(mutation.clone()) {
             Ok(operation) => operation,
             Err(error) => {
                 tracing::warn!(?error, "could not submit a delivery choice");
+                window.push_notification(
+                    Notification::error(crate::presenters::submission_error_message(error)),
+                    cx,
+                );
                 return;
             }
         };
         let (_, receiver) = operation.into_parts();
-        cx.spawn(async move |_, _| {
+        cx.spawn_in(window, async move |_, cx| {
             if let Ok(LibraryMutationUpdate::Error(error)) = receiver.recv().await {
                 tracing::warn!(%error, "a delivery choice changed nothing");
+                let message = crate::routes::resources::resource_presenters::delivery_choice_failed(
+                    &mutation, &error,
+                );
+                let _ = cx.update(|window, cx| {
+                    window.push_notification(Notification::error(message), cx);
+                });
             }
         })
         .detach();

@@ -71,6 +71,8 @@ fn adoption_copies_native_bytes_and_merges_exact_sources_idempotently()
             files: files.clone(),
             sources: vec![source("cursor-review", "/native/review")],
             linked_resource_id: None,
+            delivered_command_harness: None,
+            declared: domain::discovery::DeclaredMetadata::default(),
         },
     )?;
     assert_eq!(adopted.origin, ResourceOrigin::AdoptedFromHarness);
@@ -99,6 +101,8 @@ fn adoption_copies_native_bytes_and_merges_exact_sources_idempotently()
             files,
             sources: vec![source("claude-review", "/native/review-copy")],
             linked_resource_id: None,
+            delivered_command_harness: None,
+            declared: domain::discovery::DeclaredMetadata::default(),
         },
     )?;
     assert_eq!(merged.id, adopted.id);
@@ -476,6 +480,8 @@ fn create_and_adopt_delivered_copy(
                 "/native/claude/skills/review",
             )],
             linked_resource_id: Some(created.id.to_string()),
+            delivered_command_harness: None,
+            declared: domain::discovery::DeclaredMetadata::default(),
         }],
     )?;
     let [Ok(linked)] = outcomes.as_slice() else {
@@ -692,6 +698,8 @@ fn a_copy_holding_kitlings_delivered_bytes_never_becomes_a_resource()
                 "/native/cursor/skills/review-copy",
             )],
             linked_resource_id: None,
+            delivered_command_harness: None,
+            declared: domain::discovery::DeclaredMetadata::default(),
         },
     )?;
 

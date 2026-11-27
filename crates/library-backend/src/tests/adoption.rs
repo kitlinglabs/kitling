@@ -57,6 +57,198 @@ fn adoption_mutation_preserves_native_bytes_and_publishes_indexed_state()
     Ok(())
 }
 
+/// Claude Code runs Commands as skills, so a Command Kitling delivered there is a skill folder
+/// in Kitling's plugin. A new Library over the same home (a reinstall, a second Library) must
+/// adopt that folder as the Command's copy: a second, Skill-kind Resource with the same name
+/// would then be delivered to every harness that reads skills.
+#[test]
+fn a_command_kitling_delivered_to_claude_code_is_adopted_as_that_command()
+-> Result<(), Box<dyn Error>> {
+    let home = tempdir()?;
+    let earlier = tempdir()?;
+    let (environment, claude, plugin_copy) =
+        deliver_command_to_claude_code(home.path(), earlier.path())?;
+
+    let fresh = tempdir()?;
+    let fresh_coordinator = adopt_home(fresh.path(), &environment)?;
+    let adopted = load_test_snapshot(fresh.path())?.resources;
+    let kinds: Vec<_> = adopted
+        .iter()
+        .map(|resource| (resource.slug.as_str(), resource.kind))
+        .collect();
+    assert_eq!(kinds, [("explain-error", ResourceKind::Command)]);
+    assert!(
+        adopted[0].sources.iter().any(|source| {
+            source.harness == HarnessId::ClaudeCode
+                && paths_match(&source.real_path, &plugin_copy.to_string_lossy())
+        }),
+        "the plugin copy is one of the Command's sources: {:?}",
+        adopted[0].sources
+    );
+    // Kitling's delivered copy, not the user's own: nothing asks the user about it, and
+    // automatic delivery takes it over as Kitling's.
+    let command = &adopted[0];
+    let CommandResult::Resource { detail, .. } =
+        fresh_coordinator.execute(LibraryCommand::ReadResourceReview {
+            generation: fresh_coordinator.current_generation()?,
+            resource_id: command.id.clone(),
+        })?
+    else {
+        return Err("Resource detail read did not complete".into());
+    };
+    assert!(
+        detail.own_copy_targets.is_empty() && detail.taken_copies.is_empty(),
+        "own copies {:?}, taken copies {:?}",
+        detail.own_copy_targets,
+        detail.taken_copies
+    );
+    let CommandResult::TargetInstallPlan { plan, .. } =
+        fresh_coordinator.execute(LibraryCommand::PrepareInstallPlan {
+            generation: fresh_coordinator.current_generation()?,
+            resource_id: storage::test_support::test_id::<ResourceId>(command.id.clone()),
+            target_id: claude.id.to_string(),
+            expected_target_root: claude
+                .install_root(command.kind)
+                .to_string_lossy()
+                .into_owned(),
+            precondition: current_precondition(&fresh_coordinator, &command.id)?,
+            targets: None,
+        })?
+    else {
+        return Err("expected an install plan".into());
+    };
+    assert!(
+        !plan.replaces_unverified_files(),
+        "the copy is not the user's: {:?}",
+        plan.plan.changes
+    );
+    Ok(())
+}
+
+/// Only Kitling's own bytes join the Command: a copy in the plugin the user edited, or one moved
+/// out of the plugin, is kept as a Skill of its own rather than merged silently.
+#[test]
+fn a_changed_or_moved_command_skill_stays_a_skill() -> Result<(), Box<dyn Error>> {
+    for moved in [false, true] {
+        let home = tempdir()?;
+        let earlier = tempdir()?;
+        let (environment, _, plugin_copy) =
+            deliver_command_to_claude_code(home.path(), earlier.path())?;
+        if moved {
+            fs::rename(
+                &plugin_copy,
+                home.path().join(".claude/skills/explain-error"),
+            )?;
+        } else {
+            let edited = fs::read_to_string(plugin_copy.join("SKILL.md"))?.replace(
+                "Explain the given error code.",
+                "Explain the code and the fix.",
+            );
+            fs::write(plugin_copy.join("SKILL.md"), edited)?;
+        }
+
+        let fresh = tempdir()?;
+        adopt_home(fresh.path(), &environment)?;
+        let mut kinds: Vec<_> = load_test_snapshot(fresh.path())?
+            .resources
+            .iter()
+            .map(|resource| (resource.slug.to_string(), resource.kind.wire_value()))
+            .collect();
+        kinds.sort_unstable();
+        let mut expected = [
+            (
+                "explain-error".to_owned(),
+                ResourceKind::Command.wire_value(),
+            ),
+            ("explain-error".to_owned(), ResourceKind::Skill.wire_value()),
+        ];
+        expected.sort_unstable();
+        assert_eq!(kinds, expected, "moved: {moved}");
+    }
+    Ok(())
+}
+
+/// A Library at `earlier`, over `home`, that adopted the Codex prompt `explain-error` and
+/// installed it to Claude Code: the home's environment, the Claude Code user Target, and the
+/// skill folder Kitling's plugin got.
+fn deliver_command_to_claude_code(
+    home: &Path,
+    earlier: &Path,
+) -> Result<(HarnessEnvironment, HarnessTarget, std::path::PathBuf), Box<dyn Error>> {
+    let prompts = home.join(".codex/prompts");
+    fs::create_dir_all(&prompts)?;
+    fs::create_dir_all(home.join(".claude"))?;
+    fs::write(
+        prompts.join("explain-error.md"),
+        "---\ndescription: Explain Stripe error codes\nargument-hint: [error_code]\n---\n\n# Explain Stripe Error\n\nExplain the given error code.\n",
+    )?;
+    let environment = HarnessEnvironment::for_home(home);
+
+    let coordinator = adopt_home(earlier, &environment)?;
+    let mut snapshot = load_test_snapshot(earlier)?;
+    apply_harness_inventory(&mut snapshot, &environment);
+    let [command] = snapshot.resources.as_slice() else {
+        return Err("the earlier Library should hold just the Command".into());
+    };
+    assert_eq!(command.kind, ResourceKind::Command);
+    let claude = snapshot
+        .targets
+        .iter()
+        .find(|target| target.harness == HarnessId::ClaudeCode && target.scope == Scope::User)
+        .ok_or("no Claude Code target")?;
+    let CommandResult::TargetInstallPlan { plan, .. } =
+        coordinator.execute(LibraryCommand::PrepareInstallPlan {
+            generation: coordinator.current_generation()?,
+            resource_id: storage::test_support::test_id::<ResourceId>(command.id.clone()),
+            target_id: claude.id.to_string(),
+            expected_target_root: claude
+                .install_root(command.kind)
+                .to_string_lossy()
+                .into_owned(),
+            precondition: current_precondition(&coordinator, &command.id)?,
+            targets: None,
+        })?
+    else {
+        return Err("expected an install plan".into());
+    };
+    coordinator.execute(LibraryCommand::Mutate {
+        generation: coordinator.current_generation()?,
+        mutation: LibraryMutation::Install {
+            plan: Box::new(plan.into_plan()),
+        },
+    })?;
+    let plugin_copy = home.join(".claude/skills/kitling/skills/explain-error");
+    assert!(
+        plugin_copy.join("SKILL.md").is_file(),
+        "Claude Code gets the Command as a skill"
+    );
+    Ok((environment, claude.clone(), plugin_copy))
+}
+
+/// A Library at `library` with Claude Code and Codex on, that adopted everything in the home.
+fn adopt_home(
+    library: &Path,
+    environment: &HarnessEnvironment,
+) -> Result<LibraryCoordinator<SqliteLibraryBackend>, Box<dyn Error>> {
+    let coordinator = LibraryCoordinator::new(
+        LibraryId::from_u128(1),
+        SqliteLibraryBackend::with_harness_configuration(
+            library,
+            environment.clone(),
+            HarnessConfiguration::new(true, [HarnessId::ClaudeCode, HarnessId::Codex]),
+        ),
+        CoordinatorConfig::default(),
+    );
+    let scan = discover_native_resources(environment, &[])?;
+    coordinator.execute(LibraryCommand::Mutate {
+        generation: coordinator.current_generation()?,
+        mutation: LibraryMutation::AdoptNativeResources {
+            candidates: scan.candidates.into_boxed_slice(),
+        },
+    })?;
+    Ok(coordinator)
+}
+
 #[test]
 #[ignore = "manual read-only scan of KITLING_SMOKE_HOME (a temporary home when unset) with an isolated temporary Library"]
 #[allow(clippy::too_many_lines)]

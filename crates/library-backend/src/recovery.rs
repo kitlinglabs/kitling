@@ -130,6 +130,9 @@ enum RemovalState {
     Clean,
     Missing,
     Modified,
+    /// A changed copy the person confirmed deleting: it goes to the Trash, so once it is gone it
+    /// counts as removed.
+    ConfirmedChanged,
     Blocked,
 }
 
@@ -139,6 +142,9 @@ impl From<engine::insights::deletion::DeletionArtifactState> for RemovalState {
             engine::insights::deletion::DeletionArtifactState::Clean => Self::Clean,
             engine::insights::deletion::DeletionArtifactState::Missing => Self::Missing,
             engine::insights::deletion::DeletionArtifactState::Modified => Self::Modified,
+            engine::insights::deletion::DeletionArtifactState::ConfirmedChanged => {
+                Self::ConfirmedChanged
+            }
             engine::insights::deletion::DeletionArtifactState::Blocked => Self::Blocked,
         }
     }
@@ -172,8 +178,10 @@ impl RemovalEvidence {
                             engine::insights::deletion::MAX_DELETION_FINGERPRINT_BYTES,
                         )
                     })
-                    && (artifact.state != RemovalState::Clean
-                        || artifact.expected_fingerprint.is_some())
+                    && (!matches!(
+                        artifact.state,
+                        RemovalState::Clean | RemovalState::ConfirmedChanged
+                    ) || artifact.expected_fingerprint.is_some())
                     && artifact
                         .source_ids
                         .iter()
@@ -340,8 +348,8 @@ pub(super) fn removal_inspection(
 }
 
 /// Positive evidence that the removal's metadata publication committed. Both removals publish
-/// only after every reviewed native artifact (and alias) was removed, so the publication proves
-/// the whole removal. Caller holds the write session.
+/// only after every reviewed native artifact (and alias) was removed or moved to the Trash, so
+/// the publication proves the whole removal. Caller holds the write session.
 fn removal_committed(
     backend: &super::SqliteLibraryBackend,
     record: &storage::library_store::OperationRecord,
@@ -427,7 +435,11 @@ fn observe_removal(
             return;
         }
         let state = RemovalState::from(observed.state);
-        if matches!(state, RemovalState::Modified | RemovalState::Blocked) {
+        // A confirmed changed copy still holding the recorded bytes (its fingerprint matched
+        // above) was not touched yet; one that is gone went to the Trash.
+        let untouched_change =
+            artifact.state == RemovalState::ConfirmedChanged && state == RemovalState::Modified;
+        if !untouched_change && matches!(state, RemovalState::Modified | RemovalState::Blocked) {
             inspection.target = if state == RemovalState::Modified {
                 RecoveryTargetObservation::Modified
             } else {
@@ -437,7 +449,7 @@ fn observe_removal(
             return;
         }
         missing += usize::from(state == RemovalState::Missing);
-        unchanged += usize::from(state == artifact.state);
+        unchanged += usize::from(untouched_change || state == artifact.state);
     }
     inspection.receipt = if receipt_count == 0 {
         engine::recovery::RecoveryReceiptObservation::NotApplicable

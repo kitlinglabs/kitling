@@ -130,6 +130,13 @@ pub struct AdoptedResourceInput {
     /// Existing resource selected by reconciliation for source linking.
     /// Automatic adoption preserves its canonical bundle and advances observed source baselines.
     pub linked_resource_id: Option<String>,
+    /// Set for a Skill whose every copy lies in Kitling's own plugin folder of this Harness:
+    /// the copy may be a Command Kitling delivered there as a skill, which joins that Command
+    /// (see [`CommandCopyEquivalence`]) instead of becoming a Skill.
+    pub delivered_command_harness: Option<domain::harness::HarnessId>,
+    /// What the copy's own files state about the Resource. Of copies of one name adopted
+    /// together, the fullest becomes the Resource's version.
+    pub declared: domain::discovery::DeclaredMetadata,
 }
 
 struct PreparedNativeAdoption {
@@ -234,6 +241,18 @@ pub enum AuthoringError {
 /// (`harnesses::invocation_keys::same_apart_from_invocation_keys`).
 pub type CopyEquivalence = fn(&str, &[(&str, &[u8])], &[(&str, &[u8])]) -> bool;
 
+/// Whether a copy in a Harness's Commands at a scope holds what delivery writes there for a
+/// Command (it carries its entrypoint), apart from the fields Kitling writes for each Harness.
+///
+/// The copy is the skill folder for a Harness that takes Commands as skills, else the one
+/// command file.
+///
+/// The arguments are `(Command, Harness, scope, copy files)`, each file `(relative path,
+/// bytes)`; `false` for a Harness that takes no Commands. The backend supplies it
+/// (`harnesses::catalog::holds_delivered_command`).
+pub type CommandCopyEquivalence =
+    fn(&Resource, domain::harness::HarnessId, domain::resource::Scope, &[(&str, &[u8])]) -> bool;
+
 /// Typed create/update/import service backed by the current library.
 #[derive(Clone, Debug)]
 pub struct ResourceAuthoring<I = SystemDependencies, C = SystemDependencies> {
@@ -241,6 +260,9 @@ pub struct ResourceAuthoring<I = SystemDependencies, C = SystemDependencies> {
     clock: C,
     /// Without it, every adopted copy that differs from the Library is the user's own.
     copy_equivalence: Option<CopyEquivalence>,
+    /// Without it, a Command Kitling delivered as a skill is adopted as a Skill, and a Command's
+    /// copy in another Harness's format that differs from the Library is the user's own.
+    command_copy_equivalence: Option<CommandCopyEquivalence>,
 }
 
 impl Default for ResourceAuthoring {

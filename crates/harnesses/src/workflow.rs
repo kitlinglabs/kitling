@@ -26,7 +26,7 @@ use crate::filesystem::{
     recover_interrupted_apply, remove_reviewed_artifact, resolve_transaction,
 };
 use crate::{
-    error::{HarnessError, Result},
+    error::{HarnessError, IoContext as _, Result},
     fingerprint::{TargetArtifactEntry, TargetEntryKind, sha256, target_fingerprint},
 };
 
@@ -884,25 +884,116 @@ pub fn remove_installation(
     let removed = remove_installation_files(target, installation);
     let theirs_or_gone =
         removed.is_ok() || removed.as_ref().is_err_and(HarnessError::is_users_change);
-    if target.scope == domain::resource::Scope::Project && theirs_or_gone {
-        let artifact_root = Path::new(&installation.artifact_root);
-        let shape = match installation.files.as_slice() {
-            [file] if Path::new(&file.absolute_path) == artifact_root => {
-                crate::project_exclude::ArtifactShape::File
-            }
-            _ => crate::project_exclude::ArtifactShape::Folder,
-        };
-        if let Err(error) =
-            crate::project_exclude::include(Path::new(&target.root_path), artifact_root, shape)
-        {
-            tracing::warn!(
-                target_id = %target.id,
-                error = %error,
-                "could not remove Kitling's copy from the repository's info/exclude"
-            );
-        }
+    if theirs_or_gone {
+        release_project_path(target, installation);
     }
     removed
+}
+
+/// Gives a Project copy's path back to git (its `info/exclude` line goes); nothing for a copy
+/// outside a Project. A failure is logged: the path then stays ignored.
+fn release_project_path(target: &HarnessTarget, installation: &InstallationReceipt) {
+    if target.scope != domain::resource::Scope::Project {
+        return;
+    }
+    let artifact_root = Path::new(&installation.artifact_root);
+    let shape = match installation.files.as_slice() {
+        [file] if Path::new(&file.absolute_path) == artifact_root => {
+            crate::project_exclude::ArtifactShape::File
+        }
+        _ => crate::project_exclude::ArtifactShape::Folder,
+    };
+    if let Err(error) =
+        crate::project_exclude::include(Path::new(&target.root_path), artifact_root, shape)
+    {
+        tracing::warn!(
+            target_id = %target.id,
+            error = %error,
+            "could not remove Kitling's copy from the repository's info/exclude"
+        );
+    }
+}
+
+/// The folder the copy `installation` accounts for is confined to in `target`, checked as removal
+/// checks it: the receipt belongs to the Target, and the copy lies inside the Target's folders
+/// without being reached through a link out of its Project.
+fn confined_copy_root(
+    target: &HarnessTarget,
+    installation: &InstallationReceipt,
+) -> Result<PathBuf> {
+    if installation.target_id != target.id {
+        return Err(HarnessError::ReceiptTargetMismatch);
+    }
+    if installation.harness != target.harness || installation.scope != target.scope {
+        return Err(HarnessError::ReceiptTargetMismatch);
+    }
+    let artifact_root = Path::new(&installation.artifact_root);
+    let root = target.confinement_root_for(artifact_root).ok_or_else(|| {
+        HarnessError::PathEscapesRoot {
+            root: PathBuf::from(&target.root_path),
+            path: artifact_root.to_path_buf(),
+        }
+    })?;
+    validate_confined_absolute(&root, artifact_root)?;
+    crate::filesystem::confinement::validate_unlinked_project_artifact(target, artifact_root)?;
+    Ok(root)
+}
+
+/// The fingerprint of the copy `installation` accounts for in `target`, as it is on disk now.
+///
+/// It is read within the Target's folders: what a changed copy the person confirmed deleting is
+/// checked against before it goes to the Trash ([`trash_changed_copy`]).
+///
+/// # Errors
+///
+/// Returns an error when the receipt does not match its Target, the copy escapes its folders or
+/// holds anything but regular files, or it cannot be read.
+pub fn changed_copy_fingerprint(
+    target: &HarnessTarget,
+    installation: &InstallationReceipt,
+) -> Result<String> {
+    let root = confined_copy_root(target, installation)?;
+    let current = inspect_artifact(&root, Path::new(&installation.artifact_root))?;
+    reject_non_files(&current)?;
+    Ok(target_fingerprint(&current))
+}
+
+/// Moves the changed copy `installation` accounts for in `target` to the Trash.
+///
+/// `move_to_trash` moves it, only while it still holds exactly `expected_fingerprint` (from
+/// [`changed_copy_fingerprint`]): the changed bytes the person confirmed deleting. This is the
+/// second verification a removal makes; a copy that changed again stays where it is, and one
+/// already gone needs nothing. A Project copy's path is given back to git once the copy left.
+///
+/// # Errors
+///
+/// Returns an error when the receipt does not match its Target, the copy escapes its folders,
+/// it changed again ([`HarnessError::TargetChanged`]), or `move_to_trash` fails. The copy then
+/// stays where it is.
+pub fn trash_changed_copy(
+    target: &HarnessTarget,
+    installation: &InstallationReceipt,
+    expected_fingerprint: &str,
+    move_to_trash: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> Result<()> {
+    let _span = tracing::info_span!(
+        "harness.trash_changed_copy",
+        installation_id = %installation.id,
+        target_id = %target.id,
+    )
+    .entered();
+    let root = confined_copy_root(target, installation)?;
+    let artifact_root = Path::new(&installation.artifact_root);
+    let current = inspect_artifact(&root, artifact_root)?;
+    if !current.is_empty() {
+        reject_non_files(&current)?;
+        if target_fingerprint(&current) != expected_fingerprint {
+            return Err(HarnessError::TargetChanged(artifact_root.to_path_buf()));
+        }
+        move_to_trash(artifact_root).at(artifact_root)?;
+    }
+    release_project_path(target, installation);
+    Ok(())
 }
 
 /// Removes only a byte-for-byte clean receipt, after an atomic quarantine and second verification.
@@ -920,24 +1011,8 @@ fn remove_installation_files(
         target_id = %target.id,
     )
     .entered();
-    if installation.target_id != target.id {
-        return Err(HarnessError::ReceiptTargetMismatch);
-    }
-    if installation.harness != target.harness {
-        return Err(HarnessError::ReceiptTargetMismatch);
-    }
-    if installation.scope != target.scope {
-        return Err(HarnessError::ReceiptTargetMismatch);
-    }
+    let root = confined_copy_root(target, installation)?;
     let artifact_root = Path::new(&installation.artifact_root);
-    let root = target.confinement_root_for(artifact_root).ok_or_else(|| {
-        HarnessError::PathEscapesRoot {
-            root: PathBuf::from(&target.root_path),
-            path: artifact_root.to_path_buf(),
-        }
-    })?;
-    validate_confined_absolute(&root, artifact_root)?;
-    crate::filesystem::confinement::validate_unlinked_project_artifact(target, artifact_root)?;
     let expected = installation
         .files
         .iter()

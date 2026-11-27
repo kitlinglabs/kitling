@@ -413,3 +413,431 @@ fn using_kitlings_version_moves_a_copy_beside_the_plugin_into_it() -> Result<(),
     assert!(fixture.own_copy_targets()?.is_empty());
     Ok(())
 }
+
+/// The user's own copy of a Command is one file (`OpenCode`'s `commands/fix-lint.md`), not a
+/// folder. Use Kitling's version keeps that file as a version, writes the Library's version over
+/// it, and the copy stops being listed as theirs; the files beside it are left alone.
+#[cfg(unix)]
+#[test]
+fn using_kitlings_version_takes_over_a_commands_own_file() -> Result<(), Box<dyn Error>> {
+    const LIBRARY_COMMAND: &str = "---\ndescription: Fix every lint finding\ndisable-model-invocation: true\n---\n\nFix every lint finding reported for the current change.\n";
+    const USER_COMMAND: &str = "---\ndescription: Fix the lint findings\n---\n\nFix the lint findings reported for the current change.\n";
+    let library = tempdir()?;
+    let home = tempdir()?;
+    // Pi's prompt, stating the most about the Command, is the version the Library takes;
+    // OpenCode's file has other text, so it joins by name as the user's own copy.
+    let prompts = home.path().join(".pi/agent/prompts");
+    fs::create_dir_all(&prompts)?;
+    fs::write(prompts.join("fix-lint.md"), LIBRARY_COMMAND)?;
+    let commands = home.path().join(".config/opencode/commands");
+    fs::create_dir_all(&commands)?;
+    fs::write(commands.join("fix-lint.md"), USER_COMMAND)?;
+    fs::write(commands.join("other.md"), "Another command.\n")?;
+    let environment = HarnessEnvironment::for_home(home.path());
+    let coordinator = LibraryCoordinator::new(
+        LibraryId::from_u128(1),
+        SqliteLibraryBackend::new(library.path(), environment),
+        CoordinatorConfig::default(),
+    );
+    let CommandResult::SourceRefresh { result, .. } =
+        coordinator.execute(LibraryCommand::ObserveSources {
+            generation: coordinator.current_generation()?,
+            request: SourceRefreshRequest::full_scan(),
+        })?
+    else {
+        return Err("source observation did not complete".into());
+    };
+    coordinator.execute(LibraryCommand::Mutate {
+        generation: coordinator.current_generation()?,
+        mutation: LibraryMutation::AdoptNativeResources {
+            candidates: result
+                .candidates
+                .into_iter()
+                .map(|candidate| candidate.candidate)
+                .collect(),
+        },
+    })?;
+    let snapshot = load_test_snapshot(library.path())?;
+    let fix_lint = snapshot
+        .resources
+        .iter()
+        .filter(|resource| resource.slug.as_str() == "fix-lint")
+        .collect::<Vec<_>>();
+    let [resource] = fix_lint.as_slice() else {
+        return Err(format!("expected one fix-lint Command: {fix_lint:?}").into());
+    };
+    assert_eq!(resource.kind, ResourceKind::Command);
+    let resource_id = resource.id.clone();
+    let detail = || -> Result<engine::read_models::ResourceDetail, Box<dyn Error>> {
+        let CommandResult::Resource { detail, .. } =
+            coordinator.execute(LibraryCommand::ReadResourceReview {
+                generation: coordinator.current_generation()?,
+                resource_id: resource_id.clone(),
+            })?
+        else {
+            return Err("Resource detail read did not complete".into());
+        };
+        Ok(*detail)
+    };
+    let taken = detail()?.taken_copies;
+    let [copy] = taken.as_slice() else {
+        return Err(format!("expected OpenCode's file as the one taken copy: {taken:?}").into());
+    };
+    assert!(copy.path.ends_with("commands/fix-lint.md"), "{copy:?}");
+
+    coordinator.execute(LibraryCommand::Mutate {
+        generation: coordinator.current_generation()?,
+        mutation: LibraryMutation::TakeOverCopies {
+            resource_id: resource_id.clone(),
+            target_ids: copy.target_ids.clone(),
+        },
+    })?;
+
+    let delivered = fs::read_to_string(commands.join("fix-lint.md"))?;
+    assert!(
+        delivered.contains("Fix every lint finding reported"),
+        "Kitling's version reached the file: {delivered}"
+    );
+    assert!(
+        LibraryStore::open(library.path())?.revision_holds_file(
+            &resource_id,
+            &harnesses::fingerprint::sha256(USER_COMMAND.as_bytes()),
+        )?,
+        "the user's file is kept as a version"
+    );
+    assert_eq!(
+        fs::read_to_string(commands.join("other.md"))?,
+        "Another command.\n"
+    );
+    assert!(
+        detail()?.taken_copies.is_empty(),
+        "{:?}",
+        detail()?.taken_copies
+    );
+    Ok(())
+}
+
+/// Plans `resource_id` at `target` as automatic Harness reconciliation does and applies the plan
+/// when it would; whether it did.
+fn deliver_automatically_to(
+    library: &Path,
+    environment: &HarnessEnvironment,
+    coordinator: &LibraryCoordinator<SqliteLibraryBackend>,
+    resource_id: &ResourceId,
+    target: &HarnessTarget,
+) -> Result<bool, Box<dyn Error>> {
+    let mut snapshot = load_test_snapshot(library)?;
+    apply_harness_inventory(&mut snapshot, environment);
+    let resource = snapshot
+        .resources
+        .iter()
+        .find(|resource| resource.id == *resource_id)
+        .ok_or("the Resource is gone")?;
+    let CommandResult::TargetInstallPlan { plan, .. } =
+        coordinator.execute(LibraryCommand::PrepareInstallPlan {
+            generation: coordinator.current_generation()?,
+            resource_id: resource_id.clone(),
+            target_id: target.id.to_string(),
+            expected_target_root: target
+                .install_root(resource.kind)
+                .to_string_lossy()
+                .into_owned(),
+            precondition: current_precondition(coordinator, resource_id)?,
+            targets: None,
+        })?
+    else {
+        return Err("the install was not planned".into());
+    };
+    if !plan.needs_automatic_delivery(resource) {
+        return Ok(false);
+    }
+    coordinator.execute(LibraryCommand::Mutate {
+        generation: coordinator.current_generation()?,
+        mutation: LibraryMutation::Install {
+            plan: Box::new(plan.into_plan()),
+        },
+    })?;
+    Ok(true)
+}
+
+/// A Library and home with Claude Code chosen, and the coordinator over them.
+type ClaudeLibrary = (
+    tempfile::TempDir,
+    tempfile::TempDir,
+    HarnessEnvironment,
+    LibraryCoordinator<SqliteLibraryBackend>,
+);
+
+/// The Skill `fix-lint` (holding `skill`) and a Command of the same name, created in a Library
+/// with Claude Code chosen and its plugins checked. Nothing is delivered yet.
+fn command_and_skill_of_one_name(skill: &str) -> Result<ClaudeLibrary, Box<dyn Error>> {
+    let library = tempdir()?;
+    let home = tempdir()?;
+    for root in [".claude", ".codex", ".cursor", ".agents"] {
+        fs::create_dir_all(home.path().join(root).join("skills"))?;
+    }
+    let authoring = ResourceAuthoring::default();
+    authoring.create_resource(library.path(), skill_input("fix-lint", skill))?;
+    authoring.create_resource(
+        library.path(),
+        CreateResourceInput {
+            kind: ResourceKind::Command,
+            description: "Fix lint".to_owned(),
+            ..skill_input(
+                "fix-lint",
+                "Fix every lint finding reported for the current change.\n",
+            )
+        },
+    )?;
+    let environment = HarnessEnvironment::for_home(home.path());
+    let coordinator = LibraryCoordinator::new(
+        LibraryId::from_u128(1),
+        SqliteLibraryBackend::with_harness_configuration(
+            library.path(),
+            environment.clone(),
+            HarnessConfiguration::new(true, [HarnessId::ClaudeCode]),
+        ),
+        CoordinatorConfig::default(),
+    );
+    coordinator.execute(LibraryCommand::ObservePlugins {
+        generation: coordinator.current_generation()?,
+    })?;
+    Ok((library, home, environment, coordinator))
+}
+
+/// A Command and a Skill share the name `fix-lint`, and Claude Code reads both from one folder in
+/// Kitling's plugin, which holds the Skill. The Command's detail names the Skill as the folder's
+/// holder, and Use Kitling's version there is refused without writing anything: one Resource's
+/// version never replaces another's copy.
+#[cfg(unix)]
+#[test]
+fn a_folder_held_by_another_resource_of_the_same_name_is_named_and_never_taken_over()
+-> Result<(), Box<dyn Error>> {
+    let (library, home, environment, coordinator) = command_and_skill_of_one_name(
+        "---\nname: fix-lint\ndescription: Fix lint\n---\n\n# Fix lint as a skill\n",
+    )?;
+    let mut snapshot = load_test_snapshot(library.path())?;
+    apply_harness_inventory(&mut snapshot, &environment);
+    let id_of = |kind: ResourceKind| {
+        snapshot
+            .resources
+            .iter()
+            .find(|resource| resource.kind == kind)
+            .map(|resource| resource.id.clone())
+            .ok_or("missing fix-lint")
+    };
+    let skill_id = id_of(ResourceKind::Skill)?;
+    let command_id = id_of(ResourceKind::Command)?;
+    let claude_target = snapshot
+        .targets
+        .iter()
+        .find(|target| target.harness == HarnessId::ClaudeCode && target.scope == Scope::User)
+        .ok_or("no Claude Code target")?;
+    let claude = claude_target.id.to_string();
+    let deliver = |resource_id| {
+        deliver_automatically_to(
+            library.path(),
+            &environment,
+            &coordinator,
+            resource_id,
+            claude_target,
+        )
+    };
+    assert!(
+        deliver(&skill_id)?,
+        "the Skill reaches Claude Code's plugin"
+    );
+    let plugin_copy = home
+        .path()
+        .join(".claude/skills/kitling/skills/fix-lint/SKILL.md");
+    let skills_copy = fs::read_to_string(&plugin_copy)?;
+    assert!(
+        skills_copy.contains("# Fix lint as a skill"),
+        "{skills_copy}"
+    );
+    assert!(!deliver(&command_id)?, "the Command never writes over it");
+    assert_eq!(fs::read_to_string(&plugin_copy)?, skills_copy);
+
+    let detail = || -> Result<engine::read_models::ResourceDetail, Box<dyn Error>> {
+        let CommandResult::Resource { detail, .. } =
+            coordinator.execute(LibraryCommand::ReadResourceReview {
+                generation: coordinator.current_generation()?,
+                resource_id: command_id.clone(),
+            })?
+        else {
+            return Err("Resource detail read did not complete".into());
+        };
+        Ok(*detail)
+    };
+    let taken = detail()?.taken_copies;
+    let held = taken
+        .iter()
+        .find(|copy| copy.target_ids.contains(&claude))
+        .ok_or_else(|| format!("Claude Code's folder is listed: {taken:?}"))?;
+    assert_eq!(
+        held.reason,
+        engine::read_models::TakenCopyReason::NameInUse(engine::read_models::OtherResource {
+            resource_id: skill_id,
+            name: "fix-lint".to_owned(),
+            kind: ResourceKind::Skill,
+        })
+    );
+
+    let command_head = LibraryStore::open(library.path())?.resource_head(&command_id)?;
+    let refused = coordinator.execute(LibraryCommand::Mutate {
+        generation: coordinator.current_generation()?,
+        mutation: LibraryMutation::TakeOverCopies {
+            resource_id: command_id.clone(),
+            target_ids: vec![claude],
+        },
+    });
+    assert!(
+        matches!(
+            &refused,
+            Err(CoordinatorError::Backend {
+                source: SqliteLibraryBackendError::Index(LibraryError::Conflict(message)),
+                ..
+            }) if message == "the skill “fix-lint” already uses this name there"
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(
+        fs::read_to_string(&plugin_copy)?,
+        skills_copy,
+        "the Skill's copy stays"
+    );
+    assert_eq!(
+        LibraryStore::open(library.path())?.resource_head(&command_id)?,
+        command_head,
+        "no version was recorded"
+    );
+    Ok(())
+}
+
+/// One Command delivered by Kitling to every tool, each in its own format: Codex's prompt has
+/// no frontmatter, so it carries neither the description nor "never run by the model", while
+/// `OpenCode`'s and Pi's copies carry both. A new Library over that home takes the fullest copy as
+/// its version, and every copy that is what Kitling writes for its tool stays Kitling's: none is
+/// listed as the person's own.
+#[cfg(unix)]
+#[test]
+fn copies_of_one_command_in_each_tools_format_are_all_kitlings() -> Result<(), Box<dyn Error>> {
+    let (command, detail) = adopt_fix_lint_copies(FIX_LINT_BODY)?;
+    assert_eq!(command.kind, ResourceKind::Command);
+    assert_eq!(
+        command.description, FIX_LINT_DESCRIPTION,
+        "the fullest copy's description"
+    );
+    assert!(
+        !command.invocation_policy.allow_model_invocation,
+        "the fullest copy's invocation policy: the model never runs it"
+    );
+    assert_eq!(
+        command.sources.len(),
+        3,
+        "every copy joined: {:?}",
+        command.sources
+    );
+    assert!(
+        detail.taken_copies.is_empty() && detail.own_copy_targets.is_empty(),
+        "no copy is the person's own: {:?} {:?}",
+        detail.taken_copies,
+        detail.own_copy_targets
+    );
+    Ok(())
+}
+
+/// The Codex prompt holds the body alone, so only its text can make it the person's own.
+#[cfg(unix)]
+#[test]
+fn a_codex_prompt_with_other_text_stays_the_persons_own() -> Result<(), Box<dyn Error>> {
+    let (command, detail) = adopt_fix_lint_copies(
+        "Fix every lint finding reported for the current change, then run the linter again.\n",
+    )?;
+    assert_eq!(command.description, FIX_LINT_DESCRIPTION);
+    assert_eq!(
+        command.sources.len(),
+        3,
+        "every copy joined: {:?}",
+        command.sources
+    );
+    let [copy] = detail.taken_copies.as_slice() else {
+        return Err(format!("expected Codex's prompt as the one taken copy: {detail:?}").into());
+    };
+    assert!(
+        copy.path.ends_with(".codex/prompts/fix-lint.md"),
+        "{copy:?}"
+    );
+    Ok(())
+}
+
+const FIX_LINT_BODY: &str = "Fix every lint finding reported for the current change. Do not silence a lint unless the\nfinding is a false positive, and explain each suppression in a comment.\n";
+const FIX_LINT_DESCRIPTION: &str = "Fix the lint findings reported for the current change.";
+
+/// Adopts `fix-lint` from Codex's prompt holding `codex`, and from `OpenCode`'s command and Pi's
+/// prompt as Kitling writes them for a Command whose body is [`FIX_LINT_BODY`] and which the
+/// model never runs. The one Resource and its detail.
+fn adopt_fix_lint_copies(
+    codex: &str,
+) -> Result<(Resource, engine::read_models::ResourceDetail), Box<dyn Error>> {
+    let library = tempdir()?;
+    let home = tempdir()?;
+    let write = |relative: &str, content: String| -> std::io::Result<()> {
+        let path = home.path().join(relative);
+        fs::create_dir_all(
+            path.parent()
+                .ok_or_else(|| std::io::Error::other("no parent"))?,
+        )?;
+        fs::write(path, content)
+    };
+    write(".codex/prompts/fix-lint.md", codex.to_owned())?;
+    write(
+        ".config/opencode/commands/fix-lint.md",
+        format!(
+            "---\ndescription: {FIX_LINT_DESCRIPTION}\nautoinvoke: false\n---\n\n{FIX_LINT_BODY}"
+        ),
+    )?;
+    write(
+        ".pi/agent/prompts/fix-lint.md",
+        format!(
+            "---\ndescription: {FIX_LINT_DESCRIPTION}\ndisable-model-invocation: true\n---\n\n{FIX_LINT_BODY}"
+        ),
+    )?;
+    let environment = HarnessEnvironment::for_home(home.path());
+    let coordinator = LibraryCoordinator::new(
+        LibraryId::from_u128(1),
+        SqliteLibraryBackend::new(library.path(), environment),
+        CoordinatorConfig::default(),
+    );
+    let CommandResult::SourceRefresh { result, .. } =
+        coordinator.execute(LibraryCommand::ObserveSources {
+            generation: coordinator.current_generation()?,
+            request: SourceRefreshRequest::full_scan(),
+        })?
+    else {
+        return Err("source observation did not complete".into());
+    };
+    coordinator.execute(LibraryCommand::Mutate {
+        generation: coordinator.current_generation()?,
+        mutation: LibraryMutation::AdoptNativeResources {
+            candidates: result
+                .candidates
+                .into_iter()
+                .map(|candidate| candidate.candidate)
+                .collect(),
+        },
+    })?;
+    let snapshot = load_test_snapshot(library.path())?;
+    let [command] = snapshot.resources.as_slice() else {
+        return Err(format!("expected one Command: {:?}", snapshot.resources).into());
+    };
+    let CommandResult::Resource { detail, .. } =
+        coordinator.execute(LibraryCommand::ReadResourceReview {
+            generation: coordinator.current_generation()?,
+            resource_id: command.id.clone(),
+        })?
+    else {
+        return Err("Resource detail read did not complete".into());
+    };
+    Ok((command.clone(), *detail))
+}

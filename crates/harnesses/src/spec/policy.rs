@@ -67,7 +67,8 @@ fn expand_for(template: &str, resource: &Resource) -> String {
         "name" => resource.name.clone(),
         "description" => resource.description.clone(),
         "instructions" => shared::agent_instructions(resource),
-        "content" => resource.entrypoint_content.trim().to_owned(),
+        "content" => shared::command_body(resource)
+            .unwrap_or_else(|| resource.entrypoint_content.trim().to_owned()),
         "allow_model_invocation" => resource
             .invocation_policy
             .allow_model_invocation
@@ -524,8 +525,16 @@ impl HarnessSpec {
         let Some(command) = &self.command else {
             return resource.entrypoint_content.clone();
         };
-        if command.codec == codec::PASSTHROUGH || command.native_format == Some(resource.format) {
+        if command.native_format == Some(resource.format) {
             return resource.entrypoint_content.clone();
+        }
+        if command.codec == codec::PASSTHROUGH {
+            // The file is the entrypoint, without a header that is another Harness's way of
+            // writing the Resource's own fields.
+            return shared::command_body(resource).map_or_else(
+                || resource.entrypoint_content.clone(),
+                |body| format!("{body}\n"),
+            );
         }
         let body = command
             .body

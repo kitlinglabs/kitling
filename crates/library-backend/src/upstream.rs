@@ -791,7 +791,9 @@ impl SqliteLibraryBackend {
                 {
                     None
                 }
-                DeletionArtifactState::Modified => Some(NotReplaceable::EditedIn(source.harness)),
+                DeletionArtifactState::Modified | DeletionArtifactState::ConfirmedChanged => {
+                    Some(NotReplaceable::EditedIn(source.harness))
+                }
                 DeletionArtifactState::Blocked => Some(NotReplaceable::OutOfReach(source.harness)),
             }
         }))

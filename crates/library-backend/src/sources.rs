@@ -73,7 +73,8 @@ impl SqliteLibraryBackend {
         candidates: &[DiscoveryCandidate],
     ) -> Result<MutationOutcome, SqliteLibraryBackendError> {
         let authoring = storage::authoring::ResourceAuthoring::default()
-            .with_copy_equivalence(harnesses::invocation_keys::same_apart_from_invocation_keys);
+            .with_copy_equivalence(harnesses::invocation_keys::same_apart_from_invocation_keys)
+            .with_command_copy_equivalence(harnesses::catalog::holds_delivered_command);
         let mut adopted_count = 0;
         let mut linked_count = 0;
         let mut failures = Vec::new();
@@ -88,7 +89,11 @@ impl SqliteLibraryBackend {
                 | domain::discovery::DiscoveryStatus::Conflict => {
                     let was_new = candidate.item.status == domain::discovery::DiscoveryStatus::New;
                     match delivery::adopted_input(candidate) {
-                        Ok(input) => {
+                        Ok(mut input) => {
+                            input.delivered_command_harness = delivery::delivered_command_harness(
+                                &self.harness_environment,
+                                candidate,
+                            );
                             pending.push((candidate, was_new));
                             inputs.push(input);
                         }

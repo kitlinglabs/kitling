@@ -10,8 +10,8 @@ use crate::{
 };
 use domain::{
     discovery::{
-        DiscoveredResource, DiscoveryCandidate, DiscoveryDiagnostic, DiscoveryFile,
-        DiscoveryLocation, DiscoveryStatus, MetadataRepair,
+        DeclaredMetadata, DiscoveredResource, DiscoveryCandidate, DiscoveryDiagnostic,
+        DiscoveryFile, DiscoveryLocation, DiscoveryStatus, MetadataRepair,
     },
     harness::HarnessId,
     resource::{InvocationPolicy, InvocationSetting, RepresentationFormat, ResourceKind, slugify},
@@ -100,6 +100,7 @@ pub(super) fn read_candidate(
         valid,
         metadata_repair,
         invocation_policy,
+        ..
     } = metadata_for(
         kind,
         format,
@@ -182,6 +183,29 @@ pub(super) fn read_candidate(
     }))
 }
 
+/// What `candidate`'s own entrypoint states about its Resource, read as discovery reads it at
+/// the candidate's first location; nothing for a candidate with no location.
+#[must_use]
+pub fn declared_metadata(candidate: &DiscoveryCandidate) -> DeclaredMetadata {
+    let item = &candidate.item;
+    let Some(location) = item.locations.first() else {
+        return DeclaredMetadata::default();
+    };
+    let entrypoint = candidate
+        .files
+        .iter()
+        .find(|file| file.manifest.relative_path == item.entrypoint_path)
+        .map_or(&[][..], |file| file.content.as_slice());
+    metadata_for(
+        item.kind,
+        location.format,
+        location.harness,
+        &candidate.files,
+        entrypoint,
+    )
+    .declared
+}
+
 /// The rest of `text` after a BOM, leading whitespace and any complete leading HTML comments:
 /// where a frontmatter header must start to be read. An unterminated comment stops the skip.
 pub(crate) fn after_leading_comments(text: &str) -> &str {
@@ -238,6 +262,8 @@ pub(crate) struct CandidateMetadata {
     pub(crate) valid: bool,
     pub(crate) metadata_repair: Option<MetadataRepair>,
     pub(crate) invocation_policy: InvocationPolicy,
+    /// What the entrypoint states itself, before any default or derivation fills it in.
+    pub(crate) declared: DeclaredMetadata,
 }
 
 pub(crate) fn metadata_for(
@@ -267,6 +293,7 @@ pub(crate) fn metadata_for(
     }
     let mut name = None;
     let mut description = None;
+    let mut declares_policy = false;
     let mut lines = frontmatter
         .map_or("", |frontmatter| frontmatter.header)
         .lines()
@@ -277,18 +304,21 @@ pub(crate) fn metadata_for(
         } else if let Some(value) = line.strip_prefix("description:") {
             description = Some(frontmatter_value(value, &mut lines));
         } else if let Some(value) = line.strip_prefix("disable-model-invocation:") {
+            declares_policy |= matches!(value.trim(), "true" | "false");
             invocation_policy.allow_model_invocation = match value.trim() {
                 "true" => false,
                 "false" => true,
                 _ => invocation_policy.allow_model_invocation,
             };
         } else if let Some(value) = line.strip_prefix("user-invocable:") {
+            declares_policy |= matches!(value.trim(), "true" | "false");
             invocation_policy.user = match value.trim() {
                 "true" => InvocationSetting::Allow,
                 "false" => InvocationSetting::Deny,
                 _ => InvocationSetting::Inherit,
             };
         } else if let Some(value) = line.strip_prefix("autoinvoke:") {
+            declares_policy |= matches!(value.trim(), "true" | "false");
             invocation_policy.allow_model_invocation = match value.trim() {
                 "true" => true,
                 "false" => false,
@@ -302,6 +332,12 @@ pub(crate) fn metadata_for(
                 && description.as_ref().is_some_and(|value| !value.is_empty())
         }
         ResourceKind::Agent | ResourceKind::Command | ResourceKind::Instruction => true,
+    };
+    let declared = DeclaredMetadata {
+        description: description
+            .as_deref()
+            .is_some_and(|value| !value.is_empty()),
+        invocation_policy: declares_policy && kind != ResourceKind::Instruction,
     };
     let metadata_repair = (kind == ResourceKind::Skill)
         .then(|| name.as_deref().filter(|value| !value.is_empty()))
@@ -326,6 +362,7 @@ pub(crate) fn metadata_for(
         valid,
         metadata_repair,
         invocation_policy,
+        declared,
     }
 }
 
@@ -341,18 +378,23 @@ fn codex_agent_metadata(text: &str) -> CandidateMetadata {
             .map(str::to_owned)
     };
     let (name, description) = (field("name"), field("description"));
-    let allow_model_invocation = value
+    let declared_policy = value
         .get("policy")
         .and_then(|policy| policy.get("allow_implicit_invocation"))
-        .and_then(toml::Value::as_bool)
-        .unwrap_or(true);
+        .and_then(toml::Value::as_bool);
     CandidateMetadata {
         valid: name.is_some() && description.is_some(),
+        declared: DeclaredMetadata {
+            description: description
+                .as_deref()
+                .is_some_and(|value| !value.is_empty()),
+            invocation_policy: declared_policy.is_some(),
+        },
         name,
         description,
         metadata_repair: None,
         invocation_policy: InvocationPolicy {
-            allow_model_invocation,
+            allow_model_invocation: declared_policy.unwrap_or(true),
             ..InvocationPolicy::default()
         },
     }

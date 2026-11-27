@@ -124,6 +124,52 @@ fn command_as_skill_document(resource: &Resource, harness: HarnessId) -> String 
     policy_document(resource, harness, document)
 }
 
+/// The entrypoint delivery writes for a Command in `harness`: a `SKILL.md` when the Harness takes
+/// Commands as skills there, else its command file.
+fn delivered_command_document(resource: &Resource, harness: HarnessId, as_skill: bool) -> String {
+    if as_skill {
+        command_as_skill_document(resource, harness)
+    } else {
+        policy_document(resource, harness, spec(harness).command_document(resource))
+    }
+}
+
+/// Whether `copy` holds what delivery writes for `command` into `harness`'s Commands at `scope`.
+///
+/// That is the skill folder for a Harness that takes Commands as skills there, else the one
+/// command file, named as delivery names it.
+///
+/// `command` carries its entrypoint. The fields Kitling writes for each Harness's invocation
+/// policy are not compared (`crate::invocation_keys`): another Library may have delivered it
+/// with another policy. `false` when `harness` takes no Commands.
+#[must_use]
+pub fn holds_delivered_command(
+    command: &Resource,
+    harness: HarnessId,
+    scope: domain::resource::Scope,
+    copy: &[(&str, &[u8])],
+) -> bool {
+    let adapter = spec(harness);
+    if command.kind != ResourceKind::Command || !adapter.supports_kind(command.kind) {
+        return false;
+    }
+    let (path, as_skill) = adapter.command_path(scope, &command.slug);
+    let entrypoint = if as_skill {
+        "SKILL.md"
+    } else {
+        match Path::new(&path).file_name().and_then(|name| name.to_str()) {
+            Some(name) => name,
+            None => return false,
+        }
+    };
+    let delivered = delivered_command_document(command, harness, as_skill);
+    crate::invocation_keys::same_apart_from_invocation_keys(
+        entrypoint,
+        &[(entrypoint, delivered.as_bytes())],
+        copy,
+    )
+}
+
 fn render_instruction(resource: &Resource, target: &HarnessTarget) -> Result<TargetArtifact> {
     let adapter = spec(target.harness);
     let artifact_relative_path =
@@ -568,11 +614,7 @@ pub fn render(
     {
         return render_native_command(resource, target, source_path);
     }
-    let content = if mapped_to_skill {
-        command_as_skill_document(resource, harness)
-    } else {
-        policy_document(resource, harness, adapter.command_document(resource))
-    };
+    let content = delivered_command_document(resource, harness, mapped_to_skill);
     let filename = if mapped_to_skill {
         "SKILL.md".to_owned()
     } else {

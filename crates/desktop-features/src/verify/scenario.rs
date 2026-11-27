@@ -124,6 +124,11 @@ pub enum Seed {
     /// `~/.pi/agent/skills`), adopted into the Library: Kitling leaves both alone, and Code
     /// Review's details list them.
     TakenCopies,
+    /// The fixture Library on a Mac with Claude Code installed and chosen, and a Skill also
+    /// named Fix Lint, delivered into Kitling's plugin for Claude Code, where Claude Code would
+    /// read the fixture's Fix Lint Command too (`skills/kitling/skills/fix-lint`): the Command's
+    /// details name the Skill there.
+    NameInUse,
     /// The fixture Library on a Mac with Pi installed and chosen, where `~/.pi/agent/skills`
     /// holds `old-notes`, a link to a folder that is gone: the check skips it, and Harnesses
     /// says so.

@@ -23,7 +23,8 @@ use engine::{
     mutations::{LibraryMutation, MutationOutcome},
     operation::OperationContext,
     read_models::{
-        InstructionOverride, ResourceDetail, TakenCopy, TakenCopyReason, TakenInstructionFile,
+        InstructionOverride, OtherResource, ResourceDetail, TakenCopy, TakenCopyReason,
+        TakenInstructionFile,
     },
     target_application::{TargetApplication, TargetApplicationError, TargetInstallPlan},
 };
@@ -351,10 +352,15 @@ impl SqliteLibraryBackend {
             target,
             &detail.precondition(),
         ) {
-            Ok(plan) => plan
-                .replaces_unverified_files()
-                .then(|| (copy_path(), TakenCopyReason::OwnEdits)),
-            Err(SqliteLibraryBackendError::Target(TargetApplicationError::Stale { .. })) => None,
+            Ok(plan) if plan.replaces_unverified_files() => Some(
+                self.other_holder(&detail.resource.id, target, &plan.plan.changes)
+                    .map_or_else(
+                        || (copy_path(), TakenCopyReason::OwnEdits),
+                        |(path, other)| (path, TakenCopyReason::NameInUse(other)),
+                    ),
+            ),
+            Ok(_)
+            | Err(SqliteLibraryBackendError::Target(TargetApplicationError::Stale { .. })) => None,
             Err(error) if changed_copy(&error).is_some() => {
                 Some((copy_path(), TakenCopyReason::OwnEdits))
             }
@@ -363,6 +369,57 @@ impl SqliteLibraryBackend {
                 TakenCopyReason::CouldntUpdate(error.to_string()),
             )),
         }
+    }
+
+    /// Another Resource whose copy at `target` holds one of `changes`' files (delivered there,
+    /// or adopted from there), with that copy's path: the two share a name, and Kitling never
+    /// writes one over the other.
+    fn other_holder(
+        &self,
+        resource_id: &ResourceId,
+        target: &HarnessTarget,
+        changes: &[domain::installation::FileChange],
+    ) -> Option<(String, OtherResource)> {
+        let snapshot = self
+            .with_authoritative_index_store(|store| {
+                storage::library_store::LibraryStore::authoritative_snapshot(store)
+            })
+            .ok()?;
+        let holds = |root: &Path| {
+            changes.iter().any(|change| {
+                let path = Path::new(&change.path);
+                path.starts_with(root) || same_path(path, root)
+            })
+        };
+        let delivered = snapshot.installation_receipts.iter().find_map(|receipt| {
+            (receipt.resource_id != *resource_id
+                && receipt.target_id == target.id
+                && holds(Path::new(&receipt.artifact_root)))
+            .then(|| (receipt.artifact_root.clone(), &receipt.resource_id))
+        });
+        let (path, holder) = delivered.or_else(|| {
+            snapshot.resources.iter().find_map(|other| {
+                let source = other.sources.iter().find(|source| {
+                    other.id != *resource_id
+                        && source.status != SourceStatus::Missing
+                        && (holds(Path::new(&source.logical_path))
+                            || holds(Path::new(&source.real_path)))
+                })?;
+                Some((source.logical_path.clone(), &other.id))
+            })
+        })?;
+        let other = snapshot
+            .resources
+            .iter()
+            .find(|resource| resource.id == *holder)?;
+        Some((
+            path,
+            OtherResource {
+                resource_id: other.id.clone(),
+                name: other.name.clone(),
+                kind: other.kind,
+            },
+        ))
     }
 
     /// The live copy `resource` was adopted from in `target`'s harness folder, outside
@@ -384,7 +441,8 @@ impl SqliteLibraryBackend {
     /// Use Kitling's version at each of `target_ids`: every taken copy there is kept as a
     /// version unless the Library already holds its bytes (the head stays the head), becomes
     /// Kitling's to update (a copy beside Kitling's plugin moves into the plugin), and gets the
-    /// Library's version through the `Install`s planned for its Targets.
+    /// Library's version through the `Install`s planned for its Targets. Refused, before
+    /// anything is written, when another Resource's copy holds the place.
     pub(super) fn take_over_copies(
         &mut self,
         library: &LibraryId,
@@ -410,6 +468,16 @@ impl SqliteLibraryBackend {
             .collect::<Vec<_>>();
         if copies.is_empty() {
             return Err(refused("the copy is no longer the user's own"));
+        }
+        if let Some(other) = copies.iter().find_map(|copy| match &copy.reason {
+            TakenCopyReason::NameInUse(other) => Some(other),
+            TakenCopyReason::OwnEdits | TakenCopyReason::CouldntUpdate(_) => None,
+        }) {
+            return Err(refused(&format!(
+                "the {} “{}” already uses this name there",
+                other.kind.wire_value(),
+                other.name
+            )));
         }
         let mut last = None;
         for copy in copies {
@@ -469,9 +537,13 @@ impl SqliteLibraryBackend {
                 .iter()
                 .filter(|target| copy.target_ids.contains(&target.id.to_string()))
             {
-                if let Some(installed) =
-                    self.install_current(library, resource_id, target, operation)?
-                {
+                if let Some(installed) = self.install_current(
+                    library,
+                    resource_id,
+                    target,
+                    !sources.is_empty(),
+                    operation,
+                )? {
                     last = Some(installed);
                 }
             }
@@ -479,8 +551,10 @@ impl SqliteLibraryBackend {
         last.ok_or_else(|| refused("the copy already holds Kitling's version"))
     }
 
-    /// Saves the files of `source`'s copy as a version of `resource_id` unless the Library
-    /// already holds them, leaving the head as it was; returns the copy's bundle digest.
+    /// Saves the files of `source`'s copy (a skill folder, or an agent's or command's one file,
+    /// kept as the Resource's entrypoint) as a version of `resource_id` unless the Library
+    /// already holds them, leaving the head as it was; returns the copy's bundle digest as
+    /// discovery reads it.
     fn keep_copy_as_version(
         &mut self,
         library: &LibraryId,
@@ -488,14 +562,38 @@ impl SqliteLibraryBackend {
         source: &NativeSourceRef,
         operation: &OperationContext,
     ) -> Result<String, SqliteLibraryBackendError> {
-        let copy = super::upstream::skill_folder(Path::new(&source.real_path))
-            .map(harnesses::folder_import::read_folder)
-            .and_then(Result::ok)
-            .ok_or_else(|| refused("the copy could not be read"))?;
-        let copy_digest = copy.digest.to_string();
+        let path = Path::new(&source.real_path);
+        let mut copy = harnesses::folder_import::read_copy(path)
+            .map_err(|_| refused("the copy could not be read"))?;
+        let digest = |files: &[domain::discovery::DiscoveryFile]| {
+            harnesses::fingerprint::bundle_fingerprint(
+                &files
+                    .iter()
+                    .map(|file| file.manifest.clone())
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let copy_digest = digest(&copy);
         let resource = self.current_resource(resource_id)?;
-        if resource.bundle_digest == copy_digest
-            || self.recoverable_digests(&resource).contains(&copy_digest)
+        if path.is_file() {
+            for file in &mut copy {
+                file.manifest
+                    .relative_path
+                    .clone_from(&resource.entrypoint_path);
+            }
+        }
+        let kept_digest = digest(&copy);
+        let files = copy
+            .into_iter()
+            .map(|file| storage::authoring::AdoptedResourceFile {
+                relative_path: file.manifest.relative_path,
+                content: file.content,
+                executable: file.manifest.executable,
+                media_type: file.manifest.media_type,
+            })
+            .collect::<Vec<_>>();
+        if resource.bundle_digest == kept_digest
+            || self.recoverable_digests(&resource).contains(&kept_digest)
         {
             return Ok(copy_digest);
         }
@@ -507,7 +605,7 @@ impl SqliteLibraryBackend {
             resource_id.as_str(),
             resource.bundle_digest.as_str(),
             source,
-            super::folder_install::imported_folder(&copy).files,
+            files,
         )?;
         let recorded = self
             .with_index_store(|store| store.resource_head(resource_id))?
@@ -525,12 +623,14 @@ impl SqliteLibraryBackend {
     }
 
     /// Installs the Library's current version at `target` when its plan changes anything;
-    /// `None` when the Target already holds it.
+    /// `None` when the Target already holds it. Files Kitling holds no receipt for are written
+    /// over only when `copy_kept` (the copy there is already kept as a version).
     fn install_current(
         &mut self,
         library: &LibraryId,
         resource_id: &ResourceId,
         target: &HarnessTarget,
+        copy_kept: bool,
         operation: &OperationContext,
     ) -> Result<Option<OperationResult<MutationExecution>>, SqliteLibraryBackendError> {
         let resource = self.current_resource(resource_id)?;
@@ -546,7 +646,9 @@ impl SqliteLibraryBackend {
                 bundle_digest: resource.bundle_digest.clone(),
             },
         )?;
-        if !plan.needs_automatic_delivery(&resource) {
+        let delivers = plan.needs_automatic_delivery(&resource)
+            || (copy_kept && plan.replaces_unverified_files());
+        if !delivers {
             return Ok(None);
         }
         Ok(Some(self.execute_mutation(

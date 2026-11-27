@@ -603,6 +603,10 @@ impl KitlingDesktop {
                 });
                 self.show_evals(&crate::actions::ShowEvals, window, cx);
             }
+            ResourceRouteEvent::OpenResource(resource_id) => {
+                let target = GlobalSearchTarget::LibraryResource(resource_id.clone());
+                self.open_global_search_target(target, window, cx);
+            }
             ResourceRouteEvent::DetailLoaded => self.edit_if_waiting(window, cx),
             ResourceRouteEvent::DetailFailed { resource_id } => {
                 if self.edit_when_loaded.as_ref() == Some(resource_id) {

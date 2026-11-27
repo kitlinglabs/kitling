@@ -33,6 +33,10 @@ pub enum DeletionArtifactState {
     Missing,
     /// The artifact changed since the app last reviewed it.
     Modified,
+    /// The artifact changed in the harness and the person confirmed deleting it anyway
+    /// ([`ResourceDeletionPlan::confirm_changed_copies`]): it goes to the Trash with the bytes
+    /// the plan recorded, never removed outright.
+    ConfirmedChanged,
     /// The artifact could not be inspected safely.
     Blocked,
 }
@@ -48,7 +52,8 @@ pub enum DeletionBlock {
     BadLink,
     /// The copy could not be read safely.
     CantInspect,
-    /// The copy holds content the Library can't give back: it changed in the harness.
+    /// The copy holds content the Library can't give back: it changed in the harness. The person
+    /// may delete it anyway, to the Trash ([`DeletionArtifactState::ConfirmedChanged`]).
     ChangedInHarness,
 }
 
@@ -137,9 +142,12 @@ pub enum ResourceDeletionPlanError {
     /// One user-facing path label was empty or exceeded the bound.
     #[error("deletion artifact {index} has an invalid path label")]
     InvalidDisplayPath { index: usize },
-    /// One clean artifact did not carry a bounded non-empty fingerprint.
-    #[error("clean deletion artifact {index} requires a bounded fingerprint")]
+    /// One clean or confirmed changed artifact did not carry a bounded non-empty fingerprint.
+    #[error("deletion artifact {index} requires a bounded fingerprint")]
     InvalidCleanFingerprint { index: usize },
+    /// A confirmed changed artifact was not one that changed in the harness.
+    #[error("confirmed deletion artifact {index} did not change in the harness")]
+    InvalidConfirmation { index: usize },
     /// A fingerprint on another artifact state exceeded the bound.
     #[error("deletion artifact {index} fingerprint is too long")]
     FingerprintTooLong { index: usize },
@@ -186,7 +194,7 @@ impl ResourceDeletionPlan {
     /// Returns [`ResourceDeletionPlanError`] when an identity, label, fingerprint, precondition,
     /// or artifact count violates the engine contract.
     pub fn validate_preview(&self) -> Result<(), ResourceDeletionPlanError> {
-        self.validate_common(false)
+        self.validate_common(Review::Preview)
     }
 
     /// Validates this exact review plan immediately before deletion execution.
@@ -196,14 +204,30 @@ impl ResourceDeletionPlan {
     /// Returns [`ResourceDeletionPlanError`] when the plan is malformed, modified, blocked, from
     /// the future, expired, or the caller-selected maximum age exceeds the hard safety bound.
     pub fn validate(&self, now_ms: i64, max_age_ms: u64) -> Result<(), ResourceDeletionPlanError> {
-        self.validate_common(true)?;
+        self.validate_common(Review::Execution { trash: true })?;
         validate_plan_age(self.created_at_ms, now_ms, max_age_ms)
     }
 
     /// Returns whether every artifact has complete executable evidence, without considering age.
     #[must_use]
     pub fn is_executable(&self) -> bool {
-        self.validate_common(true).is_ok()
+        self.validate_common(Review::Execution { trash: true })
+            .is_ok()
+    }
+
+    /// The person confirmed deleting the Resource anyway: every copy that changed in a harness
+    /// ([`DeletionBlock::ChangedInHarness`]) goes to the Trash with the bytes this plan recorded
+    /// instead of stopping the deletion. Blocked copies stay blocked. Only the person's own
+    /// confirmation in the app calls this; every other caller's plan still stops at a changed
+    /// copy.
+    pub fn confirm_changed_copies(&mut self) {
+        for artifact in &mut self.artifacts {
+            if artifact.state == DeletionArtifactState::Modified
+                && artifact.reason == Some(DeletionBlock::ChangedInHarness)
+            {
+                artifact.state = DeletionArtifactState::ConfirmedChanged;
+            }
+        }
     }
 
     /// Selects one physical availability group from this reviewed Resource plan.
@@ -249,7 +273,7 @@ impl ResourceDeletionPlan {
         })
     }
 
-    fn validate_common(&self, execution: bool) -> Result<(), ResourceDeletionPlanError> {
+    fn validate_common(&self, review: Review) -> Result<(), ResourceDeletionPlanError> {
         validate_plan_identity(&self.resource_id, &self.precondition, self.created_at_ms)?;
         if self.artifacts.len() > MAX_DELETION_PLAN_ARTIFACTS {
             return Err(ResourceDeletionPlanError::TooManyArtifacts {
@@ -257,7 +281,7 @@ impl ResourceDeletionPlan {
                 limit: MAX_DELETION_PLAN_ARTIFACTS,
             });
         }
-        validate_artifacts(&self.artifacts, execution)
+        validate_artifacts(&self.artifacts, review)
     }
 }
 
@@ -268,20 +292,35 @@ impl AvailabilityRemovalPlan {
     ///
     /// Returns [`ResourceDeletionPlanError`] when the plan is malformed, unsafe, or stale.
     pub fn validate(&self, now_ms: i64, max_age_ms: u64) -> Result<(), ResourceDeletionPlanError> {
-        self.validate_common(true)?;
+        self.validate_common()?;
         validate_plan_age(self.created_at_ms, now_ms, max_age_ms)
     }
 
     /// Returns whether this availability group has complete executable evidence.
     #[must_use]
     pub fn is_executable(&self) -> bool {
-        self.validate_common(true).is_ok()
+        self.validate_common().is_ok()
     }
 
-    fn validate_common(&self, execution: bool) -> Result<(), ResourceDeletionPlanError> {
+    /// A changed copy goes to the Trash only with the whole Resource, as the person confirmed:
+    /// removing one copy never takes a confirmed changed one with it.
+    fn validate_common(&self) -> Result<(), ResourceDeletionPlanError> {
         validate_plan_identity(&self.resource_id, &self.precondition, self.created_at_ms)?;
-        validate_artifacts(std::slice::from_ref(&self.artifact), execution)
+        validate_artifacts(
+            std::slice::from_ref(&self.artifact),
+            Review::Execution { trash: false },
+        )
     }
+}
+
+/// What a deletion plan is validated for.
+#[derive(Clone, Copy)]
+enum Review {
+    /// Shown for review: modified and blocked rows are kept.
+    Preview,
+    /// About to run: every artifact must be removable, and `trash` admits the confirmed
+    /// changed copies that go to the Trash.
+    Execution { trash: bool },
 }
 
 fn validate_plan_identity(
@@ -307,7 +346,7 @@ fn validate_plan_identity(
 
 fn validate_artifacts(
     artifacts: &[DeletionArtifactPlan],
-    execution: bool,
+    review: Review,
 ) -> Result<(), ResourceDeletionPlanError> {
     let mut artifact_ids = HashSet::with_capacity(artifacts.len());
     let mut installation_ids = HashSet::new();
@@ -365,18 +404,30 @@ fn validate_artifacts(
                 return Err(ResourceDeletionPlanError::InvalidSourcePath { index });
             }
         }
+        let fingerprinted = artifact
+            .expected_fingerprint
+            .as_deref()
+            .is_some_and(|fingerprint| {
+                bounded_nonempty(fingerprint, MAX_DELETION_FINGERPRINT_BYTES)
+            });
+        let execution = matches!(review, Review::Execution { .. });
         match artifact.state {
-            DeletionArtifactState::Clean
-                if !artifact
-                    .expected_fingerprint
-                    .as_deref()
-                    .is_some_and(|fingerprint| {
-                        bounded_nonempty(fingerprint, MAX_DELETION_FINGERPRINT_BYTES)
-                    }) =>
+            DeletionArtifactState::Clean | DeletionArtifactState::ConfirmedChanged
+                if !fingerprinted =>
             {
                 return Err(ResourceDeletionPlanError::InvalidCleanFingerprint { index });
             }
+            DeletionArtifactState::ConfirmedChanged
+                if artifact.reason != Some(DeletionBlock::ChangedInHarness) =>
+            {
+                return Err(ResourceDeletionPlanError::InvalidConfirmation { index });
+            }
             DeletionArtifactState::Modified if execution => {
+                return Err(ResourceDeletionPlanError::ModifiedArtifact { index });
+            }
+            DeletionArtifactState::ConfirmedChanged
+                if matches!(review, Review::Execution { trash: false }) =>
+            {
                 return Err(ResourceDeletionPlanError::ModifiedArtifact { index });
             }
             DeletionArtifactState::Blocked if execution => {
@@ -385,6 +436,7 @@ fn validate_artifacts(
             DeletionArtifactState::Clean
             | DeletionArtifactState::Missing
             | DeletionArtifactState::Modified
+            | DeletionArtifactState::ConfirmedChanged
             | DeletionArtifactState::Blocked => {}
         }
     }
@@ -549,5 +601,57 @@ mod tests {
         shared.artifacts[0].source_paths = vec!["/native".into()];
         shared.artifacts[0].source_aliases = vec![false];
         assert!(shared.receipt_removal("installation").is_none());
+    }
+
+    /// Confirming a deletion admits the copies that changed in a harness, for the Trash, and
+    /// nothing else: a blocked copy still stops it, and one copy's own removal never takes a
+    /// confirmed changed copy.
+    #[test]
+    fn confirming_admits_changed_copies_only_for_the_whole_deletion() {
+        let mut plan = executable_deletion_plan();
+        plan.artifacts[0].state = DeletionArtifactState::Modified;
+        plan.artifacts[0].reason = Some(DeletionBlock::ChangedInHarness);
+        let mut blocked = plan.artifacts[0].clone();
+        blocked.artifact_id = "blocked".into();
+        blocked.installation_ids = vec!["blocked".into()];
+        blocked.state = DeletionArtifactState::Blocked;
+        blocked.reason = Some(DeletionBlock::CantInspect);
+        plan.artifacts.push(blocked);
+        assert_eq!(
+            plan.validate(1_100, 200),
+            Err(ResourceDeletionPlanError::ModifiedArtifact { index: 0 }),
+            "an unconfirmed changed copy stops the deletion"
+        );
+
+        plan.confirm_changed_copies();
+        assert_eq!(
+            plan.artifacts[0].state,
+            DeletionArtifactState::ConfirmedChanged
+        );
+        assert_eq!(plan.artifacts[1].state, DeletionArtifactState::Blocked);
+        assert_eq!(
+            plan.validate(1_100, 200),
+            Err(ResourceDeletionPlanError::BlockedArtifact { index: 1 }),
+            "a blocked copy stays blocked"
+        );
+        assert_eq!(
+            plan.availability_removal("artifact")
+                .map(|removal| removal.validate(1_100, 200)),
+            Some(Err(ResourceDeletionPlanError::ModifiedArtifact {
+                index: 0
+            })),
+            "removing the one copy never trashes it"
+        );
+
+        plan.artifacts.pop();
+        assert_eq!(plan.validate(1_100, 200), Ok(()));
+        assert!(plan.is_executable());
+
+        plan.artifacts[0].expected_fingerprint = None;
+        assert_eq!(
+            plan.validate(1_100, 200),
+            Err(ResourceDeletionPlanError::InvalidCleanFingerprint { index: 0 }),
+            "the Trash move is checked against the recorded bytes"
+        );
     }
 }

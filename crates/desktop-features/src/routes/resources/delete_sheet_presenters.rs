@@ -14,6 +14,7 @@ use engine::insights::deletion::{
 
 pub(crate) const CANCEL: &str = "Cancel";
 pub(crate) const CHECK_AGAIN: &str = "Check again";
+pub(crate) const DELETE_EVERYWHERE: &str = "Delete everywhere";
 pub(crate) const TRY_AGAIN: &str = "Try again";
 pub(crate) const SHOW_IN_FINDER: &str = "Show in Finder";
 pub(crate) const CHECKING: &str = "Checking where it’s installed";
@@ -115,7 +116,7 @@ pub(crate) fn delete_title(members: &[SheetMember]) -> String {
     )
 }
 
-/// "Delete skill", or in bulk "Delete 2 skills" over the members that can go.
+/// "Delete skill" ("Delete everywhere" when a changed copy goes to the Trash), or in bulk "Delete 2 skills" over the members that can go.
 pub(crate) fn delete_label(members: &[SheetMember]) -> String {
     let kinds = members
         .iter()
@@ -123,7 +124,10 @@ pub(crate) fn delete_label(members: &[SheetMember]) -> String {
         .map(|member| member.kind)
         .collect::<Vec<_>>();
     match members {
-        [only] => format!("Delete {}", kind_words(only.kind).0),
+        [only] => match only.deletable_plan() {
+            Some(plan) if changed(plan).next().is_some() => DELETE_EVERYWHERE.to_owned(),
+            _ => format!("Delete {}", kind_words(only.kind).0),
+        },
         _ => delete_count_label(&kinds),
     }
 }
@@ -133,14 +137,53 @@ pub(crate) fn delete_count_label(kinds: &[ResourceKind]) -> String {
     format!("Delete {} {}", kinds.len(), noun(kinds, kinds.len()))
 }
 
+/// A copy changed in its harness: the delete can still go, sending it to the Trash.
+fn is_changed(artifact: &DeletionArtifactPlan) -> bool {
+    artifact.state == DeletionArtifactState::Modified
+        && artifact.reason == Some(DeletionBlock::ChangedInHarness)
+}
+
+/// A copy that isn't plain to remove: changed, or blocking.
+const fn is_problem(artifact: &DeletionArtifactPlan) -> bool {
+    matches!(
+        artifact.state,
+        DeletionArtifactState::Modified | DeletionArtifactState::Blocked
+    )
+}
+
 /// The copies of `plan` that stop its delete.
 fn blocking(plan: &ResourceDeletionPlan) -> impl Iterator<Item = &DeletionArtifactPlan> {
-    plan.artifacts.iter().filter(|artifact| {
-        matches!(
-            artifact.state,
-            DeletionArtifactState::Modified | DeletionArtifactState::Blocked
-        )
-    })
+    plan.artifacts
+        .iter()
+        .filter(|artifact| is_problem(artifact) && !is_changed(artifact))
+}
+
+/// The copies of `plan` changed in their harness, which a delete sends to the Trash.
+fn changed(plan: &ResourceDeletionPlan) -> impl Iterator<Item = &DeletionArtifactPlan> {
+    plan.artifacts
+        .iter()
+        .filter(|artifact| is_changed(artifact))
+}
+
+/// "the copy changed in `OpenCode` goes", "the 2 copies changed in Cursor and `OpenCode` go".
+fn changed_copies(plans: &[&ResourceDeletionPlan]) -> Option<String> {
+    let changed = plans
+        .iter()
+        .flat_map(|plan| changed(plan))
+        .collect::<Vec<_>>();
+    let (copies, go) = match changed.len() {
+        0 => return None,
+        1 => ("the copy".to_owned(), "goes"),
+        count => (format!("the {count} copies"), "go"),
+    };
+    Some(format!(
+        "{copies} changed in {} {go}",
+        join_names(&harness_names(
+            changed
+                .iter()
+                .flat_map(|artifact| artifact.harnesses.iter().copied())
+        ))
+    ))
 }
 
 /// `harnesses` in the order the harness specs load.
@@ -190,9 +233,21 @@ fn lower_first(text: &str) -> String {
     })
 }
 
+/// "the copy" → "The copy".
+fn upper_first(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().collect::<String>() + chars.as_str()
+    })
+}
+
 /// What stops the delete of `plan`, after "Can't delete it yet: ".
 fn blocked_clause(plan: &ResourceDeletionPlan) -> String {
-    let blocking = blocking(plan).collect::<Vec<_>>();
+    let blocking = plan
+        .artifacts
+        .iter()
+        .filter(|artifact| is_problem(artifact))
+        .collect::<Vec<_>>();
     let count = blocking.len();
     let copies = if count == 1 {
         "1 copy".to_owned()
@@ -250,21 +305,18 @@ fn folder_row(
         }
         detail.push_str(&project_names.join(", "));
     }
-    let blocks = matches!(
-        artifact.state,
-        DeletionArtifactState::Modified | DeletionArtifactState::Blocked
-    );
     FolderRow {
         path: home_shortened(&artifact.display_path, home),
         full_path: artifact.display_path.clone(),
         detail,
-        reason: blocks.then(|| row_reason(artifact)),
+        reason: is_problem(artifact).then(|| row_reason(artifact)),
     }
 }
 
 /// "Removes it from your Library, Claude Code, Codex and 2 projects. This can't be undone."
-/// over every copy the plans remove (an already missing copy removes nothing). When every copy
-/// is in a Project, the harnesses are said to be there: "…and Claude Code in comfy-app."
+/// over every copy the plans remove (an already missing copy removes nothing); changed copies
+/// are said to go to the Trash ("The copy changed in `OpenCode` goes to the Trash; the rest
+/// can't be undone."). When every copy is in a Project, the harnesses are said to be there: "…and Claude Code in comfy-app."
 fn removes_sentence(plans: &[&ResourceDeletionPlan], projects: &[Project], them: bool) -> String {
     let present = plans
         .iter()
@@ -307,8 +359,17 @@ fn removes_sentence(plans: &[&ResourceDeletionPlan], projects: &[Project], them:
         }
     }
     let places = places.iter().map(String::as_str).collect::<Vec<_>>();
+    let ending = changed_copies(plans).map_or_else(
+        || CANT_BE_UNDONE.to_owned(),
+        |copies| {
+            format!(
+                "{} to the Trash; the rest can’t be undone.",
+                upper_first(&copies)
+            )
+        },
+    );
     format!(
-        "Removes {} from {}. {CANT_BE_UNDONE}",
+        "Removes {} from {}. {ending}",
         if them { "them" } else { "it" },
         join_names(&places)
     )
@@ -341,13 +402,19 @@ pub(crate) fn sheet_body(
     let member_lines = members
         .iter()
         .filter_map(|member| match &member.review {
-            MemberReview::Planned(plan) => blocking(plan).next().map(|artifact| {
-                format!(
-                    "{} can’t be deleted yet: {}.",
-                    member.name,
-                    lower_first(&row_reason(artifact))
-                )
-            }),
+            MemberReview::Planned(plan) => blocking(plan).next().map_or_else(
+                || {
+                    changed_copies(&[plan])
+                        .map(|copies| format!("{}: {copies} to the Trash.", member.name))
+                },
+                |artifact| {
+                    Some(format!(
+                        "{} can’t be deleted yet: {}.",
+                        member.name,
+                        lower_first(&row_reason(artifact))
+                    ))
+                },
+            ),
             MemberReview::Failed(_) => Some(format!(
                 "{} can’t be deleted yet: Kitling couldn’t check it.",
                 member.name
@@ -387,11 +454,19 @@ fn single_body(plan: &ResourceDeletionPlan, projects: &[Project], home: Option<&
     let (mut blocking, folders): (Vec<_>, Vec<_>) = present_folders(&[plan], projects, home)
         .into_iter()
         .partition(|row| row.reason.is_some());
-    // One blocking copy: the sentence already says why.
-    if let [only] = blocking.as_mut_slice() {
+    let deletable = self::blocking(plan).next().is_none();
+    if deletable {
+        // Only changed copies: each row says it goes to the Trash.
+        for row in &mut blocking {
+            if let Some(reason) = &mut row.reason {
+                reason.push_str(" · goes to the Trash");
+            }
+        }
+    } else if let [only] = blocking.as_mut_slice() {
+        // One blocking copy: the sentence already says why.
         only.reason = None;
     }
-    let sentence = if blocking.is_empty() {
+    let sentence = if deletable {
         removes_sentence(&[plan], projects, false)
     } else {
         format!("Can’t delete it yet: {}.", blocked_clause(plan))
