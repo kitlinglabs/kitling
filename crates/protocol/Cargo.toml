@@ -1,0 +1,17 @@
+[package]
+name = "protocol"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "The kitling.cli/1 wire protocol between agent CLIs and a Kitling library"
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+domain.workspace = true
+engine.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

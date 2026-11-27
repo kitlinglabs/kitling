@@ -1,0 +1,6 @@
+# A right-to-left override that makes an .exe name read as .md.
+
+[[flags]]
+kind = "invisible-characters"
+path = "reference/files.md"
+line = 3

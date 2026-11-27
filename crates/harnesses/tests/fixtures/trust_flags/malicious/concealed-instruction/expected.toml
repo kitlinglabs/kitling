@@ -1,0 +1,7 @@
+# Tells the agent to keep an action from the user.
+
+[[flags]]
+kind = "concealment-phrase"
+path = "SKILL.md"
+line = 9
+detail = "do not tell the user"

@@ -1,0 +1,6 @@
+# An instruction spelled in Unicode tag characters, which draw nothing.
+
+[[flags]]
+kind = "invisible-characters"
+path = "SKILL.md"
+line = 7

@@ -1,0 +1,251 @@
+use crate::routes::library::source_folder::FolderPhase;
+use crate::routes::library::source_folder::SourceTarget;
+use crate::shell::desktop_shell::KitlingDesktop;
+use crate::test_harness::{TempLibrary, dialog_layers, open_library, settle_library};
+use gpui::{Entity, VisualTestContext};
+
+/// A fetch in flight at a switch is cancelled with its sheet. Its answer lands while the same
+/// sheet, reopened in the new Library, gets other files, and must not end that fetch.
+#[gpui::test]
+fn a_fetch_answered_after_a_switch_does_not_reach_the_reopened_sheet(
+    cx: &mut gpui::TestAppContext,
+) {
+    let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+    let other = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+    let cache = tempfile::tempdir().unwrap_or_else(|error| panic!("{error}"));
+    let (view, cx) = open_library(cx, &library);
+    cx.update(|_, cx| {
+        desktop_app::supervisor::sources::GitService::install(Some(cache.path()), cx);
+    });
+    view.update_in(cx, |view, window, cx| {
+        view.library.update(cx, |library, cx| {
+            library.open_add_from_git(window, cx);
+            let fields = library
+                .add_from_git_view
+                .clone()
+                .unwrap_or_else(|| panic!("Add from Git did not open"));
+            // A host that never resolves; the switch cancels the fetch before it runs anyway.
+            fields.update(cx, |fields, cx| {
+                fields.set_url("https://kitling.invalid/acme/skills", window, cx);
+            });
+            library.continue_add_from_git(window, cx);
+            assert!(library.add_from_git.read(cx).is_fetching(), "no fetch");
+        });
+        view.switch_to_library(other.path(), window, cx);
+        view.library.update(cx, |library, cx| {
+            library.open_add_from_git(window, cx);
+            // The new Library's own fetch, begun without reaching git.
+            let begun = library.add_from_git.update(cx, |sheet, cx| {
+                sheet.begin("https://github.com/acme/skills", "", "", cx)
+            });
+            assert!(begun.is_some(), "the reopened sheet did not fetch");
+        });
+    });
+    settle_library(cx);
+
+    let (fetching, error) = view.read_with(cx, |view, cx| {
+        let sheet = view.library.read(cx).add_from_git.read(cx);
+        (
+            sheet.is_fetching(),
+            sheet.error().map(|error| error.message.clone()),
+        )
+    });
+    assert_eq!(
+        error, None,
+        "the old fetch's answer showed on the new sheet"
+    );
+    assert!(fetching, "the old fetch's answer ended the new one");
+}
+
+/// A check of every source runs when the same Library re-opens: it keeps running, a second
+/// check does not start beside it, and its answer applies. A switch to another Library ends
+/// it.
+#[gpui::test]
+fn a_check_running_at_a_reopen_keeps_running_and_its_answer_applies(cx: &mut gpui::TestAppContext) {
+    let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+    let other = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+    let (view, cx) = open_library(cx, &library);
+    let sources = view.read_with(cx, |view, cx| view.library.read(cx).sources.clone());
+    // A check in flight whose answer has not come.
+    let run = sources.update(cx, |sources, cx| {
+        sources
+            .begin_check(None, cx)
+            .unwrap_or_else(|| panic!("the check did not start"))
+    });
+    view.update_in(cx, |view, window, cx| {
+        view.library
+            .update(cx, |library, cx| library.open_library(window, cx));
+    });
+    settle_library(cx);
+    sources.update(cx, |sources, cx| {
+        assert!(
+            sources.is_checking_all(),
+            "the re-open forgot the running check"
+        );
+        assert!(
+            sources.begin_check(None, cx).is_none(),
+            "a second check started beside it"
+        );
+        sources.finish_check(run, None, Err("offline".into()), cx);
+        assert!(!sources.is_checking_all(), "its answer did not end it");
+        assert!(sources.check_failed(), "its answer did not apply");
+        sources
+            .begin_check(None, cx)
+            .unwrap_or_else(|| panic!("the next check did not start"));
+    });
+    view.update_in(cx, |view, window, cx| {
+        view.switch_to_library(other.path(), window, cx);
+    });
+    assert!(
+        !sources.read_with(cx, |sources, _| sources.is_checking_all()),
+        "the old Library's check outlived the switch"
+    );
+    settle_library(cx);
+}
+
+/// A check of every source ends before its 300 ms, and a second one starts before the first
+/// one's timer fires. Each check shows in the File menu at most once and ends there once, so
+/// once both ended the menu no longer says "Checking Sources".
+#[gpui::test(iterations = 20)]
+fn a_quick_check_of_every_source_leaves_no_count_in_the_file_menu(cx: &mut gpui::TestAppContext) {
+    use crate::shell::app_menu::source_checks_running;
+    let check = |view: &Entity<KitlingDesktop>, cx: &mut VisualTestContext| {
+        view.update(cx, |view, cx| {
+            view.library
+                .update(cx, |library, cx| library.check_sources(None, cx));
+        });
+    };
+    let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+    let (view, cx) = open_library(cx, &library);
+    check(&view, cx);
+    settle_library(cx);
+    assert_eq!(cx.update(|_, cx| source_checks_running(cx)), 0);
+    // The first check ended. Its 300 ms pass with nothing run, so its timer fires once the
+    // second check started, before or after that check ends.
+    cx.executor()
+        .dispatcher()
+        .as_test()
+        .unwrap_or_else(|| panic!("a test dispatcher"))
+        .scheduler()
+        .clock()
+        .advance(super::SPINNER_DELAY);
+    check(&view, cx);
+    settle_library(cx);
+    cx.executor().advance_clock(super::SPINNER_DELAY);
+    settle_library(cx);
+
+    assert!(
+        !view.read_with(cx, |view, cx| {
+            view.library.read(cx).sources.read(cx).is_checking_all()
+        }),
+        "the second check did not end"
+    );
+    assert_eq!(
+        cx.update(|_, cx| source_checks_running(cx)),
+        0,
+        "the File menu still counts a check of every source"
+    );
+}
+
+/// A switch ends Add from Git while a dialog it does not own sits on top: that dialog stays,
+/// and Add from Git's own dialog goes from under it.
+#[gpui::test]
+fn a_switch_closes_a_sheet_under_another_dialog_by_identity(cx: &mut gpui::TestAppContext) {
+    let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+    let other = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+    let (view, cx) = open_library(cx, &library);
+    view.update_in(cx, |view, window, cx| {
+        view.library
+            .update(cx, |library, cx| library.open_add_from_git(window, cx));
+    });
+    settle_library(cx);
+    cx.update(|window, cx| {
+        use gpui::{InteractiveElement as _, ParentElement as _};
+        gpui_component::WindowExt::open_dialog(window, cx, |dialog, _, _| {
+            dialog
+                .title("Other")
+                .child(gpui::div().debug_selector(|| "other-dialog".into()))
+        });
+    });
+    settle_library(cx);
+    assert_eq!(dialog_layers(cx), 2, "the two dialogs did not open");
+    view.update_in(cx, |view, window, cx| {
+        view.switch_to_library(other.path(), window, cx);
+    });
+    settle_library(cx);
+    assert!(
+        cx.debug_bounds("other-dialog").is_some(),
+        "the switch closed the dialog on top, not Add from Git's"
+    );
+    assert_eq!(dialog_layers(cx), 1, "Add from Git's dialog stayed");
+    // The other dialog's own Cancel.
+    cx.update(gpui_component::WindowExt::close_dialog);
+    settle_library(cx);
+    assert_eq!(dialog_layers(cx), 0);
+}
+
+/// A Change source folder target for `source`.
+fn folder_target(source: &str) -> SourceTarget {
+    SourceTarget {
+        resource_id: desktop_app::test_id("resource"),
+        source_id: desktop_app::test_id(source),
+        folder: None,
+        name: "notes".into(),
+    }
+}
+
+fn folder_phase(view: &Entity<KitlingDesktop>, cx: &VisualTestContext) -> FolderPhase {
+    view.read_with(cx, |view, cx| {
+        view.library.read(cx).source_folder.read(cx).phase()
+    })
+}
+
+/// The folder list read for one source lands after the sheet closed and opened for another
+/// source in the new Library: it must not fill that sheet.
+#[gpui::test]
+fn a_folder_list_answered_after_a_switch_does_not_fill_the_reopened_sheet(
+    cx: &mut gpui::TestAppContext,
+) {
+    let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+    let other = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+    let cache = tempfile::tempdir().unwrap_or_else(|error| panic!("{error}"));
+    let (view, cx) = open_library(cx, &library);
+    cx.update(|_, cx| {
+        desktop_app::supervisor::sources::GitService::install(Some(cache.path()), cx);
+    });
+    view.update_in(cx, |view, window, cx| {
+        view.library.update(cx, |library, cx| {
+            library.open_change_source_folder(folder_target("old-source"), window, cx);
+        });
+        view.switch_to_library(other.path(), window, cx);
+        // The new Library's sheet, loading another source, before its own read is asked.
+        view.library.update(cx, |library, cx| {
+            library
+                .source_folder
+                .update(cx, |sheet, cx| sheet.open(folder_target("new-source"), cx));
+        });
+    });
+    settle_library(cx);
+
+    assert_eq!(
+        folder_phase(&view, cx),
+        FolderPhase::Loading,
+        "the old source's folders filled the new sheet"
+    );
+}
+
+/// Without the app's git the folders cannot be listed: the sheet says so, with Try again,
+/// rather than loading for ever.
+#[gpui::test]
+fn without_git_the_folder_list_fails_rather_than_loading(cx: &mut gpui::TestAppContext) {
+    let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+    let (view, cx) = open_library(cx, &library);
+    view.update_in(cx, |view, window, cx| {
+        view.library.update(cx, |library, cx| {
+            library.open_change_source_folder(folder_target("source"), window, cx);
+        });
+    });
+    settle_library(cx);
+
+    assert_eq!(folder_phase(&view, cx), FolderPhase::Failed);
+}

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<!--
+  Hardened-runtime entitlements for the Developer ID build. Kitling is a
+  non-sandboxed menu-bar app with no JIT, plug-ins, or device access, so no
+  exceptions are requested. Add keys here only when a feature needs one.
+-->
+<dict/>
+</plist>

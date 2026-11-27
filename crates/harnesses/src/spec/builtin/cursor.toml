@@ -1,0 +1,147 @@
+# Cursor: ~/.cursor plus the compatible ~/.agents, ~/.claude, and ~/.codex skill surfaces.
+id = "cursor"
+name = "Cursor"
+install_url = "https://cursor.com/download"
+kinds = ["skill", "agent", "command", "instruction"]
+
+[roots.config]
+default = ["~/.cursor"]
+
+[roots.shared_agents]
+default = ["~/.agents"]
+
+[roots.claude_home]
+default = ["~/.claude"]
+# Claude Code's and Codex's own folders, as their specs declare them.
+managed = ["skills/synced"]
+
+[roots.codex_home]
+default = ["~/.codex"]
+managed = ["skills/.system"]
+
+[user]
+require_primary_dir = false
+discover = [
+    { root = "config", require_dir = true },
+    { root = "shared_agents", require_dir = true },
+    { root = "claude_home", require_dir = true },
+    { root = "codex_home", require_dir = true },
+]
+watch = [
+    { root = "config" },
+    { root = "shared_agents" },
+    { root = "claude_home" },
+    { root = "codex_home" },
+]
+layouts = [
+    { root = "config", layout = "native" },
+    { dir_name = ".agents", layout = "compat-skills" },
+]
+default_layout = "compat-agents"
+
+[[user.targets]]
+identity = "user"
+root = "config"
+
+[project]
+config_dirs = [".cursor"]
+removal_roots = [".cursor"]
+layouts = [
+    { layout = "project", prefix = ".cursor" },
+    { layout = "compat-skills", prefix = ".agents" },
+    { layout = "compat-agents", prefix = ".claude" },
+    { layout = "compat-agents", prefix = ".codex" },
+]
+
+# Only the global AGENTS.md is an Instruction; a Project's instruction files belong to the
+# repository and are not discovered.
+[layouts.native]
+agents = "agents"
+commands = "commands"
+instruction_roots = ["."]
+instruction_files = ["AGENTS.md"]
+scan_agents = true
+scan_commands = true
+agent_format = "cursor-agent-markdown"
+command_format = "cursor-command-markdown"
+
+[layouts.project]
+agents = "agents"
+commands = "commands"
+scan_agents = true
+scan_commands = true
+agent_format = "cursor-agent-markdown"
+command_format = "cursor-command-markdown"
+
+# Compatibility roots expose skills (and optionally subagents) but not commands or instructions.
+[layouts.compat-skills]
+agents = "agents"
+agent_format = "cursor-agent-markdown"
+
+[layouts.compat-agents]
+agents = "agents"
+scan_agents = true
+agent_format = "cursor-agent-markdown"
+
+[skill]
+paths = { user = "skills/{slug}", project = ".cursor/skills/{slug}" }
+
+[agent]
+codec = "markdown-frontmatter"
+native_format = "cursor-agent-markdown"
+media_type = "text/markdown"
+paths = { user = "agents/{slug}.md", project = ".cursor/agents/{slug}.md" }
+fields = [
+    { key = "name", value = "{slug}" },
+    { key = "description", value = "{description}" },
+    { key = "model", raw = "inherit" },
+]
+body = "{instructions}"
+mapped_compatibility = "mapped"
+mapped_note = "Mapped to Cursor's custom subagent Markdown format; review tool and model fields."
+
+[command]
+compatibility = "exact"
+user = { path = "commands/{slug}.md", note = "Rendered as a native slash-command definition." }
+project = { path = ".cursor/commands/{slug}.md", note = "Rendered as a native slash-command definition." }
+
+[instruction]
+paths = { user = "AGENTS.md", project = "AGENTS.md" }
+
+[invocation.model]
+key = "disable-model-invocation"
+denied = "true"
+
+[[runtime]]
+path = "version.json"
+format = "json"
+
+# Agent transcripts. Records carry no timestamps, so
+# each transcript is dated by its file, and no session lists what it offered.
+[[usage]]
+source_id = "agent-transcripts-jsonl-v1"
+root = "config"
+path = "projects"
+parser = "cursor-agent-transcripts-jsonl"
+
+# Headless eval trials over ACP (docs/evals-plan.md, Phase 6). Cursor reads skills from
+# ~/.cursor, ~/.agents, ~/.claude and ~/.codex, so HOME points into the trial home and the login
+# is CURSOR_API_KEY. Its own sandbox stays on, and Kitling answers every permission request:
+# reads and edits inside the workspace once, nothing else.
+[headless]
+command = "cursor-agent"
+transport = { kind = "acp", auth_method = "cursor_login" }
+args = ["--disable-auto-update"]
+model_args = ["--model", "{model}"]
+sandbox = ["--sandbox", "enabled"]
+isolate_env = { HOME = "home" }
+auth = { kind = "env-key", vars = ["CURSOR_API_KEY"] }
+login_errors = ["not logged in", "no api key", "please run /login", "401 unauthorized", "invalid api key", "not authenticated"]
+subcommand = ["acp"]
+min_version = "2026.7.0"
+
+# Marketplaces (docs/marketplace-publishing-plan.md, Research basis, 2026-11-23): imported in the
+# dashboard ("Import from Repo") or Customize; no documented CLI. Kitling writes
+# `.cursor-plugin/marketplace.json` (strict: entries only `name`, `source`, `description`,
+# `minClientVersions`; a string `source`, `"./"` for a bundle) and `.cursor-plugin/plugin.json`
+# with `"skills": "./skills/"`. Not checked by hand yet: no automated test spawns `cursor-agent`.

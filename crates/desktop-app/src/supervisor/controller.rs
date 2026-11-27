@@ -1,0 +1,291 @@
+//! GPUI lane drivers for a registration's `LibraryRuntime`.
+//!
+//! One controller task runs per execution class. For every scheduled job the task admits the
+//! job's query read, executes the job on the background executor through the runtime, settles the
+//! query admission, records source-check telemetry, and publishes the outcome into the registry.
+//! Execution itself, and the scheduler follow-ups each outcome implies, belong to the runtime.
+
+use super::{SupervisorHandle, registry::LibraryRegistry};
+use crate::diagnostics::{self, Milestone};
+use engine::ids::LibraryId;
+use engine::library_runtime::{
+    BackgroundLibraryMaintenance, InteractiveLibraryRead, SerializedLibraryWrite,
+};
+use gpui::{App, AsyncApp, BackgroundExecutor, Task};
+use publication::Publication;
+use query_admission::{QueryAdmission, QuerySettlement};
+use runtime::{
+    execution::{ExecutionOutcome, log_rejected_admission, source_check::SourceCheck},
+    library::LibraryRuntime,
+    scheduling::{
+        Delay, LibraryExecutionClass, MutationRequest, ScheduledLibraryWork, delay_unless_shutdown,
+    },
+};
+use std::{cell::RefCell, rc::Weak, sync::Arc, time::Instant};
+
+mod publication;
+mod query_admission;
+
+/// Everything one controller task needs for its execution class.
+pub(super) struct ControllerLane {
+    pub(super) state: Weak<RefCell<LibraryRegistry>>,
+    pub(super) library: LibraryId,
+    pub(super) runtime: Arc<LibraryRuntime>,
+    pub(super) execution_class: LibraryExecutionClass,
+}
+
+pub(super) fn spawn_controller_task(cx: &App, lane: ControllerLane) -> Task<()> {
+    App::spawn(cx, async move |cx| {
+        let executor = cx.background_executor().clone();
+        let scheduler = lane.runtime.scheduler().clone();
+        let shutdown = scheduler.shutdown_signal();
+        let wake = lane.runtime.wake(lane.execution_class);
+        // The first usage observation of a lane may initialize token footprints under the
+        // storage write session; later observations only commit through SQLite.
+        let mut activity_initialized = false;
+        while wake.recv().await.is_ok() {
+            while let Some(work) = scheduler.take_next_scheduled(lane.execution_class) {
+                let query = match lane.admit_query(&work) {
+                    QueryAdmission::Proceed(query) => query,
+                    QueryAdmission::Stop => return,
+                };
+                #[cfg(any(test, feature = "test-support", feature = "verify"))]
+                if let Some(admission) = &query
+                    && let Some(settlement) = lane.fault_query(admission, cx)
+                {
+                    match settlement {
+                        QuerySettlement::Stop => return,
+                        QuerySettlement::Publish | QuerySettlement::Settled => continue,
+                    }
+                }
+                #[cfg(any(test, feature = "test-support", feature = "verify"))]
+                let Some(work) = lane.fault_work(work, cx) else {
+                    continue;
+                };
+                let source_check = SourceCheck::begin(&scheduler, &work);
+                let work_span = scheduler.work_span(lane.execution_class);
+                if let Some(source_check) = &source_check {
+                    source_check.record_on(&work_span);
+                }
+                let is_activity = matches!(
+                    &work,
+                    ScheduledLibraryWork::Maintenance(BackgroundLibraryMaintenance::Activity(_))
+                );
+                let outcome = lane
+                    .execute(&executor, work, work_span.clone(), activity_initialized)
+                    .await;
+                activity_initialized |= is_activity && outcome.is_activity();
+                if let Some(admission) = &query {
+                    match lane.settle_query(admission, &outcome) {
+                        QuerySettlement::Publish => {}
+                        QuerySettlement::Settled => continue,
+                        QuerySettlement::Stop => return,
+                    }
+                }
+                if let Some(source_check) = source_check {
+                    source_check.finish(&scheduler, &work_span, &outcome);
+                }
+                match work_span.in_scope(|| lane.publisher(query.as_ref()).publish(outcome)) {
+                    Publication::Delivered => lane.sync_project_source_roots(cx),
+                    Publication::RegistryGone => return,
+                    Publication::RetryAfter { request, delay } => {
+                        // A pending retry must not outlive supervisor shutdown.
+                        let timer = executor.timer(delay);
+                        if delay_unless_shutdown(&shutdown, timer).await == Delay::Shutdown {
+                            return;
+                        }
+                        log_rejected_admission(
+                            scheduler.enqueue_harness_reconciliation_request(request),
+                            "reconciliation_retry",
+                        );
+                    }
+                    Publication::PluginRetryAfter { delay } => {
+                        lane.sync_project_source_roots(cx);
+                        let timer = executor.timer(delay);
+                        if delay_unless_shutdown(&shutdown, timer).await == Delay::Shutdown {
+                            return;
+                        }
+                        runtime::execution::maintenance::requeue_plugin_observation(&scheduler);
+                    }
+                    Publication::SourceRetryAfter { superseded, delay } => {
+                        let timer = executor.timer(delay);
+                        if delay_unless_shutdown(&shutdown, timer).await == Delay::Shutdown {
+                            return;
+                        }
+                        runtime::execution::maintenance::requeue_source_observation(
+                            &scheduler, superseded,
+                        );
+                    }
+                    Publication::PluginFallbackRetryAfter { delay } => {
+                        lane.sync_project_source_roots(cx);
+                        // The slow retry waits off the lane, so other maintenance keeps running.
+                        let timer = executor.timer(delay);
+                        let retry_scheduler = scheduler.clone();
+                        let retry_shutdown = shutdown.clone();
+                        executor
+                            .spawn(async move {
+                                if delay_unless_shutdown(&retry_shutdown, timer).await
+                                    == Delay::Elapsed
+                                {
+                                    runtime::execution::maintenance::requeue_plugin_fallback_retry(
+                                        &retry_scheduler,
+                                    );
+                                }
+                            })
+                            .detach();
+                    }
+                }
+            }
+        }
+    })
+}
+
+impl ControllerLane {
+    /// Writes and maintenance can change the Project catalog; after publishing one, the
+    /// registration re-derives its watched source roots from the Library's Projects.
+    fn sync_project_source_roots(&self, cx: &AsyncApp) {
+        if matches!(self.execution_class, LibraryExecutionClass::InteractiveRead) {
+            return;
+        }
+        cx.update(|cx| {
+            if let Some(state) = self.state.upgrade() {
+                let handle = SupervisorHandle { state };
+                handle
+                    .state
+                    .borrow_mut()
+                    .sync_project_source_roots(&handle, cx, &self.library);
+            }
+        });
+    }
+
+    /// Answers a version list or files read, or a Library refresh, that a verify scenario faults
+    /// (`crate::verify_faults`) instead of running it: the read's own reply carries the busy or
+    /// failed error (a held one is kept unanswered), and the refresh publishes the error as its
+    /// status, as a failed reconcile does (a held one publishes nothing). `None` when the fault
+    /// answered; otherwise the work, to run as usual.
+    #[cfg(any(test, feature = "test-support", feature = "verify"))]
+    fn fault_work(
+        &self,
+        work: ScheduledLibraryWork,
+        cx: &AsyncApp,
+    ) -> Option<ScheduledLibraryWork> {
+        use engine::commands::OperationKind;
+        use runtime::execution::maintenance::MaintenanceOutcome;
+        use runtime::outcomes::LibraryStatusUpdate;
+
+        let read =
+            match &work {
+                ScheduledLibraryWork::InteractiveRead(InteractiveLibraryRead::RevisionFiles(_)) => {
+                    OperationKind::ReadRevisionFiles
+                }
+                ScheduledLibraryWork::InteractiveRead(
+                    InteractiveLibraryRead::ResourceRevisions(_),
+                ) => OperationKind::ReadResourceRevisions,
+                ScheduledLibraryWork::Maintenance(BackgroundLibraryMaintenance::Reconcile(
+                    request,
+                )) if request.refresh => OperationKind::Refresh,
+                _ => return Some(work),
+            };
+        let Some(answer) = cx
+            .update(|cx| crate::verify_faults::VerifyFaults::current(cx))
+            .and_then(|faults| faults.answer(read))
+        else {
+            return Some(work);
+        };
+        let error = answer.request_error();
+        match work {
+            ScheduledLibraryWork::InteractiveRead(InteractiveLibraryRead::RevisionFiles(
+                request,
+            )) => {
+                let (_, _, responder) = request.into_parts();
+                answer_faulted(responder, error, cx);
+            }
+            ScheduledLibraryWork::InteractiveRead(InteractiveLibraryRead::ResourceRevisions(
+                request,
+            )) => {
+                let (_, _, responder) = request.into_parts();
+                answer_faulted(responder, error, cx);
+            }
+            _ => {
+                if let Some(error) = error {
+                    // A registry that is gone stops the lane at its next admission.
+                    let _ = self.publisher(None).publish(ExecutionOutcome::Maintenance(
+                        MaintenanceOutcome::Reconciled {
+                            read_model: Some(LibraryStatusUpdate::Error(error)),
+                            source: None,
+                            plugin_failed: false,
+                        },
+                    ));
+                }
+            }
+        }
+        None
+    }
+
+    /// Runs `work` through the runtime on the background executor.
+    fn execute(
+        &self,
+        executor: &BackgroundExecutor,
+        work: ScheduledLibraryWork,
+        span: tracing::Span,
+        activity_initialized: bool,
+    ) -> Task<ExecutionOutcome> {
+        let runtime = Arc::clone(&self.runtime);
+        let class = self.execution_class;
+        executor.spawn(async move {
+            let _span = span.entered();
+            let started = Instant::now();
+            tracing::debug!("work execution started");
+            let _interval = work_milestone(&work).map(diagnostics::interval);
+            let outcome = runtime.execute_scheduled(class, work, activity_initialized);
+            tracing::debug!(
+                elapsed_us = started.elapsed().as_micros(),
+                "work execution finished"
+            );
+            outcome
+        })
+    }
+}
+
+/// The local performance milestone a job's execution measures, if any.
+const fn work_milestone(work: &ScheduledLibraryWork) -> Option<Milestone> {
+    match work {
+        ScheduledLibraryWork::InteractiveRead(InteractiveLibraryRead::Page(_)) => {
+            Some(Milestone::ResourcePage)
+        }
+        ScheduledLibraryWork::Maintenance(BackgroundLibraryMaintenance::Reconcile(request)) => {
+            Some(if request.refresh {
+                Milestone::Reconcile
+            } else {
+                Milestone::SourceObservation
+            })
+        }
+        ScheduledLibraryWork::Maintenance(BackgroundLibraryMaintenance::Activity(_)) => {
+            Some(Milestone::ActivityObservation)
+        }
+        ScheduledLibraryWork::SerializedWrite(SerializedLibraryWrite::Mutation(
+            MutationRequest::Library { .. },
+        )) => Some(Milestone::ResourceMutation),
+        _ => None,
+    }
+}
+
+/// Answers a faulted read through its own reply: with `error`, or, for a held fault (`None`),
+/// never, so its reader waits without ever being woken.
+#[cfg(any(test, feature = "test-support", feature = "verify"))]
+fn answer_faulted<T: Send + 'static>(
+    responder: engine::responder::Responder<T>,
+    error: Option<engine::errors::RequestError>,
+    cx: &AsyncApp,
+) {
+    match error {
+        Some(error) => runtime::execution::answer(responder, Err(error)),
+        None => cx
+            .background_executor()
+            .spawn(async move {
+                let _held = responder;
+                std::future::pending::<()>().await;
+            })
+            .detach(),
+    }
+}

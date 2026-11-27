@@ -1,0 +1,48 @@
+[package]
+name = "runtime"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "GPUI-free owner of Kitling Libraries: composition, scheduling, execution, and automatic delivery"
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-channel.workspace = true
+chrono.workspace = true
+domain.workspace = true
+engine.workspace = true
+# Runs the trials `evals` plans and records.
+eval-runner.workspace = true
+harnesses.workspace = true
+protocol.workspace = true
+# Kill a git fetch's whole process group, and the cache directory's owner check (`getuid`); both
+# safe wrappers, since the workspace forbids `unsafe`.
+rustix = { workspace = true, features = ["process"] }
+serde.workspace = true
+serde_json.workspace = true
+library-backend.workspace = true
+storage.workspace = true
+thiserror.workspace = true
+# HTTPS for the signed Kitling catalog and pick archives (the same client the desktop uses).
+ureq.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+# Export a copy: a Skill's folder as one zip.
+zip.workspace = true
+
+[dev-dependencies]
+# The catalog tests' pick archives and the git tests' loose objects.
+flate2.workspace = true
+tar.workspace = true
+# Reads the authority, ledger, and update check rows a source test must not move.
+rusqlite = { version = "0.42", features = ["bundled"] }
+# Makes the Adapter panic inside the coordinator, as a storage bug would.
+library-backend = { workspace = true, features = ["test-hooks"] }
+# `authority_fingerprint`, which those tests compare.
+storage = { workspace = true, features = ["test-support"] }
+tempfile.workspace = true
+tracing-subscriber = { workspace = true, features = ["fmt", "registry"] }
+
+[lints]
+workspace = true

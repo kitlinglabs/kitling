@@ -1,0 +1,1785 @@
+//! The engine [`LibraryBackend`] Adapter: every capability the Library coordinator dispatches.
+
+use super::repository::{RecoveryRepair, resolved_resource};
+use super::usage::activity_coverage_status;
+use super::{
+    SqliteLibraryBackend, SqliteLibraryBackendError, resource_queries, source_reconciliation,
+};
+use chrono::Utc;
+use domain::identifiers::ResourceId;
+use domain::{harness::HarnessId, library::LibrarySnapshot};
+use engine::ports::HarnessTargetGateway as _;
+use engine::project_trust::ProjectTrustSummary;
+use engine::usage::UsageEvidenceGateway as _;
+use engine::{
+    applications::{
+        ActivityObservationOutcome, DraftClearOutcome, LibraryBackend, LinkedInstallPlanInput,
+        MutationExecution, OperationResult, ResourceDeletionInput, SourceRefreshOutcome,
+        TargetArtifactPreviewInput, TargetInstallPlanInput,
+    },
+    ids::LibraryId,
+    insights::{
+        activity::{
+            ActivityDaySummary, ActivityWindow, ResourceActivityReadModel, ResourceActivityRequest,
+        },
+        deletion::ResourceDeletionPlan,
+        usage_overview::{
+            HarnessEvidence, ResourceDelivery, UsageEvidenceSet, UsageOverviewRequest,
+            context_snapshots, utc_day_start_ms,
+        },
+    },
+    library_runtime::SourceRefreshRequest,
+    mutations::LibraryMutation,
+    operation::OperationContext,
+    queries::{MAX_RESOLUTION_CANDIDATES, ResourcePageRequest, ResourceSelector},
+    read_models::{LibraryStatusReadModel, ResourceDetail, ResourcePage, ResourceResolution},
+    recovery::RecoveryInspection,
+    target_application::TargetApplication,
+    usage::{ActivityScanRequest, UsageObservationApplication, UsageSupport},
+};
+use harnesses::{
+    adapter::observe_runtime_catalog, runtime::RuntimeProbeLimits,
+    usage::NativeUsageEvidenceGateway,
+};
+use std::collections::HashMap;
+use std::path::Path;
+use storage::{
+    LibraryError,
+    authoring::{AuthoringError, LibraryWriteSession},
+    library_store::{LibraryStore, retention::StorageMaintenance},
+};
+
+/// How many permission decisions of `resource` wait for the user: neither approved
+/// nor declined at their current digests. Reads the bundle only when delivery depends on
+/// approvals.
+fn awaiting_approval_count(
+    store: &LibraryStore,
+    resource: &domain::resource::Resource,
+) -> Result<usize, LibraryError> {
+    if !harnesses::file_approvals::needs_approvals(resource) {
+        return Ok(0);
+    }
+    let Some((current, bundle)) = store.resource_with_files(resource.id.as_str())? else {
+        return Ok(0);
+    };
+    Ok(store
+        .awaiting_approval(&crate::RULES, &current, &bundle)?
+        .iter()
+        .map(|decision| decision.approvals().len())
+        .sum())
+}
+
+/// The permission approvals of `resource` the person declined at its current digests, in path
+/// order.
+#[allow(clippy::suspicious_operation_groupings)] // `path` and `relative_path` name the same thing.
+fn declined_permissions(
+    store: &LibraryStore,
+    resource: &domain::resource::Resource,
+) -> Result<Vec<domain::trust::FileApproval>, LibraryError> {
+    Ok(store
+        .file_declines(resource.id.as_str())?
+        .into_iter()
+        .filter(|decline| {
+            decline.kind == domain::trust::ApprovalKind::Permissions
+                && resource
+                    .files
+                    .iter()
+                    .any(|file| file.relative_path == decline.path && file.digest == decline.digest)
+        })
+        .collect())
+}
+
+/// The Projects whose settings may decide plugins: only those the user trusts, since a cloned
+/// repository's settings are otherwise not the user's.
+fn trusted_projects(
+    projects: &[domain::library::Project],
+    trusted: &std::collections::BTreeSet<String>,
+) -> Vec<domain::library::Project> {
+    projects
+        .iter()
+        .filter(|project| trusted.contains(&project.id))
+        .cloned()
+        .collect()
+}
+
+/// The marketplace plugin `resource` follows (catalog repository, plugin, member folder), read
+/// only when an observed plugin could provide it; `None` otherwise.
+pub(super) fn upstream_plugin(
+    store: &LibraryStore,
+    resource: &domain::resource::Resource,
+    plugins: &engine::plugin_provision::PluginInventory,
+) -> Result<Option<engine::plugin_provision::UpstreamPlugin>, LibraryError> {
+    if plugins.skills().is_empty() || resource.kind != domain::resource::ResourceKind::Skill {
+        return Ok(None);
+    }
+    let Some((kind, member_path)) = store.upstream_membership(resource.id.as_str())? else {
+        return Ok(None);
+    };
+    let domain::upstream::UpstreamSourceKind::Marketplace {
+        catalog, plugin, ..
+    } = kind
+    else {
+        return Ok(None);
+    };
+    Ok(Some(engine::plugin_provision::UpstreamPlugin {
+        repository: catalog.url.identity(),
+        plugin: plugin.to_string(),
+        member_path: member_path.map(|path| path.to_string()),
+    }))
+}
+
+impl LibraryBackend for SqliteLibraryBackend {
+    type Error = SqliteLibraryBackendError;
+
+    fn refresh(
+        &mut self,
+        library: &LibraryId,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<LibraryStatusReadModel>, Self::Error> {
+        self.move_copies_into_plugins(library, operation);
+        self.compact_read_model(library, operation, RecoveryRepair::ProvenLinkedInstalls)
+    }
+
+    fn read_status(
+        &mut self,
+        library: &LibraryId,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<LibraryStatusReadModel>, Self::Error> {
+        self.compact_read_model(library, operation, RecoveryRepair::None)
+    }
+
+    fn read_resource_ids(
+        &mut self,
+        after: Option<&ResourceId>,
+        limit: usize,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<Vec<ResourceId>>, Self::Error> {
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        #[cfg(feature = "test-hooks")]
+        super::test_hooks::run_read_hook();
+        let ids = self.with_projection_index_store(|store| {
+            store.resource_ids_after(after.map(ResourceId::as_str), limit)
+        })?;
+        let ids = ids
+            .into_iter()
+            .map(ResourceId::try_new)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| {
+                SqliteLibraryBackendError::Index(LibraryError::Validation(Box::new(error)))
+            })?;
+        Ok(OperationResult::Completed(ids))
+    }
+
+    fn read_resource_page(
+        &mut self,
+        library: &LibraryId,
+        request: &ResourcePageRequest,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<ResourcePage>, Self::Error> {
+        self.read_resource_page_impl(library, request, operation)
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn read_resource(
+        &mut self,
+        library: &LibraryId,
+        resource_id: &ResourceId,
+        review_plugin_copies: bool,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<ResourceDetail>, Self::Error> {
+        let _span = tracing::debug_span!(
+            "library.read_resource",
+            library_id = %library,
+            resource_id = %resource_id,
+            generation = operation.generation().get(),
+        )
+        .entered();
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        #[cfg(feature = "test-hooks")]
+        super::test_hooks::run_read_hook();
+        let plugins = self.plugins.snapshot();
+        let (
+            resource,
+            head_revision_id,
+            head_origin,
+            projects,
+            installation_receipts,
+            withheld_by_project,
+            excluded_target_ids,
+            awaiting_approval,
+            declined_permissions,
+            upstream_plugin,
+        ) = self.with_projection_index_store(|store| {
+            let resource = store.resource(resource_id.as_str())?.ok_or_else(|| {
+                LibraryError::NotFound(format!("resource {} was not found", resource_id.as_str()))
+            })?;
+            let head_revision_id = store
+                .resource_head(resource_id)?
+                .ok_or_else(|| {
+                    LibraryError::Invalid(format!(
+                        "resource {} has no selected revision head",
+                        resource_id.as_str()
+                    ))
+                })?
+                .revision_id;
+            let head_origin = store.revision_origin(&head_revision_id)?;
+            let projects = store.projects()?;
+            let installation_receipts = store.installations_for_resource(resource_id.as_str())?;
+            let withheld_by_project = !store.withholding_projects(&resource)?.is_empty();
+            let excluded_target_ids = store.delivery_exclusions(resource_id.as_str())?;
+            let awaiting_approval = awaiting_approval_count(store, &resource)?;
+            let declined_permissions = declined_permissions(store, &resource)?;
+            let upstream_plugin = upstream_plugin(store, &resource, &plugins)?;
+            Ok((
+                resource,
+                head_revision_id,
+                head_origin,
+                projects,
+                installation_receipts,
+                withheld_by_project,
+                excluded_target_ids,
+                awaiting_approval,
+                declined_permissions,
+                upstream_plugin,
+            ))
+        })?;
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        let mut snapshot = LibrarySnapshot {
+            schema_version: domain::library::PortablePackageVersion,
+            resources: vec![resource.clone()],
+            projects,
+            targets: Vec::new(),
+            installation_receipts,
+            history: Vec::new(),
+            harnesses: Vec::new(),
+            ignored_source_paths: None,
+        };
+        self.apply_inventory(&mut snapshot);
+        let mut plugin_targets = engine::plugin_provision::plugin_targets(
+            &plugins,
+            &harnesses::plugins::plugin_harnesses(),
+            resource.kind,
+            &resource.bundle_digest,
+            upstream_plugin.as_ref(),
+            &snapshot.targets,
+            &snapshot.projects,
+        );
+        // A harness whose copy is a link into a plugin's folder reads that plugin's skill, and
+        // Kitling never writes into a plugin's folder: the Target counts as provided by it.
+        for (target_id, plugin) in harnesses::plugins::targets_linked_into_plugins(
+            &self.harness_environment,
+            &resource,
+            &snapshot.targets,
+        ) {
+            if plugin_targets
+                .provided
+                .iter()
+                .any(|provided| provided.target_id == target_id)
+            {
+                continue;
+            }
+            plugin_targets
+                .deferred
+                .retain(|deferred| *deferred != target_id);
+            plugin_targets
+                .provided
+                .push(engine::read_models::PluginProvidedTarget {
+                    target_id,
+                    plugin: domain::trust::visible_text(&plugin),
+                    marketplace_repository: None,
+                });
+        }
+        // Only the app's detail view reviews copies on disk; reconciliation and protocol reads
+        // inspect nothing.
+        let removable_copies = if review_plugin_copies {
+            self.review_provided_copies(
+                &resource,
+                &head_revision_id,
+                &mut snapshot.installation_receipts,
+                &plugin_targets.provided,
+            )?
+        } else {
+            Vec::new()
+        };
+        let own_copy_targets =
+            self.own_copy_targets(&resource, &snapshot.projects, &snapshot.targets);
+        let mut detail = ResourceDetail {
+            resource,
+            head_revision_id,
+            head_origin,
+            projects: snapshot.projects,
+            targets: snapshot.targets,
+            installation_receipts: snapshot.installation_receipts,
+            withheld_by_project,
+            excluded_target_ids,
+            awaiting_approval,
+            declined_permissions,
+            plugin_provided: plugin_targets.provided,
+            plugin_deferred: plugin_targets.deferred,
+            own_copy_targets,
+            removable_copies,
+            taken_instruction_files: Vec::new(),
+            instruction_overrides: Vec::new(),
+            taken_copies: Vec::new(),
+        };
+        // Like the copy review above, only the app's detail view inspects the copies on disk.
+        if review_plugin_copies {
+            detail.taken_instruction_files = self.taken_instruction_files(&detail);
+            detail.instruction_overrides = super::taken_instruction::instruction_overrides(&detail);
+            detail.taken_copies = self.taken_copies(&detail);
+        }
+        Ok(OperationResult::Completed(detail))
+    }
+
+    fn preview_install(
+        &mut self,
+        library: &LibraryId,
+        source: &engine::install_preview::InstallSource,
+        project_id: Option<&str>,
+        operation: &OperationContext,
+    ) -> Result<
+        OperationResult<
+            Result<
+                engine::install_preview::InstallPreview,
+                engine::install_preview::InstallRefusal,
+            >,
+        >,
+        Self::Error,
+    > {
+        let _span = tracing::debug_span!(
+            "library.preview_install",
+            library_id = %library,
+            generation = operation.generation().get(),
+        )
+        .entered();
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        let project = self.install_project(project_id, None)?;
+        let preview = self
+            .install_preview(source, project.as_ref())?
+            .map(|(preview, _)| preview);
+        Ok(OperationResult::Completed(preview))
+    }
+
+    fn read_approval_review(
+        &mut self,
+        _library: &LibraryId,
+        resource_id: &ResourceId,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<engine::install_preview::ApprovalReview>, Self::Error> {
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        Ok(OperationResult::Completed(
+            self.approval_review(resource_id)?,
+        ))
+    }
+
+    fn read_waiting_approvals(
+        &mut self,
+        _library: &LibraryId,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<engine::install_preview::WaitingApprovals>, Self::Error> {
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        Ok(OperationResult::Completed(
+            self.with_projection_index_store(|store| store.waiting_approvals(&crate::RULES))?,
+        ))
+    }
+
+    fn read_numbered_copies(
+        &mut self,
+        _library: &LibraryId,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<Vec<engine::read_models::NumberedCopy>>, Self::Error> {
+        self.numbered_copy_review(operation)
+    }
+
+    fn resolve_numbered_copies(
+        &mut self,
+        library: &LibraryId,
+        remove: bool,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<usize>, Self::Error> {
+        self.resolve_numbered_copy_review(library, remove, operation)
+    }
+
+    fn read_upstream(
+        &mut self,
+        _library: &LibraryId,
+        query: &engine::upstream::UpstreamQuery,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<engine::upstream::UpstreamAnswer>, Self::Error> {
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        Ok(OperationResult::Completed(self.upstream_answer(query)?))
+    }
+
+    fn record_update_check(
+        &mut self,
+        _library: &LibraryId,
+        source_id: &domain::identifiers::UpstreamSourceId,
+        write: &engine::upstream::UpdateCheckWrite,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<()>, Self::Error> {
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        self.with_index_store(|store| store.record_update_check(source_id.as_str(), write))?;
+        Ok(OperationResult::Completed(()))
+    }
+
+    fn record_marketplace_follow(
+        &mut self,
+        _library: &LibraryId,
+        write: &engine::marketplace_follow::MarketplaceFollowWrite,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<()>, Self::Error> {
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        self.with_index_store(|store| store.record_marketplace_follow(write))?;
+        Ok(OperationResult::Completed(()))
+    }
+
+    fn record_publication(
+        &mut self,
+        _library: &LibraryId,
+        write: &engine::publication::PublicationWrite,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<()>, Self::Error> {
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        self.with_index_store(|store| store.record_publication(write))?;
+        Ok(OperationResult::Completed(()))
+    }
+
+    fn read_project_trust(
+        &mut self,
+        library: &LibraryId,
+        project_id: &str,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<ProjectTrustSummary>, Self::Error> {
+        let _span = tracing::debug_span!(
+            "library.read_project_trust",
+            library_id = %library,
+            generation = operation.generation().get(),
+        )
+        .entered();
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        let summary = self.with_projection_index_store(|store| {
+            let projects = store.projects()?;
+            let project = projects
+                .iter()
+                .find(|project| project.id == project_id)
+                .ok_or_else(|| {
+                    LibraryError::NotFound(format!("project {project_id} was not found"))
+                })?;
+            let trust = store
+                .project_trust_records(None)?
+                .into_iter()
+                .find(|trust| trust.project_id == project_id);
+            Ok(ProjectTrustSummary::build(
+                project,
+                trust.as_ref(),
+                &store.project_resource_reviews(&crate::RULES, project_id)?,
+            ))
+        })?;
+        Ok(OperationResult::Completed(summary))
+    }
+
+    fn read_revision_files(
+        &mut self,
+        library: &LibraryId,
+        resource_id: &ResourceId,
+        revision_id: &domain::identifiers::RevisionId,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<engine::read_models::RevisionFiles>, Self::Error> {
+        let _span = tracing::debug_span!(
+            "library.read_revision_files",
+            library_id = %library,
+            resource_id = %resource_id,
+            revision_id = %revision_id,
+            generation = operation.generation().get(),
+        )
+        .entered();
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        let files =
+            self.with_index_store(|store| store.revision_files(resource_id, revision_id))?;
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        Ok(OperationResult::Completed(files))
+    }
+
+    fn read_resource_revisions(
+        &mut self,
+        library: &LibraryId,
+        resource_id: &ResourceId,
+        limit: usize,
+        include_unpublished: bool,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<Vec<domain::revision::ResourceRevision>>, Self::Error> {
+        let _span = tracing::debug_span!(
+            "library.read_resource_revisions",
+            library_id = %library,
+            resource_id = %resource_id,
+            generation = operation.generation().get(),
+            limit,
+        )
+        .entered();
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        let revisions = self.with_index_store(|store| {
+            if include_unpublished {
+                store.resource_revisions_including_unpublished(resource_id.as_str(), limit)
+            } else {
+                store.resource_revisions(resource_id.as_str(), limit)
+            }
+        })?;
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        Ok(OperationResult::Completed(revisions))
+    }
+
+    fn read_resource_draft(
+        &mut self,
+        _library: &LibraryId,
+        resource_id: &ResourceId,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<Option<domain::draft::ResourceDraft>>, Self::Error> {
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        let draft = Self::read_resource_draft(self, resource_id)?;
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        Ok(OperationResult::Completed(draft))
+    }
+
+    fn persist_resource_draft(
+        &mut self,
+        _library: &LibraryId,
+        draft: &domain::draft::ResourceDraft,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<domain::draft::ResourceDraftWriteOutcome>, Self::Error> {
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        let outcome = Self::persist_resource_draft(self, draft)?;
+        Ok(OperationResult::Completed(outcome))
+    }
+
+    fn read_eval_runs(
+        &mut self,
+        _library: &LibraryId,
+        resource_id: Option<&domain::identifiers::ResourceId>,
+        limit: usize,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<Vec<engine::eval_records::EvalRunRecord>>, Self::Error> {
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        self.with_index_store(|store| store.eval_runs(resource_id, limit))
+            .map(OperationResult::Completed)
+    }
+
+    fn read_eval_latest_arms(
+        &mut self,
+        _library: &LibraryId,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<Vec<engine::eval_records::LatestEvalArm>>, Self::Error> {
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        self.with_index_store(|store| store.eval_latest_arms())
+            .map(OperationResult::Completed)
+    }
+
+    fn read_eval_skills(
+        &mut self,
+        _library: &LibraryId,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<Vec<engine::eval_records::EvalSkill>>, Self::Error> {
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        // Every skill: the Evals page lists those with an eval or runs, and offers the rest
+        // an eval.
+        self.with_index_store(|store| store.eval_skills_including_untested())
+            .map(OperationResult::Completed)
+    }
+
+    fn read_eval_revision(
+        &mut self,
+        _library: &LibraryId,
+        resource_id: &domain::identifiers::ResourceId,
+        revision_id: &domain::identifiers::RevisionId,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<engine::eval_records::EvalRevision>, Self::Error> {
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        self.with_index_store(|store| store.eval_revision(resource_id, revision_id))
+            .map(OperationResult::Completed)
+    }
+
+    fn read_eval_incoming(
+        &mut self,
+        _library: &LibraryId,
+        resource_id: &domain::identifiers::ResourceId,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<Option<engine::eval_records::EvalIncoming>>, Self::Error> {
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        storage::authoring::upstream::eval_incoming(&self.data_root, resource_id)
+            .map(OperationResult::Completed)
+            .map_err(Into::into)
+    }
+
+    fn set_eval_checks(
+        &mut self,
+        _library: &LibraryId,
+        resource_id: &domain::identifiers::ResourceId,
+        checks: &engine::eval_records::EvalChecks,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<()>, Self::Error> {
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        self.with_index_store(|store| store.set_eval_checks(resource_id, checks))
+            .map(OperationResult::Completed)
+    }
+
+    fn record_eval_run(
+        &mut self,
+        _library: &LibraryId,
+        record: &engine::eval_records::EvalRunRecord,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<()>, Self::Error> {
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        self.with_index_store(|store| store.record_eval_run(record))
+            .map(OperationResult::Completed)
+    }
+
+    fn read_agent_eval_spend(
+        &mut self,
+        _library: &LibraryId,
+        day: &str,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<engine::eval_records::AgentEvalSpend>, Self::Error> {
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        self.with_index_store(|store| store.agent_eval_spend(day))
+            .map(OperationResult::Completed)
+    }
+
+    fn record_agent_eval_spend(
+        &mut self,
+        _library: &LibraryId,
+        entry: &engine::eval_records::AgentEvalSpendEntry,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<()>, Self::Error> {
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        self.with_index_store(|store| store.record_agent_eval_spend(entry))
+            .map(OperationResult::Completed)
+    }
+
+    fn read_eval_tokens_per_trial(
+        &mut self,
+        _library: &LibraryId,
+        resource_id: &domain::identifiers::ResourceId,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<Option<u64>>, Self::Error> {
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        self.with_index_store(|store| store.eval_tokens_per_trial(resource_id))
+            .map(OperationResult::Completed)
+    }
+
+    fn read_eval_transcript(
+        &mut self,
+        _library: &LibraryId,
+        trial: &engine::eval_records::TrialAddress,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<Option<Vec<u8>>>, Self::Error> {
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        self.with_index_store(|store| {
+            store.eval_transcript(
+                &trial.run_id,
+                &trial.arm,
+                trial.harness,
+                &trial.case_id,
+                trial.trial_no,
+            )
+        })
+        .map(OperationResult::Completed)
+    }
+
+    fn clear_eval_results(
+        &mut self,
+        _library: &LibraryId,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<usize>, Self::Error> {
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        self.with_index_store(LibraryStore::clear_eval_results)
+            .map(OperationResult::Completed)
+    }
+
+    fn clear_resource_draft(
+        &mut self,
+        _library: &LibraryId,
+        draft_id: &domain::identifiers::DraftId,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<DraftClearOutcome>, Self::Error> {
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        let removed = Self::clear_resource_draft(self, draft_id)?;
+        Ok(OperationResult::Completed(DraftClearOutcome {
+            draft_id: draft_id.clone(),
+            removed,
+        }))
+    }
+
+    fn resolve_resource(
+        &mut self,
+        selector: &ResourceSelector,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<ResourceResolution>, Self::Error> {
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        let rows = self.with_projection_index_store(|store| {
+            store.resolve_resources(selector.kind, &selector.value, MAX_RESOLUTION_CANDIDATES)
+        })?;
+        let mut resolved = rows
+            .into_iter()
+            .map(|row| resolved_resource(selector.kind, row))
+            .collect::<Result<Vec<_>, _>>()?;
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        let resolution = match resolved.len() {
+            0 => ResourceResolution::NotFound,
+            1 => ResourceResolution::Resolved(Box::new(resolved.remove(0))),
+            _ => ResourceResolution::Ambiguous(resolved),
+        };
+        Ok(OperationResult::Completed(resolution))
+    }
+
+    fn read_resource_drafts(
+        &mut self,
+        resource_id: Option<&ResourceId>,
+        limit: usize,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<Vec<domain::draft::ResourceDraft>>, Self::Error> {
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        let drafts = self.with_index_store(|store| store.resource_drafts(resource_id, limit))?;
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        Ok(OperationResult::Completed(drafts))
+    }
+
+    fn observe_sources(
+        &mut self,
+        library: &LibraryId,
+        request: &SourceRefreshRequest,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<SourceRefreshOutcome>, Self::Error> {
+        let _span = tracing::info_span!(
+            "library.observe_sources",
+            library_id = %library,
+            generation = operation.generation().get(),
+            operation_id = operation.operation_id().get(),
+        )
+        .entered();
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+
+        self.ensure_catalog_runtime_evidence();
+        let (snapshot, indexed_model, trusted) = self.with_index_store(|store| {
+            let snapshot = store.authoritative_metadata_snapshot()?;
+            let indexed_model = store.read_model()?;
+            let trusted = store.trusted_project_ids()?;
+            Ok((snapshot, indexed_model, trusted))
+        })?;
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        // Startup and explicit refreshes scan fully; that is when emptied Library files are
+        // restored, before the sources are compared.
+        if request.full_scan {
+            self.restore_missing_library_files(&snapshot.resources);
+        }
+        let active_harnesses = self
+            .harness_configuration
+            .active_harnesses(&self.harness_environment);
+        let result = source_reconciliation::refresh_snapshot_resources(
+            &snapshot,
+            &self.harness_environment,
+            &mut self.source_inventory,
+            request,
+            &active_harnesses,
+        )?;
+        // Plugin records are read here, at native observation, and nowhere on the delivery
+        // path: reconciliation consults the cache this refreshes. Only trusted Projects'
+        // settings count, and the observation is committed only once this operation completes,
+        // so a cancelled or failed one leaves the change for its retry to report.
+        let plugins = self.plugins.read(
+            &self.harness_environment,
+            &active_harnesses,
+            &trusted_projects(&snapshot.projects, &trusted),
+        );
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        let recovered_sources = source_reconciliation::recovered_tracked_sources(
+            &snapshot,
+            &result,
+            &self.harness_environment,
+            &active_harnesses,
+        );
+        let ownership_changes = source_reconciliation::source_ownership_changes(&snapshot, &result);
+        // Copies gone beside a live one are forgotten, as are copies in folders a harness
+        // manages itself; a harness that lost its only user copy stops being sent it.
+        let vanished = source_reconciliation::settle_vanished_copies(
+            &snapshot,
+            &result.missing_sources,
+            &recovered_sources,
+        );
+        let mut forgotten =
+            source_reconciliation::forgotten_managed_sources(&snapshot, &self.harness_environment);
+        forgotten.extend(vanished.forgotten);
+        let deselected = source_reconciliation::deselected_user_targets(
+            &vanished.deselected,
+            &self.harness_environment,
+        );
+        let statuses_persisted = self.persist_source_statuses(
+            &result.missing_sources,
+            &recovered_sources,
+            &ownership_changes,
+            &forgotten,
+            &deselected,
+            operation.operation_id().get(),
+        )?;
+        // Resources adopted earlier from Kitling's own delivered copies leave on their own.
+        let echoes_removed = match self.remove_delivery_echoes(library, operation) {
+            Ok(removed) => removed,
+            Err(error) => {
+                tracing::warn!(error = %error, "could not review Resources adopted from Kitling's own copies");
+                false
+            }
+        };
+        let indexed_model =
+            if statuses_persisted || echoes_removed || !result.missing_sources.is_empty() {
+                self.with_index_store(LibraryStore::read_model)?
+            } else {
+                indexed_model
+            };
+        let read_model = resource_queries::compact_read_model(
+            library,
+            operation.generation(),
+            indexed_model,
+            &self.harness_environment,
+            &self.harness_configuration,
+            &self.runtime_evidence,
+        );
+        // A change is recorded in the runtime's `PluginChanges`; the flag returned is not needed.
+        let _ = self.plugins.commit(plugins);
+        // Discovery diagnostics are handled by automatic adoption and later source scans,
+        // not by a user review queue. Keep actionable Library/recovery attention separate.
+        Ok(OperationResult::Completed(SourceRefreshOutcome {
+            read_model,
+            result,
+        }))
+    }
+
+    fn observe_plugins(
+        &mut self,
+        library: &LibraryId,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<bool>, Self::Error> {
+        let _span = tracing::info_span!(
+            "library.observe_plugins",
+            library_id = %library,
+            operation_id = operation.operation_id().get(),
+        )
+        .entered();
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        let read = self.with_index_store(|store| {
+            let projects = store.projects()?;
+            Ok((projects, store.trusted_project_ids()?))
+        });
+        let (projects, trusted) = match read {
+            Ok(read) => read,
+            Err(error) => {
+                // Counted, so a Library whose index keeps failing stops waiting for plugins.
+                if self.plugins.record_failure() {
+                    tracing::warn!(
+                        "plugin observation kept failing; no plugin counts as providing"
+                    );
+                }
+                return Err(error);
+            }
+        };
+        let active_harnesses = self
+            .harness_configuration
+            .active_harnesses(&self.harness_environment);
+        let plugins = self.plugins.read(
+            &self.harness_environment,
+            &active_harnesses,
+            &trusted_projects(&projects, &trusted),
+        );
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        Ok(OperationResult::Completed(self.plugins.commit(plugins)))
+    }
+
+    fn observe_activity(
+        &mut self,
+        library: &LibraryId,
+        request: &ActivityScanRequest,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<ActivityObservationOutcome>, Self::Error> {
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        let now_ms = Utc::now().timestamp_millis();
+        let mut application = UsageObservationApplication::new(
+            self.clone(),
+            NativeUsageEvidenceGateway::for_harnesses(
+                self.harness_environment.clone(),
+                self.harness_configuration
+                    .active_harnesses(&self.harness_environment),
+            ),
+        );
+        let OperationResult::Completed(run) = application
+            .observe(request, now_ms, operation)
+            .map_err(|error| SqliteLibraryBackendError::Usage(Box::new(error)))?
+        else {
+            return Ok(OperationResult::Cancelled);
+        };
+        for failure in &run.failures {
+            tracing::warn!(
+                harness = failure.source.harness.wire_value(),
+                source_id = %failure.source.source_id,
+                error = %failure.message,
+                "usage evidence source failed"
+            );
+        }
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        let footprints_changed = self.initialize_current_token_footprints();
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        // Usage's change over time is a convenience: a failed snapshot never fails the scan.
+        if let Err(error) = self.record_context_snapshots(now_ms) {
+            tracing::warn!(error = %error, "context snapshot could not be recorded");
+        }
+        self.maintain_storage_if_idle(now_ms);
+        let indexed_model = self.with_index_store(LibraryStore::read_model)?;
+        self.ensure_catalog_runtime_evidence();
+        let read_model = resource_queries::compact_read_model(
+            library,
+            operation.generation(),
+            indexed_model,
+            &self.harness_environment,
+            &self.harness_configuration,
+            &self.runtime_evidence,
+        );
+        Ok(OperationResult::Completed(ActivityObservationOutcome {
+            read_model,
+            events_recorded: run.observations_recorded,
+            state_changed: run.state_changed || footprints_changed,
+            pending_sources: run.pending_sources,
+        }))
+    }
+
+    fn read_resource_activity(
+        &mut self,
+        _library: &LibraryId,
+        request: &ResourceActivityRequest,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<ResourceActivityReadModel>, Self::Error> {
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        let storage_window = request.window;
+        let harness = request.harness.map(HarnessId::wire_value);
+        let (mut summary, stored_days, observer_statuses) = self.with_index_store(|store| {
+            let summary = store
+                .resource_activity_summary_at(
+                    request.resource_id.as_str(),
+                    storage_window,
+                    harness,
+                    request.now_ms,
+                )?
+                .ok_or_else(|| {
+                    LibraryError::Invalid(format!(
+                        "resource {} was not found",
+                        request.resource_id.as_str()
+                    ))
+                })?;
+            let days = store.resource_activity_days_at(
+                request.resource_id.as_str(),
+                storage_window,
+                harness,
+                request.now_ms,
+            )?;
+            let observer_statuses = store.activity_observer_statuses()?;
+            Ok((summary, days, observer_statuses))
+        })?;
+        let usage_catalog = NativeUsageEvidenceGateway::for_harnesses(
+            self.harness_environment.clone(),
+            self.harness_configuration
+                .active_harnesses(&self.harness_environment),
+        )
+        .source_catalog();
+        summary.coverage.status = activity_coverage_status(
+            &usage_catalog,
+            &observer_statuses,
+            request.harness,
+            summary.coverage.confirmed_loads > 0 || summary.coverage.inferred_loads > 0,
+        );
+        let (stored_days, days_truncated) = stored_days;
+        let days = stored_days
+            .into_iter()
+            .map(|day| ActivityDaySummary {
+                day_start_ms: day.day_start_ms,
+                load_count: day.load_count,
+                context_tokens: day.instruction_tokens,
+            })
+            .collect();
+        Ok(OperationResult::Completed(ResourceActivityReadModel {
+            resource_id: request.resource_id.clone(),
+            window: request.window,
+            summary,
+            days,
+            days_truncated,
+        }))
+    }
+
+    fn read_usage_evidence(
+        &mut self,
+        _library: &LibraryId,
+        request: &UsageOverviewRequest,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<UsageEvidenceSet>, Self::Error> {
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        self.usage_evidence_set(request)
+            .map(OperationResult::Completed)
+    }
+
+    fn inspect_recovery(
+        &mut self,
+        _library: &LibraryId,
+        operation_id: &str,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<RecoveryInspection>, Self::Error> {
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        let record = self
+            .with_index_store(|store| store.operation(operation_id))?
+            .ok_or_else(|| {
+                SqliteLibraryBackendError::Index(LibraryError::Invalid(format!(
+                    "recovery operation {operation_id} was not found"
+                )))
+            })?;
+        let inspection = self.inspect_operation(&record)?;
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        Ok(OperationResult::Completed(inspection))
+    }
+
+    fn read_target_artifact_preview(
+        &mut self,
+        _library: &LibraryId,
+        request: &TargetArtifactPreviewInput,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<engine::target_application::TargetArtifactPreview>, Self::Error>
+    {
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        let preview = TargetApplication::new(
+            super::repository::TargetRepository::new(self, None),
+            self.harness_target_gateway.clone(),
+        )
+        .preview(
+            &request.resource_id,
+            &request.target_id,
+            &request.expected_target_root,
+            &request.precondition,
+            request.offset,
+            request.limit,
+        )
+        .map_err(SqliteLibraryBackendError::Target)?;
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        Ok(OperationResult::Completed(preview))
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn prepare_install_plan(
+        &mut self,
+        _library: &LibraryId,
+        request: &TargetInstallPlanInput,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<engine::target_application::TargetInstallPlan>, Self::Error> {
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        #[cfg(feature = "test-hooks")]
+        super::test_hooks::run_read_hook();
+        if operation.actor() != &engine::operation::Actor::app()
+            && let Some(resource) =
+                self.with_index_store(|store| store.resource(request.resource_id.as_str()))?
+        {
+            self.refuse_withheld_install(&resource, operation)?;
+        }
+        self.refuse_plugin_target(
+            &request.resource_id,
+            &request.target_id,
+            request.targets.as_deref(),
+        )?;
+        if let Some(plan) = self.prepare_folder_alias_plan(request)? {
+            return Ok(OperationResult::Completed(plan));
+        }
+        let (
+            mut plan,
+            engine::target_application::DeliveryBundle {
+                resource,
+                bundle,
+                without_permissions,
+            },
+        ) = TargetApplication::new(
+            super::repository::TargetRepository::new(self, request.targets.as_deref()),
+            self.harness_target_gateway.clone(),
+        )
+        .prepare_install_plan_with_delivery(
+            &request.resource_id,
+            &request.target_id,
+            &request.expected_target_root,
+            &request.precondition,
+        )
+        .map_err(SqliteLibraryBackendError::Target)?;
+        if can_own_linked_delivery(plan.target.harness, domain::resource::ResourceKind::Skill)
+            && plan.plan.shared_source.is_none()
+            && plan.plan.linked_alias.is_none()
+            && resource.kind == domain::resource::ResourceKind::Skill
+        {
+            let mut snapshot = self
+                .with_authoritative_index_store(|store| store.authoritative_metadata_snapshot())?;
+            self.plan_inventory(&mut snapshot, request.targets.as_deref());
+            if let Some(owner_target) = snapshot
+                .targets
+                .iter()
+                .find(|target| target.id == plan.target.id)
+                && !snapshot.installation_receipts.iter().any(|receipt| {
+                    receipt.resource_id == resource.id && receipt.target_id == owner_target.id
+                })
+                && let Some(alias_target) = snapshot.targets.iter().find(|target| {
+                    harnesses::spec::linked_delivery_eligible_at(
+                        owner_target.harness,
+                        target.harness,
+                        domain::resource::ResourceKind::Skill,
+                        target.scope,
+                    ) && target.scope == owner_target.scope
+                        && target.project_id == owner_target.project_id
+                        && target.available
+                })
+                && self
+                    .harness_configuration
+                    .is_active(alias_target.harness, &self.harness_environment)
+                && !snapshot.installation_receipts.iter().any(|receipt| {
+                    receipt.resource_id == resource.id && receipt.target_id == alias_target.id
+                })
+                // A Project alias that reads this folder through its own takes no write of its
+                // own; any other alias must be free to take its link.
+                && (harnesses::linked_delivery::project_folder_owner(
+                    alias_target,
+                    resource.kind,
+                )
+                .is_ok_and(|owner| owner == Some(owner_target.harness))
+                    || self
+                        .harness_target_gateway
+                        .render(&resource, &bundle, alias_target, None)
+                        .is_ok_and(|alias_plan| {
+                            alias_plan.changes.iter().all(|change| {
+                                matches!(change.kind, domain::installation::ChangeKind::Create)
+                            })
+                        }))
+                && let Ok(shared_plan) = self.harness_target_gateway.plan_shared_skill(
+                    &resource,
+                    &bundle,
+                    owner_target,
+                    &[owner_target.harness, alias_target.harness],
+                )
+            {
+                plan.plan = shared_plan;
+                if without_permissions {
+                    domain::trust::mark_without_permissions(
+                        &mut plan.plan.compatibility,
+                        &mut plan.plan.compatibility_note,
+                    );
+                }
+            }
+        }
+        if can_alias_linked_delivery(plan.target.harness) {
+            // An Instruction links only where nothing is yet: over a file with other content
+            // (`instruction_file_taken`) or Kitling's own regular copy the plan stays as it is,
+            // so automatic delivery leaves a taken file alone and Replace can write it.
+            let instruction_path_free = resource.kind
+                != domain::resource::ResourceKind::Instruction
+                || (!plan.plan.changes.is_empty()
+                    && plan.plan.changes.iter().all(|change| {
+                        matches!(change.kind, domain::installation::ChangeKind::Create)
+                    }));
+            if matches!(
+                resource.kind,
+                domain::resource::ResourceKind::Instruction | domain::resource::ResourceKind::Skill
+            ) && plan.plan.shared_source.is_none()
+                && plan.plan.linked_alias.is_none()
+                && instruction_path_free
+            {
+                let mut snapshot = self.with_authoritative_index_store(|store| {
+                    store.authoritative_metadata_snapshot()
+                })?;
+                self.plan_inventory(&mut snapshot, request.targets.as_deref());
+                let alias_target = snapshot
+                    .targets
+                    .iter()
+                    .find(|target| target.id == plan.target.id);
+                // A folder Kitling adopted as this Resource's own native source already holds it
+                // at the alias path: the plan leaves that real folder as it is, and a link over
+                // it would only be refused as a changed target.
+                let holds_own_source = |alias_target: &domain::installation::HarnessTarget| {
+                    harnesses::catalog::render(&resource, &bundle, alias_target).is_ok_and(
+                        |rendered| {
+                            let artifact = Path::new(&rendered.root_path)
+                                .join(&rendered.artifact_relative_path);
+                            resource.sources.iter().any(|source| {
+                                source.status != domain::resource::SourceStatus::Missing
+                                    && source.harness == alias_target.harness
+                                    && source.scope == alias_target.scope
+                                    && source.project_id == alias_target.project_id
+                                    && (harnesses::filesystem::paths_equivalent(
+                                        Path::new(&source.logical_path),
+                                        &artifact,
+                                    ) || harnesses::filesystem::paths_equivalent(
+                                        Path::new(&source.real_path),
+                                        &artifact,
+                                    ))
+                            })
+                        },
+                    )
+                };
+                if let Some(alias_target) = alias_target
+                    && !holds_own_source(alias_target)
+                    && let Some(link) =
+                        self.in_sync_owner_link(&snapshot, &resource, &bundle, alias_target)
+                {
+                    plan.plan = harnesses::linked_delivery::plan_linked_delivery(
+                        &resource,
+                        &bundle,
+                        alias_target,
+                        &self.harness_environment,
+                        None,
+                        link,
+                    )?;
+                }
+            }
+        }
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        Ok(OperationResult::Completed(plan))
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn prepare_linked_install_plan(
+        &mut self,
+        _library: &LibraryId,
+        request: &LinkedInstallPlanInput,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<domain::installation::LinkedInstallGroupPlan>, Self::Error> {
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        let engine::target_application::DeliveryBundle {
+            resource,
+            bundle,
+            without_permissions,
+        } = self
+            .with_index_store(|store| {
+                store.delivery_resource_with_files(&crate::RULES, request.resource_id.as_str())
+            })?
+            .ok_or_else(|| {
+                LibraryError::Conflict("resource changed before linked planning".into())
+            })?;
+        self.refuse_withheld_install(&resource, operation)?;
+        if !matches!(
+            resource.kind,
+            domain::resource::ResourceKind::Instruction | domain::resource::ResourceKind::Skill
+        ) || (resource.kind == domain::resource::ResourceKind::Instruction
+            && resource
+                .instruction
+                .as_ref()
+                .is_some_and(|value| value.harness.is_some()))
+        {
+            return Err(
+                LibraryError::Conflict("resource changed before linked planning".into()).into(),
+            );
+        }
+        let head_revision_id =
+            self.check_resource_precondition(&resource, &request.precondition)?;
+        let mut snapshot =
+            self.with_authoritative_index_store(LibraryStore::authoritative_snapshot)?;
+        self.apply_inventory(&mut snapshot);
+        let owner = snapshot
+            .targets
+            .iter()
+            .find(|target| target.id == request.owner_target_id)
+            .ok_or_else(|| LibraryError::Invalid("linked owner target is unavailable".into()))?;
+        let alias = snapshot
+            .targets
+            .iter()
+            .find(|target| target.id == request.alias_target_id)
+            .ok_or_else(|| LibraryError::Invalid("linked alias target is unavailable".into()))?;
+        // Project links would be committed into shared repositories, so project scope keeps
+        // regular per-harness delivery.
+        if owner.scope != domain::resource::Scope::User {
+            return Err(LibraryError::Invalid(
+                "linked delivery is only available for user-scope targets".into(),
+            )
+            .into());
+        }
+        if !harnesses::spec::linked_delivery_eligible_at(
+            owner.harness,
+            alias.harness,
+            resource.kind,
+            alias.scope,
+        ) || !owner.available
+            || !alias.available
+            || owner.scope != alias.scope
+            || owner.project_id != alias.project_id
+            || !self
+                .harness_configuration
+                .is_active(owner.harness, &self.harness_environment)
+            || !self
+                .harness_configuration
+                .is_active(alias.harness, &self.harness_environment)
+            || snapshot
+                .installation_receipts
+                .iter()
+                .any(|receipt| receipt.resource_id == resource.id)
+        {
+            return Err(
+                LibraryError::Conflict("linked targets changed before planning".into()).into(),
+            );
+        }
+        let mut owner_plan = if resource.kind == domain::resource::ResourceKind::Skill {
+            self.harness_target_gateway.plan_shared_skill(
+                &resource,
+                &bundle,
+                owner,
+                &[owner.harness, alias.harness],
+            )?
+        } else {
+            self.harness_target_gateway
+                .render(&resource, &bundle, owner, None)?
+        };
+        if without_permissions {
+            domain::trust::mark_without_permissions(
+                &mut owner_plan.compatibility,
+                &mut owner_plan.compatibility_note,
+            );
+        }
+        let alias_plan = harnesses::linked_delivery::plan_pending_link(
+            &resource,
+            &bundle,
+            alias,
+            owner,
+            &owner_plan,
+        )?;
+        Ok(OperationResult::Completed(
+            domain::installation::LinkedInstallGroupPlan {
+                id: uuid::Uuid::new_v4().to_string(),
+                resource_id: resource.id.clone(),
+                expected_bundle_digest: resource.bundle_digest.clone(),
+                expected_head_revision_id: head_revision_id,
+                owner_target: owner.clone(),
+                owner_plan,
+                aliases: vec![domain::installation::LinkedInstallGroupAlias {
+                    target: alias.clone(),
+                    plan: alias_plan,
+                }],
+            },
+        ))
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn prepare_resource_deletion(
+        &mut self,
+        _library: &LibraryId,
+        request: &ResourceDeletionInput,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<ResourceDeletionPlan>, Self::Error> {
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        let (resource, projects, targets, installations) =
+            self.load_resource_deletion_metadata(&request.resource_id)?;
+        // A precondition read before the Resource changed (a Usage row, an open sheet) is stale:
+        // the caller rereads the Resource and asks again, so it must not read as a storage error.
+        let head_revision_id = self
+            .check_resource_precondition(&resource, &request.precondition)
+            .map_err(|error| match error {
+                SqliteLibraryBackendError::Index(LibraryError::Conflict(reason)) => {
+                    SqliteLibraryBackendError::Target(
+                        engine::target_application::TargetApplicationError::Stale { reason },
+                    )
+                }
+                other => other,
+            })?;
+
+        Ok(OperationResult::Completed(self.resource_deletion_plan(
+            &resource,
+            head_revision_id,
+            &projects,
+            &targets,
+            &installations,
+        )))
+    }
+
+    fn probe_harness_runtime(
+        &mut self,
+        library: &LibraryId,
+        harness: HarnessId,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<engine::read_models::LibraryStatusReadModel>, Self::Error> {
+        let _span = tracing::info_span!(
+            "library.probe_harness_runtime",
+            library_id = %library,
+            harness = ?harness,
+            generation = operation.generation().get(),
+        )
+        .entered();
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        if !self
+            .harness_configuration
+            .is_active(harness, &self.harness_environment)
+        {
+            return Err(SqliteLibraryBackendError::Library(LibraryError::Invalid(
+                "runtime metadata is available only for an enabled, detected Harness".to_owned(),
+            )));
+        }
+        let observed = observe_runtime_catalog(
+            harness,
+            &self.harness_environment,
+            RuntimeProbeLimits::default(),
+        );
+        if let Some((_, evidence)) = self
+            .runtime_evidence
+            .iter_mut()
+            .find(|(known_harness, _)| *known_harness == harness)
+        {
+            *evidence = observed;
+        } else {
+            self.runtime_evidence.push((harness, observed));
+        }
+        self.ensure_catalog_runtime_evidence();
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        let indexed_model = self.with_index_store(LibraryStore::read_model)?;
+        let read_model = resource_queries::compact_read_model(
+            library,
+            operation.generation(),
+            indexed_model,
+            &self.harness_environment,
+            &self.harness_configuration,
+            &self.runtime_evidence,
+        );
+        Ok(OperationResult::Completed(read_model))
+    }
+
+    fn mutate(
+        &mut self,
+        library: &LibraryId,
+        mutation: &LibraryMutation,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<MutationExecution>, Self::Error> {
+        #[cfg(feature = "test-hooks")]
+        super::test_hooks::panic_if_armed();
+        // Replace and Use Kitling's version are applied as the `Install`s they plan
+        // (`taken_instruction`).
+        match mutation {
+            LibraryMutation::ReplaceInstructionFile {
+                resource_id,
+                target_id,
+            } => return self.replace_instruction_file(library, resource_id, target_id, operation),
+            LibraryMutation::TakeOverCopies {
+                resource_id,
+                target_ids,
+            } => return self.take_over_copies(library, resource_id, target_ids, operation),
+            _ => {}
+        }
+        self.execute_mutation(library, mutation, operation)
+    }
+}
+
+/// Whether some registered Harness may alias `owner`'s delivered `kind` through a symlink.
+impl SqliteLibraryBackend {
+    /// The Usage evidence for `request`: storage's per-Resource evidence and snapshots, plus
+    /// usage support, coverage and listing budgets from the harness adapters.
+    pub(super) fn usage_evidence_set(
+        &self,
+        request: &UsageOverviewRequest,
+    ) -> Result<UsageEvidenceSet, SqliteLibraryBackendError> {
+        // A Skill an enabled plugin loads at user scope reaches that harness though Kitling keeps
+        // no copy: decided from the inventory as last observed, as the Library list does.
+        let plugins = self.plugins.peek();
+        let (stored, observer_statuses) = self.with_index_store(|store| {
+            let mut stored = store.usage_evidence(request.window, request.now_ms)?;
+            // Every Resource's metadata in one query; files are read only for an Instruction's
+            // entrypoint.
+            let metadata = store
+                .authoritative_resource_metadata()?
+                .into_iter()
+                .map(|resource| (resource.id.clone(), resource))
+                .collect::<HashMap<_, _>>();
+            // An Instruction's length is read from its entrypoint file; one that can't be read
+            // stays unknown, which only leaves its line count off the page.
+            for resource in stored
+                .resources
+                .iter_mut()
+                .filter(|resource| resource.kind == domain::resource::ResourceKind::Instruction)
+            {
+                let Some(instruction) = metadata.get(&resource.resource_id) else {
+                    continue;
+                };
+                resource.instruction_lines = match store.entrypoint_content(instruction) {
+                    Ok(content) => Some(u64::try_from(content.lines().count()).unwrap_or(u64::MAX)),
+                    Err(error) => {
+                        tracing::warn!(
+                            resource_id = %resource.resource_id,
+                            %error,
+                            "an Instruction's length could not be read"
+                        );
+                        None
+                    }
+                };
+            }
+            if !plugins.skills().is_empty() {
+                for resource in stored
+                    .resources
+                    .iter_mut()
+                    .filter(|resource| resource.kind == domain::resource::ResourceKind::Skill)
+                {
+                    let Some(metadata) = metadata.get(&resource.resource_id) else {
+                        continue;
+                    };
+                    let upstream = upstream_plugin(store, metadata, &plugins)?;
+                    for harness in engine::plugin_provision::user_plugin_harnesses(
+                        &plugins,
+                        metadata.kind,
+                        &metadata.bundle_digest,
+                        upstream.as_ref(),
+                    ) {
+                        // No file dates a plugin's copy: only a session that offered it does.
+                        let delivery = ResourceDelivery {
+                            harness,
+                            scope: domain::resource::Scope::User,
+                            since_ms: store.usage_first_seen_ms(
+                                &resource.resource_id,
+                                harness,
+                                domain::resource::Scope::User,
+                            )?,
+                        };
+                        if !resource.deliveries.iter().any(|known| {
+                            known.harness == delivery.harness && known.scope == delivery.scope
+                        }) {
+                            resource.deliveries.push(delivery);
+                        }
+                    }
+                }
+            }
+            Ok((stored, store.activity_observer_statuses()?))
+        })?;
+        let usage_catalog = NativeUsageEvidenceGateway::for_harnesses(
+            self.harness_environment.clone(),
+            self.harness_configuration
+                .active_harnesses(&self.harness_environment),
+        )
+        .source_catalog();
+        let harnesses = usage_catalog
+            .harnesses
+            .iter()
+            .map(|entry| {
+                let sessions = stored
+                    .sessions
+                    .iter()
+                    .find(|count| count.harness == entry.harness)
+                    .map_or(0, |count| count.sessions);
+                harness_usage_evidence(
+                    entry,
+                    sessions,
+                    stored
+                        .first_sessions
+                        .iter()
+                        .find(|(harness, _)| *harness == entry.harness)
+                        .map(|(_, started_at_ms)| *started_at_ms),
+                    activity_coverage_status(
+                        &usage_catalog,
+                        &observer_statuses,
+                        Some(entry.harness),
+                        sessions > 0,
+                    ),
+                )
+            })
+            .collect();
+        Ok(UsageEvidenceSet {
+            harnesses,
+            resources: stored.resources,
+            baselines: stored.baselines,
+        })
+    }
+
+    /// Prunes history past its retention and reclaims space, at most once a day
+    /// (`storage::library_store::retention`). The periodic activity scan is the Library's idle
+    /// point: this runs only when no writer holds the Library and no operation is live, and it
+    /// never fails the scan.
+    fn maintain_storage_if_idle(&self, now_ms: i64) {
+        // Never queue behind a writer: a later scan retries.
+        let mut session = match LibraryWriteSession::try_acquire(&self.data_root) {
+            Ok(session) => session,
+            Err(AuthoringError::Locked { .. }) => return,
+            Err(error) => {
+                tracing::warn!(error = %error, "storage maintenance could not take the Library");
+                return;
+            }
+        };
+        match session.maintain_storage(now_ms) {
+            Ok(StorageMaintenance::Ran(report)) => tracing::info!(
+                pruned_rows = report.pruned_rows,
+                revision_folders_removed = report.revision_folders_removed,
+                reclaimed = report.reclaimed,
+                integrity_problems = report.integrity_problems,
+                "storage maintenance ran"
+            ),
+            Ok(StorageMaintenance::NotDue | StorageMaintenance::OperationsLive) => {}
+            Err(error) => tracing::warn!(error = %error, "storage maintenance failed"),
+        }
+    }
+
+    /// Records today's idle context per harness, computed by the overview's own rule
+    /// ([`context_snapshots`]), so a later overview can show the change over its window. The
+    /// day's row is replaced by each later scan that day.
+    fn record_context_snapshots(&self, now_ms: i64) -> Result<(), SqliteLibraryBackendError> {
+        let request = UsageOverviewRequest::new(ActivityWindow::Lifetime, now_ms);
+        let evidence = self.usage_evidence_set(&request)?;
+        let snapshots = context_snapshots(&evidence, utc_day_start_ms(now_ms));
+        self.with_index_store(|store| store.record_context_snapshots(&snapshots))
+    }
+}
+
+/// What one harness reports for the Usage overview: storage's session counts with the support,
+/// listing budget, whether its sessions record the Skills they offered, and whether its loads
+/// carry their own times, from its spec.
+fn harness_usage_evidence(
+    entry: &engine::usage::HarnessUsageCatalog,
+    sessions: u64,
+    first_session_at_ms: Option<i64>,
+    coverage: engine::insights::activity::ActivityCoverageStatus,
+) -> HarnessEvidence {
+    let supported = entry.support == UsageSupport::Supported;
+    let usage_sources = &harnesses::spec::spec(entry.harness).usage;
+    HarnessEvidence {
+        harness: entry.harness,
+        support: entry.support,
+        coverage,
+        sessions,
+        first_session_at_ms,
+        listing_budget_chars: supported
+            .then(|| {
+                usage_sources
+                    .iter()
+                    .filter_map(|source| source.listing_budget_chars)
+                    .min()
+            })
+            .flatten(),
+        records_offered_skills: supported
+            && usage_sources
+                .iter()
+                .any(|source| source.parser.records_offered_skills()),
+        times_loads: usage_sources
+            .iter()
+            .all(|source| source.parser.times_loads()),
+    }
+}
+
+fn can_own_linked_delivery(owner: HarnessId, kind: domain::resource::ResourceKind) -> bool {
+    harnesses::inventory::supported_harnesses()
+        .into_iter()
+        .any(|alias| harnesses::spec::linked_delivery_eligible(owner, alias, kind))
+}
+
+/// Whether `alias` may link to some registered Harness's skill or instruction delivery.
+fn can_alias_linked_delivery(alias: HarnessId) -> bool {
+    harnesses::inventory::supported_harnesses()
+        .into_iter()
+        .any(|owner| {
+            [
+                domain::resource::ResourceKind::Skill,
+                domain::resource::ResourceKind::Instruction,
+            ]
+            .into_iter()
+            .any(|kind| harnesses::spec::linked_delivery_eligible(owner, alias, kind))
+        })
+}

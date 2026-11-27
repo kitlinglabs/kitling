@@ -1,0 +1,42 @@
+[package]
+name = "gpui-verify"
+description = "Sandboxed, scenario-driven verification of GPUI apps: accessibility queries, real input, and screenshots"
+edition.workspace = true
+rust-version.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# Everything in this crate needs GPUI's test support (`VisualTestAppContext`, accessibility
+# snapshots, `render_to_image`). Without this feature the crate is empty, so a plain
+# `cargo build --workspace` never turns test support on for the app that depends on it.
+test-support = [
+    "gpui/test-support",
+    "gpui_platform/test-support",
+    "gpui-base/test-support",
+]
+
+[dependencies]
+# The accessibility tree as macOS's adapter reads it (computed names, clickability); the same
+# version `accesskit_macos` uses, already in the lockfile.
+accesskit_consumer = "0.38.0"
+anyhow.workspace = true
+futures.workspace = true
+gpui.workspace = true
+gpui-base.workspace = true
+gpui_platform.workspace = true
+image = { version = "0.25", default-features = false, features = ["png"] }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tracing-subscriber = { workspace = true, features = ["registry"] }
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+gpui-base = { workspace = true, features = ["test-support"] }
+tempfile.workspace = true
+
+[lints]
+workspace = true

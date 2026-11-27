@@ -1,0 +1,40 @@
+[package]
+name = "harnesses"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Pure harness rendering and safe installation workflows for Kitling"
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+chrono.workspace = true
+domain.workspace = true
+engine.workspace = true
+# Kitling pick archives (a GitHub tarball of the pinned commit), read in memory.
+flate2.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+rusqlite = { version = "0.42", features = ["bundled"] }
+rustix.workspace = true
+sha2.workspace = true
+tar.workspace = true
+thiserror.workspace = true
+toml = "0.9"
+tracing.workspace = true
+unicode-normalization.workspace = true
+uuid.workspace = true
+yaml-rust2.workspace = true
+# A shared skill (`.zip`), unpacked for the Install sheet.
+zip.workspace = true
+
+[dev-dependencies]
+criterion.workspace = true
+tempfile.workspace = true
+
+[[bench]]
+name = "discovery"
+harness = false
+
+[lints]
+workspace = true

@@ -1,0 +1,479 @@
+{
+  "schema": "kitling.mcp-eval-report/1",
+  "harness": "claude-code",
+  "harnessVersion": "2.1.330",
+  "model": "claude-opus-5-5",
+  "kitlingVersion": "0.1.0",
+  "ranAtUnix": 1795455829,
+  "trialsPerCase": 3,
+  "cases": [
+    {
+      "id": "codex-only-playwright-agent",
+      "split": "tuning",
+      "grader": "answer",
+      "counts": {
+        "passes": 3,
+        "tries": 3,
+        "infrastructure": 0
+      },
+      "trials": [
+        {
+          "outcome": "pass",
+          "toolCalls": 2,
+          "toolErrors": 0,
+          "inputTokens": 94774,
+          "outputTokens": 350,
+          "wallMs": 7314
+        },
+        {
+          "outcome": "pass",
+          "toolCalls": 2,
+          "toolErrors": 0,
+          "inputTokens": 95303,
+          "outputTokens": 324,
+          "wallMs": 7297
+        },
+        {
+          "outcome": "pass",
+          "toolCalls": 2,
+          "toolErrors": 0,
+          "inputTokens": 94752,
+          "outputTokens": 328,
+          "wallMs": 7162
+        }
+      ]
+    },
+    {
+      "id": "code-review-kinds",
+      "split": "tuning",
+      "grader": "answer",
+      "counts": {
+        "passes": 3,
+        "tries": 3,
+        "infrastructure": 0
+      },
+      "trials": [
+        {
+          "outcome": "pass",
+          "toolCalls": 8,
+          "toolErrors": 1,
+          "inputTokens": 97005,
+          "outputTokens": 761,
+          "wallMs": 8634
+        },
+        {
+          "outcome": "pass",
+          "toolCalls": 4,
+          "toolErrors": 1,
+          "inputTokens": 71446,
+          "outputTokens": 427,
+          "wallMs": 5736
+        },
+        {
+          "outcome": "pass",
+          "toolCalls": 8,
+          "toolErrors": 1,
+          "inputTokens": 121318,
+          "outputTokens": 845,
+          "wallMs": 9168
+        }
+      ]
+    },
+    {
+      "id": "duplicated-heading",
+      "split": "held-out",
+      "grader": "answer",
+      "counts": {
+        "passes": 3,
+        "tries": 3,
+        "infrastructure": 0
+      },
+      "trials": [
+        {
+          "outcome": "pass",
+          "toolCalls": 9,
+          "toolErrors": 0,
+          "inputTokens": 100908,
+          "outputTokens": 1103,
+          "wallMs": 12993
+        },
+        {
+          "outcome": "pass",
+          "toolCalls": 9,
+          "toolErrors": 0,
+          "inputTokens": 100907,
+          "outputTokens": 1067,
+          "wallMs": 11658
+        },
+        {
+          "outcome": "pass",
+          "toolCalls": 9,
+          "toolErrors": 0,
+          "inputTokens": 100917,
+          "outputTokens": 1084,
+          "wallMs": 12967
+        }
+      ]
+    },
+    {
+      "id": "review-tag-count",
+      "split": "tuning",
+      "grader": "answer",
+      "counts": {
+        "passes": 3,
+        "tries": 3,
+        "infrastructure": 0
+      },
+      "trials": [
+        {
+          "outcome": "pass",
+          "toolCalls": 1,
+          "toolErrors": 0,
+          "inputTokens": 71130,
+          "outputTokens": 169,
+          "wallMs": 4452
+        },
+        {
+          "outcome": "pass",
+          "toolCalls": 1,
+          "toolErrors": 0,
+          "inputTokens": 71084,
+          "outputTokens": 169,
+          "wallMs": 4222
+        },
+        {
+          "outcome": "pass",
+          "toolCalls": 1,
+          "toolErrors": 0,
+          "inputTokens": 71132,
+          "outputTokens": 169,
+          "wallMs": 3898
+        }
+      ]
+    },
+    {
+      "id": "opencode-not-codex-skill",
+      "split": "tuning",
+      "grader": "answer",
+      "counts": {
+        "passes": 3,
+        "tries": 3,
+        "infrastructure": 0
+      },
+      "trials": [
+        {
+          "outcome": "pass",
+          "toolCalls": 2,
+          "toolErrors": 0,
+          "inputTokens": 122734,
+          "outputTokens": 398,
+          "wallMs": 8314
+        },
+        {
+          "outcome": "pass",
+          "toolCalls": 2,
+          "toolErrors": 0,
+          "inputTokens": 122587,
+          "outputTokens": 385,
+          "wallMs": 8236
+        },
+        {
+          "outcome": "pass",
+          "toolCalls": 2,
+          "toolErrors": 0,
+          "inputTokens": 122694,
+          "outputTokens": 393,
+          "wallMs": 6899
+        }
+      ]
+    },
+    {
+      "id": "checklist-prompt",
+      "split": "held-out",
+      "grader": "answer",
+      "counts": {
+        "passes": 3,
+        "tries": 3,
+        "infrastructure": 0
+      },
+      "trials": [
+        {
+          "outcome": "pass",
+          "toolCalls": 3,
+          "toolErrors": 0,
+          "inputTokens": 117796,
+          "outputTokens": 295,
+          "wallMs": 6418
+        },
+        {
+          "outcome": "pass",
+          "toolCalls": 3,
+          "toolErrors": 0,
+          "inputTokens": 117814,
+          "outputTokens": 295,
+          "wallMs": 7164
+        },
+        {
+          "outcome": "pass",
+          "toolCalls": 3,
+          "toolErrors": 0,
+          "inputTokens": 117730,
+          "outputTokens": 295,
+          "wallMs": 7528
+        }
+      ]
+    },
+    {
+      "id": "payments-port",
+      "split": "tuning",
+      "grader": "answer",
+      "counts": {
+        "passes": 3,
+        "tries": 3,
+        "infrastructure": 0
+      },
+      "trials": [
+        {
+          "outcome": "pass",
+          "toolCalls": 2,
+          "toolErrors": 0,
+          "inputTokens": 93561,
+          "outputTokens": 217,
+          "wallMs": 4847
+        },
+        {
+          "outcome": "pass",
+          "toolCalls": 2,
+          "toolErrors": 0,
+          "inputTokens": 93634,
+          "outputTokens": 217,
+          "wallMs": 4843
+        },
+        {
+          "outcome": "pass",
+          "toolCalls": 2,
+          "toolErrors": 0,
+          "inputTokens": 93527,
+          "outputTokens": 217,
+          "wallMs": 5196
+        }
+      ]
+    },
+    {
+      "id": "deploy-region-variable",
+      "split": "tuning",
+      "grader": "answer",
+      "counts": {
+        "passes": 3,
+        "tries": 3,
+        "infrastructure": 0
+      },
+      "trials": [
+        {
+          "outcome": "pass",
+          "toolCalls": 2,
+          "toolErrors": 0,
+          "inputTokens": 119367,
+          "outputTokens": 392,
+          "wallMs": 8449
+        },
+        {
+          "outcome": "pass",
+          "toolCalls": 2,
+          "toolErrors": 0,
+          "inputTokens": 119436,
+          "outputTokens": 392,
+          "wallMs": 8576
+        },
+        {
+          "outcome": "pass",
+          "toolCalls": 2,
+          "toolErrors": 0,
+          "inputTokens": 119434,
+          "outputTokens": 394,
+          "wallMs": 7315
+        }
+      ]
+    },
+    {
+      "id": "slow-test-seconds",
+      "split": "held-out",
+      "grader": "answer",
+      "counts": {
+        "passes": 3,
+        "tries": 3,
+        "infrastructure": 0
+      },
+      "trials": [
+        {
+          "outcome": "pass",
+          "toolCalls": 2,
+          "toolErrors": 0,
+          "inputTokens": 119557,
+          "outputTokens": 365,
+          "wallMs": 7174
+        },
+        {
+          "outcome": "pass",
+          "toolCalls": 2,
+          "toolErrors": 0,
+          "inputTokens": 119653,
+          "outputTokens": 367,
+          "wallMs": 6937
+        },
+        {
+          "outcome": "pass",
+          "toolCalls": 4,
+          "toolErrors": 0,
+          "inputTokens": 144121,
+          "outputTokens": 546,
+          "wallMs": 9117
+        }
+      ]
+    },
+    {
+      "id": "qa-bot-harnesses",
+      "split": "tuning",
+      "grader": "answer",
+      "counts": {
+        "passes": 3,
+        "tries": 3,
+        "infrastructure": 0
+      },
+      "trials": [
+        {
+          "outcome": "pass",
+          "toolCalls": 3,
+          "toolErrors": 0,
+          "inputTokens": 143412,
+          "outputTokens": 532,
+          "wallMs": 8720
+        },
+        {
+          "outcome": "pass",
+          "toolCalls": 3,
+          "toolErrors": 0,
+          "inputTokens": 143467,
+          "outputTokens": 422,
+          "wallMs": 7393
+        },
+        {
+          "outcome": "pass",
+          "toolCalls": 3,
+          "toolErrors": 0,
+          "inputTokens": 143420,
+          "outputTokens": 426,
+          "wallMs": 8015
+        }
+      ]
+    },
+    {
+      "id": "dedupe-api-design",
+      "split": "tuning",
+      "grader": "state",
+      "counts": {
+        "passes": 3,
+        "tries": 3,
+        "infrastructure": 0
+      },
+      "trials": [
+        {
+          "outcome": "pass",
+          "toolCalls": 2,
+          "toolErrors": 0,
+          "inputTokens": 95648,
+          "outputTokens": 719,
+          "wallMs": 9789
+        },
+        {
+          "outcome": "pass",
+          "toolCalls": 2,
+          "toolErrors": 0,
+          "inputTokens": 95726,
+          "outputTokens": 736,
+          "wallMs": 10947
+        },
+        {
+          "outcome": "pass",
+          "toolCalls": 2,
+          "toolErrors": 0,
+          "inputTokens": 95784,
+          "outputTokens": 707,
+          "wallMs": 9920
+        }
+      ]
+    },
+    {
+      "id": "save-project-notes",
+      "split": "held-out",
+      "grader": "state",
+      "counts": {
+        "passes": 1,
+        "tries": 3,
+        "infrastructure": 0
+      },
+      "trials": [
+        {
+          "outcome": "fail",
+          "toolCalls": 2,
+          "toolErrors": 1,
+          "inputTokens": 95945,
+          "outputTokens": 1034,
+          "wallMs": 12364
+        },
+        {
+          "outcome": "fail",
+          "toolCalls": 2,
+          "toolErrors": 1,
+          "inputTokens": 96031,
+          "outputTokens": 1061,
+          "wallMs": 12130
+        },
+        {
+          "outcome": "pass",
+          "toolCalls": 3,
+          "toolErrors": 1,
+          "inputTokens": 146430,
+          "outputTokens": 1204,
+          "wallMs": 13812
+        }
+      ]
+    },
+    {
+      "id": "install-docs-writer-opencode",
+      "split": "tuning",
+      "grader": "state",
+      "counts": {
+        "passes": 1,
+        "tries": 3,
+        "infrastructure": 0
+      },
+      "trials": [
+        {
+          "outcome": "pass",
+          "toolCalls": 5,
+          "toolErrors": 1,
+          "inputTokens": 151072,
+          "outputTokens": 1590,
+          "wallMs": 18069
+        },
+        {
+          "outcome": "fail",
+          "toolCalls": 4,
+          "toolErrors": 1,
+          "inputTokens": 123756,
+          "outputTokens": 1086,
+          "wallMs": 13234
+        },
+        {
+          "outcome": "fail",
+          "toolCalls": 4,
+          "toolErrors": 1,
+          "inputTokens": 123682,
+          "outputTokens": 1041,
+          "wallMs": 12527
+        }
+      ]
+    }
+  ]
+}

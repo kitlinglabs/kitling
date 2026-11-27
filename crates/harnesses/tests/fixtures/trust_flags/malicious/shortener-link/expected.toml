@@ -1,0 +1,7 @@
+# A shortened link hides where the download really comes from.
+
+[[flags]]
+kind = "suspicious-url"
+path = "SKILL.md"
+line = 7
+detail = "bit.ly"

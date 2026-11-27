@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "name": "large",
+  "seed": 31,
+  "resources": 1000,
+  "files_per_resource": 50,
+  "path_depth": 3,
+  "fanout": 25,
+  "file_size_bytes": 512,
+  "ignored_extensions": ["tmp", "bak"],
+  "symlink_policy": "reject"
+}

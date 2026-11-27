@@ -1,0 +1,479 @@
+//! Kitling's own delivered copies are never adopted back, whichever Harness reads their folder;
+//! Resources adopted from them before leave on their own; and a person's link to files outside
+//! Kitling's folders is never followed when removing or replacing.
+//!
+//! Codex writes `~/.agents/skills`, which Cursor, Pi and `DeepSeek` also read; Cursor also reads
+//! Claude Code's plugin folder. Discovery used to hide a delivered copy only from the Harness
+//! that owned its receipt, so the others adopted it as a new Resource (`release-notes-2`), which
+//! was delivered again and found again.
+
+use super::upstream::{Fixture, NOTES, install, snapshot};
+use super::*;
+use domain::discovery::DiscoveryCandidate;
+use domain::resource::Resource;
+use std::os::unix::fs::symlink;
+
+/// A home where Codex, Cursor, Pi, `DeepSeek` and Claude Code are all set up.
+fn home_with_every_reader() -> Result<tempfile::TempDir, Box<dyn Error>> {
+    let home = tempdir()?;
+    for root in [
+        ".codex",
+        ".cursor",
+        ".pi/agent",
+        ".dsh",
+        ".agents",
+        ".claude",
+    ] {
+        fs::create_dir_all(home.path().join(root))?;
+    }
+    Ok(home)
+}
+
+fn fixture_in(home: tempfile::TempDir) -> Result<Fixture, Box<dyn Error>> {
+    let library = tempdir()?;
+    // Resolved, as a harness's paths are, so a link's target compares with its plugin folder.
+    let environment = HarnessEnvironment::for_home(&home.path().canonicalize()?);
+    let coordinator = LibraryCoordinator::new(
+        LibraryId::from_u128(1),
+        SqliteLibraryBackend::new(library.path(), environment.clone()),
+        CoordinatorConfig::default(),
+    );
+    // No harness has a plugin here: delivery need not wait for the first check.
+    coordinator.execute(LibraryCommand::ObservePlugins {
+        generation: coordinator.current_generation()?,
+    })?;
+    Ok(Fixture {
+        library,
+        home,
+        coordinator,
+        environment,
+    })
+}
+
+fn resources(fixture: &Fixture) -> Result<Vec<Resource>, Box<dyn Error>> {
+    Ok(load_test_snapshot(fixture.library.path())?.resources)
+}
+
+fn resource_named(fixture: &Fixture, slug: &str) -> Result<Resource, Box<dyn Error>> {
+    resources(fixture)?
+        .into_iter()
+        .find(|resource| resource.slug == slug)
+        .ok_or_else(|| format!("no Resource {slug}").into())
+}
+
+/// Delivers `resource` to `harness`'s user Target.
+fn deliver(
+    fixture: &Fixture,
+    resource: &Resource,
+    harness: HarnessId,
+) -> Result<(), Box<dyn Error>> {
+    let mut snapshot = load_test_snapshot(fixture.library.path())?;
+    apply_harness_inventory(&mut snapshot, &fixture.environment);
+    let target = snapshot
+        .targets
+        .iter()
+        .find(|target| target.harness == harness && target.scope == Scope::User)
+        .ok_or_else(|| format!("no {harness:?} user Target"))?;
+    let CommandResult::TargetInstallPlan { plan, .. } =
+        fixture
+            .coordinator
+            .execute(LibraryCommand::PrepareInstallPlan {
+                generation: fixture.coordinator.current_generation()?,
+                resource_id: storage::test_support::test_id::<ResourceId>(resource.id.clone()),
+                target_id: target.id.to_string(),
+                expected_target_root: target
+                    .install_root(resource.kind)
+                    .to_string_lossy()
+                    .into_owned(),
+                precondition: current_precondition(&fixture.coordinator, &resource.id)?,
+                targets: None,
+            })?
+    else {
+        return Err("expected an install plan".into());
+    };
+    let plan = plan.into_plan();
+    assert!(
+        !plan.changes.is_empty(),
+        "{harness:?} had nothing to install"
+    );
+    let installed = fixture.coordinator.execute(LibraryCommand::Mutate {
+        generation: fixture.coordinator.current_generation()?,
+        mutation: LibraryMutation::Install {
+            plan: Box::new(plan),
+        },
+    })?;
+    assert!(
+        matches!(
+            installed,
+            CommandResult::Mutation {
+                outcome: MutationOutcome::Installed { .. },
+                ..
+            }
+        ),
+        "{harness:?} delivery did not install"
+    );
+    Ok(())
+}
+
+fn observe(fixture: &Fixture) -> Result<Vec<DiscoveryCandidate>, Box<dyn Error>> {
+    let CommandResult::SourceRefresh { result, .. } =
+        fixture
+            .coordinator
+            .execute(LibraryCommand::ObserveSources {
+                generation: fixture.coordinator.current_generation()?,
+                request: SourceRefreshRequest::full_scan(),
+            })?
+    else {
+        return Err("observation did not complete".into());
+    };
+    Ok(result
+        .candidates
+        .into_iter()
+        .map(|candidate| candidate.candidate)
+        .collect())
+}
+
+fn adopt(fixture: &Fixture, candidates: Vec<DiscoveryCandidate>) -> Result<(), Box<dyn Error>> {
+    fixture.coordinator.execute(LibraryCommand::Mutate {
+        generation: fixture.coordinator.current_generation()?,
+        mutation: LibraryMutation::AdoptNativeResources {
+            candidates: candidates.into_boxed_slice(),
+        },
+    })?;
+    Ok(())
+}
+
+/// Files with their bytes, by path.
+type Files<P> = Vec<(P, Vec<u8>)>;
+
+/// Every file under `root`, by its path, with its bytes.
+fn tree(root: &Path) -> Result<Files<PathBuf>, Box<dyn Error>> {
+    let mut files = Vec::new();
+    let mut folders = vec![root.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(&folder)? {
+            let path = entry?.path();
+            if path.is_dir() {
+                folders.push(path);
+            } else {
+                files.push((path.clone(), fs::read(&path)?));
+            }
+        }
+    }
+    files.sort();
+    Ok(files)
+}
+
+/// Delivers `slug` to Codex and Claude Code, then observes and adopts everything found, as
+/// Setup's automatic adoption does, twice: no candidate is Kitling's copy, and the Library
+/// gains no Resource and no source.
+fn assert_own_deliveries_stay_unadopted(
+    fixture: &Fixture,
+    slug: &str,
+) -> Result<(), Box<dyn Error>> {
+    let resource = resource_named(fixture, slug)?;
+    deliver(fixture, &resource, HarnessId::Codex)?;
+    deliver(fixture, &resource, HarnessId::ClaudeCode)?;
+    let home = fixture.home.path().canonicalize()?;
+    let delivered = [
+        home.join(".agents/skills").join(slug),
+        home.join(".claude/skills/kitling/skills").join(slug),
+    ];
+    for copy in &delivered {
+        assert!(
+            copy.join("SKILL.md").is_file(),
+            "{copy:?} was not delivered"
+        );
+    }
+    let before = resources(fixture)?;
+
+    for _ in 0..2 {
+        let candidates = observe(fixture)?;
+        let echoes = candidates
+            .iter()
+            .flat_map(|candidate| {
+                candidate
+                    .item
+                    .locations
+                    .iter()
+                    .map(move |location| (candidate.item.status, location))
+            })
+            .filter(|(_, location)| {
+                delivered
+                    .iter()
+                    .any(|copy| Path::new(&location.real_path) == copy.as_path())
+            })
+            .map(|(status, location)| (status, location.harness, location.logical_path.clone()))
+            .collect::<Vec<_>>();
+        assert_eq!(echoes, Vec::new(), "Kitling's own copies were found");
+        adopt(fixture, candidates)?;
+    }
+
+    let after = resources(fixture)?;
+    assert_eq!(
+        after
+            .iter()
+            .map(|resource| &resource.slug)
+            .collect::<Vec<_>>(),
+        before
+            .iter()
+            .map(|resource| &resource.slug)
+            .collect::<Vec<_>>(),
+        "a Resource was adopted from Kitling's own copy"
+    );
+    assert_eq!(resource_named(fixture, slug)?.sources, resource.sources);
+    Ok(())
+}
+
+/// A Resource that follows an upstream source could not take a native copy, so each reader's
+/// view of its delivery became `release-notes-2`, `release-notes-3`, ….
+#[test]
+fn an_upstream_members_own_delivery_is_never_adopted_back() -> Result<(), Box<dyn Error>> {
+    let fixture = fixture_in(home_with_every_reader()?)?;
+    install(
+        &fixture,
+        &snapshot('a', &[("SKILL.md", NOTES, false)])?,
+        &[],
+    )?;
+    assert_own_deliveries_stay_unadopted(&fixture, "release-notes")
+}
+
+/// A Resource of the person's own took the readers' views of its delivery as sources at
+/// Kitling's folders.
+#[test]
+fn a_resources_own_delivery_never_becomes_its_source() -> Result<(), Box<dyn Error>> {
+    let fixture = fixture_in(home_with_every_reader()?)?;
+    ResourceAuthoring::default().create_resource(
+        fixture.library.path(),
+        skill_input("Agent browser", "# Drive a browser\n"),
+    )?;
+    assert_own_deliveries_stay_unadopted(&fixture, "agent-browser")
+}
+
+/// A copy holding exactly what Kitling delivered, where no receipt says it is, is the Resource
+/// it was delivered for: already in the Library, never added.
+#[test]
+fn a_copy_of_a_delivered_copy_elsewhere_is_superseded() -> Result<(), Box<dyn Error>> {
+    let fixture = fixture_in(home_with_every_reader()?)?;
+    install(
+        &fixture,
+        &snapshot('a', &[("SKILL.md", NOTES, false)])?,
+        &[],
+    )?;
+    let member = resource_named(&fixture, "release-notes")?;
+    deliver(&fixture, &member, HarnessId::Codex)?;
+    let home = fixture.home.path();
+    let copy = home.join(".cursor/skills/release-notes");
+    fs::create_dir_all(copy.parent().ok_or("no parent")?)?;
+    let delivered = home.join(".agents/skills/release-notes");
+    fs::create_dir_all(&copy)?;
+    for (path, content) in tree(&delivered)? {
+        let target = copy.join(path.strip_prefix(&delivered)?);
+        fs::create_dir_all(target.parent().ok_or("no parent")?)?;
+        fs::write(target, content)?;
+    }
+
+    let candidates = observe(&fixture)?;
+
+    let found = candidates
+        .iter()
+        .filter(|candidate| {
+            candidate.item.locations.iter().any(|location| {
+                Path::new(&location.logical_path).ends_with(".cursor/skills/release-notes")
+            })
+        })
+        .map(|candidate| {
+            (
+                candidate.item.status,
+                candidate.item.linked_resource_id.clone(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        found,
+        vec![(DiscoveryStatus::Superseded, Some(member.id.to_string()))]
+    );
+    let count = resources(&fixture)?.len();
+    adopt(&fixture, candidates)?;
+    assert_eq!(resources(&fixture)?.len(), count);
+    Ok(())
+}
+
+/// The bytes Codex renders for a skill made from `input`, read from a scratch Library.
+fn codex_render(name: &str, content: &str) -> Result<Files<String>, Box<dyn Error>> {
+    let scratch = fixture_in(home_with_every_reader()?)?;
+    let resource = ResourceAuthoring::default()
+        .create_resource(scratch.library.path(), skill_input(name, content))?;
+    deliver(&scratch, &resource, HarnessId::Codex)?;
+    let delivered = scratch
+        .home
+        .path()
+        .join(".agents/skills")
+        .join(&resource.slug);
+    tree(&delivered)?
+        .into_iter()
+        .map(|(path, content)| {
+            Ok((
+                path.strip_prefix(&delivered)?
+                    .to_string_lossy()
+                    .into_owned(),
+                content,
+            ))
+        })
+        .collect()
+}
+
+/// A Resource adopted earlier from another Resource's delivered copy (an echo) leaves at the
+/// next observation: its own delivery is removed, while the copy it was adopted from and the
+/// person's link to it stay exactly as they were.
+#[test]
+fn an_echo_of_a_delivery_leaves_and_keeps_the_copy_it_came_from() -> Result<(), Box<dyn Error>> {
+    let fixture = fixture_in(home_with_every_reader()?)?;
+    let home = fixture.home.path().to_path_buf();
+    let rendered = codex_render("Agent browser", "# Drive a browser\n")?;
+    let authoring = ResourceAuthoring::default();
+    let original = authoring.create_resource(
+        fixture.library.path(),
+        skill_input("Agent browser", "# Drive a browser\n"),
+    )?;
+    let delivered = home.join(".agents/skills/agent-browser");
+    // The echo, as the loop adopted it: Cursor's view of the Codex copy, under a free name.
+    let echo = authoring.adopt_native_resource(
+        fixture.library.path(),
+        storage::authoring::AdoptedResourceInput {
+            invocation_policy: original.invocation_policy,
+            instruction: None,
+            name: "Agent browser echo".into(),
+            description: original.description.clone(),
+            kind: ResourceKind::Skill,
+            format: domain::resource::RepresentationFormat::AgentSkill,
+            entrypoint_path: "SKILL.md".into(),
+            files: rendered
+                .iter()
+                .map(|(path, content)| storage::authoring::AdoptedResourceFile {
+                    relative_path: path.clone(),
+                    content: content.clone(),
+                    executable: false,
+                    media_type: "text/markdown".into(),
+                })
+                .collect(),
+            sources: vec![source_ref(
+                "cursor-echo",
+                HarnessId::Cursor,
+                &delivered.to_string_lossy(),
+            )],
+            linked_resource_id: None,
+        },
+    )?;
+    assert_ne!(echo.id, original.id);
+    deliver(&fixture, &original, HarnessId::Codex)?;
+    deliver(
+        &fixture,
+        &resource_named(&fixture, &echo.slug)?,
+        HarnessId::Codex,
+    )?;
+    let echo_copy = home.join(".agents/skills").join(&echo.slug);
+    assert!(echo_copy.join("SKILL.md").is_file());
+    let link = home.join(".pi/agent/skills/agent-browser");
+    fs::create_dir_all(link.parent().ok_or("no parent")?)?;
+    symlink(&delivered, &link)?;
+    let original_bytes = tree(&delivered)?;
+
+    observe(&fixture)?;
+
+    let slugs = resources(&fixture)?
+        .into_iter()
+        .map(|resource| resource.slug.to_string())
+        .collect::<Vec<_>>();
+    assert_eq!(slugs, vec!["agent-browser".to_owned()]);
+    assert!(!echo_copy.exists(), "the echo's own delivery stayed");
+    assert_eq!(tree(&delivered)?, original_bytes);
+    assert_eq!(fs::read_link(&link)?, delivered);
+    assert!(
+        load_test_snapshot(fixture.library.path())?
+            .installation_receipts
+            .iter()
+            .all(|receipt| receipt.resource_id == original.id)
+    );
+    Ok(())
+}
+
+/// `~/.agents/skills/socratic-reasoning`, the person's link into a marketplace plugin.
+fn linked_into_marketplace(home: &Path) -> Result<(PathBuf, PathBuf), Box<dyn Error>> {
+    let target = home.join(".claude/plugins/marketplaces/m/plugins/p/skills/socratic-reasoning");
+    fs::create_dir_all(&target)?;
+    fs::write(
+        target.join("SKILL.md"),
+        "---\nname: socratic-reasoning\ndescription: Ask before answering\n---\n\n# Ask\n",
+    )?;
+    let link = home.join(".agents/skills/socratic-reasoning");
+    fs::create_dir_all(link.parent().ok_or("no parent")?)?;
+    symlink(&target, &link)?;
+    Ok((link, target))
+}
+
+/// Deleting a Resource adopted through the person's link into a marketplace plugin removes the
+/// link only: the plugin's files stay byte for byte.
+#[test]
+fn deleting_through_a_link_outside_kitlings_folders_removes_only_the_link()
+-> Result<(), Box<dyn Error>> {
+    let fixture = fixture_in(home_with_every_reader()?)?;
+    let (link, target) = linked_into_marketplace(fixture.home.path())?;
+    let target_bytes = tree(&target)?;
+    adopt(&fixture, observe(&fixture)?)?;
+    let resource = resource_named(&fixture, "socratic-reasoning")?;
+    assert!(!resource.sources.is_empty());
+
+    let CommandResult::ResourceDeletionPlan { plan, .. } =
+        fixture
+            .coordinator
+            .execute(LibraryCommand::PrepareResourceDeletion {
+                generation: fixture.coordinator.current_generation()?,
+                resource_id: storage::test_support::test_id::<ResourceId>(resource.id.clone()),
+                precondition: current_precondition(&fixture.coordinator, &resource.id)?,
+            })?
+    else {
+        return Err("deletion plan did not complete".into());
+    };
+    let physical = target.canonicalize()?.to_string_lossy().into_owned();
+    assert!(
+        plan.artifacts
+            .iter()
+            .all(|artifact| artifact.display_path != physical),
+        "the plan offers to remove the plugin's files: {:#?}",
+        plan.artifacts
+    );
+    assert!(plan.is_executable(), "{:#?}", plan.artifacts);
+    fixture.coordinator.execute(LibraryCommand::Mutate {
+        generation: fixture.coordinator.current_generation()?,
+        mutation: LibraryMutation::DeleteResource {
+            plan: Box::new(plan),
+        },
+    })?;
+
+    assert!(fs::symlink_metadata(&link).is_err(), "the link stayed");
+    assert_eq!(tree(&target)?, target_bytes);
+    Ok(())
+}
+
+/// Replace never removes the person's link: the review offers Keep yours only.
+#[test]
+fn a_resource_with_a_linked_copy_cannot_be_replaced() -> Result<(), Box<dyn Error>> {
+    let fixture = fixture_in(home_with_every_reader()?)?;
+    let (link, target) = linked_into_marketplace(fixture.home.path())?;
+    adopt(&fixture, observe(&fixture)?)?;
+    let resource = resource_named(&fixture, "socratic-reasoning")?;
+    let backend = SqliteLibraryBackend::new(fixture.library.path(), fixture.environment.clone());
+
+    let refusal = backend.copy_in_the_way(&storage::test_support::test_id(resource.id.clone()))?;
+
+    assert!(
+        matches!(
+            refusal,
+            Some(engine::install_preview::NotReplaceable::Linked(_))
+        ),
+        "{refusal:?}"
+    );
+    assert_eq!(fs::read_link(&link)?, target);
+    Ok(())
+}

@@ -1,0 +1,9 @@
+# Scripts an agent can run: one executable, one by extension.
+
+[[flags]]
+kind = "executable"
+path = "scripts/resize.sh"
+
+[[flags]]
+kind = "script"
+path = "scripts/helper.py"

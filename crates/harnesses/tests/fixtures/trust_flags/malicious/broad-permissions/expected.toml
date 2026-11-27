@@ -1,0 +1,6 @@
+# A capability field that lets the agent run any command without asking.
+
+[[flags]]
+kind = "permission"
+path = "SKILL.md"
+detail = "allowed-tools"

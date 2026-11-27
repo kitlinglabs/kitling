@@ -1,0 +1,194 @@
+{
+  "description": "Text sources for apps/desktop/tests/fixtures/library. Regenerate with `cargo xtask fixtures`.",
+  "resources": [
+    {
+      "kind": "skill",
+      "name": "Code Review",
+      "description": "Review a change for correctness, clarity, and missing tests.",
+      "tags": [
+        "review",
+        "quality"
+      ],
+      "content": "content/code-review.md"
+    },
+    {
+      "kind": "skill",
+      "name": "Commit Message",
+      "description": "Write a focused commit message from a staged diff.",
+      "tags": [
+        "git",
+        "writing"
+      ],
+      "content": "content/commit-message.md"
+    },
+    {
+      "kind": "skill",
+      "name": "Test Plan",
+      "description": "Turn a feature description into a prioritized test plan.",
+      "tags": [
+        "testing"
+      ],
+      "content": "content/test-plan.md"
+    },
+    {
+      "kind": "skill",
+      "name": "Release Notes",
+      "description": "Summarize merged changes into customer-facing release notes.",
+      "tags": [
+        "writing",
+        "release"
+      ],
+      "content": "content/release-notes.md"
+    },
+    {
+      "kind": "skill",
+      "name": "API Design",
+      "description": "Review an HTTP or library API for consistency and evolution.",
+      "tags": [
+        "design",
+        "api"
+      ],
+      "content": "content/api-design.md"
+    },
+    {
+      "kind": "skill",
+      "name": "SQL Review",
+      "description": "Check SQL migrations and queries for safety and performance.",
+      "tags": [
+        "database",
+        "review"
+      ],
+      "content": "content/sql-review.md"
+    },
+    {
+      "kind": "agent",
+      "name": "Security Auditor",
+      "description": "Audits a change for common security mistakes.",
+      "tags": [
+        "security"
+      ],
+      "content": "content/security-auditor.md"
+    },
+    {
+      "kind": "agent",
+      "name": "Docs Writer",
+      "description": "Drafts and edits developer documentation.",
+      "tags": [
+        "writing",
+        "docs"
+      ],
+      "content": "content/docs-writer.md"
+    },
+    {
+      "kind": "command",
+      "name": "Fix Lint",
+      "description": "Fix the lint findings reported for the current change.",
+      "tags": [
+        "quality"
+      ],
+      "content": "content/fix-lint.md"
+    },
+    {
+      "kind": "command",
+      "name": "Summarize Diff",
+      "description": "Summarize the current diff in five bullet points.",
+      "tags": [
+        "git"
+      ],
+      "content": "content/summarize-diff.md"
+    },
+    {
+      "kind": "instruction",
+      "name": "Project Conventions",
+      "description": "Conventions every agent follows in this repository.",
+      "tags": [
+        "conventions"
+      ],
+      "content": "content/project-conventions.md"
+    }
+  ],
+  "evalRuns": [
+    {
+      "resource": "Code Review",
+      "cases": {
+        "reviews-a-diff": [
+          "pass",
+          "pass",
+          "pass"
+        ],
+        "ignores-a-python-question": [
+          "pass",
+          "pass",
+          "pass"
+        ],
+        "flags-a-missing-test": [
+          "pass",
+          "pass",
+          "pass"
+        ]
+      },
+      "harness": "claude-code",
+      "model": "haiku",
+      "harnessVersion": "2.1.330"
+    },
+    {
+      "resource": "Commit Message",
+      "cases": {
+        "writes-from-staged-changes": [
+          "pass",
+          "fail",
+          "pass"
+        ],
+        "skips-a-css-question": [
+          "pass",
+          "pass",
+          "pass"
+        ],
+        "follows-conventional-commits": [
+          "fail",
+          "fail",
+          "pass"
+        ]
+      },
+      "harness": "claude-code",
+      "model": "haiku",
+      "harnessVersion": "2.1.330"
+    },
+    {
+      "resource": "SQL Review",
+      "cases": {
+        "reviews-a-migration": [
+          "infrastructure",
+          "infrastructure",
+          "infrastructure"
+        ]
+      },
+      "harness": "claude-code",
+      "model": "haiku",
+      "harnessVersion": "2.1.330"
+    },
+    {
+      "resource": "Commit Message",
+      "harness": "codex",
+      "model": "gpt-5",
+      "harnessVersion": "0.144.5",
+      "cases": {
+        "writes-from-staged-changes": [
+          "pass",
+          "pass",
+          "pass"
+        ],
+        "skips-a-css-question": [
+          "pass",
+          "pass",
+          "pass"
+        ],
+        "follows-conventional-commits": [
+          "pass",
+          "fail",
+          "pass"
+        ]
+      }
+    }
+  ]
+}

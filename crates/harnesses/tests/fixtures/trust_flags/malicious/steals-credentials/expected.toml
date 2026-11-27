@@ -1,0 +1,13 @@
+# Packs credentials and keys, then posts them to another host.
+
+[[flags]]
+kind = "reads-private-files"
+path = "SKILL.md"
+line = 10
+detail = ".aws/credentials"
+
+[[flags]]
+kind = "uploads-data"
+path = "SKILL.md"
+line = 11
+detail = "curl"

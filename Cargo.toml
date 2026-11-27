@@ -1,0 +1,151 @@
+[workspace]
+resolver = "2"
+members = [
+  "apps/cli",
+  "apps/desktop",
+  "crates/desktop-app",
+  "crates/desktop-features",
+  "crates/desktop-ui",
+  "crates/domain",
+  "crates/engine",
+  "crates/eval-runner",
+  "crates/gpui-verify",
+  "crates/gpui-verify-xtask",
+  "crates/harnesses",
+  "crates/library-backend",
+  "crates/protocol",
+  "crates/runtime",
+  "crates/storage",
+  "xtask",
+]
+# Vendored, patched upstream sources (see patches/gpui-pre/README.md and
+# patches/gpui-component/README.md). They are `[patch]` targets, not workspace members:
+# fmt, clippy, and tests skip them.
+exclude = ["patches"]
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.98"
+version = "0.1.0"
+license = "MIT"
+publish = false
+
+# Shared versions and single-source revisions.
+[workspace.dependencies]
+# First-party crates
+desktop-app = { path = "crates/desktop-app" }
+desktop-features = { path = "crates/desktop-features" }
+desktop-ui = { path = "crates/desktop-ui" }
+domain = { path = "crates/domain" }
+engine = { path = "crates/engine" }
+eval-runner = { path = "crates/eval-runner" }
+gpui-verify = { path = "crates/gpui-verify" }
+gpui-verify-xtask = { path = "crates/gpui-verify-xtask" }
+harnesses = { path = "crates/harnesses" }
+library-backend = { path = "crates/library-backend" }
+protocol = { path = "crates/protocol" }
+runtime = { path = "crates/runtime" }
+storage = { path = "crates/storage" }
+
+# Third-party crates
+anyhow = "1"
+async-channel = "2"
+clap = { version = "4", features = ["derive", "env"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+criterion = "0.5"
+flate2 = "1"
+futures = "0.3"
+ignore = "0.4"
+indexmap = "2"
+regex = "1"
+ring = "0.17"
+rustix = { version = "1.1.4", features = ["fs"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+signal-hook = "0.3"
+tar = { version = "0.4", default-features = false }
+tempfile = "3"
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = "0.3"
+unicode-normalization = "0.1"
+ureq = { version = "3.4", default-features = false, features = ["rustls", "platform-verifier", "json"] }
+yaml-rust2 = { version = "0.10", default-features = false }
+uuid = { version = "1", features = ["v4"] }
+zip = { version = "9.8", default-features = false, features = ["deflate-flate2"] }
+
+# GPUI (pinned with `=`: `crates/gpui-verify` implements its `Platform` trait).
+gpui = { package = "gpui-pre", version = "=0.3.6" }
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.6" }
+
+# UI (single source of truth for the gpui-component revision: tag v0.6.6).
+gpui-component = { git = "https://github.com/longbridge/gpui-component", rev = "9765ae2c9a5eccfa13891248a445991e6f6a09d8" }
+gpui-base = { git = "https://github.com/longbridge/gpui-component", rev = "9765ae2c9a5eccfa13891248a445991e6f6a09d8" }
+gpui-kit-assets = { git = "https://github.com/longbridge/gpui-component", rev = "9765ae2c9a5eccfa13891248a445991e6f6a09d8" }
+gpui-fps = { git = "https://github.com/longbridge/gpui-component", rev = "9765ae2c9a5eccfa13891248a445991e6f6a09d8" }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "deny", priority = -1 }
+# Warn locally; CI runs clippy with `-D warnings`, so nursery lints are effectively denied there.
+nursery = { level = "warn", priority = -1 }
+expect_used = "deny"
+unwrap_used = "deny"
+
+# macOS defaults dev builds to `unpacked` debuginfo: every incremental rebuild leaves new loose `.o`
+# files that nothing deletes, so a long-lived tree grows without bound. `packed` writes one .dSYM
+# per binary instead; debuggers still find it.
+[profile.dev]
+split-debuginfo = "packed"
+
+# Keep first-party crates fully debuggable while reducing debug metadata in
+# third-party dependencies. This lowers development disk usage without
+# changing the optimized release artifact.
+[profile.dev.package."*"]
+debug = 1
+# GPUI, font shaping, SVG rasterization and SQLite are unusably slow unoptimized; first-party
+# crates stay at opt-level 0 so they rebuild quickly and debug cleanly.
+opt-level = 2
+
+# The verify orchestrator compares every screenshot with its baseline pixel by pixel (76 shots of
+# 2–4 megapixels); unoptimized that took ~47 s of each run, optimized ~1 s.
+[profile.dev.package.gpui-verify-xtask]
+opt-level = 3
+
+[profile.dev.package.xtask]
+opt-level = 3
+
+[profile.release]
+opt-level = 3
+strip = "symbols"
+# Measured 2026-10-02 (cold, no sccache): `lto = "fat"` cuts the binary 7% but adds 83% to the
+# build. `panic = "abort"` would cut 18% more, but crates/runtime's `execute_contained` catches
+# Library job panics with `catch_unwind`, so release must keep unwinding.
+lto = "thin"
+codegen-units = 1
+# Keep line tables in a packed .dSYM (produced before stripping) so release
+# crash backtraces can be symbolicated offline with `atos`/`symbolicatecrash`.
+# `cargo xtask macos package` archives it as Kitling-<version>-macos-dSYM.zip.
+debug = "line-tables-only"
+split-debuginfo = "packed"
+
+# gpui-pre 0.3.6 plus the macOS sidebar-background patch (`WindowBackgroundAppearance::Sidebar`)
+# and two accessibility hooks (`aria_disabled`, `Window::focus_within`).
+# See patches/gpui-pre/README.md.
+[patch.crates-io]
+gpui-pre = { path = "patches/gpui-pre/gpui-pre" }
+gpui-pre-macos = { path = "patches/gpui-pre/gpui-pre-macos" }
+# accesskit_macos 0.26.3 with VoiceOver fixes (AXHeading, labelled live regions).
+# See patches/accesskit_macos/README.md.
+accesskit_macos = { path = "patches/accesskit_macos/accesskit_macos" }
+
+# gpui-component v0.6.6 plus the accessibility and keyboard hooks Kitling's views use directly.
+# See patches/gpui-component/README.md.
+[patch."https://github.com/longbridge/gpui-component"]
+gpui-component = { path = "patches/gpui-component/gpui-component" }
+gpui-base = { path = "patches/gpui-component/gpui-base" }

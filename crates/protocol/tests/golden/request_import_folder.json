@@ -1,0 +1,11 @@
+{
+  "schema": "kitling.cli/1",
+  "op": "import",
+  "path": "/Users/me/skills/release-notes",
+  "review": {
+    "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "allow": [{ "path": "SKILL.md", "digest": "d2", "kind": "executable" }],
+    "deny": [{ "path": "SKILL.md", "digest": "d2", "kind": "permissions" }],
+    "skip_targets": ["cursor:user:user"]
+  }
+}

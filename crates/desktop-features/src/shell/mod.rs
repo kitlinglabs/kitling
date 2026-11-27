@@ -1,0 +1,23 @@
+//! The desktop window shell: layout, navigation, menus, and window lifecycle.
+
+pub mod app_menu;
+pub mod app_window;
+pub mod approval_links;
+pub(crate) mod change_notices;
+pub(crate) mod desktop_render;
+pub mod desktop_shell;
+pub(crate) mod editor_lifecycle;
+pub(crate) mod layout;
+pub mod menu_bar;
+pub(crate) mod navigation;
+pub(crate) mod navigation_controller;
+pub mod notifications;
+pub(crate) mod numbered_copies;
+pub(crate) mod primary_sidebar;
+pub(crate) mod project_menu;
+pub mod prompt;
+#[cfg(test)]
+mod responsive_layout_tests;
+pub(crate) mod route_events;
+pub(crate) mod shell_state;
+pub mod source_notifications;

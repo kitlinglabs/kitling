@@ -1,0 +1,27 @@
+[package]
+name = "eval-runner"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Runs agent CLIs headless for eval trials: arms, harness probes, isolated trials, judges and drafted tests"
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "eval_runner"
+
+[dependencies]
+domain.workspace = true
+engine.workspace = true
+harnesses.workspace = true
+# A trial's own process group: kill it whole, and wait without reaping (safe wrappers, since the
+# workspace forbids `unsafe`).
+rustix = { workspace = true, features = ["process"] }
+serde_json.workspace = true
+# Trial, judge and draft folders that are deleted however the run ends, a panic included.
+tempfile.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

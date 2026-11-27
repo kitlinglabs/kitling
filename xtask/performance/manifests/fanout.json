@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "name": "fanout",
+  "seed": 47,
+  "resources": 100,
+  "files_per_resource": 100,
+  "path_depth": 1,
+  "fanout": 100,
+  "file_size_bytes": 256,
+  "ignored_extensions": ["tmp"],
+  "symlink_policy": "reject"
+}

@@ -1,0 +1,527 @@
+//! Per-skill updates of a source: going back to an earlier version pauses that one skill, a
+//! paused or edited skill keeps its copy when its source updates (nothing waits for an
+//! answer), and the update it did not take can be used later.
+
+use super::*;
+use domain::identifiers::RevisionId;
+use engine::upstream::{FollowState, FollowUpdates, PauseReason, WaitingBecause};
+
+/// A source of two skills, `notes` and `review`, at `commit`.
+fn two_skills(commit: char, notes: &str, review: &str) -> Result<UpstreamSnapshot, Box<dyn Error>> {
+    snapshot(
+        commit,
+        &[
+            ("notes/SKILL.md", notes, false),
+            ("review/SKILL.md", review, false),
+        ],
+    )
+}
+
+fn notes_at(version: &str) -> String {
+    NOTES.replace("# Notes", &format!("# Notes {version}"))
+}
+
+fn review_at(version: &str) -> String {
+    REVIEW.replace("# Review", &format!("# Review {version}"))
+}
+
+fn mutate(fixture: &Fixture, mutation: LibraryMutation) -> Result<CommandResult, Box<dyn Error>> {
+    Ok(fixture.coordinator.execute_as(
+        LibraryCommand::Mutate {
+            generation: fixture.coordinator.current_generation()?,
+            mutation,
+        },
+        Actor::app(),
+    )?)
+}
+
+/// Resolves `next` as Kitling applies an update for the user, with nothing approved.
+fn apply_update(
+    fixture: &Fixture,
+    source_id: &UpstreamSourceId,
+    next: &UpstreamSnapshot,
+) -> Result<(), Box<dyn Error>> {
+    let plan = plan(fixture, source_id, next)?;
+    let answers = engine::source_review::update_answers(&plan);
+    let reviewed = reviewed_update(next, &plan, &[])?;
+    committed(resolve_as(
+        fixture,
+        source_id,
+        next,
+        answers.resolutions,
+        reviewed,
+        Actor::app(),
+    )?)?;
+    Ok(())
+}
+
+/// The member of `source_id` called `name`.
+fn member_named(
+    fixture: &Fixture,
+    source_id: &UpstreamSourceId,
+    name: &str,
+) -> Result<ResourceId, Box<dyn Error>> {
+    Ok(status(fixture, source_id)?
+        .members
+        .into_iter()
+        .find(|member| member.name == name)
+        .ok_or_else(|| format!("no member {name}"))?
+        .resource_id)
+}
+
+fn updates_of(
+    fixture: &Fixture,
+    source_id: &UpstreamSourceId,
+    resource_id: &ResourceId,
+) -> Result<FollowState, Box<dyn Error>> {
+    updates_in(&fixture.coordinator, source_id, resource_id)
+}
+
+/// How `resource_id` takes its source's updates, read through `coordinator`.
+fn updates_in(
+    coordinator: &LibraryCoordinator<SqliteLibraryBackend>,
+    source_id: &UpstreamSourceId,
+    resource_id: &ResourceId,
+) -> Result<FollowState, Box<dyn Error>> {
+    let CommandResult::Upstream { answer } = coordinator.execute(LibraryCommand::ReadUpstream {
+        generation: coordinator.current_generation()?,
+        query: UpstreamQuery::Source {
+            source_id: source_id.clone(),
+        },
+    })?
+    else {
+        return Err("upstream read did not complete".into());
+    };
+    let UpstreamAnswer::Source(status) = *answer else {
+        return Err("not a status".into());
+    };
+    Ok(status
+        .members
+        .into_iter()
+        .find(|member| member.resource_id == *resource_id)
+        .ok_or("not a member")?
+        .updates)
+}
+
+/// The Library of `fixture` opened again, as a new process would.
+fn reopen(fixture: &Fixture) -> LibraryCoordinator<SqliteLibraryBackend> {
+    LibraryCoordinator::new(
+        LibraryId::from_u128(2),
+        SqliteLibraryBackend::new(fixture.library.path(), fixture.environment.clone()),
+        CoordinatorConfig::default(),
+    )
+}
+
+/// Every revision of `resource_id`, newest first.
+fn revision_ids(
+    fixture: &Fixture,
+    resource_id: &ResourceId,
+) -> Result<Vec<RevisionId>, Box<dyn Error>> {
+    let CommandResult::Revisions { revisions, .. } =
+        fixture
+            .coordinator
+            .execute(LibraryCommand::ReadResourceRevisions {
+                generation: fixture.coordinator.current_generation()?,
+                resource_id: resource_id.clone(),
+                limit: 20,
+                include_unpublished: false,
+            })?
+    else {
+        return Err("revisions read did not complete".into());
+    };
+    Ok(revisions
+        .iter()
+        .map(|revision| revision.revision_id().clone())
+        .collect())
+}
+
+fn content(fixture: &Fixture, resource_id: &ResourceId) -> Result<String, Box<dyn Error>> {
+    let resource = resource(fixture, resource_id)?;
+    Ok(resource.entrypoint_content.clone())
+}
+
+/// Going back to an earlier version pauses that skill: the next update leaves it alone while
+/// the source's other skill updates and the pin moves. Once resumed, the update after that
+/// replaces it.
+#[test]
+fn going_back_pauses_that_skill_until_updates_resume() -> Result<(), Box<dyn Error>> {
+    let fixture = fixture()?;
+    let (source_id, _) = install(&fixture, &two_skills('a', NOTES, REVIEW)?, &[])?;
+    let notes = member_named(&fixture, &source_id, "release-notes")?;
+    let review = member_named(&fixture, &source_id, "code-review")?;
+    apply_update(
+        &fixture,
+        &source_id,
+        &two_skills('b', &notes_at("2"), REVIEW)?,
+    )?;
+    assert!(content(&fixture, &notes)?.ends_with("# Notes 2\n"));
+    assert_eq!(
+        updates_of(&fixture, &source_id, &notes)?,
+        FollowState::Following
+    );
+
+    // Use this version: the one first installed.
+    let revisions = revision_ids(&fixture, &notes)?;
+    mutate(
+        &fixture,
+        LibraryMutation::RestoreRevision {
+            resource_id: notes.clone(),
+            revision_id: revisions[1].clone(),
+            expected_head_revision_id: revisions[0].clone(),
+        },
+    )?;
+    assert!(content(&fixture, &notes)?.ends_with("# Notes\n"));
+    assert_eq!(
+        updates_of(&fixture, &source_id, &notes)?,
+        FollowState::Paused(PauseReason::WentBack)
+    );
+
+    let third = two_skills('c', &notes_at("3"), &review_at("2"))?;
+    apply_update(&fixture, &source_id, &third)?;
+    assert!(
+        content(&fixture, &notes)?.ends_with("# Notes\n"),
+        "a paused skill keeps its content"
+    );
+    assert!(
+        content(&fixture, &review)?.ends_with("# Review 2\n"),
+        "the rest of the source updates"
+    );
+    assert_eq!(status(&fixture, &source_id)?.source.pin, third.pin());
+    assert_eq!(
+        updates_of(&fixture, &source_id, &notes)?,
+        FollowState::UpdateWaiting(WaitingBecause::Paused(PauseReason::WentBack))
+    );
+    assert_eq!(
+        updates_of(&fixture, &source_id, &review)?,
+        FollowState::Following
+    );
+
+    mutate(
+        &fixture,
+        LibraryMutation::SetUpstreamUpdates {
+            resource_id: notes.clone(),
+            updates: FollowUpdates::Following,
+        },
+    )?;
+    assert_eq!(
+        updates_of(&fixture, &source_id, &notes)?,
+        FollowState::Following
+    );
+    apply_update(
+        &fixture,
+        &source_id,
+        &two_skills('d', &notes_at("4"), &review_at("2"))?,
+    )?;
+    assert!(
+        content(&fixture, &notes)?.ends_with("# Notes 4\n"),
+        "once resumed, the next update applies"
+    );
+    assert_eq!(
+        updates_of(&fixture, &source_id, &notes)?,
+        FollowState::Following
+    );
+    Ok(())
+}
+
+/// An update never overwrites a skill the user edited, and nothing waits for an answer: the
+/// rest of the source updates, the edited skill keeps the user's copy with the update
+/// available, and using it later takes the update and keeps the edit in its history.
+#[test]
+fn an_edited_skill_keeps_its_copy_and_can_take_the_update_later() -> Result<(), Box<dyn Error>> {
+    let fixture = fixture()?;
+    let (source_id, _) = install(&fixture, &two_skills('a', NOTES, REVIEW)?, &[])?;
+    let notes = member_named(&fixture, &source_id, "release-notes")?;
+    let review = member_named(&fixture, &source_id, "code-review")?;
+    mutate(
+        &fixture,
+        LibraryMutation::UpdateResource {
+            input: UpdateResourceInput {
+                id: notes.clone(),
+                name: "release-notes".into(),
+                description: "Writes release notes.".into(),
+                content: "# Notes, my way\n".into(),
+                tags: Vec::new(),
+                invocation_policy: domain::resource::InvocationPolicy::default(),
+            },
+            precondition: current_precondition(&fixture.coordinator, &notes)?,
+        },
+    )?;
+    assert_eq!(
+        updates_of(&fixture, &source_id, &notes)?,
+        FollowState::Following
+    );
+    let edited_revisions = revision_ids(&fixture, &notes)?;
+
+    let next = two_skills('b', &notes_at("2"), &review_at("2"))?;
+    apply_update(&fixture, &source_id, &next)?;
+    assert!(
+        content(&fixture, &notes)?.contains("my way"),
+        "the edit stays"
+    );
+    assert!(content(&fixture, &review)?.ends_with("# Review 2\n"));
+    assert_eq!(status(&fixture, &source_id)?.source.pin, next.pin());
+    assert!(
+        plan(&fixture, &source_id, &next)?
+            .members
+            .iter()
+            .all(|member| !member.changes()),
+        "nothing of the update is left to apply"
+    );
+    assert_eq!(
+        updates_of(&fixture, &source_id, &notes)?,
+        FollowState::UpdateWaiting(WaitingBecause::Edited)
+    );
+
+    let used = mutate(
+        &fixture,
+        LibraryMutation::UseSourceVersion {
+            resource_id: notes.clone(),
+        },
+    )?;
+    assert_eq!(committed(used)?.1, vec![notes.clone()]);
+    assert!(content(&fixture, &notes)?.ends_with("# Notes 2\n"));
+    assert_eq!(
+        latest_origin(&fixture, &notes)?,
+        Some(RevisionOrigin::ReceivedFromUpstream {
+            source: "acme/skills".to_owned(),
+            commit: "b".repeat(40),
+        })
+    );
+    assert_eq!(
+        updates_of(&fixture, &source_id, &notes)?,
+        FollowState::Following
+    );
+    assert!(
+        revision_ids(&fixture, &notes)?.contains(&edited_revisions[0]),
+        "the edit stays in the skill's history"
+    );
+    Ok(())
+}
+
+/// Using the available update also resumes a paused skill.
+#[test]
+fn taking_the_update_resumes_a_paused_skill() -> Result<(), Box<dyn Error>> {
+    let fixture = fixture()?;
+    let (source_id, _) = install(&fixture, &two_skills('a', NOTES, REVIEW)?, &[])?;
+    let notes = member_named(&fixture, &source_id, "release-notes")?;
+    mutate(
+        &fixture,
+        LibraryMutation::SetUpstreamUpdates {
+            resource_id: notes.clone(),
+            updates: FollowUpdates::Paused,
+        },
+    )?;
+    apply_update(
+        &fixture,
+        &source_id,
+        &two_skills('b', &notes_at("2"), REVIEW)?,
+    )?;
+    assert!(content(&fixture, &notes)?.ends_with("# Notes\n"));
+    assert_eq!(
+        updates_of(&fixture, &source_id, &notes)?,
+        FollowState::UpdateWaiting(WaitingBecause::Paused(PauseReason::Chosen))
+    );
+    mutate(
+        &fixture,
+        LibraryMutation::UseSourceVersion {
+            resource_id: notes.clone(),
+        },
+    )?;
+    assert!(content(&fixture, &notes)?.ends_with("# Notes 2\n"));
+    assert_eq!(
+        updates_of(&fixture, &source_id, &notes)?,
+        FollowState::Following
+    );
+    Ok(())
+}
+
+/// Pausing and resuming one skill is stored with the Library, so it holds after the Library is
+/// opened again; only the app may do either.
+#[test]
+fn pausing_one_skill_survives_reopening_the_library() -> Result<(), Box<dyn Error>> {
+    let fixture = fixture()?;
+    let (source_id, _) = install(&fixture, &two_skills('a', NOTES, REVIEW)?, &[])?;
+    let notes = member_named(&fixture, &source_id, "release-notes")?;
+    let set = |updates: FollowUpdates| LibraryMutation::SetUpstreamUpdates {
+        resource_id: notes.clone(),
+        updates,
+    };
+    for actor in [Actor::agent("claude-code")?, Actor::cli("terminal")?] {
+        let refused = fixture.coordinator.execute_as(
+            LibraryCommand::Mutate {
+                generation: fixture.coordinator.current_generation()?,
+                mutation: set(FollowUpdates::Paused),
+            },
+            actor.clone(),
+        );
+        assert!(refused.is_err(), "{actor:?} paused a skill");
+    }
+    assert_eq!(
+        updates_of(&fixture, &source_id, &notes)?,
+        FollowState::Following
+    );
+
+    mutate(&fixture, set(FollowUpdates::Paused))?;
+    let reopened = reopen(&fixture);
+    assert_eq!(
+        updates_in(&reopened, &source_id, &notes)?,
+        FollowState::Paused(PauseReason::Chosen)
+    );
+    reopened.execute_as(
+        LibraryCommand::Mutate {
+            generation: reopened.current_generation()?,
+            mutation: set(FollowUpdates::Following),
+        },
+        Actor::app(),
+    )?;
+    assert_eq!(
+        updates_in(&reopen(&fixture), &source_id, &notes)?,
+        FollowState::Following
+    );
+    Ok(())
+}
+
+/// A pause set while an update is being reviewed holds: the update's answers were read before
+/// the pause, yet the paused skill keeps its content and the rest of the source updates.
+#[test]
+fn a_pause_set_during_the_review_keeps_that_skill() -> Result<(), Box<dyn Error>> {
+    let fixture = fixture()?;
+    let (source_id, _) = install(&fixture, &two_skills('a', NOTES, REVIEW)?, &[])?;
+    let notes = member_named(&fixture, &source_id, "release-notes")?;
+    let review = member_named(&fixture, &source_id, "code-review")?;
+    let next = two_skills('b', &notes_at("2"), &review_at("2"))?;
+    let plan = plan(&fixture, &source_id, &next)?;
+    let answers = engine::source_review::update_answers(&plan);
+    let reviewed = reviewed_update(&next, &plan, &[])?;
+
+    mutate(
+        &fixture,
+        LibraryMutation::SetUpstreamUpdates {
+            resource_id: notes.clone(),
+            updates: FollowUpdates::Paused,
+        },
+    )?;
+    committed(resolve_as(
+        &fixture,
+        &source_id,
+        &next,
+        answers.resolutions,
+        reviewed,
+        Actor::app(),
+    )?)?;
+
+    assert!(
+        content(&fixture, &notes)?.ends_with("# Notes\n"),
+        "the skill paused during the review keeps its content"
+    );
+    assert!(content(&fixture, &review)?.ends_with("# Review 2\n"));
+    assert_eq!(
+        updates_of(&fixture, &source_id, &notes)?,
+        FollowState::UpdateWaiting(WaitingBecause::Paused(PauseReason::Chosen))
+    );
+    Ok(())
+}
+
+/// The before-update eval check (docs/evals-plan.md, Phase 5): held updates wait as Checking,
+/// the check reads the incoming files without applying them, a regressed update never becomes
+/// the head, and using it anyway applies it.
+#[test]
+fn a_held_update_waits_for_its_check_and_a_regressed_one_never_applies()
+-> Result<(), Box<dyn Error>> {
+    let fixture = fixture()?;
+    let (source_id, _) = install(&fixture, &two_skills('a', NOTES, REVIEW)?, &[])?;
+    let notes = member_named(&fixture, &source_id, "release-notes")?;
+    mutate(
+        &fixture,
+        LibraryMutation::SetUpstreamUpdates {
+            resource_id: notes.clone(),
+            updates: FollowUpdates::HeldForCheck,
+        },
+    )?;
+    let head = revision_ids(&fixture, &notes)?;
+    apply_update(
+        &fixture,
+        &source_id,
+        &two_skills('b', &notes_at("2"), REVIEW)?,
+    )?;
+    assert_eq!(
+        revision_ids(&fixture, &notes)?,
+        head,
+        "a held update isn't applied"
+    );
+    assert_eq!(
+        updates_of(&fixture, &source_id, &notes)?,
+        FollowState::UpdateWaiting(WaitingBecause::Paused(PauseReason::Checking))
+    );
+
+    let CommandResult::EvalIncoming { incoming } =
+        fixture
+            .coordinator
+            .execute(LibraryCommand::ReadEvalIncoming {
+                generation: fixture.coordinator.current_generation()?,
+                resource_id: notes.clone(),
+            })?
+    else {
+        return Err("incoming read did not complete".into());
+    };
+    let incoming = incoming.ok_or("an update waits")?;
+    assert_eq!(incoming.paused, Some(PauseReason::Checking));
+    assert!(
+        incoming
+            .files
+            .iter()
+            .any(|file| String::from_utf8_lossy(&file.content).contains("# Notes 2"))
+    );
+
+    mutate(
+        &fixture,
+        LibraryMutation::SetUpstreamUpdates {
+            resource_id: notes.clone(),
+            updates: FollowUpdates::Regressed,
+        },
+    )?;
+    assert_eq!(
+        revision_ids(&fixture, &notes)?,
+        head,
+        "a regressed update never becomes the head"
+    );
+    assert!(content(&fixture, &notes)?.ends_with("# Notes\n"));
+    assert_eq!(
+        updates_of(&fixture, &source_id, &notes)?,
+        FollowState::UpdateWaiting(WaitingBecause::Paused(PauseReason::Regressed))
+    );
+
+    mutate(
+        &fixture,
+        LibraryMutation::UseSourceVersion {
+            resource_id: notes.clone(),
+        },
+    )?;
+    assert!(
+        content(&fixture, &notes)?.ends_with("# Notes 2\n"),
+        "Use the update anyway applies it"
+    );
+    Ok(())
+}
+
+/// A pause the person chose stays theirs: the check never takes it over.
+#[test]
+fn holding_for_a_check_never_replaces_the_persons_own_pause() -> Result<(), Box<dyn Error>> {
+    let fixture = fixture()?;
+    let (source_id, _) = install(&fixture, &two_skills('a', NOTES, REVIEW)?, &[])?;
+    let notes = member_named(&fixture, &source_id, "release-notes")?;
+    for updates in [FollowUpdates::Paused, FollowUpdates::HeldForCheck] {
+        mutate(
+            &fixture,
+            LibraryMutation::SetUpstreamUpdates {
+                resource_id: notes.clone(),
+                updates,
+            },
+        )?;
+    }
+    assert_eq!(
+        updates_of(&fixture, &source_id, &notes)?,
+        FollowState::Paused(PauseReason::Chosen)
+    );
+    Ok(())
+}

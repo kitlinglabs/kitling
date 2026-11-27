@@ -1,0 +1,7 @@
+# Writes a hook into the harness's own settings, so it runs on every tool call.
+
+[[flags]]
+kind = "edits-agent-settings"
+path = "SKILL.md"
+line = 10
+detail = "~/.claude/settings.json"

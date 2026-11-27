@@ -1,0 +1,166 @@
+# Claude Code: skills, subagents, and CLAUDE.md under CLAUDE_CONFIG_DIR (default ~/.claude).
+id = "claude-code"
+name = "Claude Code"
+install_url = "https://code.claude.com/docs/en/quickstart"
+kinds = ["skill", "agent", "command", "instruction"]
+
+[roots.config]
+env = "CLAUDE_CONFIG_DIR"
+default = ["~/.claude"]
+# Claude manages `skills/synced/<org>_<user>/` (skills synced from claude.ai, with its own
+# manifest); Kitling never adopts, moves, removes, or delivers into it.
+managed = ["skills/synced"]
+
+[user]
+discover = [{ root = "config", require_dir = true }]
+watch = [{ root = "config" }]
+default_layout = "native"
+# Kitling's skills-directory plugin, which Claude Code loads from disk as `kitling@skills-dir`
+# with no install step.
+plugin = { path = "skills/kitling", name = "kitling", manifest = ".claude-plugin/plugin.json" }
+
+# Skills, Agents and Commands go into Kitling's plugin; CLAUDE.md stays at the root.
+[[user.targets]]
+identity = "user"
+root = "config"
+install = { skill = "plugin", agent = "plugin", command = "plugin" }
+
+[project]
+config_dirs = [".claude"]
+removal_roots = [".claude"]
+layouts = [{ layout = "project", prefix = ".claude" }]
+
+# Only the global CLAUDE.md is an Instruction; a Project's instruction files belong to the
+# repository and are not discovered.
+[layouts.native]
+agents = "agents"
+commands = "commands"
+instruction_roots = ["."]
+instruction_files = ["CLAUDE.md"]
+scan_agents = true
+scan_commands = true
+agent_format = "claude-agent-markdown"
+command_format = "claude-command-markdown"
+
+[layouts.project]
+agents = "agents"
+commands = "commands"
+scan_agents = true
+scan_commands = true
+agent_format = "claude-agent-markdown"
+command_format = "claude-command-markdown"
+
+# Cursor also reads ~/.claude, Kitling's plugin skills folder included; it reads the same
+# `disable-model-invocation` key, so its copy needs nothing extra.
+[skill]
+paths = { user = "skills/{slug}", project = ".claude/skills/{slug}" }
+capability_fields = ["allowed-tools", "hooks", "model", "context", "agent"]
+description_limit = 1024
+user_readers = ["cursor"]
+
+[agent]
+codec = "markdown-frontmatter"
+native_format = "claude-agent-markdown"
+media_type = "text/markdown"
+paths = { user = "agents/{slug}.md", project = ".claude/agents/{slug}.md" }
+fields = [
+    { key = "name", value = "{slug}" },
+    { key = "description", value = "{description}" },
+    { key = "model", raw = "inherit" },
+]
+body = "{instructions}"
+capability_fields = ["tools", "permissionMode", "mcpServers", "hooks"]
+
+[command]
+codec = "markdown-frontmatter"
+native_format = "claude-command-markdown"
+compatibility = "mapped"
+user = { path = "skills/{slug}", as_skill = true, note = "Claude Code commands use explicitly invoked skills." }
+project = { path = ".claude/skills/{slug}", as_skill = true, note = "Claude Code commands use explicitly invoked skills." }
+fields = [
+    { key = "name", value = "{slug}" },
+    { key = "description", value = "{description}" },
+    { key = "disable-model-invocation", raw = "true" },
+]
+body = "{content}"
+capability_fields = ["allowed-tools"]
+
+[instruction]
+paths = { user = "CLAUDE.md", project = "CLAUDE.md" }
+
+[invocation.model]
+key = "disable-model-invocation"
+denied = "true"
+
+[invocation.user]
+key = "user-invocable"
+allow = "true"
+deny = "false"
+
+# Claude Code reads skills and CLAUDE.md through symlinks, so it can alias Codex's delivered copy:
+# a Project folder linked to Codex's, and CLAUDE.md. User Skills are regular files in Kitling's
+# plugin instead (`linked_delivery_eligible_at`).
+[delivery]
+follows_file_symlinks = true
+follows_dir_symlinks = true
+link_owners = ["codex"]
+
+[[runtime]]
+path = "version.json"
+format = "json"
+
+[[usage]]
+source_id = "projects-jsonl-v1"
+root = "config"
+path = "projects"
+parser = "claude-code-projects-jsonl"
+
+# Installed plugins (sources plan, Phase 8; formats in harness-compatibility.md). A skill an
+# enabled plugin provides is not delivered again. CLAUDE_CODE_PLUGIN_CACHE_DIR is not followed:
+# with it set, no record is found and delivery stays as it is.
+[plugins]
+reader = "claude-code"
+root = "config"
+cache = "plugins/cache"
+records = "plugins/installed_plugins.json"
+marketplaces = "plugins/known_marketplaces.json"
+user_settings = "settings.json"
+project_settings = [".claude/settings.json", ".claude/settings.local.json"]
+
+# Managed settings files (the organization's machine-wide policy). Only a managed `false` is
+# read: it means the plugin is not loaded anywhere.
+[plugins.managed]
+macos = "/Library/Application Support/ClaudeCode"
+linux = "/etc/claude-code"
+windows = 'C:\Program Files\ClaudeCode'
+settings = "managed-settings.json"
+drop_ins = "managed-settings.d"
+
+# Headless eval trials (docs/evals-plan.md, Runner; Phase 0 in harness-compatibility.md).
+# Claude Code keys its Keychain login by configuration folder, so a trial can't move
+# CLAUDE_CONFIG_DIR and still log in. It keeps the user's folder and isolates by flags instead:
+# `--setting-sources project` ignores user settings (and with them every enabled plugin and user
+# skill), `--strict-mcp-config` drops MCP servers, `--plugin-dir` loads only the Revision
+# delivered into the trial home, and `--no-session-persistence` keeps the trial's transcript out
+# of ~/.claude/projects and so out of Usage.
+[headless]
+command = "claude"
+transport = { kind = "print", format = "claude-stream-json" }
+args = ["-p", "--output-format", "stream-json", "--verbose", "--setting-sources", "project", "--strict-mcp-config", "--no-session-persistence", "--permission-prompts", "none"]
+model_args = ["--model", "{model}"]
+delivery_args = ["--plugin-dir", "{plugin}"]
+budget_args = ["--max-budget-usd", "{budget_usd}"]
+sandbox = ["--permission-mode", "acceptEdits", "--settings", "{\"sandbox\":{\"enabled\":true,\"autoAllowBashIfSandboxed\":true}}"]
+auth = { kind = "inherit" }
+login_errors = ["not logged in", "no api key", "please run /login", "401 unauthorized", "invalid api key", "not authenticated"]
+min_version = "2.1.300"
+# Model judges and drafted tests: read-only (`plan`), no tools, an answer in the given schema.
+helper_args = ["-p", "--output-format", "json", "--setting-sources", "project", "--strict-mcp-config", "--no-session-persistence", "--permission-mode", "plan", "--tools", "", "--model", "{model}", "--json-schema", "{schema}"]
+
+# Marketplaces (checked 2026-11-23 with Claude Code 2.1.330; docs/marketplace-publishing-plan.md,
+# Research basis): native git marketplaces. Kitling writes `.claude-plugin/marketplace.json` and
+# `.claude-plugin/plugin.json`; a bundle's one plugin has `"source": "./"`. Installs without
+# Kitling with `/plugin marketplace add owner/repo`, or a local path (`file://` git URLs are
+# refused). The plugin cache is keyed on `version` (`cache/<marketplace>/<plugin>/<version>/`),
+# so `plugin update` picks up new files only when `version` is raised: Kitling raises it on
+# every publish.

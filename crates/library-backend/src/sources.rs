@@ -1,0 +1,163 @@
+//! Native source observation and automatic adoption.
+
+use super::{SqliteLibraryBackend, SqliteLibraryBackendError, delivery};
+use domain::discovery::DiscoveryCandidate;
+use engine::mutations::{MutationFailure, MutationOutcome};
+use std::collections::HashSet;
+use std::fmt;
+use storage::authoring::AuthoringError;
+
+fn log_adoption_failure(candidate: &DiscoveryCandidate, error: &dyn fmt::Display) {
+    tracing::warn!(
+        candidate_id = %candidate.item.id,
+        slug = %candidate.item.slug,
+        kind = ?candidate.item.kind,
+        source = ?candidate.item.locations.first().map(|location| &location.logical_path),
+        error = %error,
+        "native resource adoption failed"
+    );
+}
+
+impl SqliteLibraryBackend {
+    /// Restores Library files deleted from disk (for example, by an OS cleaner emptying a Library
+    /// kept under `/tmp`) from tracked native copies that still match their manifests exactly.
+    ///
+    /// Silent and best effort: nothing reaches attention or the read model, and a failure is
+    /// logged without failing the observation. Missing files are found with metadata reads
+    /// only, so the write session is taken only when some Resource lost files.
+    pub(super) fn restore_missing_library_files(&self, resources: &[domain::resource::Resource]) {
+        let missing = self.with_index_store(|store| {
+            Ok(resources
+                .iter()
+                .filter(|resource| {
+                    store
+                        .resource_files_missing(resource)
+                        .unwrap_or_else(|error| {
+                            tracing::debug!(
+                                resource_id = %resource.id,
+                                %error,
+                                "could not check Library files for repair"
+                            );
+                            false
+                        })
+                })
+                .collect::<Vec<_>>())
+        });
+        let missing = match missing {
+            Ok(missing) if missing.is_empty() => return,
+            Ok(missing) => missing,
+            Err(error) => {
+                tracing::warn!(%error, "could not check Library files for repair");
+                return;
+            }
+        };
+        let repaired = self.with_authoritative_index_store(|store| {
+            for resource in missing {
+                if let Err(error) = store.restore_missing_files(resource) {
+                    tracing::warn!(
+                        resource_id = %resource.id,
+                        %error,
+                        "could not restore missing Library files"
+                    );
+                }
+            }
+            Ok(())
+        });
+        if let Err(error) = repaired {
+            tracing::warn!(%error, "could not restore missing Library files");
+        }
+    }
+
+    pub(super) fn adopt_native_resources(
+        &self,
+        candidates: &[DiscoveryCandidate],
+    ) -> Result<MutationOutcome, SqliteLibraryBackendError> {
+        let authoring = storage::authoring::ResourceAuthoring::default()
+            .with_copy_equivalence(harnesses::invocation_keys::same_apart_from_invocation_keys);
+        let mut adopted_count = 0;
+        let mut linked_count = 0;
+        let mut failures = Vec::new();
+        let mut remaining_review_count = 0;
+        let mut pending = Vec::new();
+        let mut inputs = Vec::new();
+        for candidate in candidates {
+            match candidate.item.status {
+                domain::discovery::DiscoveryStatus::New
+                | domain::discovery::DiscoveryStatus::Adopted
+                | domain::discovery::DiscoveryStatus::Updated
+                | domain::discovery::DiscoveryStatus::Conflict => {
+                    let was_new = candidate.item.status == domain::discovery::DiscoveryStatus::New;
+                    match delivery::adopted_input(candidate) {
+                        Ok(input) => {
+                            pending.push((candidate, was_new));
+                            inputs.push(input);
+                        }
+                        Err(error) => {
+                            let error = error.to_string();
+                            log_adoption_failure(candidate, &error);
+                            remaining_review_count += 1;
+                            failures.push(MutationFailure {
+                                item_id: candidate.item.id.clone(),
+                                error,
+                            });
+                        }
+                    }
+                }
+                domain::discovery::DiscoveryStatus::Superseded => {}
+                domain::discovery::DiscoveryStatus::Invalid
+                | domain::discovery::DiscoveryStatus::Blocked => {
+                    remaining_review_count += 1;
+                }
+            }
+        }
+
+        let outcomes = authoring.adopt_native_resources(&self.data_root, inputs)?;
+        if outcomes.len() != pending.len() {
+            return Err(SqliteLibraryBackendError::Authoring(
+                AuthoringError::RecoveryRequired(
+                    "native adoption batch returned an incomplete outcome set".into(),
+                ),
+            ));
+        }
+        let mut affected_resource_ids = HashSet::new();
+        for ((candidate, was_new), outcome) in pending.into_iter().zip(outcomes) {
+            match outcome {
+                Ok(resource) => {
+                    if let Err(error) = self.approve_adopted_files(&resource, candidate) {
+                        tracing::warn!(error = %error, "adopted files could not be approved");
+                    }
+                    affected_resource_ids.insert(resource.id.clone());
+                    if was_new {
+                        adopted_count += 1;
+                    } else {
+                        linked_count += 1;
+                    }
+                }
+                Err(error) => {
+                    log_adoption_failure(candidate, &error);
+                    remaining_review_count += 1;
+                    failures.push(MutationFailure {
+                        item_id: candidate.item.id.clone(),
+                        error: error.to_string(),
+                    });
+                }
+            }
+        }
+
+        if let Err(error) = self.refresh_current_token_footprints(Some(&affected_resource_ids)) {
+            tracing::warn!(error = %error, "adopted Resource token footprints could not be refreshed");
+        }
+
+        Ok(MutationOutcome::Adoption {
+            resource_ids: {
+                let mut ids = affected_resource_ids.into_iter().collect::<Vec<_>>();
+                ids.sort();
+                ids.into_boxed_slice()
+            },
+            adopted_count,
+            linked_count,
+            remaining_review_count,
+            failures,
+        })
+    }
+}

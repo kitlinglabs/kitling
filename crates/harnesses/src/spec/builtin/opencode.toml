@@ -1,0 +1,112 @@
+# OpenCode: OPENCODE_CONFIG_DIR, else $XDG_CONFIG_HOME/opencode, else ~/.config/opencode.
+id = "opencode"
+name = "OpenCode"
+install_url = "https://opencode.ai/docs"
+kinds = ["skill", "agent", "command", "instruction"]
+
+[roots.config]
+env = "OPENCODE_CONFIG_DIR"
+default = ["$XDG_CONFIG_HOME/opencode", "~/.config/opencode"]
+
+# The default directory stays discoverable when OPENCODE_CONFIG_DIR points elsewhere.
+[roots.default_config]
+default = ["$XDG_CONFIG_HOME/opencode", "~/.config/opencode"]
+
+# Session history: $XDG_DATA_HOME, else ~/.local/share (XDG on macOS too).
+[roots.data]
+default = ["$XDG_DATA_HOME", "~/.local/share"]
+
+[user]
+discover = [{ root = "default_config" }, { root = "config" }]
+watch = [{ root = "config" }]
+default_layout = "native"
+
+[[user.targets]]
+identity = "user"
+root = "config"
+
+[project]
+config_dirs = [".opencode"]
+removal_roots = [".opencode"]
+layouts = [{ layout = "project", prefix = ".opencode" }]
+
+# Only the global AGENTS.md is an Instruction; a Project's instruction files belong to the
+# repository and are not discovered.
+[layouts.native]
+agents = "agents"
+commands = "commands"
+instruction_roots = ["."]
+instruction_files = ["AGENTS.md"]
+scan_agents = true
+scan_commands = true
+agent_format = "opencode-agent-markdown"
+command_format = "opencode-command-markdown"
+
+[layouts.project]
+agents = "agents"
+commands = "commands"
+scan_agents = true
+scan_commands = true
+agent_format = "opencode-agent-markdown"
+command_format = "opencode-command-markdown"
+
+[skill]
+paths = { user = "skills/{slug}", project = ".opencode/skills/{slug}" }
+
+[agent]
+codec = "markdown-frontmatter"
+native_format = "opencode-agent-markdown"
+media_type = "text/markdown"
+paths = { user = "agents/{slug}.md", project = ".opencode/agents/{slug}.md" }
+fields = [
+    { key = "description", value = "{description}" },
+    { key = "mode", raw = "subagent" },
+]
+body = "{instructions}"
+
+[command]
+codec = "markdown-frontmatter"
+native_format = "opencode-command-markdown"
+compatibility = "exact"
+user = { path = "commands/{slug}.md", note = "Rendered as a native slash-command definition." }
+project = { path = ".opencode/commands/{slug}.md", note = "Rendered as a native slash-command definition." }
+fields = [{ key = "description", value = "{description}" }]
+body = "{content}"
+
+[instruction]
+paths = { user = "AGENTS.md", project = "AGENTS.md" }
+
+[invocation.model]
+key = "autoinvoke"
+denied = "false"
+
+[[runtime]]
+path = "version.json"
+format = "json"
+
+# Session database: opencode.db in this folder, read
+# from OpenCode's source and not yet checked against a database OpenCode wrote. Other release
+# channels' opencode-<channel>.db and OPENCODE_DB are not followed.
+[[usage]]
+source_id = "sessions-sqlite-v1"
+root = "data"
+path = "opencode"
+parser = "opencode-sqlite"
+
+# Headless eval trials over ACP (docs/evals-plan.md, Phase 6), the same client as Cursor's.
+# HOME and XDG_CONFIG_HOME point into the trial home, so neither ~/.config/opencode nor
+# ~/.agents nor ~/.claude loads; the login is a provider key from the app's environment.
+# OpenCode isn't installed where this was written; checked only against a fake ACP agent.
+[headless]
+command = "opencode"
+args = []
+transport = { kind = "acp" }
+model_args = ["--model", "{model}"]
+isolate_env = { HOME = "home", XDG_CONFIG_HOME = "xdg-config", OPENCODE_CONFIG_DIR = "config" }
+auth = { kind = "env-key", vars = ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY"] }
+login_errors = ["not logged in", "no api key", "please run /login", "401 unauthorized", "invalid api key", "not authenticated"]
+subcommand = ["acp"]
+
+# Marketplaces (docs/marketplace-publishing-plan.md, Research basis, 2026-11-23): no git
+# marketplace (plugins are npm or git code packages; skills install over HTTP from an
+# `index.json`). A published Skill reaches OpenCode through Kitling, or by cloning the repository.

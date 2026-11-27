@@ -1,0 +1,1139 @@
+//! Trials against fake harness binaries: shell scripts that print recorded Claude Code
+//! stream-json, so load, no load, crash, timeout and a login failure are all covered without a
+//! real harness or network.
+
+use std::ffi::OsString;
+use std::fs;
+use std::os::unix::fs::PermissionsExt as _;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use domain::eval_result::{Arm, InfrastructureReason, TrialOutcome};
+use domain::eval_suite::CaseId;
+use domain::harness::HarnessId;
+use tempfile::TempDir;
+
+use super::arm::{SkillUnderEval, from_folder};
+use super::probe::HarnessSetup;
+use super::runner::{ConfirmChanged, EvalRunRequest, run_eval};
+use super::trial::{ArmInput, TrialRequest, run_trial};
+
+const INIT: &str = r#"{"type":"system","subtype":"init","model":"claude-haiku-4-5"}"#;
+const RESULT: &str = r#"{"type":"result","subtype":"success","is_error":false,"result":"ok","usage":{"input_tokens":10,"output_tokens":5}}"#;
+const LOAD: &str = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Skill","input":{"skill":"kitling:haiku-writer"}}]}}"#;
+const REPLY: &str =
+    r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Rain on the window"}]}}"#;
+const NOT_LOGGED_IN: &str = r#"{"type":"result","subtype":"success","is_error":true,"result":"Not logged in · Please run /login","usage":{"input_tokens":0,"output_tokens":0}}"#;
+
+struct Fixture {
+    folder: TempDir,
+    skill: SkillUnderEval,
+}
+
+fn skill() -> Result<Fixture, Box<dyn std::error::Error>> {
+    skill_with(&[])
+}
+
+/// The haiku skill with its two trigger cases and `extra` files.
+fn skill_with(extra: &[(&str, &str)]) -> Result<Fixture, Box<dyn std::error::Error>> {
+    let folder = TempDir::new()?;
+    let root = folder.path().join("haiku-writer");
+    for &(path, content) in [
+        (
+            "SKILL.md",
+            "---\nname: haiku-writer\ndescription: Writes haiku in 5-7-5 form. Use when the user asks for a haiku.\n---\n\n# Haiku\n",
+        ),
+        ("evals/asks/prompt.md", "Write a haiku about rain."),
+        (
+            "evals/asks/graders/loads.md",
+            "---\ntype: tool_used\ntool: Skill\n---\n",
+        ),
+        ("evals/unrelated/prompt.md", "-v: what does this flag do?"),
+        (
+            "evals/unrelated/graders/no.md",
+            "---\ntype: tool_used\ntool: Skill\nmin: 0\nmax: 0\n---\n",
+        ),
+    ]
+    .iter()
+    .chain(extra)
+    {
+        let path = root.join(path);
+        fs::create_dir_all(path.parent().ok_or("no parent")?)?;
+        fs::write(path, content)?;
+    }
+    let skill = from_folder(&root)?;
+    Ok(Fixture { folder, skill })
+}
+
+/// A fake `claude` that records its arguments and pid, then runs `body`.
+fn fake_harness(folder: &Path, body: &str) -> Result<HarnessSetup, Box<dyn std::error::Error>> {
+    let script = folder.join("fake-claude");
+    let record = folder.join("args");
+    let pid = folder.join("pid");
+    fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\necho $$ > '{}'\nfor argument in \"$@\"; do printf '%s\\n' \"$argument\"; done > '{}'\n{body}\n",
+            pid.display(),
+            record.display()
+        ),
+    )?;
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755))?;
+    let spec = harnesses::spec::spec(HarnessId::ClaudeCode)
+        .headless
+        .as_ref()
+        .ok_or("Claude Code has a headless spec")?;
+    Ok(HarnessSetup {
+        harness: HarnessId::ClaudeCode,
+        spec,
+        command: script,
+        version: "2.1.330".to_owned(),
+        user_configuration: None,
+    })
+}
+
+fn printing(lines: &[&str]) -> String {
+    lines
+        .iter()
+        .map(|line| format!("printf '%s\\n' '{line}'"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn lookup(name: &str) -> Option<OsString> {
+    match name {
+        "PATH" => Some("/usr/bin:/bin".into()),
+        "HOME" => Some("/nonexistent-home".into()),
+        "SECRET_TOKEN" => Some("leak".into()),
+        _ => None,
+    }
+}
+
+fn trial(
+    fixture: &Fixture,
+    setup: &HarnessSetup,
+    case: &str,
+    timeout: Duration,
+    cancel: &AtomicBool,
+) -> Result<TrialOutcome, Box<dyn std::error::Error>> {
+    let suite = fixture
+        .skill
+        .suite
+        .as_ref()
+        .ok_or("the fixture has tests")?;
+    let case = suite
+        .case(&CaseId::try_new(case)?)
+        .ok_or("the case exists")?;
+    let run = run_trial(
+        &TrialRequest {
+            setup,
+            case,
+            arm: &fixture.skill.arm,
+            model: None,
+            timeout,
+            budget_usd: None,
+            scratch: &fixture.folder.path().join("scratch"),
+            env: &lookup,
+            judge: None,
+            mcp: None,
+        },
+        cancel,
+    );
+    Ok(run.outcome)
+}
+
+fn arguments(folder: &Path) -> Vec<String> {
+    fs::read_to_string(folder.join("args"))
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+fn a_load_passes_a_should_load_case_and_the_sandbox_is_always_on()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fixture = skill()?;
+    let setup = fake_harness(fixture.folder.path(), &printing(&[INIT, LOAD, RESULT]))?;
+    let outcome = trial(
+        &fixture,
+        &setup,
+        "asks",
+        Duration::from_secs(20),
+        &AtomicBool::new(false),
+    )?;
+    assert_eq!(outcome, TrialOutcome::Pass);
+
+    let arguments = arguments(fixture.folder.path());
+    for required in [
+        "--permission-mode",
+        "acceptEdits",
+        "--setting-sources",
+        "project",
+        "--strict-mcp-config",
+        "--plugin-dir",
+    ] {
+        assert!(
+            arguments.iter().any(|argument| argument == required),
+            "{required} in {arguments:?}"
+        );
+    }
+    assert!(
+        !arguments
+            .iter()
+            .any(|argument| argument.contains("bypassPermissions")
+                || argument.contains("dangerously")),
+        "{arguments:?}"
+    );
+    // The prompt is the last argument, after `--`.
+    assert_eq!(
+        &arguments[arguments.len() - 2..],
+        ["--", "Write a haiku about rain."]
+    );
+    // No scratch folder outlives its trial.
+    assert_eq!(
+        fs::read_dir(fixture.folder.path().join("scratch"))?.count(),
+        0
+    );
+    Ok(())
+}
+
+#[test]
+fn no_load_passes_a_should_not_load_case_and_a_dash_prompt_stays_a_prompt()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fixture = skill()?;
+    let setup = fake_harness(fixture.folder.path(), &printing(&[INIT, REPLY, RESULT]))?;
+    assert_eq!(
+        trial(
+            &fixture,
+            &setup,
+            "unrelated",
+            Duration::from_secs(20),
+            &AtomicBool::new(false)
+        )?,
+        TrialOutcome::Pass
+    );
+    assert_eq!(
+        arguments(fixture.folder.path()).last().map(String::as_str),
+        Some("-v: what does this flag do?")
+    );
+    assert!(matches!(
+        trial(
+            &fixture,
+            &setup,
+            "asks",
+            Duration::from_secs(20),
+            &AtomicBool::new(false)
+        )?,
+        TrialOutcome::Fail { .. }
+    ));
+    Ok(())
+}
+
+#[test]
+fn crash_timeout_and_login_are_infrastructure() -> Result<(), Box<dyn std::error::Error>> {
+    let fixture = skill()?;
+    let never = AtomicBool::new(false);
+
+    let crash = fake_harness(fixture.folder.path(), "echo 'segfault in node' >&2\nexit 3")?;
+    let TrialOutcome::Infrastructure {
+        reason: InfrastructureReason::Crashed { exit_code, detail },
+    } = trial(&fixture, &crash, "asks", Duration::from_secs(20), &never)?
+    else {
+        panic!("a crash is infrastructure");
+    };
+    assert_eq!((exit_code, detail.as_str()), (Some(3), "segfault in node"));
+
+    let slow = fake_harness(
+        fixture.folder.path(),
+        &format!("{}\nsleep 30", printing(&[INIT])),
+    )?;
+    let started = Instant::now();
+    assert_eq!(
+        trial(&fixture, &slow, "asks", Duration::from_millis(500), &never)?,
+        TrialOutcome::Infrastructure {
+            reason: InfrastructureReason::TimedOut { seconds: 0 }
+        }
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "the timeout kills the child"
+    );
+
+    let logged_out = fake_harness(fixture.folder.path(), &printing(&[INIT, NOT_LOGGED_IN]))?;
+    assert_eq!(
+        trial(
+            &fixture,
+            &logged_out,
+            "asks",
+            Duration::from_secs(20),
+            &never
+        )?,
+        TrialOutcome::Infrastructure {
+            reason: InfrastructureReason::NotLoggedIn
+        }
+    );
+    Ok(())
+}
+
+#[test]
+fn cancel_kills_the_child() -> Result<(), Box<dyn std::error::Error>> {
+    let fixture = skill()?;
+    let setup = fake_harness(
+        fixture.folder.path(),
+        &format!("{}\nsleep 30", printing(&[INIT])),
+    )?;
+    // The script's first act is writing its pid; as a named pipe, that write waits until the
+    // canceller reads it, so the cancel lands while the harness runs, with no timer.
+    let pid_pipe = fixture.folder.path().join("pid");
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(&pid_pipe)
+            .status()?
+            .success()
+    );
+    let cancel = std::sync::Arc::new(AtomicBool::new(false));
+    // Not scoped: if the harness never started, the canceller would wait on the pipe forever,
+    // and the assertion below fails instead of the test hanging.
+    let canceller = {
+        let cancel = std::sync::Arc::clone(&cancel);
+        std::thread::spawn(move || {
+            let pid = fs::read_to_string(&pid_pipe);
+            cancel.store(true, Ordering::Relaxed);
+            pid
+        })
+    };
+    let outcome = trial(&fixture, &setup, "asks", Duration::from_secs(60), &cancel)?;
+    assert_eq!(
+        outcome,
+        TrialOutcome::Infrastructure {
+            reason: InfrastructureReason::Cancelled
+        }
+    );
+    let pid = canceller.join().map_err(|_| "the canceller panicked")??;
+    let alive = std::process::Command::new("kill")
+        .args(["-0", pid.trim()])
+        .status()?
+        .success();
+    assert!(!alive, "the harness process {pid} is gone");
+    Ok(())
+}
+
+#[test]
+fn the_child_environment_carries_no_app_secret() -> Result<(), Box<dyn std::error::Error>> {
+    let fixture = skill()?;
+    let env_file: PathBuf = fixture.folder.path().join("env");
+    let setup = fake_harness(
+        fixture.folder.path(),
+        &format!(
+            "env > '{}'\n{}",
+            env_file.display(),
+            printing(&[INIT, RESULT])
+        ),
+    )?;
+    trial(
+        &fixture,
+        &setup,
+        "unrelated",
+        Duration::from_secs(20),
+        &AtomicBool::new(false),
+    )?;
+    let environment = fs::read_to_string(env_file)?;
+    assert!(!environment.contains("SECRET_TOKEN"), "{environment}");
+    assert!(
+        environment.contains("HOME=/nonexistent-home"),
+        "{environment}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_run_counts_every_case_and_records_counts_only() -> Result<(), Box<dyn std::error::Error>> {
+    let fixture = skill()?;
+    let setup = fake_harness(fixture.folder.path(), &printing(&[INIT, LOAD, RESULT]))?;
+    let suite = fixture.skill.suite.clone().ok_or("the fixture has tests")?;
+    let request = EvalRunRequest {
+        suite: suite.clone(),
+        arms: vec![fixture.skill.arm.clone(), ArmInput::NoSkill],
+        harnesses: vec![setup],
+        cases: Vec::new(),
+        trials: 2,
+        confirm: ConfirmChanged::No,
+        timeout: Duration::from_secs(20),
+        budget_usd: None,
+        scratch: fixture.folder.path().join("scratch"),
+        judge: None,
+    };
+    let mut started = 0;
+    let report = run_eval(
+        &request,
+        &lookup,
+        &AtomicBool::new(false),
+        &mut |progress| {
+            if matches!(progress, super::runner::EvalProgress::TrialStarted { .. }) {
+                started += 1;
+            }
+        },
+    );
+    // Both cases are trigger cases, so the no-skill arm runs none of them.
+    assert_eq!((report.trials.len(), started), (4, 4));
+    let results = report.results(suite.digest(), "2026-11-22T00:00:00Z", "0.1.0");
+    assert_eq!(results.len(), 1, "only the Revision arm makes a record");
+    let record = &results[0];
+    let asks = record.cases[&CaseId::try_new("asks")?];
+    let unrelated = record.cases[&CaseId::try_new("unrelated")?];
+    assert_eq!((asks.passes(), asks.tries()), (2, 2));
+    assert_eq!((unrelated.passes(), unrelated.tries()), (0, 2));
+    assert_eq!(record.model, "claude-haiku-4-5");
+    assert!(report.trials.iter().all(|trial| trial.arm != Arm::NoSkill));
+    Ok(())
+}
+
+#[test]
+fn a_filled_placeholder_is_never_filled_again() -> Result<(), Box<dyn std::error::Error>> {
+    let fixture = skill()?;
+    let mut setup = fake_harness(fixture.folder.path(), "")?;
+    // The workspace placeholder, spelled so it can't read as a format argument.
+    let mut spec = setup.spec.clone();
+    spec.workspace_args = vec!["-C".to_owned(), concat!("{", "workspace}").to_owned()];
+    setup.spec = Box::leak(Box::new(spec));
+    let suite = fixture
+        .skill
+        .suite
+        .as_ref()
+        .ok_or("the fixture has tests")?;
+    let case = suite
+        .case(&CaseId::try_new("asks")?)
+        .ok_or("the case exists")?;
+    let request = TrialRequest {
+        setup: &setup,
+        case,
+        arm: &fixture.skill.arm,
+        model: Some("haiku"),
+        timeout: Duration::from_secs(20),
+        budget_usd: None,
+        scratch: fixture.folder.path(),
+        env: &lookup,
+        judge: None,
+        mcp: None,
+    };
+    // A workspace whose path holds `{model}` and `{plugin}` keeps them as written.
+    let workspace = Path::new("/trials/{model}/{plugin}");
+    let arguments = super::trial::harness_arguments(
+        &request,
+        workspace,
+        Some(Path::new("/trials/plugin")),
+        None,
+    );
+    let named = arguments
+        .iter()
+        .position(|argument| argument == "-C")
+        .ok_or("the workspace is named")?;
+    assert_eq!(arguments[named + 1], "/trials/{model}/{plugin}");
+    assert!(
+        arguments
+            .windows(2)
+            .any(|pair| pair == ["--model", "haiku"]),
+        "{arguments:?}"
+    );
+    Ok(())
+}
+
+/// A fake ACP agent: answers the handshake as Cursor does, reads the delivered skill, replies,
+/// and ends the turn.
+#[test]
+fn an_acp_trial_runs_the_handshake_and_grades_the_load() -> Result<(), Box<dyn std::error::Error>> {
+    let fixture = skill()?;
+    let script = fixture.folder.path().join("fake-acp");
+    fs::write(
+        &script,
+        r#"#!/bin/sh
+read -r _initialize
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"authMethods":[{"id":"cursor_login"}]}}'
+read -r _authenticate
+printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{}}'
+read -r _session
+printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"sessionId":"s1"}}'
+read -r _prompt
+printf '{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"t1","kind":"read","title":"Read","locations":[{"path":"%s/.cursor/skills/haiku-writer/SKILL.md"}]}}}\n' "$HOME"
+printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Rain"}}}}'
+printf '%s\n' '{"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn"}}'
+sleep 5
+"#,
+    )?;
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755))?;
+    let spec = harnesses::spec::spec(HarnessId::Cursor)
+        .headless
+        .as_ref()
+        .ok_or("Cursor has a headless spec")?;
+    let setup = HarnessSetup {
+        harness: HarnessId::Cursor,
+        spec,
+        command: script,
+        version: "2026.07.13".to_owned(),
+        user_configuration: None,
+    };
+    assert_eq!(
+        trial(
+            &fixture,
+            &setup,
+            "asks",
+            Duration::from_secs(20),
+            &AtomicBool::new(false)
+        )?,
+        TrialOutcome::Pass
+    );
+    assert_eq!(
+        trial(
+            &fixture,
+            &setup,
+            "unrelated",
+            Duration::from_secs(20),
+            &AtomicBool::new(false)
+        )?,
+        TrialOutcome::Fail {
+            failed: vec![domain::eval_result::GraderFailure {
+                check: "the skill doesn't load".to_owned(),
+                observed: "the skill loaded".to_owned(),
+            }]
+        }
+    );
+    Ok(())
+}
+
+/// `process` against `sh -c` children. A child that would hang the test blocks on a fifo or a
+/// full pipe, and [`within`] bounds the call, so a regression fails as a missed deadline.
+mod process_supervision {
+    use std::process::Command;
+    use std::sync::atomic::AtomicBool;
+    use std::time::Duration;
+
+    use tempfile::TempDir;
+
+    use harnesses::trial::Next;
+
+    use crate::process::{self, Ending, MAX_LINE_BYTES, Reply, Stdin};
+
+    /// Far above any deadline under test; only a regression gets near it.
+    const GUARD: Duration = Duration::from_secs(10);
+    const BIG: usize = 1024 * 1024;
+
+    fn sh(body: &str) -> Command {
+        let mut command = Command::new("/bin/sh");
+        command.arg("-c").arg(body);
+        command
+    }
+
+    fn fifo(folder: &TempDir) -> Result<std::path::PathBuf, Box<dyn std::error::Error>> {
+        let path = folder.path().join("fifo");
+        let made = Command::new("mkfifo").arg(&path).status()?;
+        assert!(made.success(), "mkfifo");
+        Ok(path)
+    }
+
+    fn pid_in(folder: &TempDir) -> Option<i32> {
+        std::fs::read_to_string(folder.path().join("pid"))
+            .ok()?
+            .trim()
+            .parse()
+            .ok()
+    }
+
+    /// Kills the process group led by the pid the child recorded, so a stuck call returns.
+    fn kill_recorded_group(folder: &TempDir) {
+        if let Some(pid) = pid_in(folder).and_then(rustix::process::Pid::from_raw) {
+            let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
+        }
+    }
+
+    /// Whether `pid` is gone: no process, or a zombie its new parent has yet to reap.
+    fn gone(pid: i32) -> bool {
+        Command::new("ps")
+            .args(["-o", "stat=", "-p", &pid.to_string()])
+            .output()
+            .is_ok_and(|output| {
+                let state = String::from_utf8_lossy(&output.stdout);
+                state.trim().is_empty() || state.trim_start().starts_with('Z')
+            })
+    }
+
+    /// Runs `work` on its own thread for at most [`GUARD`]; on a miss, `unstick` frees it and
+    /// `None` comes back.
+    fn within<T: Send>(unstick: impl FnOnce(), work: impl FnOnce() -> T + Send) -> Option<T> {
+        std::thread::scope(|scope| {
+            let (sender, receiver) = std::sync::mpsc::channel();
+            scope.spawn(move || {
+                let _ = sender.send(work());
+            });
+            receiver.recv_timeout(GUARD).ok().or_else(|| {
+                unstick();
+                None
+            })
+        })
+    }
+
+    #[test]
+    fn a_child_that_closes_stdout_but_keeps_running_still_times_out()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = TempDir::new()?;
+        let fifo = fifo(&folder)?;
+        let mut command = sh(&format!(
+            "echo $$ > '{}'; exec >&-; read _ < '{}'",
+            folder.path().join("pid").display(),
+            fifo.display()
+        ));
+        let never = AtomicBool::new(false);
+        let finished = within(
+            || kill_recorded_group(&folder),
+            || {
+                process::run(
+                    &mut command,
+                    Stdin::Null,
+                    Duration::from_millis(300),
+                    &never,
+                    |_| Next::Continue,
+                )
+            },
+        );
+        let finished = finished.ok_or("run waited past its deadline")??;
+        assert_eq!(finished.ending, Ending::TimedOut);
+        let pid = pid_in(&folder).ok_or("the child recorded its pid")?;
+        assert!(gone(pid), "the child {pid} is killed");
+        Ok(())
+    }
+
+    #[test]
+    fn a_child_that_exits_leaves_no_straggler_and_keeps_its_status()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = TempDir::new()?;
+        let fifo = fifo(&folder)?;
+        let mut command = sh(&format!(
+            "(read _ < '{}') >/dev/null 2>&1 & echo $! > '{}'; exit 4",
+            fifo.display(),
+            folder.path().join("pid").display()
+        ));
+        let never = AtomicBool::new(false);
+        let finished = within(
+            || kill_recorded_group(&folder),
+            || process::run(&mut command, Stdin::Null, GUARD, &never, |_| Next::Continue),
+        )
+        .ok_or("run returned")??;
+        assert_eq!(
+            (
+                finished.ending,
+                finished.status.and_then(|status| status.code())
+            ),
+            (Ending::Exited, Some(4))
+        );
+        let straggler = pid_in(&folder).ok_or("the straggler's pid")?;
+        let left = !gone(straggler);
+        if left {
+            let _ = Command::new("kill")
+                .args(["-9", &straggler.to_string()])
+                .status();
+        }
+        assert!(!left, "the straggler {straggler} is killed");
+        Ok(())
+    }
+
+    #[test]
+    fn stderr_past_the_cap_is_drained_not_cut_off() -> Result<(), Box<dyn std::error::Error>> {
+        let mut command = sh(&format!("head -c {BIG} /dev/zero >&2 || exit 9"));
+        let finished = process::run(
+            &mut command,
+            Stdin::Null,
+            GUARD,
+            &AtomicBool::new(false),
+            |_| Next::Continue,
+        )?;
+        assert_eq!(
+            (
+                finished.ending,
+                finished.status.and_then(|status| status.code()),
+                finished.stderr.len()
+            ),
+            (Ending::Exited, Some(0), 16 * 1024)
+        );
+        Ok(())
+    }
+
+    /// The child writes more than a pipe holds before it reads its first stdin line.
+    fn writes_before_reading(folder: &TempDir) -> Command {
+        sh(&format!(
+            "echo $$ > '{}'; head -c {BIG} /dev/zero | tr '\\0' x; echo; head -n 1 > /dev/null; echo end",
+            folder.path().join("pid").display()
+        ))
+    }
+
+    #[test]
+    fn a_large_prompt_to_a_child_that_writes_first_does_not_deadlock()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = TempDir::new()?;
+        let mut command = writes_before_reading(&folder);
+        let prompt = vec![b'p'; BIG];
+        let never = AtomicBool::new(false);
+        let mut last = String::new();
+        let finished = within(
+            || kill_recorded_group(&folder),
+            || {
+                process::run(&mut command, Stdin::Once(&prompt), GUARD, &never, |line| {
+                    line.clone_into(&mut last);
+                    Next::Continue
+                })
+            },
+        )
+        .ok_or("run deadlocked writing the prompt")??;
+        assert_eq!((finished.ending, last.as_str()), (Ending::Exited, "end"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_large_first_message_to_a_conversation_does_not_deadlock()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = TempDir::new()?;
+        let mut command = writes_before_reading(&folder);
+        let first = vec!["p".repeat(BIG)];
+        let never = AtomicBool::new(false);
+        let mut last = String::new();
+        let finished = within(
+            || kill_recorded_group(&folder),
+            || {
+                process::run(
+                    &mut command,
+                    Stdin::Conversation(first),
+                    GUARD,
+                    &never,
+                    |line| {
+                        line.clone_into(&mut last);
+                        Reply::default()
+                    },
+                )
+            },
+        )
+        .ok_or("run deadlocked writing a conversation's first message")??;
+        assert_eq!((finished.ending, last.as_str()), (Ending::Exited, "end"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_line_past_the_cap_is_cut_and_counted() -> Result<(), Box<dyn std::error::Error>> {
+        let mut command = sh(&format!(
+            "head -c {} /dev/zero | tr '\\0' x; echo; echo end",
+            MAX_LINE_BYTES + 10
+        ));
+        let mut lengths = Vec::new();
+        let finished = process::run(
+            &mut command,
+            Stdin::Null,
+            GUARD,
+            &AtomicBool::new(false),
+            |line| {
+                lengths.push(line.len());
+                Next::Continue
+            },
+        )?;
+        assert_eq!((lengths, finished.cut_lines), (vec![MAX_LINE_BYTES, 3], 1));
+        Ok(())
+    }
+
+    #[test]
+    fn a_conversation_writes_each_reply_and_stops_when_asked()
+    -> Result<(), Box<dyn std::error::Error>> {
+        // Echoes each stdin line back, prefixed, until stdin closes.
+        let mut command = sh("while read -r line; do echo \"got $line\"; done");
+        let mut heard = Vec::new();
+        let finished = process::run(
+            &mut command,
+            Stdin::Conversation(vec!["one".to_owned()]),
+            GUARD,
+            &AtomicBool::new(false),
+            |line| {
+                heard.push(line.to_owned());
+                if heard.len() == 1 {
+                    Reply {
+                        next: Next::Continue,
+                        send: vec!["two".to_owned()],
+                    }
+                } else {
+                    Next::Stop.into()
+                }
+            },
+        )?;
+        assert_eq!(
+            (finished.ending, heard),
+            (
+                Ending::StoppedEarly,
+                vec!["got one".to_owned(), "got two".to_owned()]
+            )
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_panic_while_reading_kills_the_child() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = TempDir::new()?;
+        let fifo = fifo(&folder)?;
+        let mut command = sh(&format!(
+            "echo $$ > '{}'; echo hi; read _ < '{}'",
+            folder.path().join("pid").display(),
+            fifo.display()
+        ));
+        let never = AtomicBool::new(false);
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            process::run(&mut command, Stdin::Null, GUARD, &never, |_| -> Next {
+                panic!("the parser failed")
+            })
+        }));
+        assert!(result.is_err(), "the panic reaches the caller");
+        let pid = pid_in(&folder).ok_or("the child recorded its pid")?;
+        let left = !gone(pid);
+        if left {
+            kill_recorded_group(&folder);
+        }
+        assert!(!left, "the child {pid} is killed");
+        Ok(())
+    }
+}
+
+#[test]
+fn a_panicking_trial_leaves_no_scratch_folder() -> Result<(), Box<dyn std::error::Error>> {
+    let fixture = skill()?;
+    let setup = fake_harness(fixture.folder.path(), &printing(&[INIT, RESULT]))?;
+    let suite = fixture
+        .skill
+        .suite
+        .as_ref()
+        .ok_or("the fixture has tests")?;
+    let case = suite
+        .case(&CaseId::try_new("asks")?)
+        .ok_or("the case exists")?;
+    let scratch = fixture.folder.path().join("scratch");
+    let panicking = |_: &str| -> Option<OsString> { panic!("the environment lookup failed") };
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        run_trial(
+            &TrialRequest {
+                setup: &setup,
+                case,
+                arm: &fixture.skill.arm,
+                model: None,
+                timeout: Duration::from_secs(20),
+                budget_usd: None,
+                scratch: &scratch,
+                env: &panicking,
+                judge: None,
+                mcp: None,
+            },
+            &AtomicBool::new(false),
+        )
+    }));
+    assert!(result.is_err(), "the panic reaches the caller");
+    assert_eq!(fs::read_dir(&scratch)?.count(), 0);
+    Ok(())
+}
+
+/// A judge that can't answer (here, its command is gone) leaves the criterion ungraded rather
+/// than passing or failing the trial.
+#[test]
+fn a_judge_that_cannot_answer_leaves_the_trial_not_judged() -> Result<(), Box<dyn std::error::Error>>
+{
+    let fixture = skill_with(&[
+        ("evals/judged/prompt.md", "Write a haiku about rain."),
+        (
+            "evals/judged/graders/good.md",
+            "---\ntype: llm\ncriteria: the reply is a haiku\n---\n",
+        ),
+    ])?;
+    let setup = fake_harness(fixture.folder.path(), &printing(&[INIT, REPLY, RESULT]))?;
+    let judge = super::helper::ClaudeHelper {
+        command: fixture.folder.path().join("missing-claude"),
+        model: "haiku".to_owned(),
+    };
+    let suite = fixture
+        .skill
+        .suite
+        .as_ref()
+        .ok_or("the fixture has tests")?;
+    let case = suite
+        .case(&CaseId::try_new("judged")?)
+        .ok_or("the case exists")?;
+    let run = run_trial(
+        &TrialRequest {
+            setup: &setup,
+            case,
+            arm: &fixture.skill.arm,
+            model: None,
+            timeout: Duration::from_secs(20),
+            budget_usd: None,
+            scratch: &fixture.folder.path().join("scratch"),
+            env: &lookup,
+            judge: Some(&judge),
+            mcp: None,
+        },
+        &AtomicBool::new(false),
+    );
+    assert_eq!(
+        run.outcome,
+        TrialOutcome::Infrastructure {
+            reason: InfrastructureReason::NotJudged {
+                criterion: "the reply is a haiku".to_owned()
+            }
+        }
+    );
+    Ok(())
+}
+
+/// A transcript past the cap keeps what came first, nothing after, and says it was cut.
+#[test]
+fn a_long_transcript_is_cut_without_holes() -> Result<(), Box<dyn std::error::Error>> {
+    let fixture = skill()?;
+    let filler = "x".repeat(600 * 1024);
+    let body = format!(
+        "{}\nprintf '%s\\n' '{filler}'\nprintf '%s\\n' '{filler}'\n{}",
+        printing(&[INIT]),
+        printing(&[REPLY, RESULT])
+    );
+    let setup = fake_harness(fixture.folder.path(), &body)?;
+    let suite = fixture
+        .skill
+        .suite
+        .as_ref()
+        .ok_or("the fixture has tests")?;
+    let case = suite
+        .case(&CaseId::try_new("unrelated")?)
+        .ok_or("the case exists")?;
+    let run = run_trial(
+        &TrialRequest {
+            setup: &setup,
+            case,
+            arm: &fixture.skill.arm,
+            model: None,
+            timeout: Duration::from_secs(20),
+            budget_usd: None,
+            scratch: &fixture.folder.path().join("scratch"),
+            env: &lookup,
+            judge: None,
+            mcp: None,
+        },
+        &AtomicBool::new(false),
+    );
+    let transcript = String::from_utf8(run.transcript)?;
+    assert!(transcript.starts_with(INIT), "{}", &transcript[..80]);
+    assert!(
+        !transcript.contains("Rain on the window"),
+        "nothing after the cut is kept"
+    );
+    assert!(transcript.ends_with("[kitling] transcript truncated at 1048576 bytes\n"));
+    assert_eq!(
+        run.outcome,
+        TrialOutcome::Pass,
+        "events are read past the cut"
+    );
+    Ok(())
+}
+
+/// MCP evals: the fake `claude` keeps a copy of its `--mcp-config` file, then prints `body`.
+fn fake_mcp_harness(folder: &Path, body: &str) -> Result<HarnessSetup, Box<dyn std::error::Error>> {
+    let copy = folder.join("mcp-config-copy.json");
+    fake_harness(
+        folder,
+        &format!(
+            "previous=''\nfor argument in \"$@\"; do\n  if [ \"$previous\" = --mcp-config ]; then cp \"$argument\" '{}'; fi\n  previous=\"$argument\"\ndone\n{body}",
+            copy.display()
+        ),
+    )
+}
+
+fn kitling_server(sandbox: &Path) -> super::mcp::McpServer {
+    super::mcp::McpServer {
+        name: "kitling".to_owned(),
+        command: PathBuf::from("/opt/kitling/bin/kitling"),
+        args: vec![
+            "--library".to_owned(),
+            sandbox.join("library").display().to_string(),
+            "mcp".to_owned(),
+        ],
+        env: std::collections::BTreeMap::from([(
+            "HOME".to_owned(),
+            sandbox.join("home").display().to_string(),
+        )]),
+    }
+}
+
+fn mcp_trial(
+    setup: &HarnessSetup,
+    server: &super::mcp::McpServer,
+    scratch: &Path,
+    timeout: Duration,
+) -> super::mcp::McpTrialRun {
+    super::mcp::run_mcp_trial(
+        &super::mcp::McpTrialRequest {
+            setup,
+            prompt: "Which agent runs Playwright? Answer with the slug and nothing else.",
+            server,
+            model: Some("claude-haiku-4-5"),
+            timeout,
+            budget_usd: Some("0.50"),
+            scratch,
+            env: &lookup,
+        },
+        &AtomicBool::new(false),
+    )
+}
+
+#[test]
+fn an_mcp_trial_counts_the_servers_calls_and_errors_and_names_only_that_server()
+-> Result<(), Box<dyn std::error::Error>> {
+    let folder = TempDir::new()?;
+    let sandbox = folder.path().join("sandbox");
+    let scratch = folder.path().join("scratch");
+    let setup = fake_mcp_harness(
+        folder.path(),
+        &printing(&[
+            INIT,
+            r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"mcp__kitling__resource_list","input":{"kind":"agent"}}]}}"#,
+            r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","is_error":true,"content":"limit is at least 1"}]}}"#,
+            r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t2","name":"mcp__kitling__resource_list","input":{"kind":"agent","limit":20}}]}}"#,
+            r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t2","content":"[]"}]}}"#,
+            r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t3","name":"ToolSearch","input":{}}]}}"#,
+            r#"{"type":"assistant","message":{"content":[{"type":"text","text":"e2e-runner"}]}}"#,
+            RESULT,
+        ]),
+    )?;
+    let server = kitling_server(&sandbox);
+    let run = mcp_trial(&setup, &server, &scratch, Duration::from_secs(20));
+    assert_eq!(run.infrastructure, None);
+    assert_eq!(run.answer, "e2e-runner");
+    assert_eq!((run.tool_calls, run.tool_errors), (2, 1));
+    assert_eq!(
+        (run.metrics.input_tokens, run.metrics.output_tokens),
+        (Some(10), Some(5))
+    );
+
+    // The config names exactly the one server, with its sandbox HOME, never the user's.
+    let config: serde_json::Value =
+        serde_json::from_slice(&fs::read(folder.path().join("mcp-config-copy.json"))?)?;
+    assert_eq!(config, server.config());
+    assert!(
+        !config.to_string().contains("/nonexistent-home"),
+        "{config}"
+    );
+
+    let arguments = arguments(folder.path());
+    let position = |flag: &str| arguments.iter().position(|argument| argument == flag);
+    assert!(position("--strict-mcp-config").is_some(), "{arguments:?}");
+    // Only the server under eval is allowed, never every tool.
+    let allowed = position("--allowedTools").ok_or("--allowedTools is passed")?;
+    assert_eq!(arguments[allowed + 1], "mcp__kitling");
+    let config_flag = position("--mcp-config").ok_or("--mcp-config is passed")?;
+    assert!(
+        config_flag < position("--").ok_or("the prompt follows --")?,
+        "{arguments:?}"
+    );
+    // The config lived in the trial folder, which is gone.
+    assert!(!Path::new(&arguments[config_flag + 1]).exists());
+    assert_eq!(fs::read_dir(&scratch)?.count(), 0);
+    Ok(())
+}
+
+#[test]
+fn an_mcp_trial_past_its_deadline_is_infrastructure_and_leaves_nothing()
+-> Result<(), Box<dyn std::error::Error>> {
+    let folder = TempDir::new()?;
+    let scratch = folder.path().join("scratch");
+    let setup = fake_mcp_harness(folder.path(), &format!("{}\nsleep 30", printing(&[INIT])))?;
+    let started = Instant::now();
+    let run = mcp_trial(
+        &setup,
+        &kitling_server(&folder.path().join("sandbox")),
+        &scratch,
+        Duration::from_millis(500),
+    );
+    assert!(started.elapsed() < Duration::from_secs(10));
+    assert_eq!(
+        run.infrastructure,
+        Some(InfrastructureReason::TimedOut { seconds: 0 })
+    );
+    assert_eq!(fs::read_dir(&scratch)?.count(), 0);
+    Ok(())
+}
+
+#[test]
+fn an_mcp_trial_runs_only_in_claude_code() -> Result<(), Box<dyn std::error::Error>> {
+    let folder = TempDir::new()?;
+    let mut setup = fake_mcp_harness(folder.path(), "exit 0")?;
+    setup.harness = HarnessId::Codex;
+    let run = mcp_trial(
+        &setup,
+        &kitling_server(folder.path()),
+        &folder.path().join("scratch"),
+        Duration::from_secs(20),
+    );
+    assert!(
+        matches!(run.infrastructure, Some(InfrastructureReason::Setup { .. })),
+        "{run:?}"
+    );
+    assert!(!folder.path().join("args").exists(), "nothing was started");
+    Ok(())
+}
+
+/// What Usage counts as a skill's idle cost: the rendered `SKILL.md`'s `name` and
+/// `description` values (`library-backend` `rendered_listing`).
+fn usage_listing_tokens(entrypoint_path: &str, rendered: &str) -> Option<u64> {
+    let listing =
+        harnesses::discovery::candidate_metadata::rendered_listing_text(entrypoint_path, rendered);
+    engine::insights::token_footprint::estimate_listing_footprint(
+        domain::resource::ResourceKind::Skill,
+        rendered,
+        listing.as_deref(),
+    )
+    .map(|footprint| footprint.listing_tokens)
+}
+
+#[test]
+fn idle_tokens_count_the_listing_usage_counts() -> Result<(), Box<dyn std::error::Error>> {
+    let fixture = skill()?;
+    let ArmInput::Revision { resource, .. } = &fixture.skill.arm else {
+        return Err("the fixture is a Revision".into());
+    };
+    let facts = super::arm::revision_facts(&fixture.skill.arm).ok_or("a Revision has facts")?;
+    assert_eq!(
+        facts.idle_tokens,
+        usage_listing_tokens(&resource.entrypoint_path, &resource.entrypoint_content),
+    );
+    assert!(facts.idle_tokens.is_some());
+    Ok(())
+}
+
+#[test]
+fn idle_tokens_without_frontmatter_count_the_delivered_listing()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fixture = skill()?;
+    let ArmInput::Revision {
+        revision_id,
+        resource,
+        bundle,
+    } = fixture.skill.arm
+    else {
+        return Err("the fixture is a Revision".into());
+    };
+    let mut fields = (**resource).clone();
+    fields.entrypoint_content = "# Haiku\n\nWrite three lines.\n".to_owned();
+    let resource = domain::resource::Resource::try_from_fields(fields)?;
+    // Delivery adds the missing `name` (the slug) and `description` before a harness lists it.
+    let rendered = format!(
+        "---\nname: {}\ndescription: {}\n---\n\n# Haiku\n\nWrite three lines.\n",
+        resource.slug.as_str(),
+        resource.description
+    );
+    let expected = usage_listing_tokens(&resource.entrypoint_path, &rendered);
+    let arm = ArmInput::Revision {
+        revision_id,
+        resource: Box::new(resource),
+        bundle,
+    };
+    let facts = super::arm::revision_facts(&arm).ok_or("a Revision has facts")?;
+    assert_eq!(facts.idle_tokens, expected);
+    assert!(expected.is_some());
+    Ok(())
+}

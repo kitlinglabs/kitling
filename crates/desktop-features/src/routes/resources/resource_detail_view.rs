@@ -1,0 +1,1235 @@
+//! The Resource detail pane: header, description, and the preview or source body, or, while it
+//! is open, the version history in their place.
+//!
+//! The header, the facts strip, and the preview and source bodies are `RenderOnce` pieces in
+//! the `header`, `facts`, and `body` child modules; each receives the values it renders.
+//!
+//! The pane is its own GPUI view. It observes what it renders: inspector-owned presentation
+//! state from [`ResourceInspectorView`], the selection from [`Selection`], the detail and edit
+//! session from the Resources route, the selected Resource's pending mutation from the Library
+//! route, and whether [`VersionHistory`] is open. It reports user intent through
+//! [`ResourceDetailEvent`].
+
+use crate::actions::{CancelEditor, LeaveVersionHistory};
+use crate::routes::library::library_route::LibraryRoute;
+use crate::routes::library::source_folder::SourceTarget;
+use crate::routes::library::source_presenters::{SourceLine, detail_source_line, stopped_line};
+use crate::routes::library::sources_state::{SourcesLoad, SourcesState};
+use crate::routes::paged_query_collection::{LOAD_FAILED_DESCRIPTION, TRY_AGAIN};
+use crate::routes::resources::resource_inspector::ResourceInspectorView;
+use crate::routes::resources::resource_presenters::{
+    InstallationFact, NOT_INSTALLED_ANYWHERE_LABEL, RESOURCE_CONTENT_HORIZONTAL_PADDING_PX,
+    TakenFileChoice, delivery_exception, display_home, follow_banner, has_duplicate_leading_title,
+    installation_facts, override_file_lines, plugin_lines, render_resource_edit_status,
+    resource_detail_not_installed_anywhere, take_over_all_copies, taken_copy_lines,
+    taken_copy_mutations, taken_copy_reasons, taken_file_lines, taken_file_mutation,
+};
+use crate::routes::resources::selection::Selection;
+use crate::routes::resources::version_history::VersionHistory;
+use body::{DetailSummary, PreviewBody, SourceBody};
+use description::ResourceDescriptionSnapshot;
+use desktop_app::resource_edit_session::{ResourceEditSession, ResourceEditStatus};
+use desktop_app::resource_inspector_session::ResourceInspectorSession;
+use desktop_ui::primitives::button::icon_button;
+use desktop_ui::primitives::button::{ButtonRole, button as app_button};
+use desktop_ui::primitives::error_state::ErrorState;
+use desktop_ui::primitives::status::{Tone as StatusTone, badge as status_badge};
+use desktop_ui::primitives::window_drag::WindowDrag;
+use desktop_ui::tokens::LIBRARY_COMPACT_WIDTH;
+use desktop_ui::tokens::RESOURCE_PANEL_HEADER_HEIGHT;
+use domain::resource::{Resource, ResourceKind};
+use engine::read_models::ResourceDetail;
+use gpui::{
+    AnyElement, App, Context, Entity, EventEmitter, Role, SharedString, Subscription, WeakEntity,
+    Window, div, prelude::*, px,
+};
+use gpui_base::TestSupportExt as _;
+use gpui_component::{ActiveTheme as _, Disableable as _, IconName, h_flex};
+use header::{DetailActions, DetailHeader, EditState, FollowedSource};
+use std::sync::Arc;
+
+/// The pane's error state when a Resource's first read failed.
+const DETAIL_LOAD_FAILED: &str = "Couldn’t open this resource";
+
+/// User intent from the detail pane that the Resources route applies to the edit session and
+/// deletion, or reports to the shell for closing the details, which navigation history records.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ResourceDetailEvent {
+    Close,
+    RetryDetail,
+    SetModelInvocation(bool),
+    Delete,
+    /// The header's Save while editing: make the edit a version and return to reading.
+    SaveEdit,
+    /// The header's Cancel while editing: drop what changed and return to reading.
+    CancelEdit,
+    /// The installed-nowhere line's Set up harnesses: open Settings on Harnesses, since every
+    /// enabled harness gets every Resource.
+    SetUpHarnesses,
+    /// The Versions fact.
+    ShowVersionHistory,
+    /// The delivery exception's View change: the version history on the version before the
+    /// change, which shows what using it would undo.
+    ViewChange,
+    /// The follow banner's Resume updates: the Resource takes its source's updates again.
+    ResumeUpdates,
+    /// The follow banner's Use update: take the source's version the Resource kept out.
+    UseSourceUpdate,
+    /// The version history's back control or Escape: return to the details.
+    LeaveVersionHistory,
+    /// More actions → Stop updates: stop following the Resource's source.
+    StopUpdates,
+    /// The source line's Update: apply the offered update.
+    UpdateSource,
+    /// More actions → Check for updates, or the source line's Try again.
+    CheckForUpdates,
+    /// More actions → Change source folder, or the source line's action.
+    ChangeSourceFolder,
+    /// More actions → Show source: the repository's web page.
+    ShowSource,
+    /// The source line's Add on its new skills.
+    AddNewMembers,
+    /// The source line's Skip on its new skills.
+    SkipNewMembers,
+    /// More actions → Share: Export a copy, or Add to a marketplace.
+    Share,
+    /// A Marketplace row's action (or More actions → Update in <name>), by the publication's
+    /// position among the Skill's.
+    Publication(
+        usize,
+        crate::routes::library::publications::PublicationAction,
+    ),
+    /// More actions → Add eval or Edit eval: the Skill's eval sheet on the Evals page.
+    OpenEvalSheet,
+    /// The body's "Title appears twice · Remove one": remove the repeated opening title.
+    RemoveDuplicateTitle,
+    /// A moved plugin's source line: open Discover on its marketplace to install it again.
+    OpenMarketplace,
+    /// The request banner's Allow: the tools an agent asked for, or the permissions waiting on
+    /// its files.
+    AllowRequest,
+    /// The request banner's Don't allow.
+    DontAllowRequest,
+    /// The declined-permissions line's Allow: allow the permissions the Resource was installed
+    /// without.
+    AllowPermissions,
+    /// A deselected Target's Send: let automatic delivery reach it again, by its position in
+    /// the detail's excluded Targets.
+    IncludeTarget(usize),
+    /// A plugin-provided Target's Remove copy, or its Try again: remove Kitling's own copy
+    /// there, after asking, by the line's position among the detail's plugin-provided Targets.
+    RemovePluginCopy(usize),
+    /// A taken instruction file's Replace (write this Instruction there) or Keep (leave it and
+    /// stop sending this Instruction there), by the line's position among the detail's taken
+    /// files.
+    TakenFile(usize, TakenFileChoice),
+    /// One of the user's own copies: Use Kitling's version (`Replace`) or Keep theirs (`Keep`),
+    /// by the line's position among the detail's taken copies.
+    TakenCopy(usize, TakenFileChoice),
+    /// "Take over these copies (N)": Use Kitling's version for every taken copy.
+    TakeOverAllCopies,
+}
+
+pub(crate) struct ResourceDetailView {
+    inspector: Entity<ResourceInspectorView>,
+    /// Shown in place of the header facts and body while it is open.
+    version_history: Entity<VersionHistory>,
+    /// The Library's sources, for the source line (S4a).
+    sources: Entity<SourcesState>,
+    /// What waits for the user's yes, for the request banner.
+    requests: Entity<crate::routes::library::library_requests::LibraryRequests>,
+    /// The shown Skill's publications, for its Marketplace rows.
+    publications: Entity<crate::routes::library::publications::Publications>,
+    /// The route that owns this pane; held weakly so the pane does not keep its owner alive.
+    route: WeakEntity<super::ResourceRoute>,
+    /// The header meets the window's top edge, so its background drags the window.
+    window_drag: WindowDrag,
+    /// The name heading, where focus goes once a banner whose button acted goes away.
+    heading_focus: gpui::FocusHandle,
+    /// More actions, where a sheet opened from its menu returns focus.
+    more_actions_focus: gpui::FocusHandle,
+    /// A banner's button acted on this Resource; once that banner goes, focus moves to the
+    /// heading instead of being lost with the button.
+    focus_heading_after: Option<(domain::identifiers::ResourceId, Banner)>,
+    /// What the shown detail alone determines, derived once per detail instead of every render.
+    derivations: DetailDerivations,
+    /// Whether the shown Resource had a change in progress when last rendered; the Library
+    /// route is observed only for this.
+    mutation_pending: bool,
+    _subscriptions: Vec<Subscription>,
+}
+
+/// What the pane derives from the detail alone, keyed by the detail it came from. The detail is
+/// shared and immutable while shared: holding it here makes an in-place update
+/// (`Arc::make_mut`) copy it, so a changed detail is always a different `Arc` and all of this is
+/// derived again. Lines that also read the sources, publications, or the clock are made per
+/// render.
+#[derive(Clone)]
+struct Derived {
+    facts: Arc<[InstallationFact]>,
+    excluded_targets: Arc<[String]>,
+    taken_files: Arc<[SharedString]>,
+    taken_copies: facts::TakenCopies,
+    override_files: Arc<[SharedString]>,
+}
+
+#[derive(Default)]
+struct DetailDerivations(Option<(Arc<ResourceDetail>, Derived)>);
+
+impl DetailDerivations {
+    fn derived(&mut self, detail: &Arc<ResourceDetail>, home: Option<&str>) -> Derived {
+        if let Some((cached, derived)) = &self.0
+            && Arc::ptr_eq(cached, detail)
+        {
+            return derived.clone();
+        }
+        let shared = |lines: Vec<String>| lines.into_iter().map(SharedString::from).collect();
+        let derived = Derived {
+            facts: installation_facts(detail, home).into(),
+            excluded_targets: excluded_target_labels(detail).into(),
+            taken_files: shared(taken_file_lines(detail)),
+            taken_copies: facts::TakenCopies {
+                lines: taken_copy_lines(detail)
+                    .into_iter()
+                    .zip(taken_copy_reasons(detail))
+                    .map(|(text, reason)| facts::TakenCopyLine {
+                        text: text.into(),
+                        reason: reason.map(SharedString::from),
+                    })
+                    .collect(),
+                take_over_all: take_over_all_copies(detail)
+                    .map(|(label, _)| SharedString::from(label)),
+            },
+            override_files: shared(override_file_lines(detail)),
+        };
+        self.0 = Some((Arc::clone(detail), derived.clone()));
+        derived
+    }
+}
+
+/// Which of the details' banners a button acted from.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Banner {
+    /// "Updates paused" or "Update available".
+    Follow,
+    /// "Claude wants … to run tools without asking".
+    Request,
+}
+
+impl EventEmitter<ResourceDetailEvent> for ResourceDetailView {}
+
+impl ResourceDetailView {
+    pub(crate) fn new(
+        inspector: Entity<ResourceInspectorView>,
+        route: &Entity<super::ResourceRoute>,
+        selection: &Entity<Selection>,
+        library_route: &Entity<LibraryRoute>,
+        version_history: Entity<VersionHistory>,
+        library: &Entity<
+            crate::routes::library::library_session_controller::LibrarySessionController,
+        >,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let sources = library.read(cx).sources().clone();
+        let requests = library.read(cx).requests().clone();
+        let publications = library.read(cx).publications().clone();
+        let content_text = inspector.read(cx).content_text().clone();
+        let mut subscriptions = vec![
+            cx.observe(&sources, |_, _, cx| cx.notify()),
+            cx.observe(&requests, |_, _, cx| cx.notify()),
+            cx.observe(&publications, |_, _, cx| cx.notify()),
+            cx.observe(&version_history, |_, _, cx| cx.notify()),
+            cx.observe(&inspector, |_, _, cx| cx.notify()),
+            cx.observe(&content_text, |_, _, cx| cx.notify()),
+            cx.observe(route, |_, _, cx| cx.notify()),
+            cx.observe(selection, |_, _, cx| cx.notify()),
+            // Only the shown Resource's pending change is read from the Library route.
+            cx.observe(library_route, |this, _, cx| {
+                if this.shown_mutation_pending(cx) != this.mutation_pending {
+                    cx.notify();
+                }
+            }),
+        ];
+        // Whether any harness gets the Library decides who says a Resource is installed nowhere.
+        if let Some(supervisor) = cx.try_global::<desktop_app::supervisor::ApplicationSupervisor>()
+        {
+            let availability = supervisor.harness_availability().clone();
+            subscriptions.push(cx.observe(&availability, |_, _, cx| cx.notify()));
+        }
+        Self {
+            inspector,
+            version_history,
+            sources,
+            requests,
+            publications,
+            route: route.downgrade(),
+            window_drag: WindowDrag::default(),
+            heading_focus: cx.focus_handle(),
+            more_actions_focus: cx.focus_handle(),
+            focus_heading_after: None,
+            derivations: DetailDerivations::default(),
+            mutation_pending: false,
+            _subscriptions: subscriptions,
+        }
+    }
+}
+
+/// A click handler for a banner's button: reports `event` and remembers that focus moves to
+/// the heading once `banner` goes.
+fn banner_action(
+    view: WeakEntity<ResourceDetailView>,
+    banner: Banner,
+    event: ResourceDetailEvent,
+) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static {
+    move |_, _, cx| {
+        let _ = view.update(cx, |view, cx| {
+            view.focus_heading_after = view
+                .route
+                .upgrade()
+                .and_then(|route| {
+                    route
+                        .read(cx)
+                        .shown_detail()
+                        .map(|detail| detail.resource.id.clone())
+                })
+                .map(|resource_id| (resource_id, banner));
+            cx.emit(event);
+        });
+    }
+}
+
+/// A click handler that reports `event` from the detail pane.
+fn emit_on_click(
+    view: WeakEntity<ResourceDetailView>,
+    event: ResourceDetailEvent,
+) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static {
+    move |_, _, cx| {
+        let _ = view.update(cx, |_, cx| cx.emit(event));
+    }
+}
+
+impl ResourceDetailView {
+    fn detail_header(
+        &self,
+        route: &super::ResourceRoute,
+        resource: &Resource,
+        compact: bool,
+        refresh_failed: bool,
+        mutation_pending: bool,
+        cx: &Context<Self>,
+    ) -> DetailHeader {
+        let edit_session = route.edit_session();
+        let model_invocation = edit_session.map_or(
+            resource.invocation_policy.allow_model_invocation,
+            |session| {
+                session
+                    .current_snapshot()
+                    .invocation_policy()
+                    .allow_model_invocation
+            },
+        );
+        let inspector = self.inspector.read(cx);
+        let upstream = self
+            .sources
+            .read(cx)
+            .for_resource(&resource.id)
+            .map(|status| match status.source.kind {
+                domain::upstream::UpstreamSourceKind::Git { .. } => FollowedSource::Git,
+                _ => FollowedSource::Pick,
+            });
+        DetailHeader {
+            view: cx.weak_entity(),
+            heading_focus: self.heading_focus.clone(),
+            more_actions_focus: self.more_actions_focus.clone(),
+            window_drag: self.window_drag.clone(),
+            compact,
+            kind: resource.kind,
+            name: inspector.name().clone(),
+            refreshing: route.inspector().refreshing(),
+            refresh_failed,
+            // The unsaved row says when an edit is unsaved, so the header does not repeat it.
+            edit_status: render_resource_edit_status(
+                edit_session
+                    .map(ResourceEditSession::status)
+                    .filter(|status| *status != ResourceEditStatus::Dirty),
+                route.workflow.edit.drafts.persistence(),
+                route.resource_edit_draft_status().1.as_ref(),
+                inspector.saved_feedback(),
+                cx,
+            ),
+            edit: if inspector.editing() {
+                EditState::Editing {
+                    can_save: edit_session.is_some_and(|session| {
+                        session.status() == ResourceEditStatus::Dirty && !session.empties_content()
+                    }),
+                }
+            } else {
+                EditState::Reading
+            },
+            actions: DetailActions {
+                model_invocation: (resource.kind != ResourceKind::Instruction)
+                    .then_some(model_invocation),
+                mutation_pending,
+                files_shown: None,
+                stop_updates: upstream.is_some(),
+                source: upstream,
+                shareable: resource.kind == ResourceKind::Skill,
+                update_in: self
+                    .publications
+                    .read(cx)
+                    .of(&resource.id)
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, status)| {
+                        status.state == engine::publication::PublicationState::Behind
+                    })
+                    .map(|(index, status)| (index, status.publication.marketplace_name()))
+                    .collect(),
+                // The Evals page lists a skill whose files hold `evals/` as having an eval.
+                eval: (resource.kind == ResourceKind::Skill).then(|| {
+                    resource
+                        .files
+                        .iter()
+                        .any(|file| file.relative_path.starts_with("evals/"))
+                }),
+            },
+        }
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one flat list of the pane's parts; its derivations live in helpers"
+    )]
+    fn render_detail(&mut self, compact: bool, cx: &Context<Self>) -> AnyElement {
+        let Some(route) = self.route.upgrade() else {
+            return div().into_any_element();
+        };
+        let route = route.read(cx);
+        let session = route.inspector();
+        let detail_error = session.error().is_some();
+        // While the next detail is read, the one being left stands in for it (see
+        // `render_stand_in`); it is never the selected detail.
+        let (detail, stand_in) = match (route.shown_detail(), session.outgoing()) {
+            (Some(detail), _) => (Arc::clone(detail), false),
+            (None, Some(outgoing)) => (Arc::clone(outgoing), true),
+            (None, None) => return render_detail_placeholder(session, compact, cx),
+        };
+
+        let resource = &detail.resource;
+        if !stand_in && self.version_history.read(cx).is_open() {
+            return self.render_version_history(&resource.name, resource.kind, compact, cx);
+        }
+        let mutation_pending = route.detail_mutation_pending(&detail, cx);
+        self.mutation_pending = mutation_pending;
+        let editing = self.inspector.read(cx).editing();
+        let home = display_home(cx);
+        let derived = self.derivations.derived(&detail, home.as_deref());
+        let mut header =
+            self.detail_header(route, resource, compact, detail_error, mutation_pending, cx);
+        // Show files is offered only when there are files.
+        header.actions.files_shown =
+            (!derived.facts.is_empty()).then(|| self.inspector.read(cx).locations_expanded());
+        let head_origin = route.head_origin();
+        let source_line = self.source_line(resource, head_origin.as_ref(), cx);
+        let lines = plugin_lines(&detail, route.plugin_copy_removal());
+        let follow_banner = {
+            let sources = self.sources.read(cx);
+            sources.for_resource(&resource.id).and_then(|status| {
+                follow_banner(
+                    status.updates_of(&resource.id)?,
+                    &crate::routes::library::source_presenters::list_name(&status.source.kind),
+                )
+            })
+        };
+        let summary = DetailSummary {
+            follow_banner,
+            versions: route.versions_fact(),
+            publications: self.publication_rows(&resource.id, cx),
+            facts: derived.facts,
+            source_line,
+            request_banner: crate::routes::library::request_presenters::request_banner(
+                self.requests.read(cx),
+                &resource.id,
+                &resource.name,
+            ),
+            declined_permissions: !detail.declined_permissions.is_empty(),
+            excluded_targets: derived.excluded_targets,
+            exception: delivery_exception(&detail, head_origin, &lines),
+            plugin_lines: lines,
+            taken_files: derived.taken_files,
+            taken_copies: derived.taken_copies,
+            override_files: derived.override_files,
+            view: cx.weak_entity(),
+            // Beside the list, the Library's own line says no harness gets anything; alone in a
+            // compact window, the details still say it.
+            library_says_no_harness: !compact
+                && cx
+                    .try_global::<desktop_app::supervisor::ApplicationSupervisor>()
+                    .is_some_and(|supervisor| {
+                        supervisor.harness_availability().read(cx).none_active()
+                    }),
+            description: ResourceDescriptionSnapshot::capture(&self.inspector, resource.kind, cx),
+        };
+        let resource_name: SharedString = resource.name.clone().into();
+        let body = if editing {
+            SourceBody {
+                resource_id: resource.id.clone(),
+                resource_name,
+                summary,
+                compact,
+                inspector: self.inspector.clone(),
+            }
+            .into_any_element()
+        } else {
+            // Only a clean edit session can take Remove one; a draft or a save in flight waits.
+            let duplicate_title = !stand_in
+                && route.inline_edit_status() == Some(super::InlineEditStatus::Clean)
+                && route.edit_session().is_some_and(|session| {
+                    has_duplicate_leading_title(session.current_snapshot().content())
+                });
+            PreviewBody {
+                resource_id: resource.id.clone(),
+                resource_name,
+                summary,
+                compact,
+                duplicate_title,
+                inspector: self.inspector.clone(),
+            }
+            .into_any_element()
+        };
+        let panel = div()
+            .id("resource-inspector")
+            .role(Role::Complementary)
+            .aria_label(format!("Details for {}", resource.name))
+            // Escape while editing cancels the edit, rather than closing the details.
+            .when(editing, |this| {
+                this.key_context(RESOURCE_EDITING_CONTEXT)
+                    .on_action(cx.listener(|this, _: &CancelEditor, window, cx| {
+                        if let Some(route) = this.route.upgrade() {
+                            route.update(cx, |route, cx| {
+                                route.cancel_resource_editing(window, cx);
+                            });
+                        }
+                    }))
+            })
+            .flex()
+            .flex_col()
+            .w_full()
+            .min_w(px(320.))
+            .h_full()
+            .overflow_hidden()
+            .bg(cx.theme().background)
+            .child(header)
+            .children(
+                route
+                    .edit_session()
+                    .filter(|session| shows_unsaved_row(session.status()))
+                    .map(|_| render_unsaved_row(compact, cx)),
+            )
+            .children(
+                resource_detail_not_installed_anywhere(&detail)
+                    .then(|| render_installed_nowhere(compact, mutation_pending, cx)),
+            )
+            .child(body);
+        if stand_in {
+            render_stand_in(panel)
+        } else {
+            panel.into_any_element()
+        }
+    }
+
+    /// The source line of `resource`: its source's, or "Updates stopped" for one still as a
+    /// source last delivered it but following none.
+    fn source_line(
+        &self,
+        resource: &Resource,
+        head_origin: Option<&(&domain::revision::RevisionOrigin, bool, Option<String>)>,
+        cx: &App,
+    ) -> Option<SourceLine> {
+        let sources = self.sources.read(cx);
+        if let Some(status) = sources.for_resource(&resource.id) {
+            let now_ms = chrono::Utc::now().timestamp_millis();
+            return Some(detail_source_line(status, sources, resource, now_ms));
+        }
+        match head_origin {
+            Some((domain::revision::RevisionOrigin::ReceivedFromUpstream { source, .. }, ..))
+                if sources.load() != SourcesLoad::NotLoaded =>
+            {
+                Some(stopped_line(source))
+            }
+            _ => None,
+        }
+    }
+
+    /// The shown Skill's Marketplace rows.
+    fn publication_rows(
+        &self,
+        resource_id: &domain::identifiers::ResourceId,
+        cx: &App,
+    ) -> Vec<facts::PublicationRow> {
+        let publications = self.publications.read(cx);
+        publications
+            .of(resource_id)
+            .iter()
+            .map(|status| facts::PublicationRow {
+                line: crate::routes::library::publications::publication_line(
+                    status.state,
+                    &status.publication.marketplace_name(),
+                ),
+                busy: publications.busy() == Some(status.publication.clone_path.as_path()),
+                failure: publications
+                    .failure_for(&status.publication.clone_path)
+                    .map(ToOwned::to_owned),
+            })
+            .collect()
+    }
+
+    /// Whether the Resource the pane shows (or the one standing in) has a change in progress.
+    fn shown_mutation_pending(&self, cx: &App) -> bool {
+        let Some(route) = self.route.upgrade() else {
+            return false;
+        };
+        let route = route.read(cx);
+        route
+            .shown_detail()
+            .or_else(|| route.inspector().outgoing())
+            .is_some_and(|detail| route.detail_mutation_pending(detail, cx))
+    }
+}
+
+/// The outgoing detail, standing in while the next one is read, under a cover that takes every
+/// click and scroll, so nothing on it can be used. The selection has already moved on, so an
+/// Edit, Delete, or any other action here would act on the wrong Resource. It is not dimmed:
+/// most reads answer within a frame or two, and a dim would itself flash on every switch.
+fn render_stand_in(panel: impl IntoElement) -> AnyElement {
+    div()
+        .id("resource-inspector-outgoing")
+        .relative()
+        .size_full()
+        .child(panel)
+        .child(
+            div()
+                .id("resource-inspector-outgoing-cover")
+                .absolute()
+                .inset_0()
+                .occlude(),
+        )
+        .into_any_element()
+}
+
+impl ResourceDetailView {
+    /// Version history in place of the details. It keeps the details' header (wide: back where
+    /// the kind tile sits, the Resource's name as the title, close; narrow: back on its own line
+    /// above the kind tile and the name), so moving between them does not shift the panel, then
+    /// labels the versions the way the details label their sections. Escape anywhere in it
+    /// returns to the details.
+    fn render_version_history(
+        &self,
+        name: &str,
+        kind: ResourceKind,
+        compact: bool,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let view = cx.weak_entity();
+        let name = SharedString::from(name.to_owned());
+        let back = icon_button(
+            "version-history-back",
+            format!("Back to {name}"),
+            IconName::ArrowLeft,
+            cx,
+        )
+        .on_click(emit_on_click(
+            view.clone(),
+            ResourceDetailEvent::LeaveVersionHistory,
+        ))
+        .into_any_element();
+        let title = header::panel_title("version-history-title", name.clone()).into_any_element();
+        let header = if compact {
+            header::compact_panel_header("version-history", back, None, kind, title, cx)
+        } else {
+            header::panel_header("version-history-header", back, title)
+                .child(header::close_button(&view, cx))
+        };
+        div()
+            .id("resource-inspector")
+            .role(Role::Complementary)
+            .aria_label(format!("{VERSION_HISTORY_LABEL} for {name}"))
+            .key_context(VERSION_HISTORY_CONTEXT)
+            .on_action(cx.listener(|_, _: &LeaveVersionHistory, _, cx| {
+                cx.emit(ResourceDetailEvent::LeaveVersionHistory);
+            }))
+            .flex()
+            .flex_col()
+            .w_full()
+            .min_w(px(320.))
+            .h_full()
+            .overflow_hidden()
+            .bg(cx.theme().background)
+            .child(header)
+            .child(
+                div()
+                    .flex_none()
+                    .w_full()
+                    .px(px(RESOURCE_CONTENT_HORIZONTAL_PADDING_PX))
+                    .child(description::section_label(
+                        "version-history-label",
+                        VERSION_HISTORY_LABEL,
+                        cx,
+                    )),
+            )
+            .child(self.version_history.clone())
+            .into_any_element()
+    }
+}
+
+/// Labels the versions under the header, like the details' "When agents use this".
+const VERSION_HISTORY_LABEL: &str = "Version history";
+
+/// The key context of the details while Edit is on, where Escape cancels the edit.
+pub(crate) const RESOURCE_EDITING_CONTEXT: &str = "ResourceEditing";
+
+/// The key context of the version history, where Escape returns to the details.
+pub(crate) const VERSION_HISTORY_CONTEXT: &str = "VersionHistory";
+
+/// A placeholder's one muted line.
+fn placeholder_message(message: &'static str, cx: &Context<ResourceDetailView>) -> AnyElement {
+    div()
+        .text_sm()
+        .text_color(cx.theme().muted_foreground)
+        .child(message)
+        .into_any_element()
+}
+
+/// The pane before a detail is shown: loading, the load error, or a prompt to select an item.
+/// A read says it is loading only once it has run past the loading delay, so a fast one never
+/// flashes the message; until then the pane is empty under its close button. The pane fills the
+/// details' width and its header matches theirs, so the close button sits where theirs does.
+fn render_detail_placeholder(
+    session: &ResourceInspectorSession,
+    compact: bool,
+    cx: &Context<ResourceDetailView>,
+) -> AnyElement {
+    let view = cx.weak_entity();
+    let content = if session.loading() {
+        session.loading_slow().then(|| {
+            div()
+                .id("resource-detail-loading")
+                .test_support()
+                .role(Role::Status)
+                .aria_label(LOADING_DETAILS)
+                .child(placeholder_message(LOADING_DETAILS, cx))
+                .into_any_element()
+        })
+    } else if session.error().is_some() {
+        // The read's own error is logged where it arrives; the pane says what failed.
+        Some(
+            ErrorState::new(
+                "resource-detail-load-error",
+                DETAIL_LOAD_FAILED,
+                LOAD_FAILED_DESCRIPTION,
+            )
+            .action(
+                app_button("resource-detail-retry", ButtonRole::Neutral)
+                    .label(TRY_AGAIN)
+                    .on_click(emit_on_click(
+                        view.clone(),
+                        ResourceDetailEvent::RetryDetail,
+                    )),
+            )
+            .into_any_element(),
+        )
+    } else {
+        Some(placeholder_message("Select an item to view it.", cx))
+    };
+    div()
+        .id("resource-inspector-empty")
+        .role(Role::Complementary)
+        .aria_label("Item details")
+        .flex()
+        .flex_col()
+        .w_full()
+        .when(!compact, |this| this.min_w(px(320.)))
+        .h_full()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .when(compact, |this| {
+                    this.px_4().justify_start().pt_4().child(
+                        icon_button(
+                            "back-to-library-loading",
+                            "Back to Library",
+                            IconName::ArrowLeft,
+                            cx,
+                        )
+                        .on_click(emit_on_click(view.clone(), ResourceDetailEvent::Close)),
+                    )
+                })
+                .when(!compact, |this| {
+                    this.px(px(RESOURCE_CONTENT_HORIZONTAL_PADDING_PX))
+                        .h(px(RESOURCE_PANEL_HEADER_HEIGHT))
+                        .flex_none()
+                        .justify_end()
+                        .child(
+                            icon_button(
+                                "close-resource-details-loading",
+                                "Close details",
+                                IconName::Close,
+                                cx,
+                            )
+                            .on_click(emit_on_click(view.clone(), ResourceDetailEvent::Close)),
+                        )
+                }),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_1()
+                .items_center()
+                .justify_center()
+                .children(content),
+        )
+        .into_any_element()
+}
+
+/// What the pane says while a slow read runs.
+const LOADING_DETAILS: &str = "Loading item details";
+
+/// An edit is unsaved: typed, but not yet a version, so no AI harness has it.
+const fn shows_unsaved_row(status: ResourceEditStatus) -> bool {
+    matches!(
+        status,
+        ResourceEditStatus::Dirty | ResourceEditStatus::Invalid | ResourceEditStatus::Error
+    )
+}
+
+/// One row under the header while an edit is unsaved, saying so; the header's Cancel and Save
+/// act on it.
+fn render_unsaved_row(compact: bool, cx: &Context<ResourceDetailView>) -> impl IntoElement {
+    body::reader_column(compact).flex_none().pb_2().child(
+        h_flex()
+            .id("resource-unsaved-row")
+            .test_support()
+            .role(Role::Status)
+            .aria_label("Unsaved edits, not in your harnesses yet")
+            .items_center()
+            .gap_2()
+            .w_full()
+            .text_xs()
+            .text_color(cx.theme().muted_foreground)
+            .child(div().size_2().rounded_full().bg(cx.theme().warning))
+            .child("Unsaved edits · not in your harnesses yet"),
+    )
+}
+
+/// Every copy was removed outside Kitling. Reinstalling needs an install flow the desktop does
+/// not have yet, so only the existing delete is offered.
+fn render_installed_nowhere(
+    compact: bool,
+    mutation_pending: bool,
+    cx: &Context<ResourceDetailView>,
+) -> impl IntoElement {
+    body::reader_column(compact).flex_none().pb_2().child(
+        h_flex()
+            .id("resource-installed-nowhere")
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .w_full()
+            .child(status_badge(
+                "resource-installed-nowhere-badge",
+                NOT_INSTALLED_ANYWHERE_LABEL,
+                StatusTone::Neutral,
+            ))
+            .child(
+                app_button("delete-installed-nowhere-resource", ButtonRole::Destructive)
+                    .label("Delete from Library")
+                    .disabled(mutation_pending)
+                    .on_click(emit_on_click(cx.weak_entity(), ResourceDetailEvent::Delete)),
+            ),
+    )
+}
+
+impl ResourceDetailView {
+    /// Once the banner whose button acted is gone (the Library took the answer), focus moves to
+    /// the details heading: the button it was on no longer exists. Showing another Resource
+    /// forgets it.
+    fn settle_banner_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((resource_id, banner)) = self.focus_heading_after.clone() else {
+            return;
+        };
+        let shown = self.route.upgrade().is_some_and(|route| {
+            route
+                .read(cx)
+                .shown_detail()
+                .is_some_and(|detail| detail.resource.id == resource_id)
+        });
+        if !shown {
+            self.focus_heading_after = None;
+            return;
+        }
+        let still_shown = match banner {
+            Banner::Follow => self
+                .sources
+                .read(cx)
+                .for_resource(&resource_id)
+                .and_then(|status| status.updates_of(&resource_id))
+                .is_some_and(|state| state != engine::upstream::FollowState::Following),
+            Banner::Request => self.requests.read(cx).wants_more_tools(&resource_id),
+        };
+        if !still_shown {
+            self.focus_heading_after = None;
+            self.heading_focus.focus(window, cx);
+        }
+    }
+}
+
+impl Render for ResourceDetailView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let compact = window.viewport_size().width < px(LIBRARY_COMPACT_WIDTH);
+        self.settle_banner_focus(window, cx);
+        self.render_detail(compact, cx)
+    }
+}
+
+impl super::ResourceRoute {
+    /// The loaded detail of the selection, shared with the inspector.
+    const fn shown_detail(&self) -> Option<&Arc<ResourceDetail>> {
+        self.workflow.inspector.shared_detail()
+    }
+
+    fn detail_mutation_pending(&self, detail: &ResourceDetail, cx: &App) -> bool {
+        self.library_route
+            .read(cx)
+            .resource_mutation_pending(&detail.resource.id.clone())
+    }
+
+    /// The source the shown Resource follows.
+    fn followed_source(&self, cx: &App) -> Option<SourceTarget> {
+        let detail = self.selected_detail()?;
+        let sources = self.library.read(cx).sources().read(cx);
+        let status = sources.for_resource(&detail.resource.id)?;
+        Some(SourceTarget {
+            resource_id: detail.resource.id.clone(),
+            source_id: status.source.id.clone(),
+            folder: None,
+            name: detail.resource.name.clone(),
+        })
+    }
+
+    /// Stop updates from More actions: after the same confirmation Settings asks, stops the
+    /// source the Resource follows (its skills stay).
+    fn stop_source_updates(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(SourceTarget {
+            resource_id,
+            source_id,
+            ..
+        }) = self.followed_source(cx)
+        {
+            self.library.update(cx, |library, cx| {
+                library.confirm_stop_updates(&source_id, resource_id, window, cx);
+            });
+        }
+    }
+
+    #[allow(clippy::too_many_lines)] // One arm per event, read top to bottom.
+    pub(crate) fn handle_detail_event(
+        &mut self,
+        event: ResourceDetailEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // The outgoing stand-in is covered, but nothing it could still report acts on the
+        // selection that has moved on; only closing the details does.
+        if self.workflow.inspector.outgoing().is_some() && event != ResourceDetailEvent::Close {
+            return;
+        }
+        match event {
+            ResourceDetailEvent::Close => cx.emit(super::ResourceRouteEvent::CloseDetails),
+            ResourceDetailEvent::RetryDetail => self.request_detail(window, cx),
+            ResourceDetailEvent::SetModelInvocation(enabled) => {
+                self.set_resource_model_invocation(enabled, cx);
+            }
+            ResourceDetailEvent::Delete => self.request_resource_deletion(window, cx),
+            ResourceDetailEvent::SaveEdit => self.save_and_finish_editing(cx),
+            ResourceDetailEvent::CancelEdit => self.discard_and_finish_editing(window, cx),
+            ResourceDetailEvent::SetUpHarnesses => {
+                cx.emit(super::ResourceRouteEvent::ManageHarnesses);
+            }
+            // View change opens on the version before the change, as the history does by
+            // default: using it undoes the change.
+            ResourceDetailEvent::ShowVersionHistory | ResourceDetailEvent::ViewChange => {
+                cx.emit(super::ResourceRouteEvent::ShowVersionHistory { select: None });
+            }
+            ResourceDetailEvent::ResumeUpdates => {
+                if let Some(detail) = self.selected_detail() {
+                    let resource_id = detail.resource.id.clone();
+                    self.resume_updates(resource_id, window, cx);
+                }
+            }
+            ResourceDetailEvent::UseSourceUpdate => {
+                if let Some(detail) = self.selected_detail() {
+                    let resource_id = detail.resource.id.clone();
+                    self.use_source_update(resource_id, window, cx);
+                }
+            }
+            ResourceDetailEvent::LeaveVersionHistory => {
+                cx.emit(super::ResourceRouteEvent::LeaveVersionHistory);
+            }
+            ResourceDetailEvent::StopUpdates => self.stop_source_updates(window, cx),
+            ResourceDetailEvent::UpdateSource => {
+                if let Some(SourceTarget { source_id, .. }) = self.followed_source(cx) {
+                    self.library.update(cx, |library, cx| {
+                        library.update_source(&source_id, cx);
+                    });
+                }
+            }
+            ResourceDetailEvent::AddNewMembers | ResourceDetailEvent::SkipNewMembers => {
+                if let Some(SourceTarget { source_id, .. }) = self.followed_source(cx) {
+                    self.library.update(cx, |library, cx| {
+                        if event == ResourceDetailEvent::AddNewMembers {
+                            library.add_new_members(&source_id, cx);
+                        } else {
+                            library.skip_new_members(&source_id, cx);
+                        }
+                    });
+                }
+            }
+            ResourceDetailEvent::CheckForUpdates => {
+                if let Some(SourceTarget { source_id, .. }) = self.followed_source(cx) {
+                    self.library
+                        .update(cx, |library, cx| library.check_sources(Some(source_id), cx));
+                }
+            }
+            ResourceDetailEvent::Share => {
+                if let Some(skill) = self.selected_detail().map(shared_skill) {
+                    // After the menu closes, so the sheet returns focus to More actions.
+                    let library = self.library.clone();
+                    window.defer(cx, move |window, cx| {
+                        library.update(cx, |library, cx| library.open_share(skill, window, cx));
+                    });
+                }
+            }
+            ResourceDetailEvent::Publication(index, action) => {
+                let Some(detail) = self.selected_detail() else {
+                    return;
+                };
+                let skill = shared_skill(detail);
+                let Some(clone) = self
+                    .library
+                    .read(cx)
+                    .publications()
+                    .read(cx)
+                    .of(&skill.resource_id)
+                    .get(index)
+                    .map(|status| status.publication.clone_path.clone())
+                else {
+                    return;
+                };
+                self.library.update(cx, |library, cx| {
+                    library.publication_action(skill, clone, action, window, cx);
+                });
+            }
+            ResourceDetailEvent::RemoveDuplicateTitle => self.remove_duplicate_title(window, cx),
+            ResourceDetailEvent::OpenEvalSheet => {
+                if let Some(detail) = self.selected_detail() {
+                    cx.emit(super::ResourceRouteEvent::OpenEvalSheet(
+                        detail.resource.id.clone(),
+                    ));
+                }
+            }
+            ResourceDetailEvent::ShowSource => {
+                if let Some(SourceTarget { source_id, .. }) = self.followed_source(cx) {
+                    self.library
+                        .update(cx, |library, cx| library.show_source(&source_id, cx));
+                }
+            }
+            ResourceDetailEvent::OpenMarketplace => {
+                if let Some(SourceTarget { source_id, .. }) = self.followed_source(cx) {
+                    self.library.update(cx, |library, cx| {
+                        library.open_source_marketplace(&source_id, window, cx);
+                    });
+                }
+            }
+            ResourceDetailEvent::ChangeSourceFolder => {
+                if let Some(target) = self.followed_source(cx) {
+                    self.library.update(cx, |library, cx| {
+                        library.open_change_source_folder(target, window, cx);
+                    });
+                }
+            }
+            ResourceDetailEvent::AllowRequest | ResourceDetailEvent::DontAllowRequest => {
+                if let Some(resource_id) = self
+                    .selected_detail()
+                    .map(|detail| detail.resource.id.clone())
+                {
+                    let answer = if event == ResourceDetailEvent::AllowRequest {
+                        crate::routes::library::library_session_controller::requests::Answer::Allow
+                    } else {
+                        crate::routes::library::library_session_controller::requests::Answer::DontAllow
+                    };
+                    self.library.update(cx, |library, cx| {
+                        library.answer_resource_request(&resource_id, answer, cx);
+                    });
+                }
+            }
+            ResourceDetailEvent::AllowPermissions => self.allow_declined_permissions(cx),
+            ResourceDetailEvent::RemovePluginCopy(index) => {
+                self.request_plugin_copy_removal(index, window, cx);
+            }
+            ResourceDetailEvent::IncludeTarget(index) => self.include_target(index, cx),
+            ResourceDetailEvent::TakenFile(index, choice) => {
+                self.choose_for_taken_file(index, choice, cx);
+            }
+            ResourceDetailEvent::TakenCopy(index, choice) => {
+                self.choose_for_taken_copy(index, choice, cx);
+            }
+            ResourceDetailEvent::TakeOverAllCopies => self.take_over_all_copies(cx),
+        }
+    }
+}
+
+impl super::ResourceRoute {
+    /// Allows exactly the permissions the selected Resource was installed without, as the app.
+    /// The line goes once the Library's next detail lists none.
+    fn allow_declined_permissions(&self, cx: &mut Context<Self>) {
+        let Some(mutation) = self.selected_detail().and_then(allow_declined_mutation) else {
+            return;
+        };
+        self.library.update(cx, |library, cx| {
+            library.submit_target_choice(mutation, cx);
+        });
+    }
+
+    /// A deselected Target's Send, by its position in the detail's excluded Targets.
+    fn include_target(&self, index: usize, cx: &mut Context<Self>) {
+        let Some((resource_id, target_id)) = self.selected_detail().and_then(|detail| {
+            detail
+                .excluded_target_ids
+                .get(index)
+                .map(|target| (detail.resource.id.clone(), target.clone()))
+        }) else {
+            return;
+        };
+        self.library.update(cx, |library, cx| {
+            library.include_target(resource_id, target_id, cx);
+        });
+    }
+
+    /// Submits Replace or Keep for the `index`th taken instruction file. The line goes once the
+    /// Library's next detail no longer names the file as taken.
+    fn choose_for_taken_file(&self, index: usize, choice: TakenFileChoice, cx: &mut Context<Self>) {
+        let Some(mutation) = self
+            .selected_detail()
+            .and_then(|detail| taken_file_mutation(detail, index, choice))
+        else {
+            return;
+        };
+        self.library.update(cx, |library, cx| {
+            library.submit_target_choice(mutation, cx);
+        });
+    }
+
+    /// Submits Use Kitling's version or Keep theirs for the `index`th taken copy. The line goes
+    /// once the Library's next detail no longer lists the copy.
+    fn choose_for_taken_copy(&self, index: usize, choice: TakenFileChoice, cx: &mut Context<Self>) {
+        let mutations = self
+            .selected_detail()
+            .map(|detail| taken_copy_mutations(detail, index, choice))
+            .unwrap_or_default();
+        self.library.update(cx, |library, cx| {
+            for mutation in mutations {
+                library.submit_target_choice(mutation, cx);
+            }
+        });
+    }
+
+    /// "Take over these copies (N)": Use Kitling's version for every taken copy at once.
+    fn take_over_all_copies(&self, cx: &mut Context<Self>) {
+        let Some((_, mutation)) = self.selected_detail().and_then(take_over_all_copies) else {
+            return;
+        };
+        self.library.update(cx, |library, cx| {
+            library.submit_target_choice(mutation, cx);
+        });
+    }
+}
+
+/// Allow on the declined-permissions line: approves exactly the permissions `detail` lists as
+/// declined at their current digests. `None` when it lists none.
+pub(crate) fn allow_declined_mutation(
+    detail: &engine::read_models::ResourceDetail,
+) -> Option<engine::mutations::LibraryMutation> {
+    (!detail.declined_permissions.is_empty()).then(|| {
+        engine::mutations::LibraryMutation::ApproveFiles {
+            resource_id: detail.resource.id.clone(),
+            approvals: detail.declined_permissions.clone(),
+            request_id: None,
+        }
+    })
+}
+
+/// The Skill `detail` shows, as the Share sheet and its Marketplace rows name it.
+fn shared_skill(detail: &ResourceDetail) -> crate::routes::library::share_sheet::SharedSkill {
+    crate::routes::library::share_sheet::SharedSkill {
+        resource_id: detail.resource.id.clone(),
+        name: detail.resource.name.clone(),
+        slug: detail.resource.slug.as_str().to_owned(),
+    }
+}
+
+/// The labels of the Targets deselected at install, in the detail's order.
+fn excluded_target_labels(detail: &engine::read_models::ResourceDetail) -> Vec<String> {
+    detail
+        .excluded_target_ids
+        .iter()
+        .map(|id| {
+            detail
+                .targets
+                .iter()
+                .find(|target| target.id.as_str() == id.as_str())
+                .map_or_else(|| id.clone(), |target| target.label.clone())
+        })
+        .collect()
+}
+
+#[path = "resource_detail_body.rs"]
+mod body;
+#[path = "resource_detail_description.rs"]
+mod description;
+#[path = "resource_detail_facts.rs"]
+mod facts;
+#[path = "resource_detail_header.rs"]
+mod header;
+
+#[cfg(test)]
+mod detail_derivations_tests {
+    use super::DetailDerivations;
+    use std::sync::Arc;
+
+    /// Renders of one detail reuse what was derived from it; a new detail (or one updated in
+    /// place, which the cache's own reference makes copy) derives it again.
+    #[test]
+    fn derivations_are_made_once_per_detail() {
+        let detail = Arc::new(desktop_app::resource_test_support::test_resource_detail(
+            "resource:one",
+            "revision:one",
+            "# Body",
+        ));
+        let mut cache = DetailDerivations::default();
+        let first = cache.derived(&detail, None).facts;
+        assert!(Arc::ptr_eq(&first, &cache.derived(&detail, None).facts));
+
+        // The route updates its detail in place; only the cache still shares it.
+        let shown = Arc::as_ptr(&detail);
+        let mut updated = detail;
+        Arc::make_mut(&mut updated);
+        assert_ne!(
+            Arc::as_ptr(&updated),
+            shown,
+            "the cache's reference forces a copy"
+        );
+        assert!(!Arc::ptr_eq(&first, &cache.derived(&updated, None).facts));
+    }
+}

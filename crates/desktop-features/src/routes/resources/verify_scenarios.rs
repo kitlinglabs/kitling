@@ -1,0 +1,1129 @@
+//! Verify scenarios for the Resources route (docs/agent-verification.md). The fixture Library
+//! holds the eleven Resources in `apps/desktop/tests/fixtures/library-source/fixture.json`.
+
+use crate::routes::library::harness_line::{NO_HARNESS_YET, SET_UP_HARNESSES};
+use crate::routes::paged_query_collection::TRY_AGAIN;
+use crate::verify::scenario::{LIBRARY_FIXTURE, Scenario, ScenarioRoute, Seed};
+use desktop_app::verify_faults::{FaultAnswer, ReadFault};
+use engine::commands::OperationKind;
+use gpui_verify::query::{Query, RoleName};
+use gpui_verify::scenario::{Act, Expectation, InvalidScenarioId};
+
+/// How many Resources the fixture Library holds.
+const FIXTURE_RESOURCES: usize = 11;
+
+fn fixture() -> Seed {
+    Seed::Fixture(LIBRARY_FIXTURE.to_owned())
+}
+
+/// A Resource row by its accessible name.
+/// The row holding Claude's attempts at Code Review in `Seed::AgentEvals`.
+const ATTEMPTS_ROW: &str = "Claude tried 4 versions · best: Better on evals, not published";
+
+/// Code Review's version history in `Seed::AgentEvals`, opened from its versions link.
+fn versions_with_attempts(state: &str) -> Result<Scenario, InvalidScenarioId> {
+    Ok(
+        Scenario::new(ScenarioRoute::Resources, state, Seed::AgentEvals)?
+            .act(Act::Click(row("Code Review, Skill in the Library")))
+            .act(Act::Click(Query {
+                id: Some("resource-versions-fact".to_owned()),
+                ..Query::role(RoleName::Link)
+            })),
+    )
+}
+
+fn row(name: &str) -> Query {
+    Query::role(RoleName::Listitem).named(name)
+}
+
+/// The attempt the fixture's run found better than the published version.
+const BETTER_ATTEMPT: &str = "Attempt 3 · tried just now, Better on evals, not published";
+
+fn button(name: &str) -> Query {
+    Query::role(RoleName::Button).named(name)
+}
+
+/// The sort control's name under the default order.
+const SORT_NAME: &str = "Sort by Name";
+
+/// Set up harnesses, a link to Settings' Harnesses page: the Library's while no harness gets it.
+fn set_up_harnesses() -> Query {
+    Query::role(RoleName::Link).named(SET_UP_HARNESSES)
+}
+
+fn search_box() -> Query {
+    Query::role(RoleName::Textbox).named("Search resources")
+}
+
+/// The seeded Project's only skill, `deploy`, as its row in the Project's list.
+fn deploy_row() -> Query {
+    row("deploy, Skill in the Library")
+}
+
+/// `deploy`'s More actions → Delete in a frame seeded with `seed`, its plan read.
+fn delete_sheet(state: &str, seed: Seed) -> Result<Scenario, InvalidScenarioId> {
+    Ok(Scenario::new(ScenarioRoute::Resources, state, seed)?
+        .act(Act::Click(deploy_row()))
+        .act(Act::Click(button("More actions")))
+        .act(Act::Click(Query::role(RoleName::Menuitem).named("Delete")))
+        .act(Act::WaitMs(500)))
+}
+
+/// The Resources route's scenarios.
+pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
+    Ok([
+        browsing()?,
+        details_and_views()?,
+        tab_out()?,
+        sorting()?,
+        states()?,
+        projects()?,
+        harness_unreadable()?,
+        suggested_projects()?,
+        approval_links()?,
+        share()?,
+        open_archive()?,
+        select_many()?,
+    ]
+    .concat())
+}
+
+/// Select on the toolbar, then Code Review's row and SQL Review's checkbox.
+fn selecting_two(state: &str) -> Result<Scenario, InvalidScenarioId> {
+    Ok(Scenario::new(ScenarioRoute::Resources, state, fixture())?
+        .act(Act::Click(button("Select")))
+        .act(Act::Click(row("Code Review, Skill in the Library")))
+        .act(Act::Click(
+            Query::role(RoleName::Checkbox).named("Select SQL Review"),
+        )))
+}
+
+/// Selecting several Resources (docs/library-clarity-plan.md, Phase 5).
+fn select_many() -> Result<Vec<Scenario>, InvalidScenarioId> {
+    Ok(vec![
+        // The selection bar replaces the toolbar: the count and Select all on the left, the
+        // kind's Delete and Done on the right; every row carries a checkbox.
+        selecting_two("select-many")?
+            .expect(Expectation::Present(
+                Query::role(RoleName::Native(gpui::Role::Status)).named("2 selected"),
+            ))
+            .expect(Expectation::Present(button(&format!(
+                "Select all {FIXTURE_RESOURCES}"
+            ))))
+            .expect(Expectation::Present(button("Delete 2 skills")))
+            .expect(Expectation::Present(button("Done selecting")))
+            .expect(Expectation::Count {
+                query: Query::role(RoleName::Checkbox),
+                count: FIXTURE_RESOURCES,
+            })
+            .expect(Expectation::Absent(search_box()))
+            .expect(Expectation::Absent(
+                Query::role(RoleName::Heading).named("Code Review"),
+            )),
+        // Delete opens the bulk Delete sheet over the selection.
+        selecting_two("select-many-delete")?
+            .act(Act::Click(button("Delete 2 skills")))
+            .act(Act::WaitMs(500))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Native(gpui::Role::Dialog))
+                    .named("Delete 2 skills everywhere?"),
+            ))
+            .expect(Expectation::Focused(button("Cancel"))),
+    ])
+}
+
+/// A Skill's More actions → Share on `row` in a frame seeded with `seed`.
+fn share_menu(state: &str, seed: Seed, skill: &str) -> Result<Scenario, InvalidScenarioId> {
+    use crate::routes::library::share_sheet::SHARE;
+    Ok(Scenario::new(ScenarioRoute::Resources, state, seed)?
+        .act(Act::Click(row(&format!("{skill}, Skill in the Library"))))
+        .act(Act::Click(button("More actions")))
+        .act(Act::Click(Query::role(RoleName::Menuitem).named(SHARE))))
+}
+
+/// [`share_menu`] on Code Review, then Add to a marketplace.
+fn marketplace_sheet(
+    state: &str,
+    seed: crate::verify::scenario::MarketplaceSeed,
+) -> Result<Scenario, InvalidScenarioId> {
+    use crate::routes::library::share_sheet::ADD_TO_A_MARKETPLACE;
+    Ok(share_menu(state, Seed::Marketplace(seed), "Code Review")?
+        .act(Act::Click(button(ADD_TO_A_MARKETPLACE))))
+}
+
+/// The Share sheet's `index`th marketplace row, by its id: its name holds its folder, which
+/// differs outside the verify sandbox.
+fn marketplace_row(index: usize) -> Query {
+    Query {
+        id: Some(format!("share-marketplace-{index}")),
+        ..Query::role(RoleName::Radio)
+    }
+}
+
+/// Code Review's details in a frame where it was added to team-plugins, in `seed`'s state.
+fn published(
+    state: &str,
+    seed: crate::verify::scenario::MarketplaceSeed,
+) -> Result<Scenario, InvalidScenarioId> {
+    Ok(
+        Scenario::new(ScenarioRoute::Resources, state, Seed::Marketplace(seed))?
+            .act(Act::Click(row("Code Review, Skill in the Library"))),
+    )
+}
+
+/// Share (docs/marketplace-publishing-plan.md, Desktop): the sheet's two ways to share, the
+/// marketplace sheet in each state a folder can be in, Done, an error, the Marketplace row in
+/// each publication state, the changed-there dialog, and keyboard use.
+#[allow(clippy::too_many_lines)] // One scenario per state, read top to bottom.
+fn share() -> Result<Vec<Scenario>, InvalidScenarioId> {
+    use crate::routes::library::share_sheet::{
+        ADD_TO_A_MARKETPLACE, CANCEL, DONE, EXPORT_A_COPY, MAKE_IT_A_MARKETPLACE, NO_MARKETPLACES,
+        NOT_A_MARKETPLACE_YET, REPLACE_WITH_YOURS, SHOW_IN_FINDER, START_A_NEW_MARKETPLACE, add_to,
+        added_line, changed_title, files_differ, files_to_add, marketplace_title, share_title,
+        update_in,
+    };
+    use crate::verify::scenario::MarketplaceSeed;
+    let status = |text: &str| Query::role(RoleName::Native(gpui::Role::Status)).named(text);
+    let dialog = |name: &str| Query::role(RoleName::Native(gpui::Role::Dialog)).named(name);
+    let alert_dialog = Query::role(RoleName::Native(gpui::Role::AlertDialog));
+    Ok(vec![
+        // Share offers the two ways to share, under the Skill's name.
+        share_menu("share", fixture(), "Code Review")?
+            .expect(Expectation::Present(dialog(&share_title("Code Review"))))
+            .expect(Expectation::Present(button(EXPORT_A_COPY)))
+            .expect(Expectation::Present(button(ADD_TO_A_MARKETPLACE))),
+        // Escape closes it, and focus is back on More actions.
+        share_menu("share-escape", fixture(), "Code Review")?
+            .act(Act::keys("escape"))
+            .expect(Expectation::Absent(dialog(&share_title("Code Review"))))
+            .expect(Expectation::Focused(button("More actions"))),
+        // Export a copy saves the Skill's folder as one file, then says where.
+        share_menu(
+            "share-exported",
+            Seed::Marketplace(MarketplaceSeed::ExportCopy),
+            "Code Review",
+        )?
+        .act(Act::Click(button(EXPORT_A_COPY)))
+        .expect(Expectation::Present(status("Saved code-review.zip.")))
+        .expect(Expectation::Present(button(SHOW_IN_FINDER)))
+        .expect(Expectation::Present(button(DONE))),
+        // Every marketplace Kitling knows as one radio group: the one it can add to first and
+        // chosen, one that isn't a marketplace yet, and two it can't use, each saying why.
+        marketplace_sheet("share-marketplaces", MarketplaceSeed::Candidates)?
+            .expect(Expectation::Present(dialog(&marketplace_title(
+                "Code Review",
+            ))))
+            .expect(Expectation::Count {
+                query: Query::role(RoleName::Radio),
+                count: 4,
+            })
+            .expect(Expectation::Disabled(marketplace_row(2)))
+            .expect(Expectation::Present(button(&add_to("team-plugins"))))
+            .expect(Expectation::Present(button(&files_to_add(5)))),
+        // The disclosure lists the files the publish writes.
+        marketplace_sheet("share-files", MarketplaceSeed::Candidates)?
+            .act(Act::Click(button(&files_to_add(5))))
+            .expect(Expectation::Present(Query::name(
+                "skills/code-review/SKILL.md",
+            ))),
+        // The arrow keys move the choice; a folder with no catalog says so beside an icon,
+        // and the action becomes Make it a marketplace.
+        marketplace_sheet("share-not-a-marketplace", MarketplaceSeed::Candidates)?
+            .act(Act::Click(marketplace_row(0)))
+            .act(Act::keys("down"))
+            .expect(Expectation::Present(status(NOT_A_MARKETPLACE_YET)))
+            .expect(Expectation::Present(button(MAKE_IT_A_MARKETPLACE))),
+        // No marketplace known: the sheet says so and offers only the folder pickers.
+        marketplace_sheet("share-no-marketplaces", MarketplaceSeed::EmptyFolder)?
+            .expect(Expectation::Present(status(NO_MARKETPLACES)))
+            .expect(Expectation::Present(button(START_A_NEW_MARKETPLACE)))
+            .expect(Expectation::Absent(Query {
+                id: Some("share-publish".to_owned()),
+                ..Query::default()
+            })),
+        // Start a new marketplace with an empty folder offers to make it one.
+        marketplace_sheet("share-start-marketplace", MarketplaceSeed::EmptyFolder)?
+            .act(Act::Click(button(START_A_NEW_MARKETPLACE)))
+            .expect(Expectation::Present(marketplace_row(0)))
+            .expect(Expectation::Present(button(MAKE_IT_A_MARKETPLACE))),
+        // Adding ends on Done, a status saying the commit and push are the user's.
+        marketplace_sheet("share-done", MarketplaceSeed::Candidates)?
+            .act(Act::Click(button(&add_to("team-plugins"))))
+            .expect(Expectation::Present(status(&added_line(
+                "team-plugins",
+                true,
+            ))))
+            .expect(Expectation::Present(button(SHOW_IN_FINDER)))
+            .expect(Expectation::Present(button(DONE))),
+        // A marketplace Kitling can't write to says why in the sheet, which stays open.
+        marketplace_sheet("share-error", MarketplaceSeed::Unwritable)?
+            .act(Act::Click(button(&add_to("team-plugins"))))
+            .expect(Expectation::Present(Query {
+                id: Some("share-error".to_owned()),
+                ..Query::role(RoleName::Native(gpui::Role::Alert))
+            }))
+            .expect(Expectation::Present(button(CANCEL))),
+        // Each Marketplace row state under Versions.
+        // Waiting for the user's commit, the row opens the clone where that happens.
+        published("marketplace-waiting", MarketplaceSeed::Waiting)?
+            .expect(Expectation::Present(status(
+                "team-plugins · waiting for you to commit",
+            )))
+            .expect(Expectation::Present(button(SHOW_IN_FINDER))),
+        published("marketplace-published", MarketplaceSeed::Published)?
+            .expect(Expectation::Present(status("team-plugins"))),
+        published("marketplace-behind", MarketplaceSeed::Behind)?
+            .expect(Expectation::Present(status(
+                "team-plugins has an older version",
+            )))
+            .expect(Expectation::Present(button("Update it there"))),
+        // More actions offers the update too.
+        published("marketplace-behind-menu", MarketplaceSeed::Behind)?
+            .act(Act::Click(button("More actions")))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Menuitem).named(update_in("team-plugins")),
+            )),
+        // Update it there brings the marketplace up to date; the commit is the user's.
+        published("marketplace-updated", MarketplaceSeed::Behind)?
+            .act(Act::Click(button("Update it there")))
+            .expect(Expectation::Present(status(
+                "team-plugins · waiting for you to commit",
+            ))),
+        published("marketplace-changed", MarketplaceSeed::ChangedThere)?
+            .expect(Expectation::Present(status(
+                "team-plugins has changes made outside Kitling",
+            )))
+            .expect(Expectation::Present(button(REPLACE_WITH_YOURS))),
+        published("marketplace-missing", MarketplaceSeed::Missing)?
+            .expect(Expectation::Present(status("Can't find team-plugins")))
+            .expect(Expectation::Present(button("Locate"))),
+        // Replace with yours asks first, naming what differs.
+        published("marketplace-replace-dialog", MarketplaceSeed::ChangedThere)?
+            .act(Act::Click(button(REPLACE_WITH_YOURS)))
+            .expect(Expectation::Present(
+                alert_dialog
+                    .clone()
+                    .named(changed_title("Code Review", "team-plugins")),
+            ))
+            .expect(Expectation::Present(button(&files_differ(1)))),
+        // A skill from a source with new skills says so on its Source line, with Add and Skip.
+        Scenario::new(
+            ScenarioRoute::Resources,
+            "source-new-skills",
+            Seed::Marketplace(MarketplaceSeed::NewSkills),
+        )?
+        .act(Act::Click(row("ship-it, Skill in the Library")))
+        .expect(Expectation::Present(status(
+            "2 new skills in acme/team-plugins",
+        )))
+        .expect(Expectation::Present(button(
+            "Add 2 new skills in acme/team-plugins",
+        ))),
+        // Cancel leaves the folder as it is.
+        published("marketplace-replace-cancel", MarketplaceSeed::ChangedThere)?
+            .act(Act::Click(button(REPLACE_WITH_YOURS)))
+            .act(Act::Click(button(CANCEL)))
+            .expect(Expectation::Absent(alert_dialog))
+            .expect(Expectation::Present(status(
+                "team-plugins has changes made outside Kitling",
+            ))),
+    ])
+}
+
+/// The app opened from an approval link an agent gave the user (`kitling://approval/<id>`):
+/// the skill whose tools wait, with its banner asking Allow or Don't allow; or, for a request
+/// already answered, the Library as it was and a notice that nothing waits.
+fn approval_links() -> Result<Vec<Scenario>, InvalidScenarioId> {
+    use crate::verify::scenario::ApprovalLinkSeed;
+    Ok(vec![
+        Scenario::new(
+            ScenarioRoute::Resources,
+            "approval-link",
+            Seed::ApprovalLink(ApprovalLinkSeed::WaitingTools),
+        )?
+        .expect(Expectation::Present(by_id("resource-request-banner")))
+        .expect(Expectation::Present(by_id("resource-request-allow")))
+        .expect(Expectation::Present(by_id("resource-request-dont-allow"))),
+        Scenario::new(
+            ScenarioRoute::Resources,
+            "approval-link-answered",
+            Seed::ApprovalLink(ApprovalLinkSeed::Answered),
+        )?
+        .expect(Expectation::Absent(by_id("resource-request-banner")))
+        .expect(Expectation::Present(row(
+            "Commit Message, Skill in the Library",
+        ))),
+    ])
+}
+
+/// A shared skill (`.zip`) opened from Finder (Phase 4 of docs/library-clarity-plan.md): the
+/// Install sheet opens on it, names the zip, asks about a taken name, and says why it refused a
+/// zip with two skills. Opening it installs nothing.
+fn open_archive() -> Result<Vec<Scenario>, InvalidScenarioId> {
+    use crate::routes::library::install_sheet_presenters::{
+        CLOSE, INSTALL_CONFIRM, KEEP_BOTH, REPLACE_YOURS,
+    };
+    use crate::verify::scenario::OpenArchiveSeed;
+    let opened = |state: &str, seed: OpenArchiveSeed| -> Result<Scenario, InvalidScenarioId> {
+        Ok(
+            Scenario::new(ScenarioRoute::Resources, state, Seed::OpenArchive(seed))?
+                .act(Act::WaitMs(500)),
+        )
+    };
+    let clash = Query::name("You already have a skill named Code Review, decision required");
+    Ok(vec![
+        // The source line reads "From Release Checklist.zip" (a text line, checked in the shot).
+        opened("open-archive", OpenArchiveSeed::NewSkill)?
+            .expect(Expectation::Present(button(INSTALL_CONFIRM)))
+            .expect(Expectation::Absent(
+                Query::role(RoleName::Radio).named(KEEP_BOTH),
+            )),
+        opened("open-archive-name-clash", OpenArchiveSeed::NameClash)?
+            .expect(Expectation::Present(clash))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Radio).named(KEEP_BOTH),
+            ))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Radio).named(REPLACE_YOURS),
+            ))
+            .expect(Expectation::Disabled(button(INSTALL_CONFIRM))),
+        // Keep both chosen: the sheet names what it adds it as (a text line, checked in the
+        // shot), and Install is ready.
+        opened(
+            "open-archive-name-clash-keep-both",
+            OpenArchiveSeed::NameClash,
+        )?
+        .act(Act::Click(Query::role(RoleName::Radio).named(KEEP_BOTH)))
+        .expect(Expectation::Selected(
+            Query::role(RoleName::Radio).named(KEEP_BOTH),
+        ))
+        .expect(Expectation::Present(Query::name(
+            "You already have a skill named Code Review.",
+        ))),
+        opened("open-archive-refused", OpenArchiveSeed::TwoFolders)?
+            .expect(Expectation::Present(Query::name(
+                "This zip holds 2 skill folders. Open a zip with one skill.",
+            )))
+            .expect(Expectation::Present(button(CLOSE)))
+            .expect(Expectation::Absent(button(INSTALL_CONFIRM))),
+    ])
+}
+
+/// A Project's page (`Seed::Project`): its name heads the page, the list holds only what the
+/// repository adds, and the banner offers copying its files to the other agents.
+fn projects() -> Result<Vec<Scenario>, InvalidScenarioId> {
+    use crate::routes::library::project_page_header::PROJECT_REVIEW_AND_COPY;
+    let heading = Query::role(RoleName::Heading).named("comfy-app");
+    Ok(vec![
+        Scenario::new(ScenarioRoute::Resources, "project", Seed::Project)?
+            .expect(Expectation::Present(heading))
+            .expect(Expectation::Absent(
+                Query::role(RoleName::Heading).named("Resources"),
+            ))
+            .expect(Expectation::Present(by_id("project-page-banner")))
+            .expect(Expectation::Present(button(PROJECT_REVIEW_AND_COPY)))
+            .expect(Expectation::Count {
+                query: Query::role(RoleName::Listitem),
+                count: 1,
+            }),
+        // A Project whose folder is gone says so first and offers removing it; nothing can be
+        // copied from a folder that is not there.
+        Scenario::new(
+            ScenarioRoute::Resources,
+            "project-folder-missing",
+            Seed::ProjectFolderMissing,
+        )?
+        .expect(Expectation::Present(
+            Query::role(RoleName::Heading).named("comfy-app"),
+        ))
+        .expect(Expectation::Present(button("Remove project")))
+        .expect(Expectation::Absent(button(PROJECT_REVIEW_AND_COPY))),
+        // A Project whose folder is there but not readable asks for access, and checks again;
+        // Remove project stays in the More menu, since the folder is still there.
+        Scenario::new(
+            ScenarioRoute::Resources,
+            "project-folder-unreadable",
+            Seed::ProjectFolderUnreadable,
+        )?
+        .expect(Expectation::Present(Query {
+            id: Some("project-page-banner".to_owned()),
+            ..Query::name(
+                "Can’t read folder. Allow Kitling in System Settings › Privacy & Security › \
+                 Files and Folders, then check again.",
+            )
+        }))
+        .expect(Expectation::Present(button("Open Privacy settings")))
+        .expect(Expectation::Present(button("Check again")))
+        .expect(Expectation::Absent(button("Remove project")))
+        .expect(Expectation::Absent(button(PROJECT_REVIEW_AND_COPY))),
+        // A committed skill changed since: the page says a change waits in git, names it,
+        // and offers the folder where it is committed.
+        Scenario::new(
+            ScenarioRoute::Resources,
+            "project-changes-to-commit",
+            Seed::ProjectChangesToCommit,
+        )?
+        .expect(Expectation::Present(Query {
+            id: Some("project-page-banner".to_owned()),
+            ..Query::name("1 change to commit. deploy changed")
+        }))
+        .expect(Expectation::Present(button("Show in Finder"))),
+        // The banner's review opens the copy sheet over the page.
+        Scenario::new(ScenarioRoute::Resources, "project-copy", Seed::Project)?
+            .act(Act::Click(button(PROJECT_REVIEW_AND_COPY)))
+            .expect(Expectation::Present(button("Copy")))
+            .expect(Expectation::Present(button("Not now"))),
+    ])
+}
+
+/// A check that couldn't read Codex's folder (`Seed::HarnessUnreadable`) names it in the
+/// refresh bar and says the skills there are unchanged; the items shown stay.
+fn harness_unreadable() -> Result<Vec<Scenario>, InvalidScenarioId> {
+    Ok(vec![
+        Scenario::new(
+            ScenarioRoute::Resources,
+            "harness-unreadable",
+            Seed::HarnessUnreadable,
+        )?
+        .expect(Expectation::Present(Query {
+            id: Some("resources-refresh-failed".to_owned()),
+            ..Query::name(
+                "Couldn’t read Codex’s folder (~/.codex). Your skills there are unchanged.",
+            )
+        }))
+        .expect(Expectation::Present(button(TRY_AGAIN)))
+        .expect(Expectation::Count {
+            query: Query::role(RoleName::Listitem),
+            count: FIXTURE_RESOURCES,
+        }),
+    ])
+}
+
+/// Suggested Projects (`Seed::SuggestedProjects`): a repository an agent ran in shows under a
+/// "Suggested" label in the sidebar, after "Add project", and "Don't suggest" removes it from
+/// the keyboard.
+fn suggested_projects() -> Result<Vec<Scenario>, InvalidScenarioId> {
+    let suggested = || Query::role(RoleName::Native(gpui::Role::Group)).named("Suggested");
+    let row = || button("Add comfy-app, used by your agents recently");
+    let dismiss = || button("Don't suggest comfy-app");
+    Ok(vec![
+        Scenario::new(
+            ScenarioRoute::Resources,
+            "suggested-project",
+            Seed::SuggestedProjects,
+        )?
+        // A compact window hides the sidebar the suggestions are in.
+        .only_at(gpui_verify::scenario::WidthClass::Regular)
+        .expect(Expectation::Present(suggested()))
+        .expect(Expectation::Present(row()))
+        .expect(Expectation::Present(dismiss()))
+        .expect(Expectation::Present(button("Add project"))),
+        Scenario::new(
+            ScenarioRoute::Resources,
+            "suggested-project-dismissed",
+            Seed::SuggestedProjects,
+        )?
+        // A compact window hides the sidebar the suggestions are in.
+        .only_at(gpui_verify::scenario::WidthClass::Regular)
+        .act(Act::Activate(dismiss()))
+        .expect(Expectation::Absent(suggested()))
+        .expect(Expectation::Absent(row()))
+        .expect(Expectation::Present(button("Add project"))),
+    ])
+}
+
+/// The node with element id `id`.
+fn by_id(id: &str) -> Query {
+    Query {
+        id: Some(id.to_owned()),
+        ..Query::default()
+    }
+}
+
+/// The alert with element id `id`.
+fn alert(id: &str) -> Query {
+    Query {
+        id: Some(id.to_owned()),
+        ..Query::role(RoleName::Native(gpui::Role::Alert))
+    }
+}
+
+/// The list's and the details' loading, error, and busy states,
+/// reached by faulting the Resource page read (`read_resource_page`) or the detail read
+/// (`read_resource`). Opening the route may read its first page more than once, so a fault
+/// covers every read or none, never one by its position.
+fn states() -> Result<Vec<Scenario>, InvalidScenarioId> {
+    let page = |answer| ReadFault::new(OperationKind::ReadResourcePage, answer);
+    Ok(vec![
+        // A first page that never answers: the loading panel, and nothing else.
+        Scenario::new(ScenarioRoute::Resources, "loading", fixture())?
+            .fault(page(FaultAnswer::Hold))
+            .expect(Expectation::Present(Query {
+                id: Some("resource-library-loading".to_owned()),
+                ..Query::role(RoleName::Native(gpui::Role::Status))
+            }))
+            .expect(Expectation::Absent(by_id("resources-load-error")))
+            .expect(Expectation::Absent(by_id("resource-empty-state"))),
+        // The first page fails: the error and its retry, never an empty Library.
+        Scenario::new(ScenarioRoute::Resources, "load-failed", fixture())?
+            .fault(page(FaultAnswer::Fail))
+            .expect(Expectation::Present(alert("resources-load-error")))
+            .expect(Expectation::Present(button(TRY_AGAIN)))
+            .expect(Expectation::Absent(by_id("resource-empty-state"))),
+        // A busy Library is retried quietly until it answers: three busy answers cover every
+        // opening read, so the read the list keeps is busy at least once, and it answers within
+        // the backoff. No frame offers a retry or shows an alert.
+        Scenario::new(ScenarioRoute::Resources, "busy-recovers", fixture())?
+            .fault(page(FaultAnswer::Busy).times(3))
+            .act(Act::WaitMs(4_000))
+            .expect(Expectation::Present(row(
+                "Code Review, Skill in the Library",
+            )))
+            .expect(Expectation::Never(button(TRY_AGAIN)))
+            .expect(Expectation::Never(Query::role(RoleName::Native(
+                gpui::Role::Alert,
+            ))))
+            .expect(Expectation::Never(by_id("resources-load-error"))),
+        // A Resource whose detail read fails: its details say so with a retry, never the raw
+        // error.
+        Scenario::new(ScenarioRoute::Resources, "detail-load-failed", fixture())?
+            .fault(ReadFault::new(
+                OperationKind::ReadResource,
+                FaultAnswer::Fail,
+            ))
+            .act(Act::Click(row("Code Review, Skill in the Library")))
+            .expect(Expectation::Present(alert("resource-detail-load-error")))
+            .expect(Expectation::Present(button(TRY_AGAIN))),
+    ])
+}
+
+/// Scenarios of the list: empty, populated, searched, selected, and its menus.
+#[allow(clippy::too_many_lines)] // One flat list of scenarios.
+fn browsing() -> Result<Vec<Scenario>, InvalidScenarioId> {
+    Ok(vec![
+        // No Library open: the toolbar still offers search and creation, and no row shows. The
+        // empty state offers creation too: every empty state has a next action. Filters and sort
+        // have nothing to act on, so they are disabled; there is no view to switch.
+        Scenario::new(ScenarioRoute::Resources, "empty", Seed::EmptyLibrary)?
+            .expect(Expectation::Present(search_box()))
+            .expect(Expectation::Disabled(button("Filters")))
+            .expect(Expectation::Disabled(button(SORT_NAME)))
+            .expect(Expectation::Absent(
+                Query::role(RoleName::Tab).named("Grid view"),
+            ))
+            .expect(Expectation::Count {
+                query: Query::role(RoleName::Button).named("New resource"),
+                count: 2,
+            })
+            .expect(Expectation::Count {
+                query: Query::role(RoleName::Listitem),
+                count: 0,
+            }),
+        // The fixture Library, loaded through the real supervisor: every Resource is a row.
+        // Screen readers find the page by its heading, which is not drawn.
+        Scenario::new(ScenarioRoute::Resources, "populated", fixture())?
+            .expect(Expectation::Present(search_box()))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Heading).named("Resources"),
+            ))
+            .expect(Expectation::Count {
+                query: Query::role(RoleName::Listitem),
+                count: FIXTURE_RESOURCES,
+            })
+            .expect(Expectation::Present(row(
+                "Code Review, Skill in the Library",
+            )))
+            .expect(Expectation::Present(row(
+                "Security Auditor, Agent in the Library",
+            ))),
+        // Typing filters by name and description through the Library's query.
+        Scenario::new(ScenarioRoute::Resources, "search", fixture())?
+            .act(Act::Type {
+                target: search_box(),
+                text: "review".to_owned(),
+            })
+            .expect(Expectation::Count {
+                query: Query::role(RoleName::Listitem),
+                count: 3,
+            })
+            .expect(Expectation::Present(row(
+                "Code Review, Skill in the Library",
+            )))
+            .expect(Expectation::Present(row(
+                "SQL Review, Skill in the Library",
+            )))
+            .expect(Expectation::Absent(row(
+                "Commit Message, Skill in the Library",
+            )))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Button).named("Clear search"),
+            )),
+        // Clicking a row opens its details: beside the list at regular width, in place of it
+        // (with "Back to Library") at compact width.
+        Scenario::new(ScenarioRoute::Resources, "select", fixture())?
+            .act(Act::Click(row("Code Review, Skill in the Library")))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Heading).named("Code Review"),
+            ))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Heading).named("Instructions"),
+            ))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Button).named("Edit"),
+            ))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Heading).named("When agents use this"),
+            )),
+        // The sandbox has no harness. Beside the list, the Library says so once, above it, with
+        // the way to change that; the details do not repeat it for each Resource.
+        Scenario::new(ScenarioRoute::Resources, "select-no-harness", fixture())?
+            .act(Act::Click(row("Code Review, Skill in the Library")))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Native(gpui::Role::Status)).named(NO_HARNESS_YET),
+            ))
+            .expect(Expectation::Absent(
+                Query::role(RoleName::Native(gpui::Role::Label))
+                    .named("Not installed in any AI harness"),
+            ))
+            .expect(Expectation::Count {
+                query: set_up_harnesses(),
+                count: 1,
+            })
+            .only_at(gpui_verify::scenario::WidthClass::Regular),
+        // Compact, the details take the list's place, so they say it themselves.
+        Scenario::new(
+            ScenarioRoute::Resources,
+            "select-no-harness-compact",
+            fixture(),
+        )?
+        .act(Act::Click(row("Code Review, Skill in the Library")))
+        .expect(Expectation::Present(
+            Query::role(RoleName::Native(gpui::Role::Label))
+                .named("Not installed in any AI harness"),
+        ))
+        .expect(Expectation::Count {
+            query: set_up_harnesses(),
+            count: 1,
+        })
+        .only_at(gpui_verify::scenario::WidthClass::Compact),
+        // Every AI harness installed and chosen, the state the landing page's hero recording
+        // shows: the Library once delivery to all of them has finished.
+        Scenario::new(
+            ScenarioRoute::Resources,
+            "every-harness",
+            Seed::EveryHarness,
+        )?
+        .act(Act::WaitMs(3_000))
+        .expect(Expectation::Count {
+            query: Query::role(RoleName::Listitem),
+            count: FIXTURE_RESOURCES,
+        }),
+        // Code Review open there. A Resource every harness has says nothing about harnesses:
+        // no installed-nowhere line, no Set up harnesses, and no copy needing attention.
+        Scenario::new(
+            ScenarioRoute::Resources,
+            "select-every-harness",
+            Seed::EveryHarness,
+        )?
+        .act(Act::WaitMs(3_000))
+        .act(Act::Click(row("Code Review, Skill in the Library")))
+        .expect(Expectation::Present(
+            Query::role(RoleName::Heading).named("Code Review"),
+        ))
+        .expect(Expectation::Absent(by_id("resource-installed-in-none")))
+        .expect(Expectation::Absent(set_up_harnesses()))
+        .expect(Expectation::Absent(by_id("resource-attention"))),
+        // Delivered for real: deleting Code Review there would remove it from the four folders
+        // the harnesses read (a harness that already reads another harness's copy gets none).
+        Scenario::new(
+            ScenarioRoute::Resources,
+            "every-harness-folders",
+            Seed::EveryHarness,
+        )?
+        .act(Act::WaitMs(3_000))
+        .act(Act::Click(row("Code Review, Skill in the Library")))
+        .act(Act::Click(button("More actions")))
+        .act(Act::Click(Query::role(RoleName::Menuitem).named("Delete")))
+        .act(Act::WaitMs(500))
+        .expect(Expectation::Present(button("Show 4 folders"))),
+        // A search alone that matches nothing says it was the search, and offers to clear it
+        // (beside the search field's own Clear search).
+        Scenario::new(ScenarioRoute::Resources, "no-results", fixture())?
+            .act(Act::Type {
+                target: search_box(),
+                text: "zzz".to_owned(),
+            })
+            .expect(Expectation::Count {
+                query: Query::role(RoleName::Listitem),
+                count: 0,
+            })
+            .expect(Expectation::Present(
+                Query::role(RoleName::Native(gpui::Role::Status))
+                    .named("No resources found. No resources match “zzz”."),
+            ))
+            .expect(Expectation::Count {
+                query: Query::role(RoleName::Button).named("Clear search"),
+                count: 2,
+            }),
+        // The Filters menu opens from the keyboard alone.
+        Scenario::new(ScenarioRoute::Resources, "filters-menu", fixture())?
+            .act(Act::Activate(
+                Query::role(RoleName::Button).named("Filters"),
+            ))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Menuitem).named("Resource"),
+            ))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Menuitem).named("Harness"),
+            )),
+    ])
+}
+
+/// Tab leaves the editors' multi-line boxes: the keyboard is never trapped in them.
+fn tab_out() -> Result<Vec<Scenario>, InvalidScenarioId> {
+    Ok(vec![
+        // Tab in the new resource's Instructions moves on to the dialog's actions instead of
+        // indenting, so the keyboard is never trapped in the box.
+        Scenario::new(ScenarioRoute::Resources, "new-tab", fixture())?
+            .act(Act::Click(button("New resource")))
+            .act(Act::Click(
+                Query::role(RoleName::Textbox).named("Instructions"),
+            ))
+            .act(Act::keys("tab"))
+            .expect(Expectation::Focused(button("Cancel"))),
+        // Tab in the edited Markdown source moves on without editing it.
+        Scenario::new(ScenarioRoute::Resources, "edit-tab", fixture())?
+            .act(Act::Click(row("Code Review, Skill in the Library")))
+            .act(Act::Click(button("Edit")))
+            .act(Act::keys("tab"))
+            .expect(Expectation::Disabled(button("Save")))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Textbox).named("Raw Markdown source"),
+            )),
+    ])
+}
+
+/// Scenarios of a selected Resource's details, the other views, and a long Library.
+#[allow(clippy::too_many_lines)] // One flat list of scenarios.
+fn details_and_views() -> Result<Vec<Scenario>, InvalidScenarioId> {
+    Ok(vec![
+        // The Library's Set up harnesses opens Settings on the Harnesses page.
+        Scenario::new(ScenarioRoute::Resources, "set-up-harnesses", fixture())?
+            .act(Act::Click(set_up_harnesses()))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Heading).named("Harnesses"),
+            ))
+            // Nothing is installed in the sandbox: the page says so once, above the list.
+            .expect(Expectation::Present(
+                Query::role(RoleName::Native(gpui::Role::Note))
+                    .named(crate::routes::settings::harnesses_view::NONE_FOUND_NOTE),
+            )),
+        // A Command's description is what it does, not when agents pick it, so it is labelled
+        // as a description.
+        Scenario::new(ScenarioRoute::Resources, "select-command", fixture())?
+            .act(Act::Click(row("Fix Lint, Command in the Library")))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Heading).named("Description"),
+            ))
+            .expect(Expectation::Absent(
+                Query::role(RoleName::Heading).named("When agents use this"),
+            )),
+        // Edit turns the details into fields, the instructions into their Markdown source.
+        Scenario::new(ScenarioRoute::Resources, "edit", fixture())?
+            .act(Act::Click(row("Code Review, Skill in the Library")))
+            .act(Act::Click(button("Edit")))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Textbox).named("Resource name"),
+            ))
+            .expect(Expectation::Focused(
+                Query::role(RoleName::Textbox).named("Raw Markdown source"),
+            ))
+            // Two actions end an edit: Cancel, and Save, which waits for a change.
+            .expect(Expectation::Present(button("Cancel")))
+            .expect(Expectation::Disabled(button("Save")))
+            .expect(Expectation::Absent(button("Done"))),
+        // An unsaved edit says so; Save is the one way to keep it, Cancel the one way out.
+        Scenario::new(ScenarioRoute::Resources, "edit-unsaved", fixture())?
+            .act(Act::Click(row("Code Review, Skill in the Library")))
+            .act(Act::Click(button("Edit")))
+            .act(Act::keys("cmd-a backspace"))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Native(gpui::Role::Status))
+                    .named("Unsaved edits, not in your harnesses yet"),
+            ))
+            .expect(Expectation::Present(button("Cancel")))
+            .expect(Expectation::Count {
+                query: button("Save"),
+                count: 1,
+            })
+            // Instructions emptied: there is nothing to save as the skill yet.
+            .expect(Expectation::Disabled(button("Save")))
+            .expect(Expectation::Count {
+                query: button("Discard"),
+                count: 0,
+            })
+            .expect(Expectation::Absent(button("Done"))),
+        // A skill's More actions offers Add eval, which opens its sheet on the Evals page.
+        Scenario::new(ScenarioRoute::Resources, "add-eval-menu", fixture())?
+            .act(Act::Click(row("Test Plan, Skill in the Library")))
+            .act(Act::Click(button("More actions")))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Menuitem).named("Add eval"),
+            ))
+            // A setting in the menu is a check item, announced as checked or not checked.
+            .expect(Expectation::Present(
+                Query::role(RoleName::Native(gpui::Role::MenuItemCheckBox))
+                    .named("Allow automatic invocation"),
+            )),
+        Scenario::new(ScenarioRoute::Resources, "add-eval-opens-sheet", fixture())?
+            .act(Act::Click(row("Test Plan, Skill in the Library")))
+            .act(Act::Click(button("More actions")))
+            .act(Act::Click(
+                Query::role(RoleName::Menuitem).named("Add eval"),
+            ))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Native(gpui::Role::Dialog)).named("Eval for Test Plan"),
+            )),
+        // Delete opens its sheet with the plan read: one sentence naming where it removes
+        // from, the one folder inline, Cancel focused and the kind's Delete beside it.
+        delete_sheet("delete-locations", Seed::Project)?
+            .expect(Expectation::Present(
+                Query::role(RoleName::Native(gpui::Role::Dialog))
+                    .named("Delete deploy everywhere?"),
+            ))
+            .expect(Expectation::Present(by_id("delete-sheet-sentence")))
+            .expect(Expectation::Present(Query {
+                id: Some("delete-sheet-folders".to_owned()),
+                ..Query::default()
+            }))
+            .expect(Expectation::Focused(button("Cancel")))
+            .expect(Expectation::Present(button("Delete skill"))),
+        // Cursor's and Pi's own edited copies of Code Review stay theirs: the details list each
+        // with Use Kitling's version and Keep theirs, and offer taking both over at once.
+        Scenario::new(
+            ScenarioRoute::Resources,
+            "detail-taken-copies",
+            Seed::TakenCopies,
+        )?
+        .act(Act::WaitMs(3_000))
+        .act(Act::Click(row("Code Review, Skill in the Library")))
+        .act(Act::WaitMs(500))
+        .expect(Expectation::Count {
+            query: Query::role(RoleName::Link)
+                .named(crate::routes::resources::resource_presenters::USE_KITLINGS_VERSION),
+            count: 2,
+        })
+        .expect(Expectation::Present(
+            Query::role(RoleName::Link).named("Take over these copies (2)"),
+        )),
+        // Copies an older Kitling made by mistake are offered once, after the Library opens:
+        // each listed, with Keep and Remove 2 extra copies.
+        Scenario::new(
+            ScenarioRoute::Resources,
+            "numbered-copies",
+            Seed::NumberedCopies,
+        )?
+        .act(Act::WaitMs(3_000))
+        .expect(Expectation::Present(Query::name(
+            crate::shell::numbered_copies::NUMBERED_COPIES_TITLE,
+        )))
+        .expect(Expectation::Present(Query::name(
+            "impact — ~/.codex/skills/impact-2",
+        )))
+        .expect(Expectation::Present(button("Keep")))
+        .expect(Expectation::Present(button("Remove 2 extra copies"))),
+        // In two folders (Claude Code's and Codex's), the folders sit behind "Show 2 folders";
+        // opened, each row gives its path and the harnesses that read it.
+        Scenario::new(
+            ScenarioRoute::Resources,
+            "delete-locations-open",
+            Seed::ClaudeCodeAndCodex,
+        )?
+        .act(Act::WaitMs(3_000))
+        .act(Act::Click(row("Code Review, Skill in the Library")))
+        .act(Act::Click(button("More actions")))
+        .act(Act::Click(Query::role(RoleName::Menuitem).named("Delete")))
+        .act(Act::WaitMs(500))
+        .act(Act::Click(button("Show 2 folders")))
+        .expect(Expectation::Present(Query {
+            id: Some("delete-sheet-folders".to_owned()),
+            ..Query::default()
+        }))
+        .expect(Expectation::Present(button("Delete skill"))),
+        // Return presses the focused button, Cancel: the sheet closes and nothing is deleted.
+        delete_sheet("delete-return-cancels", Seed::Project)?
+            .act(Act::Activate(button("Cancel")))
+            .expect(Expectation::Absent(button("Delete skill")))
+            .expect(Expectation::Absent(Query::role(RoleName::Native(
+                gpui::Role::Dialog,
+            )))),
+        // Escape cancels.
+        delete_sheet("delete-escape", Seed::Project)?
+            .act(Act::keys("escape"))
+            .expect(Expectation::Absent(button("Delete skill")))
+            .expect(Expectation::Absent(Query::role(RoleName::Native(
+                gpui::Role::Dialog,
+            )))),
+        // A copy changed in the harness blocks the delete: the sentence says where, its row
+        // says why with Show in Finder, and Check again replaces Delete.
+        delete_sheet("delete-blocked", Seed::ProjectChangesToCommit)?
+            .expect(Expectation::Present(button("Check again")))
+            .expect(Expectation::Absent(button("Delete skill")))
+            .expect(Expectation::Present(Query {
+                id: Some("delete-sheet-blocking".to_owned()),
+                ..Query::default()
+            }))
+            .expect(Expectation::Focused(button("Cancel"))),
+        // The versions link (found by its id, since its date follows the executor's clock)
+        // opens the history in the details pane.
+        Scenario::new(ScenarioRoute::Resources, "versions", fixture())?
+            .act(Act::Click(row("Code Review, Skill in the Library")))
+            .act(Act::Click(Query {
+                id: Some("resource-versions-fact".to_owned()),
+                ..Query::role(RoleName::Link)
+            }))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Heading).named("Version history"),
+            ))
+            .expect(Expectation::Present(button("Back to Code Review"))),
+        // Claude's unpublished attempts sit in one shut row under the version they were tried
+        // against, with the best verdict among them.
+        versions_with_attempts("history-attempts")?.expect(Expectation::Present(
+            Query::role(RoleName::Button).named(ATTEMPTS_ROW),
+        )),
+        // Opened, the row lists each attempt, numbered so ones tried the same minute read
+        // apart, by when it was tried and its verdict, if any.
+        versions_with_attempts("history-attempts-open")?
+            .act(Act::Click(button(ATTEMPTS_ROW)))
+            .expect(Expectation::Present(button(BETTER_ATTEMPT)))
+            .expect(Expectation::Present(button(
+                "Attempt 2 · tried just now, Worse on evals, not published",
+            )))
+            .expect(Expectation::Present(button(
+                "Attempt 1 · tried just now, not published",
+            )))
+            .expect(Expectation::Present(button(
+                "Attempt 4 · tried just now, not published",
+            ))),
+        // An attempt opens like an earlier version: what using it changes, and Use this
+        // version.
+        versions_with_attempts("history-attempt-expanded")?
+            .act(Act::Click(button(ATTEMPTS_ROW)))
+            .act(Act::Click(button(BETTER_ATTEMPT)))
+            .expect(Expectation::Present(button("Use this version"))),
+        // Use this version publishes the attempt; its siblings then disappear, and the
+        // published version reads as Claude's change with the run that compared it with the
+        // version before (failing every case against passing most).
+        versions_with_attempts("history-attempt-use")?
+            .act(Act::Click(button(ATTEMPTS_ROW)))
+            .act(Act::Click(button(BETTER_ATTEMPT)))
+            .act(Act::Click(button("Use this version")))
+            .expect(Expectation::Absent(button(ATTEMPTS_ROW)))
+            .expect(Expectation::Present(Query::name(
+                "Changed by Claude · Better on evals (0 to 70), just now, current version",
+            ))),
+        // New resource opens its form, one type of four chosen, under its title's heading.
+        Scenario::new(ScenarioRoute::Resources, "new", fixture())?
+            .act(Act::Click(button("New resource")))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Native(gpui::Role::Dialog)).named("New resource"),
+            ))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Heading).named("New resource"),
+            ))
+            .expect(Expectation::Count {
+                query: Query::role(RoleName::Radio),
+                count: 4,
+            })
+            .expect(Expectation::Focused(
+                Query::role(RoleName::Textbox).named("Name"),
+            ))
+            .expect(Expectation::Present(button("Create skill"))),
+        // A skill created in the editor is shown where it lands: its row selected and its
+        // details open, though by name it sorts last. (Compact, the details take the list's
+        // place, so no row is painted to be selected.)
+        Scenario::new(ScenarioRoute::Resources, "create-reveals", fixture())?
+            .act(Act::Click(button("New resource")))
+            .act(Act::Type {
+                target: Query::role(RoleName::Textbox).named("Name"),
+                text: "Zebra notes".to_owned(),
+            })
+            .act(Act::Type {
+                target: Query::role(RoleName::Textbox).named("Description"),
+                text: "Lands last by name.".to_owned(),
+            })
+            .act(Act::Click(button("Create skill")))
+            .act(Act::WaitMs(500))
+            .expect(Expectation::Absent(
+                Query::role(RoleName::Native(gpui::Role::Dialog)).named("New resource"),
+            ))
+            .expect(Expectation::Selected(row(
+                "Zebra notes, Skill in the Library",
+            )))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Heading).named("Zebra notes"),
+            ))
+            .only_at(gpui_verify::scenario::WidthClass::Regular),
+        // The grid shows every Resource as a card.
+        Scenario::new(ScenarioRoute::Resources, "grid", fixture())?
+            .act(Act::Click(Query::role(RoleName::Tab).named("Grid view")))
+            .expect(Expectation::Count {
+                query: Query::role(RoleName::Native(gpui::Role::GridCell)),
+                count: FIXTURE_RESOURCES,
+            }),
+        // The compact list keeps every row.
+        Scenario::new(ScenarioRoute::Resources, "compact-list", fixture())?
+            .act(Act::Click(
+                Query::role(RoleName::Tab).named("Compact list view"),
+            ))
+            .expect(Expectation::Count {
+                query: Query::role(RoleName::Listitem),
+                count: FIXTURE_RESOURCES,
+            }),
+        // A long Library paints only the rows that fit: the list is virtual, and the row cut
+        // by the window's bottom edge is the list's next row, not an overflow.
+        Scenario::new(
+            ScenarioRoute::Resources,
+            "many",
+            Seed::Resources { count: 2000 },
+        )?
+        .expect(Expectation::Present(row(
+            "Resource 0, Skill in the Library",
+        )))
+        .expect(Expectation::Absent(row(
+            "Resource 1999, Skill in the Library",
+        ))),
+    ])
+}
+
+/// Scenarios of the sort control.
+fn sorting() -> Result<Vec<Scenario>, InvalidScenarioId> {
+    Ok(vec![
+        // A fresh Library sorts by name. A name order has no period: the button names the order
+        // alone, and the menu offers no period.
+        Scenario::new(ScenarioRoute::Resources, "sort-menu", fixture())?
+            .act(Act::Click(button(SORT_NAME)))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Menuitem).named("Recently used"),
+            ))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Menuitem).named("Largest footprint"),
+            ))
+            .expect(Expectation::Absent(
+                Query::role(RoleName::Menuitem).named("Last 30 days"),
+            ))
+            .expect(Expectation::Absent(
+                Query::role(RoleName::Menuitem).named("All time"),
+            )),
+        // An activity order offers its period, and the button names both in the menu's words.
+        Scenario::new(ScenarioRoute::Resources, "sort-recent", fixture())?
+            .act(Act::Click(button(SORT_NAME)))
+            .act(Act::Click(
+                Query::role(RoleName::Menuitem).named("Recently used"),
+            ))
+            .act(Act::Click(button("Sort by Recently used · 30 days")))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Menuitem).named("Last 90 days"),
+            )),
+    ])
+}

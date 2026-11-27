@@ -1,0 +1,35 @@
+[package]
+name = "kitling-cli"
+description = "The kitling command-line interface and MCP server for Kitling Libraries"
+edition.workspace = true
+rust-version.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "kitling"
+path = "src/main.rs"
+
+[dependencies]
+clap.workspace = true
+domain.workspace = true
+engine.workspace = true
+# `kitling eval`: skill folders as arms, trial progress, and drafted tests (`--draft`).
+eval-runner.workspace = true
+harnesses.workspace = true
+protocol.workspace = true
+runtime.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+# `kitling eval`: Ctrl-C and SIGTERM cancel the running trials so their sessions are stopped.
+signal-hook.workspace = true
+# `kitling eval mcp`: each trial's sandbox HOME and Library, deleted however the run ends.
+tempfile.workspace = true
+
+[dev-dependencies]
+storage.workspace = true
+
+[lints]
+workspace = true

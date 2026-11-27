@@ -1,0 +1,145 @@
+use super::*;
+use crate::{press, rendered_node};
+
+#[allow(clippy::derive_partial_eq_without_eq)] // `actions!` derives `PartialEq` only.
+mod test_actions {
+    gpui::actions!(button_tests, [OpenSelected]);
+}
+use gpui::{
+    Context, InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Render, Role,
+    Window, div,
+};
+use gpui_component::{
+    IconName,
+    menu::{DropdownMenu as _, PopupMenuItem},
+};
+use std::{cell::Cell, rc::Rc};
+use test_actions::OpenSelected;
+
+struct ListHarness {
+    activations: Rc<Cell<usize>>,
+}
+
+impl Render for ListHarness {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let activations = self.activations.clone();
+        // An ancestor binding for Enter must not swallow the focused button's activation.
+        div()
+            .key_context("List")
+            .on_action(|_: &OpenSelected, _, _| {
+                panic!("Enter on a focused icon button reached the list binding");
+            })
+            .tab_group()
+            .child(
+                icon_button("clear", "Clear search", IconName::Close, cx)
+                    .on_click(move |_, _, _| activations.set(activations.get() + 1)),
+            )
+    }
+}
+
+#[gpui::test]
+fn icon_button_is_a_named_focusable_button_activated_by_enter_and_space(
+    cx: &mut gpui::TestAppContext,
+) {
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        cx.bind_keys([KeyBinding::new("enter", OpenSelected, Some("List"))]);
+    });
+    let activations = Rc::new(Cell::new(0));
+    let (_, cx) = cx.add_window_view({
+        let activations = activations.clone();
+        move |_, _| ListHarness { activations }
+    });
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.focus_next(cx);
+        window.draw(cx).clear(cx);
+    });
+
+    let node = cx.update(|window, _| rendered_node(window, "clear"));
+    assert_eq!(node.role(), Some(Role::Button));
+    assert_eq!(node.label(), Some("Clear search"));
+    assert_eq!(node.focused(), Some(true));
+
+    press(cx, "enter");
+    assert_eq!(activations.get(), 1);
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    press(cx, "space");
+    assert_eq!(activations.get(), 2);
+}
+
+/// Upgrade canary for the pinned gpui-component `DropdownMenu`, whose keyboard contract
+/// Kitling's create menus rely on: Enter and Space open it, and dismissal restores trigger
+/// focus. It tests no Kitling code; a failure means the upgrade changed that contract.
+struct MenuHarness {
+    builds: Rc<Cell<usize>>,
+}
+
+impl Render for MenuHarness {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let builds = self.builds.clone();
+        div()
+            .tab_group()
+            .child(
+                Button::new("create")
+                    .label("Create")
+                    .dropdown_menu(move |menu, _, _| {
+                        builds.set(builds.get() + 1);
+                        menu.item(PopupMenuItem::new("New skill"))
+                    }),
+            )
+    }
+}
+
+#[gpui::test]
+fn upstream_canary_dropdown_menu_keyboard_contract(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let builds = Rc::new(Cell::new(0));
+    let (_, cx) = cx.add_window_view({
+        let builds = builds.clone();
+        move |_, _| MenuHarness { builds }
+    });
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.focus_next(cx);
+        window.draw(cx).clear(cx);
+    });
+    let trigger_focus = cx.update(|window, cx| window.focused(cx));
+    assert!(trigger_focus.is_some());
+    for (index, key) in ["enter", "space"].into_iter().enumerate() {
+        press(cx, key);
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(builds.get(), index + 1);
+        cx.simulate_keystrokes("escape");
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(cx.update(|window, cx| window.focused(cx)), trigger_focus);
+    }
+    cx.simulate_click(
+        gpui::point(gpui::px(10.), gpui::px(10.)),
+        gpui::Modifiers::default(),
+    );
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert_eq!(builds.get(), 3);
+}
+
+/// A dropdown menu is named after its trigger, so "More actions" opens a menu a screen reader
+/// calls "More actions" rather than an unnamed menu.
+#[gpui::test]
+fn a_dropdown_menu_is_named_after_its_trigger(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    let (_, cx) = cx.add_window_view(|_, _| MenuHarness {
+        builds: Rc::new(Cell::new(0)),
+    });
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.focus_next(cx);
+        window.draw(cx).clear(cx);
+    });
+    press(cx, "enter");
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let menu = rendered_node(window, "popup-menu");
+        assert_eq!(menu.role(), Some(Role::Menu));
+        assert_eq!(menu.label(), Some("Create"));
+    });
+}

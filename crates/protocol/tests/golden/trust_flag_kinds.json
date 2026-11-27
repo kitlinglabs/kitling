@@ -1,0 +1,70 @@
+[
+  [
+    "executable",
+    "Script that can run"
+  ],
+  [
+    "script",
+    "Script"
+  ],
+  [
+    "shell-injection",
+    "Runs a command when loaded"
+  ],
+  [
+    "fetch-and-run",
+    "Downloads and runs code"
+  ],
+  [
+    "html-comment",
+    "Hidden comment"
+  ],
+  [
+    "invisible-characters",
+    "Invisible characters"
+  ],
+  [
+    "encoded-text",
+    "Encoded text"
+  ],
+  [
+    "likely-secret",
+    "Looks like a key or token"
+  ],
+  [
+    "long-line",
+    "Very long line"
+  ],
+  [
+    "long-description",
+    "Description too long"
+  ],
+  [
+    "lookalike-name",
+    "Lookalike name"
+  ],
+  [
+    "permission",
+    "Permission"
+  ],
+  [
+    "suspicious-url",
+    "Unusual link"
+  ],
+  [
+    "reads-private-files",
+    "Reads private files"
+  ],
+  [
+    "uploads-data",
+    "Sends files out"
+  ],
+  [
+    "edits-agent-settings",
+    "Changes agent settings"
+  ],
+  [
+    "concealment-phrase",
+    "Hiding or overriding instructions"
+  ]
+]

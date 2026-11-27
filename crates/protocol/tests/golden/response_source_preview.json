@@ -1,0 +1,31 @@
+{
+  "schema": "kitling.cli/1",
+  "ok": true,
+  "data": {
+    "identity": "github.com/acme/skills",
+    "members": [
+      {
+        "path": "notes",
+        "refused": "Nothing to install here"
+      },
+      {
+        "path": "tool",
+        "refused": "bad⟦U+202E⟧name"
+      }
+    ],
+    "pin": {
+      "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "upstreamDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    "skipped": [
+      "link⟦U+200B⟧"
+    ],
+    "source": {
+      "kind": "git",
+      "reference": "main",
+      "url": "https://github.com/acme/skills"
+    }
+  },
+  "etag": null,
+  "error": null
+}

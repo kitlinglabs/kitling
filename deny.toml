@@ -1,0 +1,62 @@
+# cargo-deny configuration. Run locally with `cargo deny check`.
+# https://embarkstudios.github.io/cargo-deny/
+
+[graph]
+# Kitling ships only for macOS; evaluate the dependency graph for those targets.
+targets = ["aarch64-apple-darwin", "x86_64-apple-darwin"]
+all-features = false
+
+[advisories]
+# Vulnerabilities and unsound advisories always fail. Unmaintained crates are
+# reported only when they are direct dependencies of a workspace crate.
+unmaintained = "workspace"
+yanked = "deny"
+ignore = [
+  # chrono has no maintained release (2026-11). Tracked until desktop-app, desktop-features and
+  # gpui-base move to jiff or time; the advisory is not a vulnerability.
+  { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained; no safe upgrade, migration pending" },
+]
+
+[licenses]
+# Every license in the current macOS dependency graph. Add to this list only
+# after checking that the license is compatible with MIT distribution.
+allow = [
+  "0BSD",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "BSL-1.0",
+  "CC0-1.0",
+  "CDLA-Permissive-2.0",
+  "ISC",
+  "MIT",
+  "MPL-2.0",
+  "Unicode-3.0",
+  "Unlicense",
+  "Zlib",
+  "bzip2-1.0.6",
+]
+confidence-threshold = 0.9
+
+[licenses.private]
+# Workspace crates are `publish = false`; skip license checks for them.
+ignore = true
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+# Exact git sources present in Cargo.lock. GPUI itself comes from crates.io (`gpui-pre-*`);
+# `gpui-pre` and `gpui-pre-macos` (patches/gpui-pre/README.md) and `gpui-component` and
+# `gpui-base` (patches/gpui-component/README.md) are vendored path patches under patches/,
+# which cargo-deny treats as local crates. The other gpui-component crates
+# (`gpui-kit-assets`, `gpui-component-macros`, `gpui-fps`) still come from this git source.
+allow-git = [
+  "https://github.com/longbridge/gpui-component",
+]

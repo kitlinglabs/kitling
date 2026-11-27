@@ -1,0 +1,445 @@
+//! A Skill entrypoint's `---` frontmatter: splitting it from the body, reading and editing
+//! single keys, and rendering and decoding YAML scalars.
+//!
+//! A Skill's `name` (its slug) and `description` live in the Library's fields; the frontmatter
+//! repeats them for the harnesses. [`with_skill_identity`] rewrites those two keys from the
+//! fields, keeping every other key, its order, and its quoting, so the fields stay the one
+//! source of truth. [`skill_body`] is what an editor shows of an entrypoint.
+
+use std::borrow::Cow;
+use std::fmt::Write as _;
+
+/// Splits a leading frontmatter block into header lines and body.
+///
+/// It uses the lenient boundary rendering has always used (an indented or padded `---`,
+/// leading whitespace). Capability detection uses the strict `frontmatter_block` of the
+/// harnesses and treats any text the two read differently as unreadable, so the leniency never
+/// hides a permission.
+#[must_use]
+pub fn split_skill_frontmatter(content: &str) -> Option<(Vec<String>, String)> {
+    let (header, body) = split_frontmatter_verbatim(content)?;
+    let body = body
+        .lines()
+        .map(|line| line.trim_end_matches('\r'))
+        .collect::<Vec<_>>()
+        .join("\n");
+    Some((header, body))
+}
+
+/// [`split_skill_frontmatter`] with the body exactly as written: every byte after the closing
+/// `---` line.
+fn split_frontmatter_verbatim(content: &str) -> Option<(Vec<String>, &str)> {
+    let content = content.trim_start_matches('\u{feff}').trim_start();
+    let mut lines = content.split_inclusive('\n');
+    let opening = lines.next()?;
+    if opening.trim() != "---" {
+        return None;
+    }
+
+    let mut header = Vec::new();
+    let mut offset = opening.len();
+    for line in lines {
+        offset += line.len();
+        if line.trim() == "---" {
+            return Some((header, &content[offset..]));
+        }
+        let line = line.strip_suffix('\n').unwrap_or(line);
+        header.push(line.trim_end_matches('\r').to_owned());
+    }
+    None
+}
+
+/// The non-empty `description` that `content`'s own frontmatter declares, decoded as discovery
+/// reads it (a quoted, plain, block, or folded scalar).
+#[must_use]
+pub fn frontmatter_description(content: &str) -> Option<String> {
+    let (header, _) = split_frontmatter_verbatim(content)?;
+    let mut lines = header.iter().map(String::as_str).peekable();
+    while let Some(line) = lines.next() {
+        if let Some(value) = line.strip_prefix("description:") {
+            let description = frontmatter_value(value, &mut lines);
+            return (!description.is_empty()).then_some(description);
+        }
+    }
+    None
+}
+
+/// Decodes a top-level frontmatter value: `value` is the text after the key's colon, and a block
+/// (`|`) or folded (`>`) scalar, or one continued on the next lines, takes its indented lines
+/// from `lines`.
+pub fn frontmatter_value<'a, I>(value: &str, lines: &mut std::iter::Peekable<I>) -> String
+where
+    I: Iterator<Item = &'a str>,
+{
+    let value = value.trim();
+    if !matches!(value, "" | ">" | ">-" | ">+" | "|" | "|-" | "|+") {
+        return decode_yaml_scalar(value);
+    }
+
+    let mut block_lines = Vec::new();
+    let mut content_indent = None;
+    while let Some(&line) = lines.peek() {
+        if line.trim().is_empty() {
+            block_lines.push(String::new());
+            lines.next();
+            continue;
+        }
+
+        let indent = line.len() - line.trim_start().len();
+        let required_indent = *content_indent.get_or_insert(indent);
+        if required_indent == 0 || indent < required_indent {
+            break;
+        }
+        block_lines.push(line[required_indent..].to_owned());
+        lines.next();
+    }
+
+    let literal = value.starts_with('|');
+    let mut result = String::new();
+    for (index, line) in block_lines.iter().enumerate() {
+        result.push_str(line);
+        if index + 1 < block_lines.len() {
+            let next = &block_lines[index + 1];
+            if literal || line.is_empty() || next.is_empty() {
+                result.push('\n');
+            } else {
+                result.push(' ');
+            }
+        }
+    }
+    result.trim().to_owned()
+}
+
+/// Whether `header` holds `field` (spelled with its colon, `name:`) with a non-empty value.
+#[must_use]
+pub fn frontmatter_field_present(header: &[String], field: &str) -> bool {
+    header.iter().any(|line| {
+        line.trim_start()
+            .strip_prefix(field)
+            .is_some_and(|value| !value.trim().is_empty())
+    })
+}
+
+/// Sets, replaces, or (with `None`) removes one frontmatter header line.
+pub fn set_frontmatter_field(header: &mut Vec<String>, field: &str, value: Option<&str>) {
+    let existing = header
+        .iter()
+        .position(|line| line.trim_start().starts_with(&format!("{field}:")));
+    match (existing, value) {
+        (Some(index), Some(value)) => header[index] = format!("{field}: {value}"),
+        (Some(index), None) => {
+            header.remove(index);
+        }
+        (None, Some(value)) => header.push(format!("{field}: {value}")),
+        (None, None) => {}
+    }
+}
+
+/// The body an editor shows for a Skill entrypoint: the text after its frontmatter, without
+/// the blank lines that separate the two. An entrypoint without frontmatter is all body.
+#[must_use]
+pub fn skill_body(content: &str) -> String {
+    match split_skill_frontmatter(content) {
+        Some((_, body)) => body.trim_start_matches(['\n', '\r']).to_owned(),
+        None => content.to_owned(),
+    }
+}
+
+/// What a Resource's body editor shows of its entrypoint: a Skill's body without the
+/// frontmatter its name and description fields own, any other kind's whole entrypoint.
+#[must_use]
+pub fn editable_entrypoint(resource: &crate::resource::Resource) -> String {
+    if resource.kind == crate::resource::ResourceKind::Skill {
+        skill_body(&resource.entrypoint_content)
+    } else {
+        resource.entrypoint_content.clone()
+    }
+}
+
+/// `content` with its frontmatter's `name` and `description` set to `slug` and `description`.
+///
+/// `content` may be a whole entrypoint, whose body keeps its bytes, or, from an editor that
+/// shows only the body, a body alone; then `previous` (the entrypoint being replaced) gives the
+/// frontmatter and the blank lines that separated it from its body, and the body ends with one
+/// newline. A top-level key's indented continuation lines go with it. Every other key keeps its
+/// line, order, and quoting, and content whose two keys already match is returned unchanged.
+/// Content with no frontmatter of its own or in `previous` stays as it is; delivery frames it.
+#[must_use]
+pub fn with_skill_identity(
+    content: &str,
+    previous: Option<&str>,
+    slug: &str,
+    description: &str,
+) -> String {
+    let (header, tail, whole) = match split_frontmatter_verbatim(content) {
+        Some((header, body)) => (header, Cow::Borrowed(body), true),
+        None => match previous.and_then(split_frontmatter_verbatim) {
+            Some((header, previous_body)) => {
+                let body = content.trim_start_matches(['\n', '\r']).trim_end();
+                let tail = if body.is_empty() {
+                    Cow::Borrowed("")
+                } else {
+                    let rest = previous_body.trim_start_matches(['\n', '\r']);
+                    let separator = &previous_body[..previous_body.len() - rest.len()];
+                    Cow::Owned(format!("{separator}{body}\n"))
+                };
+                (header, tail, false)
+            }
+            None => return content.to_owned(),
+        },
+    };
+    let mut rebuilt = header.clone();
+    replace_top_level_field(&mut rebuilt, "name", &yaml_scalar(slug));
+    replace_top_level_field(&mut rebuilt, "description", &yaml_scalar(description));
+    if whole && rebuilt == header {
+        return content.to_owned();
+    }
+    format!("---\n{}\n---\n{tail}", rebuilt.join("\n"))
+}
+
+/// Sets top-level `field` to `value`, dropping the indented lines a block or folded value
+/// continued on, or appends it when absent.
+fn replace_top_level_field(header: &mut Vec<String>, field: &str, value: &str) {
+    let line = format!("{field}: {value}");
+    let Some(index) = header.iter().position(|line| {
+        line.strip_prefix(field)
+            .is_some_and(|rest| rest.trim_start().starts_with(':'))
+    }) else {
+        header.push(line);
+        return;
+    };
+    let continued = header[index + 1..]
+        .iter()
+        .take_while(|line| line.starts_with([' ', '\t']) || line.trim().is_empty())
+        .count();
+    header.splice(index..=index + continued, [line]);
+}
+
+/// Renders `value` as a single-line YAML scalar that is safe to interpolate after `key: `.
+///
+/// Simple strings stay plain so existing native output is unchanged. Anything YAML could
+/// reinterpret (indicators, `: `, ` #`, reserved words, numbers, surrounding whitespace,
+/// newlines, or other non-printable characters) is emitted as an escaped double-quoted scalar,
+/// so untrusted text can never add keys or close the frontmatter block.
+#[must_use]
+pub fn yaml_scalar(value: &str) -> String {
+    if is_plain_yaml_safe(value) {
+        return value.to_owned();
+    }
+    let mut quoted = String::with_capacity(value.len() + 2);
+    quoted.push('"');
+    for character in value.chars() {
+        match character {
+            '\\' => quoted.push_str("\\\\"),
+            '"' => quoted.push_str("\\\""),
+            '\n' => quoted.push_str("\\n"),
+            '\r' => quoted.push_str("\\r"),
+            '\t' => quoted.push_str("\\t"),
+            character if needs_yaml_escape(character) => {
+                let _ = write!(quoted, "\\u{:04X}", u32::from(character));
+            }
+            character => quoted.push(character),
+        }
+    }
+    quoted.push('"');
+    quoted
+}
+
+const fn needs_yaml_escape(character: char) -> bool {
+    matches!(
+        character,
+        '\u{0}'..='\u{1f}'
+            | '\u{7f}'..='\u{9f}'
+            | '\u{2028}'
+            | '\u{2029}'
+            | '\u{feff}'
+            | '\u{fffe}'
+            | '\u{ffff}'
+    )
+}
+
+fn is_plain_yaml_safe(value: &str) -> bool {
+    const RESERVED: &[&str] = &[
+        "~", "null", "true", "false", "yes", "no", "on", "off", "y", "n", ".inf", "-.inf", "+.inf",
+        ".nan",
+    ];
+    let Some(first) = value.chars().next() else {
+        return false;
+    };
+    value.trim() == value
+        && !"-?:,[]{}#&*!|>'\"%@`".contains(first)
+        && !value.chars().any(needs_yaml_escape)
+        && !value.contains(": ")
+        && !value.contains(" #")
+        && !value.ends_with(':')
+        && !RESERVED
+            .iter()
+            .any(|reserved| value.eq_ignore_ascii_case(reserved))
+        && value.parse::<f64>().is_err()
+        && !value.starts_with("0x")
+        && !value.starts_with("0o")
+}
+
+/// Decodes a single-line YAML scalar emitted by [`yaml_scalar`] or written by hand.
+///
+/// Double-quoted scalars are unescaped, single-quoted scalars collapse `''`, and plain scalars
+/// keep the historical behaviour of trimming stray quote characters.
+#[must_use]
+pub fn decode_yaml_scalar(value: &str) -> String {
+    let value = value.trim();
+    if value.len() >= 2 && value.starts_with('"') && value.ends_with('"') {
+        return unescape_double_quoted(&value[1..value.len() - 1]);
+    }
+    if value.len() >= 2 && value.starts_with('\'') && value.ends_with('\'') {
+        return value[1..value.len() - 1].replace("''", "'");
+    }
+    value.trim_matches(['"', '\'']).to_owned()
+}
+
+fn unescape_double_quoted(inner: &str) -> String {
+    let mut decoded = String::with_capacity(inner.len());
+    let mut characters = inner.chars();
+    while let Some(character) = characters.next() {
+        if character != '\\' {
+            decoded.push(character);
+            continue;
+        }
+        let Some(escape) = characters.next() else {
+            decoded.push('\\');
+            break;
+        };
+        let hex_digits = match escape {
+            'x' => 2,
+            'u' => 4,
+            'U' => 8,
+            _ => 0,
+        };
+        if hex_digits > 0 {
+            let digits = characters.by_ref().take(hex_digits).collect::<String>();
+            match u32::from_str_radix(&digits, 16)
+                .ok()
+                .and_then(char::from_u32)
+            {
+                Some(character) if digits.len() == hex_digits => decoded.push(character),
+                _ => {
+                    decoded.push('\\');
+                    decoded.push(escape);
+                    decoded.push_str(&digits);
+                }
+            }
+            continue;
+        }
+        match escape {
+            'n' => decoded.push('\n'),
+            'r' => decoded.push('\r'),
+            't' | '\t' => decoded.push('\t'),
+            '0' => decoded.push('\0'),
+            'a' => decoded.push('\u{7}'),
+            'b' => decoded.push('\u{8}'),
+            'e' => decoded.push('\u{1b}'),
+            'f' => decoded.push('\u{c}'),
+            'v' => decoded.push('\u{b}'),
+            ' ' => decoded.push(' '),
+            'N' => decoded.push('\u{85}'),
+            '_' => decoded.push('\u{a0}'),
+            'L' => decoded.push('\u{2028}'),
+            'P' => decoded.push('\u{2029}'),
+            '"' | '\\' | '/' => decoded.push(escape),
+            other => {
+                decoded.push('\\');
+                decoded.push(other);
+            }
+        }
+    }
+    decoded
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn identity_rewrites_only_name_and_description() {
+        let content = "---\nname: old\nallowed-tools: 'Read'\ndescription: >\n  Old text\n  wraps\nmetadata:\n  owner: me\n---\n\n# Body\n";
+        assert_eq!(
+            with_skill_identity(content, None, "review", "Checks: diffs"),
+            "---\nname: review\nallowed-tools: 'Read'\ndescription: \"Checks: diffs\"\nmetadata:\n  owner: me\n---\n\n# Body\n"
+        );
+    }
+
+    #[test]
+    fn matching_identity_keeps_the_bytes() {
+        let content = "---\nname: review\ndescription: Checks diffs\n---\n# Body";
+        assert_eq!(
+            with_skill_identity(content, None, "review", "Checks diffs"),
+            content
+        );
+    }
+
+    #[test]
+    fn a_body_takes_the_previous_frontmatter() {
+        let previous = "---\nname: review\nlicense: MIT\ndescription: Old\n---\n\n# Old\n";
+        assert_eq!(skill_body(previous), "# Old");
+        assert_eq!(
+            with_skill_identity("# New", Some(previous), "review", "New"),
+            "---\nname: review\nlicense: MIT\ndescription: New\n---\n\n# New\n"
+        );
+    }
+
+    /// Rebuilding the frontmatter adds no blank line before the body: a whole entrypoint keeps
+    /// its body's bytes, and a body alone takes the separation its previous entrypoint had.
+    #[test]
+    fn rebuilding_keeps_the_body_where_it_was() {
+        assert_eq!(
+            with_skill_identity(
+                "---\nname: old\ndescription: Old\n---\n# Review\r\n\n  indented",
+                None,
+                "review",
+                "New"
+            ),
+            "---\nname: review\ndescription: New\n---\n# Review\r\n\n  indented"
+        );
+        let previous = "---\nname: review\ndescription: Old\n---\n# Old\n";
+        assert_eq!(
+            with_skill_identity("# New\n", Some(previous), "review", "New"),
+            "---\nname: review\ndescription: New\n---\n# New\n"
+        );
+        assert_eq!(
+            with_skill_identity("", Some(previous), "review", "New"),
+            "---\nname: review\ndescription: New\n---\n"
+        );
+    }
+
+    #[test]
+    fn the_declared_description_is_read_as_discovery_reads_it() {
+        let declared = frontmatter_description;
+        assert_eq!(
+            declared("---\nname: a\ndescription: Reviews a screen.\n---\n# A\n").as_deref(),
+            Some("Reviews a screen.")
+        );
+        assert_eq!(
+            declared("---\ndescription: \"Checks: diffs\"\n---\n").as_deref(),
+            Some("Checks: diffs")
+        );
+        assert_eq!(
+            declared("---\ndescription: >\n  Old text\n  wraps\nname: a\n---\n").as_deref(),
+            Some("Old text wraps")
+        );
+        assert_eq!(declared("---\nname: a\ndescription: \"\"\n---\n"), None);
+        assert_eq!(declared("---\nname: a\n---\n"), None);
+        assert_eq!(declared("description: Not frontmatter\n"), None);
+    }
+
+    #[test]
+    fn content_without_frontmatter_stays_as_it_is() {
+        assert_eq!(
+            with_skill_identity("# Review", None, "review", "d"),
+            "# Review"
+        );
+        assert_eq!(
+            with_skill_identity("# Review", Some("# Old"), "review", "d"),
+            "# Review"
+        );
+        assert_eq!(skill_body("# Review\n"), "# Review\n");
+    }
+}

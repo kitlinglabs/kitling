@@ -1,0 +1,307 @@
+use gpui::{App, Global, Menu, MenuItem, OsAction, SystemMenuType};
+use gpui_component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
+
+#[cfg(feature = "dev-fps")]
+use crate::actions::ToggleFps;
+use crate::actions::{
+    AddFromGit, CancelEditor, CheckForUpdates, CheckSourcesForUpdates, ChooseLibrary, CloseWindow,
+    FocusSearch, ImportResource, MinimizeWindow, NewAgent, NewCommand, NewContext, NewPrompt,
+    NewResource, OpenGlobalSearch, Quit, RefreshStatus, SaveResource, ShowAbout, ShowContexts,
+    ShowDiscover, ShowEvals, ShowPrompts, ShowResources, ShowSettings, ShowSetup, ShowUsage,
+    ZoomWindow,
+};
+use crate::actions::{HideKitling, HideOtherApps, ShowAllApps};
+use crate::shell::menu_bar::MenuBarHost;
+
+pub fn install_menus(cx: &mut App) {
+    // GPUI derives native menu enabled state from action availability. These
+    // global fallbacks keep commands available while the macOS menu bar
+    // temporarily owns focus; the active window still handles them first during
+    // normal dispatch. Commands that open a view also work from the tray-only
+    // state: with no window open they open the main window and replay there.
+    // Save and Cancel Editing have no fallback: only an open editor handles
+    // them, so they are disabled without one.
+    cx.on_action(|action: &ShowAbout, cx| MenuBarHost::open_window_for(action, cx))
+        .on_action(|action: &CheckForUpdates, cx| MenuBarHost::open_window_for(action, cx))
+        .on_action(|action: &ShowSettings, cx| MenuBarHost::open_window_for(action, cx))
+        .on_action(|action: &ShowPrompts, cx| MenuBarHost::open_window_for(action, cx))
+        .on_action(|action: &ShowContexts, cx| MenuBarHost::open_window_for(action, cx))
+        .on_action(|action: &ShowDiscover, cx| MenuBarHost::open_window_for(action, cx))
+        .on_action(|action: &ShowUsage, cx| MenuBarHost::open_window_for(action, cx))
+        .on_action(|action: &ShowEvals, cx| MenuBarHost::open_window_for(action, cx))
+        .on_action(|action: &ShowSetup, cx| MenuBarHost::open_window_for(action, cx))
+        .on_action(|action: &ChooseLibrary, cx| MenuBarHost::open_window_for(action, cx))
+        .on_action(|action: &NewResource, cx| MenuBarHost::open_window_for(action, cx))
+        .on_action(|action: &NewAgent, cx| MenuBarHost::open_window_for(action, cx))
+        .on_action(|action: &NewCommand, cx| MenuBarHost::open_window_for(action, cx))
+        .on_action(|action: &NewPrompt, cx| MenuBarHost::open_window_for(action, cx))
+        .on_action(|action: &NewContext, cx| MenuBarHost::open_window_for(action, cx))
+        .on_action(|action: &ImportResource, cx| MenuBarHost::open_window_for(action, cx))
+        .on_action(|action: &AddFromGit, cx| MenuBarHost::open_window_for(action, cx))
+        .on_action(|action: &CheckSourcesForUpdates, cx| {
+            MenuBarHost::open_window_for(action, cx);
+        })
+        .on_action(|action: &FocusSearch, cx| MenuBarHost::open_window_for(action, cx))
+        .on_action(|action: &OpenGlobalSearch, cx| MenuBarHost::open_window_for(action, cx))
+        .on_action(|action: &ShowResources, cx| MenuBarHost::open_window_for(action, cx))
+        .on_action(|_: &RefreshStatus, _| {})
+        .on_action(|_: &MinimizeWindow, _| {})
+        .on_action(|_: &ZoomWindow, _| {})
+        .on_action(|_: &CloseWindow, _| {})
+        .on_action(|_: &HideKitling, cx| cx.hide())
+        .on_action(|_: &HideOtherApps, cx| cx.hide_other_apps())
+        .on_action(|_: &ShowAllApps, cx| cx.unhide_other_apps());
+    #[cfg(feature = "dev-fps")]
+    cx.on_action(|_: &ToggleFps, _| {});
+
+    cx.set_menus(app_menus(false));
+}
+
+/// "Checking Sources": the File menu's item while a check of every source runs (design A1).
+/// A native menu can't hold a spinner, so the item names the work and is disabled.
+pub(crate) const CHECKING_SOURCES: &str = "Checking Sources";
+
+/// How many windows' checks of every source run, so the File menu says so.
+#[derive(Default)]
+struct SourceChecks {
+    running: usize,
+}
+
+impl Global for SourceChecks {}
+
+/// A window's check of every source began showing (after 300 ms).
+pub(crate) fn source_check_started(cx: &mut App) {
+    let running = {
+        let checks = cx.default_global::<SourceChecks>();
+        checks.running += 1;
+        checks.running
+    };
+    if running == 1 {
+        cx.set_menus(app_menus(true));
+    }
+}
+
+/// How many windows' checks of every source the File menu counts as running.
+#[cfg(test)]
+pub(crate) fn source_checks_running(cx: &mut App) -> usize {
+    cx.default_global::<SourceChecks>().running
+}
+
+/// A window's check of every source that showed in the File menu ended.
+pub(crate) fn source_check_finished(cx: &mut App) {
+    let running = {
+        let checks = cx.default_global::<SourceChecks>();
+        checks.running = checks.running.saturating_sub(1);
+        checks.running
+    };
+    if running == 0 {
+        cx.set_menus(app_menus(false));
+    }
+}
+
+fn app_menus(checking_sources: bool) -> Vec<Menu> {
+    vec![
+        Menu {
+            name: "Kitling".into(),
+            disabled: false,
+            items: vec![
+                MenuItem::action("About Kitling", ShowAbout),
+                MenuItem::action("Check for Updates", CheckForUpdates),
+                MenuItem::separator(),
+                MenuItem::action("Settings", ShowSettings),
+                MenuItem::separator(),
+                MenuItem::os_submenu("Services", SystemMenuType::Services),
+                MenuItem::separator(),
+                MenuItem::action("Hide Kitling", HideKitling),
+                MenuItem::action("Hide Others", HideOtherApps),
+                MenuItem::action("Show All", ShowAllApps),
+                MenuItem::separator(),
+                MenuItem::action("Quit Kitling", Quit),
+            ],
+        },
+        Menu {
+            name: "File".into(),
+            disabled: false,
+            items: vec![
+                MenuItem::action("New", NewResource),
+                MenuItem::action("New Agent", NewAgent),
+                MenuItem::action("New Command", NewCommand),
+                MenuItem::action("New Prompt", NewPrompt),
+                MenuItem::action("New Context", NewContext),
+                MenuItem::action("Choose Library", ChooseLibrary),
+                MenuItem::action("Run Setup Again", ShowSetup),
+                MenuItem::action("Import", ImportResource),
+                MenuItem::action("Add from Git", AddFromGit),
+                if checking_sources {
+                    MenuItem::action(CHECKING_SOURCES, CheckSourcesForUpdates).disabled(true)
+                } else {
+                    MenuItem::action("Check Sources for Updates", CheckSourcesForUpdates)
+                },
+                MenuItem::separator(),
+                MenuItem::action("Save", SaveResource),
+                MenuItem::action("Cancel Editing", CancelEditor),
+                MenuItem::separator(),
+                MenuItem::action("Close Window", CloseWindow),
+            ],
+        },
+        Menu {
+            name: "Edit".into(),
+            disabled: false,
+            items: vec![
+                MenuItem::os_action("Undo", Undo, OsAction::Undo),
+                MenuItem::os_action("Redo", Redo, OsAction::Redo),
+                MenuItem::separator(),
+                MenuItem::os_action("Cut", Cut, OsAction::Cut),
+                MenuItem::os_action("Copy", Copy, OsAction::Copy),
+                MenuItem::os_action("Paste", Paste, OsAction::Paste),
+                MenuItem::os_action("Select All", SelectAll, OsAction::SelectAll),
+                MenuItem::separator(),
+                MenuItem::action("Find", FocusSearch),
+                MenuItem::action("Search Library", OpenGlobalSearch),
+            ],
+        },
+        Menu {
+            name: "View".into(),
+            disabled: false,
+            items: view_menu_items(),
+        },
+        Menu {
+            name: "Window".into(),
+            disabled: false,
+            items: vec![
+                MenuItem::action("Minimize", MinimizeWindow),
+                MenuItem::action("Zoom", ZoomWindow),
+                MenuItem::separator(),
+                MenuItem::action("Close Window", CloseWindow),
+            ],
+        },
+        Menu {
+            name: "Help".into(),
+            disabled: false,
+            items: vec![
+                MenuItem::action("Check for Updates", CheckForUpdates),
+                MenuItem::separator(),
+                MenuItem::action("About Kitling", ShowAbout),
+            ],
+        },
+    ]
+}
+
+fn view_menu_items() -> Vec<MenuItem> {
+    let items = vec![
+        MenuItem::action("All Resources", ShowResources),
+        MenuItem::action("Prompts", ShowPrompts),
+        MenuItem::action("Contexts", ShowContexts),
+        MenuItem::action("Discover", ShowDiscover),
+        MenuItem::action("Usage", ShowUsage),
+        MenuItem::action("Evals", ShowEvals),
+        MenuItem::separator(),
+        MenuItem::action("Refresh Status", RefreshStatus),
+    ];
+    #[cfg(feature = "dev-fps")]
+    let mut items = items;
+    #[cfg(feature = "dev-fps")]
+    {
+        items.push(MenuItem::separator());
+        items.push(MenuItem::action("FPS Monitor", ToggleFps));
+    }
+    items
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every `(menu, item, action)` triple of the native menu bar.
+    fn menu_actions() -> Vec<(String, String, String)> {
+        app_menus(false)
+            .into_iter()
+            .flat_map(|menu| {
+                let menu_name = menu.name.to_string();
+                menu.items.into_iter().filter_map(move |item| match item {
+                    MenuItem::Action { name, action, .. } => Some((
+                        menu_name.clone(),
+                        name.to_string(),
+                        action.name().to_owned(),
+                    )),
+                    _ => None,
+                })
+            })
+            .collect()
+    }
+
+    fn has_item(menu: &str, item: &str, action: &dyn gpui::Action) -> bool {
+        menu_actions().iter().any(|(menu_name, name, action_name)| {
+            menu_name == menu && name == item && action_name == action.name()
+        })
+    }
+
+    /// While a check of every source runs, the File menu says "Checking Sources" and can't
+    /// start another.
+    #[test]
+    fn the_file_menu_says_when_sources_are_checked() {
+        let file = app_menus(true)
+            .into_iter()
+            .find(|menu| menu.name == "File")
+            .unwrap_or_else(|| panic!("a File menu"));
+        let checking = file
+            .items
+            .iter()
+            .find_map(|item| match item {
+                MenuItem::Action { name, disabled, .. } if name == CHECKING_SOURCES => {
+                    Some(*disabled)
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("the checking item"));
+        assert!(checking, "disabled while it runs");
+        assert!(has_item(
+            "File",
+            "Check Sources for Updates",
+            &CheckSourcesForUpdates
+        ));
+    }
+
+    #[test]
+    fn menus_reopen_setup_browse_contexts_and_search_everything() {
+        assert!(has_item(
+            "File",
+            "Run Setup Again",
+            &crate::actions::ShowSetup
+        ));
+        assert!(has_item("View", "Contexts", &crate::actions::ShowContexts));
+        assert!(has_item("View", "Discover", &ShowDiscover));
+        assert!(has_item("View", "Usage", &ShowUsage));
+        assert!(has_item("View", "All Resources", &ShowResources));
+        assert!(
+            has_item("Help", "Check for Updates", &CheckForUpdates),
+            "the update notice sends people to Help"
+        );
+        assert!(
+            !menu_actions()
+                .iter()
+                .any(|(_, name, _)| name == "Approvals"),
+            "there is no Approvals page"
+        );
+        assert!(has_item("File", "Add from Git", &AddFromGit));
+        assert!(
+            has_item("File", "Check Sources for Updates", &CheckSourcesForUpdates),
+            "the update check of sources, apart from Kitling's own Check for Updates"
+        );
+        assert!(has_item("Kitling", "Check for Updates", &CheckForUpdates));
+        assert!(
+            has_item("Edit", "Find", &FocusSearch),
+            "⌘F finds in the page"
+        );
+        assert!(
+            has_item("Edit", "Search Library", &OpenGlobalSearch),
+            "⌘K searches the whole Library"
+        );
+        assert!(
+            !menu_actions()
+                .iter()
+                .any(|(_, name, _)| name == "Find in Library"),
+            "search covers Prompts and Contexts, not only the Library"
+        );
+    }
+}

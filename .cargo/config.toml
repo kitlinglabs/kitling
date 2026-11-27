@@ -1,0 +1,12 @@
+# No `build-dir` override: intermediates stay in each worktree's `target/`, so removing a worktree
+# removes its ~30 GB build. A `~/.cargo/build/{workspace-path-hash}` build-dir outlived deleted
+# agent worktrees and filled the disk (112 GB orphaned, 2026-11-23).
+
+[env]
+# Debug builds only: tests replace macOS device flushes (F_FULLFSYNC) with a plain fsync
+# (storage::durability, harnesses filesystem::confinement); release builds ignore it. Measured
+# 2026-11-21: storage, harnesses, library-backend, and runtime tests 51 s -> 17 s wall.
+KITLING_TEST_RELAXED_DURABILITY = "1"
+
+[alias]
+xtask = "run --locked --package xtask --"

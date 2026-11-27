@@ -1,0 +1,441 @@
+//! Creating, updating, importing, and validating resources.
+
+use super::*;
+use domain::inputs::CreateResourceInput;
+
+#[test]
+fn harness_instructions_keep_scope_and_identity_after_edit_and_reload()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = tempdir()?;
+    let service = ResourceAuthoring::default();
+    let codex = service.create_harness_instruction(
+        &crate::test_support::NoPermissionRules,
+        root.path(),
+        domain::harness::HarnessId::Codex,
+        "Explain changes clearly.".into(),
+    )?;
+    let cursor = service.create_harness_instruction(
+        &crate::test_support::NoPermissionRules,
+        root.path(),
+        domain::harness::HarnessId::Cursor,
+        "Explain changes clearly.".into(),
+    )?;
+    assert_ne!(
+        codex.id, cursor.id,
+        "identical text must not share instruction identity"
+    );
+    let updated = service.update_resource_at_current_head(
+        root.path(),
+        UpdateResourceInput {
+            id: codex.id.clone(),
+            name: codex.name.clone(),
+            description: codex.description.clone(),
+            content: "Run relevant tests.".into(),
+            tags: codex.tags.clone(),
+            invocation_policy: codex.invocation_policy,
+        },
+    )?;
+    assert_eq!(
+        updated
+            .instruction
+            .as_ref()
+            .and_then(|config| config.harness),
+        Some(domain::harness::HarnessId::Codex)
+    );
+    let mut store = LibraryStore::open(root.path())?;
+    let model = store.read_model()?;
+    let codex_entry = model
+        .global_instructions
+        .iter()
+        .find(|entry| entry.id == codex.id)
+        .ok_or("missing Codex instructions")?;
+    let cursor_entry = model
+        .global_instructions
+        .iter()
+        .find(|entry| entry.id == cursor.id)
+        .ok_or("missing Cursor instructions")?;
+    assert_eq!(
+        codex_entry.harnesses,
+        vec![domain::harness::HarnessId::Codex]
+    );
+    assert_eq!(
+        store
+            .resource(&codex.id)?
+            .ok_or("missing Codex resource")?
+            .entrypoint_content,
+        "Run relevant tests."
+    );
+    assert_eq!(
+        cursor_entry.harnesses,
+        vec![domain::harness::HarnessId::Cursor]
+    );
+    assert_eq!(
+        store
+            .resource(&cursor.id)?
+            .ok_or("missing Cursor resource")?
+            .entrypoint_content,
+        "Explain changes clearly."
+    );
+    assert_eq!(
+        updated.instruction.as_ref().map(|config| config.placement),
+        Some(domain::resource::InstructionPlacement::User)
+    );
+    Ok(())
+}
+
+#[test]
+fn first_authoring_write_accepts_an_empty_bootstrapped_library_database()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = tempdir()?;
+    let store = LibraryStore::open(root.path())?;
+    drop(store);
+    let service = author(&["resource-1", "tx-1"]);
+    let created = service.create_resource(root.path(), skill_input("Bootstrapped", "# New\n"))?;
+    assert_eq!(created.id, "resource-1");
+    Ok(())
+}
+
+#[test]
+fn create_update_and_import_are_readable_from_authoritative_sqlite()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = tempdir()?;
+    let service = author(&["resource-1", "tx-1", "tx-2", "resource-2", "tx-3"]);
+    let created = service.create_resource(
+        root.path(),
+        CreateResourceInput {
+            // Tags are trimmed and empty tags dropped.
+            tags: vec![" local ".to_owned(), String::new()],
+            ..skill_input(" Example Skill ", "# Original\n\nBody")
+        },
+    )?;
+    assert_eq!(created.id, "resource-1");
+    assert_eq!(created.slug, "example-skill");
+    // No description is made up from the name.
+    assert_eq!(created.description, "");
+    assert_eq!(created.tags, vec!["local"]);
+    assert_eq!(created.created_at, "2026-08-08T12:34:56.789Z");
+    assert_eq!(created.files.len(), 1);
+    assert_eq!(created.files[0].relative_path, "SKILL.md");
+    assert_eq!(created.files[0].digest, digest(b"# Original\n\nBody"));
+
+    let loaded = load_authority_snapshot(root.path())?;
+    assert_eq!(loaded.resources[0], created);
+    let canonical = crate::load_resource_files(root.path(), &created)?;
+    assert_eq!(canonical.files().len(), 1);
+    assert_eq!(canonical.files()[0].content, b"# Original\n\nBody");
+    assert!(!root.path().join(crate::STATE_FILE).exists());
+
+    let updated = service.update_resource(
+        root.path(),
+        UpdateResourceInput {
+            invocation_policy: domain::resource::InvocationPolicy::default(),
+            id: created.id.clone(),
+            name: "Renamed Skill".to_owned(),
+            description: " Updated ".to_owned(),
+            content: "# Updated\n".to_owned(),
+            tags: vec!["edited".to_owned()],
+        },
+        &domain::lineage::Precondition::Head(head_revision_id(root.path(), &created.id)?),
+    )?;
+    assert_eq!(updated.created_at, created.created_at);
+    assert_eq!(updated.entrypoint_content, "# Updated\n");
+    assert_eq!(load_authority_snapshot(root.path())?.resources[0], updated);
+
+    let import_path = root.path().join("agent.mdc");
+    fs::write(&import_path, "# Imported Agent\n\nInstructions\n")?;
+    let imported = service.import_resource(
+        root.path(),
+        ImportResourceInput {
+            path: import_path.display().to_string(),
+        },
+    )?;
+    assert_eq!(imported.kind, ResourceKind::Agent);
+    assert_eq!(imported.origin, ResourceOrigin::ImportedFromFile);
+    assert_eq!(imported.entrypoint_path, "AGENT.md");
+    assert_eq!(load_authority_snapshot(root.path())?.resources[0], imported);
+    Ok(())
+}
+
+/// A revision is portable Library data, so an import records the file it came from by name,
+/// never by the machine path it was read from.
+#[test]
+fn imported_revision_origin_records_no_machine_path() -> Result<(), Box<dyn std::error::Error>> {
+    let root = tempdir()?;
+    let downloads = tempdir()?;
+    let import_path = downloads.path().join("review.md");
+    fs::write(&import_path, "# Review\n\nInstructions\n")?;
+    let imported = ResourceAuthoring::default().import_resource(
+        root.path(),
+        ImportResourceInput {
+            path: import_path.display().to_string(),
+        },
+    )?;
+    assert_eq!(
+        crate::test_support::revision_origins(root.path(), &imported.id)?,
+        vec![Some(domain::revision::RevisionOrigin::AdoptedFromSource {
+            path: "review.md".to_owned()
+        })]
+    );
+    Ok(())
+}
+
+#[test]
+fn non_ascii_names_persist_resources_with_distinct_fallback_slugs()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = tempdir()?;
+    let service = author(&["resource-1", "tx-1", "resource-2", "tx-2"]);
+    let created = service.create_resource(root.path(), skill_input("你好", "content"))?;
+    let emoji = service.create_resource(root.path(), skill_input("💤💤", "content"))?;
+    assert_eq!(created.name, "你好");
+    assert_ne!(emoji.slug, created.slug);
+    let persisted = load_authority_snapshot(root.path())?.resources;
+    assert_eq!(persisted.len(), 2);
+    assert_ne!(persisted[0].slug, persisted[1].slug);
+    Ok(())
+}
+
+#[test]
+fn rejects_invalid_names_and_stale_updates_without_writing()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = tempdir()?;
+    let service = author(&["resource-1", "tx-1", "tx-unused"]);
+    assert!(matches!(
+        service.create_resource(root.path(), skill_input(" x ", "content")),
+        Err(AuthoringError::Validation(_))
+    ));
+    assert!(!root.path().join(crate::STATE_FILE).exists());
+
+    let created = service.create_resource(root.path(), skill_input("Valid Skill", "original"))?;
+    let before = load_authority_snapshot(root.path())?;
+    let result = service.update_resource(
+        root.path(),
+        UpdateResourceInput {
+            invocation_policy: domain::resource::InvocationPolicy::default(),
+            id: created.id.clone(),
+            name: "Valid Skill".to_owned(),
+            description: String::new(),
+            content: "replacement".to_owned(),
+            tags: Vec::new(),
+        },
+        &domain::lineage::Precondition::Head(crate::test_support::test_id::<RevisionId>(
+            "stale-revision",
+        )),
+    );
+    assert!(matches!(result, Err(AuthoringError::Conflict(_))));
+    assert_eq!(load_authority_snapshot(root.path())?, before);
+    assert!(!root.path().join(crate::STATE_FILE).exists());
+    Ok(())
+}
+
+#[test]
+fn metadata_only_updates_reject_a_stale_revision_head() -> Result<(), Box<dyn std::error::Error>> {
+    let root = tempdir()?;
+    let service = author(&["resource-1", "tx-1", "tx-2", "tx-3"]);
+    let created = service.create_resource(root.path(), skill_input("Head Guard", "original"))?;
+    let stale_head = head_revision_id(root.path(), &created.id)?;
+
+    let first = service.update_resource(
+        root.path(),
+        UpdateResourceInput {
+            invocation_policy: domain::resource::InvocationPolicy::default(),
+            id: created.id.clone(),
+            name: created.name.clone(),
+            description: "first metadata update".to_owned(),
+            content: created.entrypoint_content.clone(),
+            tags: created.tags.clone(),
+        },
+        &domain::lineage::Precondition::Head(stale_head.clone()),
+    )?;
+    let second = service.update_resource(
+        root.path(),
+        UpdateResourceInput {
+            invocation_policy: domain::resource::InvocationPolicy::default(),
+            id: created.id.clone(),
+            name: created.name.clone(),
+            description: "stale metadata update".to_owned(),
+            content: created.entrypoint_content.clone(),
+            tags: created.tags.clone(),
+        },
+        &domain::lineage::Precondition::Head(stale_head.clone()),
+    );
+
+    assert!(matches!(second, Err(AuthoringError::Conflict(_))));
+    assert_eq!(load_authority_snapshot(root.path())?.resources[0], first);
+    assert_ne!(head_revision_id(root.path(), &created.id)?, stale_head);
+    Ok(())
+}
+
+#[test]
+fn single_resource_commit_leaves_unrelated_revision_history_untouched()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = tempdir()?;
+    let service = author(&["resource-1", "tx-1", "resource-2", "tx-2", "tx-3"]);
+    let first = service.create_resource(root.path(), skill_input("First Skill", "first"))?;
+    let second = service.create_resource(root.path(), skill_input("Second Skill", "second"))?;
+    let updated = service.update_resource(
+        root.path(),
+        UpdateResourceInput {
+            invocation_policy: domain::resource::InvocationPolicy::default(),
+            id: first.id.clone(),
+            name: first.name.clone(),
+            description: "updated only one resource".to_owned(),
+            content: first.entrypoint_content.clone(),
+            tags: first.tags.clone(),
+        },
+        &domain::lineage::Precondition::Head(head_revision_id(root.path(), &first.id)?),
+    )?;
+    let mut store = LibraryStore::open(root.path())?;
+    let first_id = ResourceId::try_new(first.id.clone())?;
+    let second_id = ResourceId::try_new(second.id.clone())?;
+    assert_eq!(store.resource_revisions(first_id.as_str(), 10)?.len(), 2);
+    assert_eq!(store.resource_revisions(second_id.as_str(), 10)?.len(), 1);
+    assert_eq!(
+        load_authority_snapshot(root.path())?
+            .resources
+            .into_iter()
+            .find(|resource| resource.id == updated.id),
+        Some(updated)
+    );
+    Ok(())
+}
+
+#[test]
+fn metadata_commit_publishes_authority_only() -> Result<(), Box<dyn std::error::Error>> {
+    let root = tempdir()?;
+    author(&["resource-1", "tx-1"])
+        .create_resource(root.path(), skill_input("Replacement Guard", "original"))?;
+    let mut snapshot = load_authority_snapshot(root.path())?;
+    let resource = &mut snapshot.resources[0];
+    resource.update_metadata(
+        resource.name.clone(),
+        resource.slug.to_string(),
+        "local typed update".into(),
+        resource.tags.clone(),
+    )?;
+
+    commit_metadata(
+        &mut LibraryWriteSession::acquire(root.path())?,
+        &snapshot,
+        &RevisionOrigins::default(),
+    )?;
+    assert_eq!(
+        load_authority_snapshot(root.path())?.resources[0].description,
+        "local typed update"
+    );
+    assert!(!root.path().join(crate::STATE_FILE).exists());
+    Ok(())
+}
+
+/// Rewrites a canonical file in place with same-size bytes and restores its modification time,
+/// so only a full re-read (not the stat-keyed verification cache) can notice the change.
+fn tamper_preserving_stat(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    use std::io::Write as _;
+    let metadata = fs::metadata(path)?;
+    let modified = metadata.modified()?;
+    let len = usize::try_from(metadata.len())?;
+    let mut file = fs::OpenOptions::new().write(true).open(path)?;
+    file.write_all(&vec![b'x'; len])?;
+    file.set_times(fs::FileTimes::new().set_modified(modified))?;
+    file.sync_all()?;
+    Ok(())
+}
+
+#[test]
+fn writes_do_not_rehydrate_unrelated_resources() -> Result<(), Box<dyn std::error::Error>> {
+    let root = tempdir()?;
+    let project = tempdir()?;
+    let service = author(&[
+        "resource-edited",
+        "tx-1",
+        "resource-unrelated",
+        "tx-2",
+        "project-1",
+        "project-2",
+        "tx-3",
+    ]);
+    let edited = service.create_resource(root.path(), skill_input("Edited", "# Edited\n"))?;
+    let unrelated =
+        service.create_resource(root.path(), skill_input("Unrelated", "# Unrelated\n"))?;
+    // A metadata publication records the stat tuple of every verified canonical file.
+    service.add_project(
+        root.path(),
+        AddProjectInput {
+            name: "First".into(),
+            path: project.path().display().to_string(),
+        },
+    )?;
+    tamper_preserving_stat(
+        &root
+            .path()
+            .join(RESOURCES_DIR)
+            .join(&unrelated.id)
+            .join(CANONICAL_DIR)
+            .join(&unrelated.entrypoint_path),
+    )?;
+
+    let second_project = tempdir()?;
+    service.add_project(
+        root.path(),
+        AddProjectInput {
+            name: "Second".into(),
+            path: second_project.path().display().to_string(),
+        },
+    )?;
+    let updated = service.update_resource_at_current_head(
+        root.path(),
+        UpdateResourceInput {
+            invocation_policy: domain::resource::InvocationPolicy::default(),
+            id: edited.id.clone(),
+            name: "Edited".into(),
+            description: String::new(),
+            content: "# Edited again\n".into(),
+            tags: Vec::new(),
+        },
+    )?;
+    assert_eq!(updated.entrypoint_content, "# Edited again\n");
+    // Explicit full hydration still detects the changed bytes.
+    assert!(load_authority_snapshot(root.path()).is_err());
+    Ok(())
+}
+
+/// The Library's name and description are the one source of truth for a Skill's frontmatter:
+/// an edit of either rewrites `SKILL.md`, keeps every other key, and an editor that sends only
+/// the body keeps the frontmatter it hid.
+#[test]
+fn editing_the_description_rewrites_skill_frontmatter() -> Result<(), Box<dyn std::error::Error>> {
+    let root = tempdir()?;
+    let service = ResourceAuthoring::default();
+    let created = service.create_resource(
+        root.path(),
+        CreateResourceInput {
+            description: "Checks diffs".to_owned(),
+            ..skill_input(
+                "Review",
+                "---\nname: stale\nlicense: 'MIT'\ndescription: Stale\n---\n\n# Review\n",
+            )
+        },
+    )?;
+    assert_eq!(
+        created.entrypoint_content,
+        "---\nname: review\nlicense: 'MIT'\ndescription: Checks diffs\n---\n\n# Review\n"
+    );
+
+    let updated = service.update_resource(
+        root.path(),
+        UpdateResourceInput {
+            invocation_policy: created.invocation_policy,
+            id: created.id.clone(),
+            name: "Review".to_owned(),
+            description: "Checks diffs: carefully".to_owned(),
+            content: "# Review\n\nRead every line.".to_owned(),
+            tags: Vec::new(),
+        },
+        &domain::lineage::Precondition::Head(head_revision_id(root.path(), &created.id)?),
+    )?;
+    let expected = "---\nname: review\nlicense: 'MIT'\ndescription: \"Checks diffs: carefully\"\n---\n\n# Review\n\nRead every line.\n";
+    assert_eq!(updated.entrypoint_content, expected);
+    assert_ne!(updated.bundle_digest, created.bundle_digest);
+    let canonical = crate::load_resource_files(root.path(), &updated)?;
+    assert_eq!(canonical.files()[0].content, expected.as_bytes());
+    Ok(())
+}

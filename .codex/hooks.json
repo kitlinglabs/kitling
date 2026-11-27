@@ -1,0 +1,40 @@
+{
+  "description": "Keep Rust code checked and technical documentation aligned with the repository.",
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "apply_patch|Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$(git rev-parse --show-toplevel)/.codex/hooks/check-rust-quality.py\"",
+            "timeout": 120,
+            "statusMessage": "Checking Rust formatting and compilation"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$(git rev-parse --show-toplevel)/.codex/hooks/check-docs-drift.py\"",
+            "timeout": 30,
+            "statusMessage": "Checking documentation drift"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$(git rev-parse --show-toplevel)/.codex/hooks/check-rust-quality.py\"",
+            "timeout": 600,
+            "statusMessage": "Running the full Rust quality gate"
+          }
+        ]
+      }
+    ]
+  }
+}

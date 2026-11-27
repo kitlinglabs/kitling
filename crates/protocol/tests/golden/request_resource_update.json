@@ -1,0 +1,12 @@
+{
+  "schema": "kitling.cli/1",
+  "actor": "cli:kitling",
+  "op": "resource_update",
+  "kind": "skill",
+  "selector": "code-review",
+  "if_match": "rev-0001@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "name": "Code Review",
+  "description": "Reviews diffs",
+  "content": "# Review\n",
+  "tags": ["review"]
+}

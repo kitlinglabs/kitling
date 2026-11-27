@@ -1,0 +1,6 @@
+# Claude Code runs !`command` when the skill loads, before the user sees anything.
+
+[[flags]]
+kind = "shell-injection"
+path = "SKILL.md"
+line = 7

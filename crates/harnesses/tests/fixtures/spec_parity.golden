@@ -1,0 +1,1217 @@
+# Kitling spec parity golden (compact); format documented in crates/harnesses/src/spec_parity_tests/golden.rs.
+# Regenerate for an intentional change: KITLING_UPDATE_GOLDEN=1 cargo test -p harnesses spec_parity
+= 645e93b7a8eaaac302394d24 static/claude-code
+= 625078f42ff7f76f8ffcb442 static/codex
+= c8b517bded213c00c82498f5 static/cursor
+= 91ad9983817be40f25630539 static/opencode
+= 69dbcf1a3f0676d4e769e4b0 static/deepseek
+= acec5cccaca14e06c016a45c static/pi
+= d177bf65d26f5e58d8a86c15 env-empty
+= 2b1d58160c0ff127c3275db2 env-empty/claude-code
+= 0df8ea7b70f2f49c843bd775 env-empty/codex
+= b97db4c8d38d40fdc5c6c784 env-empty/cursor
+= e9eb9cac974955686f9259f1 env-empty/opencode
+= 03f6c094c246010b5b9ae894 env-empty/deepseek
+= 5a42d65d6c3b8ad4ffd0ba8b env-empty/pi
+= e3b0c44298fc1c149afbf4c8 env-empty/candidates
+= 1bbefc70a92a5810bbae59e9 env-populated
+= 495930129fa1e7c6c0880370 env-populated/claude-code
+= 7f8fbc2197f5ab58595734cb env-populated/codex
+= 8c3e48eaead292ab11779525 env-populated/cursor
+= e7a2e8a0384b53561157860c env-populated/opencode
+= 7ff0649204ec57a79cb46bb5 env-populated/deepseek
+= a3fd5d9d42c979d3c9e3211d env-populated/pi
+= 365330140bb019eec53d7132 env-populated/candidates
+= 13de4b90a1f0011fdc066468 env-overrides
+= 0d8e732f98ddc9f753aeebd9 env-overrides/claude-code
+= 2b32f5eef0aca490e401fed4 env-overrides/codex
+= 8c3e48eaead292ab11779525 env-overrides/cursor
+= 721fa229d5125249d5805865 env-overrides/opencode
+= b0cdb79e35e2678b66c59b96 env-overrides/deepseek
+= c0c6562cb1f378c15f031a9d env-overrides/pi
+= c01af5fd6f210548c70ef81c env-overrides/candidates
++ skill-plain/m1-inherit/claude-code
+    render User
+      root=/skills-root path=skills/code-reviewer primary=SKILL.md directory=true compatibility=Exact
+      note=Uses the shared Agent Skills bundle format.
+      file SKILL.md -> SKILL.md exec=false media=text/markdown
+        |---
+        |name: code-reviewer
+        |description: "Reviews: code # carefully"
+        |---
+        |
+        |# Code Reviewer
+        |
+        |Review the diff.
+        |
+    render Project
+      root=/skills-root path=.claude/skills/code-reviewer primary=SKILL.md directory=true compatibility=Exact
+      note=Uses the shared Agent Skills bundle format.
+      file SKILL.md -> SKILL.md exec=false media=text/markdown
+        |---
+        |name: code-reviewer
+        |description: "Reviews: code # carefully"
+        |---
+        |
+        |# Code Reviewer
+        |
+        |Review the diff.
+        |
++ skill-plain/m1-inherit/codex
+    supplemental agents/openai.yaml media=application/yaml create=false
+        |policy:
+        |  allow_implicit_invocation: true
+        |
+    render User
+      root=/skills-root path=.agents/skills/code-reviewer primary=SKILL.md directory=true compatibility=Exact
+      note=Uses the shared Agent Skills bundle format.
+      file SKILL.md -> SKILL.md exec=false media=text/markdown
+        |---
+        |name: code-reviewer
+        |description: "Reviews: code # carefully"
+        |---
+        |
+        |# Code Reviewer
+        |
+        |Review the diff.
+        |
+    render Project
+      root=/skills-root path=.agents/skills/code-reviewer primary=SKILL.md directory=true compatibility=Exact
+      note=Uses the shared Agent Skills bundle format.
+      file SKILL.md -> SKILL.md exec=false media=text/markdown
+        |---
+        |name: code-reviewer
+        |description: "Reviews: code # carefully"
+        |---
+        |
+        |# Code Reviewer
+        |
+        |Review the diff.
+        |
++ skill-plain/m1-inherit/cursor
+    render User
+      root=/skills-root path=skills/code-reviewer primary=SKILL.md directory=true compatibility=Exact
+      note=Uses the shared Agent Skills bundle format.
+      file SKILL.md -> SKILL.md exec=false media=text/markdown
+        |---
+        |name: code-reviewer
+        |description: "Reviews: code # carefully"
+        |---
+        |
+        |# Code Reviewer
+        |
+        |Review the diff.
+        |
+    render Project
+      root=/skills-root path=.cursor/skills/code-reviewer primary=SKILL.md directory=true compatibility=Exact
+      note=Uses the shared Agent Skills bundle format.
+      file SKILL.md -> SKILL.md exec=false media=text/markdown
+        |---
+        |name: code-reviewer
+        |description: "Reviews: code # carefully"
+        |---
+        |
+        |# Code Reviewer
+        |
+        |Review the diff.
+        |
++ skill-plain/m1-inherit/opencode
+    render User
+      root=/skills-root path=skills/code-reviewer primary=SKILL.md directory=true compatibility=Exact
+      note=Uses the shared Agent Skills bundle format.
+      file SKILL.md -> SKILL.md exec=false media=text/markdown
+        |---
+        |name: code-reviewer
+        |description: "Reviews: code # carefully"
+        |---
+        |
+        |# Code Reviewer
+        |
+        |Review the diff.
+        |
+    render Project
+      root=/skills-root path=.opencode/skills/code-reviewer primary=SKILL.md directory=true compatibility=Exact
+      note=Uses the shared Agent Skills bundle format.
+      file SKILL.md -> SKILL.md exec=false media=text/markdown
+        |---
+        |name: code-reviewer
+        |description: "Reviews: code # carefully"
+        |---
+        |
+        |# Code Reviewer
+        |
+        |Review the diff.
+        |
++ skill-plain/m1-inherit/deepseek
+    render User
+      root=/skills-root path=skills/code-reviewer primary=SKILL.md directory=true compatibility=Exact
+      note=Uses the shared Agent Skills bundle format.
+      file SKILL.md -> SKILL.md exec=false media=text/markdown
+        |---
+        |name: code-reviewer
+        |description: "Reviews: code # carefully"
+        |---
+        |
+        |# Code Reviewer
+        |
+        |Review the diff.
+        |
+    render Project
+      root=/skills-root path=.dsh/skills/code-reviewer primary=SKILL.md directory=true compatibility=Exact
+      note=Uses the shared Agent Skills bundle format.
+      file SKILL.md -> SKILL.md exec=false media=text/markdown
+        |---
+        |name: code-reviewer
+        |description: "Reviews: code # carefully"
+        |---
+        |
+        |# Code Reviewer
+        |
+        |Review the diff.
+        |
++ skill-plain/m1-inherit/pi
+    render User
+      root=/skills-root path=skills/code-reviewer primary=SKILL.md directory=true compatibility=Exact
+      note=Uses the shared Agent Skills bundle format.
+      file SKILL.md -> SKILL.md exec=false media=text/markdown
+        |---
+        |name: code-reviewer
+        |description: "Reviews: code # carefully"
+        |---
+        |
+        |# Code Reviewer
+        |
+        |Review the diff.
+        |
+    render Project
+      root=/skills-root path=.pi/skills/code-reviewer primary=SKILL.md directory=true compatibility=Exact
+      note=Uses the shared Agent Skills bundle format.
+      file SKILL.md -> SKILL.md exec=false media=text/markdown
+        |---
+        |name: code-reviewer
+        |description: "Reviews: code # carefully"
+        |---
+        |
+        |# Code Reviewer
+        |
+        |Review the diff.
+        |
++ shared/skill-plain/m1-inherit/codex+claude-code
+      root=/root path=.agents/skills/code-reviewer primary=SKILL.md directory=true compatibility=Exact
+      note=Uses the shared Agent Skills bundle format.
+      file SKILL.md -> SKILL.md exec=false media=text/markdown
+        |---
+        |name: code-reviewer
+        |description: "Reviews: code # carefully"
+        |---
+        |
+        |# Code Reviewer
+        |
+        |Review the diff.
+        |
+= f661e29f71ca9157cb4667f8 shared/skill-plain/m1-inherit/claude-code+codex
+= f661e29f71ca9157cb4667f8 shared/skill-plain/m1-inherit/claude-code+cursor
+= 709091a0b8a6e1af3b8b4e06 shared/skill-plain/m1-inherit/codex+opencode
+= f661e29f71ca9157cb4667f8 shared/skill-plain/m1-inherit/deepseek+claude-code
+= f1d38ada1f4dc9cedad38441 skill-plain/m1-allow/claude-code
+= 2cac1953125822681094987e skill-plain/m1-allow/codex
+= ed38d2c20f321893f61840b7 skill-plain/m1-allow/cursor
+= 08859036b925c83bd5030e52 skill-plain/m1-allow/opencode
+= 5a11845bc4190df2064929c7 skill-plain/m1-allow/deepseek
+= 7cea20e91cd2605c4ff00288 skill-plain/m1-allow/pi
+= 3f9f26f964763c656b8fd99d shared/skill-plain/m1-allow/codex+claude-code
+= 2418a771bd488a25b8abcc56 shared/skill-plain/m1-allow/claude-code+codex
+= 2418a771bd488a25b8abcc56 shared/skill-plain/m1-allow/claude-code+cursor
+= 3f9f26f964763c656b8fd99d shared/skill-plain/m1-allow/codex+opencode
+= 2418a771bd488a25b8abcc56 shared/skill-plain/m1-allow/deepseek+claude-code
+= feef690f2fff4950b66b0abc skill-plain/m1-deny/claude-code
+= d173fef77a0505a89185ca09 skill-plain/m1-deny/codex
+= ed38d2c20f321893f61840b7 skill-plain/m1-deny/cursor
+= 08859036b925c83bd5030e52 skill-plain/m1-deny/opencode
+= 3b0536a99ca053831d3493a3 skill-plain/m1-deny/deepseek
+= 7cea20e91cd2605c4ff00288 skill-plain/m1-deny/pi
+= f145b2a874ef8058525f5a75 shared/skill-plain/m1-deny/codex+claude-code
+= 312a62779ee3dd12c482a3c8 shared/skill-plain/m1-deny/claude-code+codex
+= 312a62779ee3dd12c482a3c8 shared/skill-plain/m1-deny/claude-code+cursor
+= f145b2a874ef8058525f5a75 shared/skill-plain/m1-deny/codex+opencode
+= 312a62779ee3dd12c482a3c8 shared/skill-plain/m1-deny/deepseek+claude-code
+= fbfb3410b49ca6c10c8b440d skill-plain/m0-inherit/claude-code
+= 2d482a94e8e632f249031230 skill-plain/m0-inherit/codex
+= 7ec7015e3429f043b0536479 skill-plain/m0-inherit/cursor
+= 78c8bb90539901eeae57767d skill-plain/m0-inherit/opencode
+= 31e930950c3a3fdf1168aa76 skill-plain/m0-inherit/deepseek
+= 63e7b83423352656033aa762 skill-plain/m0-inherit/pi
+= 3d79f16d42ff6c87833cbbc9 shared/skill-plain/m0-inherit/codex+claude-code
+= 22a9d9a76b8859454d0ddfd8 shared/skill-plain/m0-inherit/claude-code+codex
+= e7d330c2dee399d49c280fd5 shared/skill-plain/m0-inherit/claude-code+cursor
+= 3864ae9a795b441a6e9530f3 shared/skill-plain/m0-inherit/codex+opencode
+= e7d330c2dee399d49c280fd5 shared/skill-plain/m0-inherit/deepseek+claude-code
+= 92b664a1140ca462f9a46d8a skill-plain/m0-allow/claude-code
+= 17fb86ab154ed4de9e9aea24 skill-plain/m0-allow/codex
+= 7f41cb61c342ab1aaf492084 skill-plain/m0-allow/cursor
+= 0360a233d957a4c8b1a54e12 skill-plain/m0-allow/opencode
+= 0d8fddbc08d911183402fc57 skill-plain/m0-allow/deepseek
+= 0963259fc8372580ee0da486 skill-plain/m0-allow/pi
+= fbd3f7cd38894aab33e40bbe shared/skill-plain/m0-allow/codex+claude-code
+= 4f7b77c319300c4b243e72e6 shared/skill-plain/m0-allow/claude-code+codex
+= 934b7ce9c48553f3b97a709c shared/skill-plain/m0-allow/claude-code+cursor
+= 958f6e255e322981e83ab86d shared/skill-plain/m0-allow/codex+opencode
+= 934b7ce9c48553f3b97a709c shared/skill-plain/m0-allow/deepseek+claude-code
+= 55b2ca41bf068b5fde87e41c skill-plain/m0-deny/claude-code
+= 01019b5eb9306b6a8d4b4c91 skill-plain/m0-deny/codex
+= 7f41cb61c342ab1aaf492084 skill-plain/m0-deny/cursor
+= 0360a233d957a4c8b1a54e12 skill-plain/m0-deny/opencode
+= 1009b5f62dc574666cfa6d60 skill-plain/m0-deny/deepseek
+= 0963259fc8372580ee0da486 skill-plain/m0-deny/pi
+= f38f1c8bc8c1a42aaa03ebe6 shared/skill-plain/m0-deny/codex+claude-code
+= 112ab9c4a6fe0f49a75e748f shared/skill-plain/m0-deny/claude-code+codex
+= f57f064e5f8bcaf6404fba10 shared/skill-plain/m0-deny/claude-code+cursor
+= f39d26b370cec44617a9b0da shared/skill-plain/m0-deny/codex+opencode
+= f57f064e5f8bcaf6404fba10 shared/skill-plain/m0-deny/deepseek+claude-code
+= 4a5dfc90124ea575db230db0 skill-frontmatter/m1-inherit/claude-code
+= 23ad21eacfc04a65bfb5e7ee skill-frontmatter/m1-inherit/codex
+= 6fc471ceeced7040856276b1 skill-frontmatter/m1-inherit/cursor
+= 7119affb916294a8d60aee96 skill-frontmatter/m1-inherit/opencode
+= 1ff9b3849a1575437a4f9f18 skill-frontmatter/m1-inherit/deepseek
+= 3572de63e4da85ff8d7ff1c8 skill-frontmatter/m1-inherit/pi
+= 1d568e2a6aadb82d193f0294 shared/skill-frontmatter/m1-inherit/codex+claude-code
+= 763c4db8e08eb06ea672e785 shared/skill-frontmatter/m1-inherit/claude-code+codex
+= 763c4db8e08eb06ea672e785 shared/skill-frontmatter/m1-inherit/claude-code+cursor
+= 1d568e2a6aadb82d193f0294 shared/skill-frontmatter/m1-inherit/codex+opencode
+= 763c4db8e08eb06ea672e785 shared/skill-frontmatter/m1-inherit/deepseek+claude-code
+= f0ba235ba2eac49e2bd3cd9a skill-frontmatter/m1-allow/claude-code
+= 6cccc0c0850fcbbcba177e37 skill-frontmatter/m1-allow/codex
+= df57b8f8d7226348d6c3688d skill-frontmatter/m1-allow/cursor
+= 48380e6a9815e8fdba67d7fe skill-frontmatter/m1-allow/opencode
+= 6bb56ca1ef7b0935ef902ee9 skill-frontmatter/m1-allow/deepseek
+= 4cfb2d2cc4823e66c951a798 skill-frontmatter/m1-allow/pi
+= c767bc45532112a65e74d612 shared/skill-frontmatter/m1-allow/codex+claude-code
+= 13749912a3658a3ee6d80461 shared/skill-frontmatter/m1-allow/claude-code+codex
+= 13749912a3658a3ee6d80461 shared/skill-frontmatter/m1-allow/claude-code+cursor
+= c767bc45532112a65e74d612 shared/skill-frontmatter/m1-allow/codex+opencode
+= 13749912a3658a3ee6d80461 shared/skill-frontmatter/m1-allow/deepseek+claude-code
+= 7b7cba18872e96fc02831543 skill-frontmatter/m1-deny/claude-code
+= 73a5c266d62282cbc7d906ce skill-frontmatter/m1-deny/codex
+= df57b8f8d7226348d6c3688d skill-frontmatter/m1-deny/cursor
+= 48380e6a9815e8fdba67d7fe skill-frontmatter/m1-deny/opencode
+= 886dc5aa8ee9df6fee0b62d0 skill-frontmatter/m1-deny/deepseek
+= 4cfb2d2cc4823e66c951a798 skill-frontmatter/m1-deny/pi
+= c5b60a4122bcaaa6d838d277 shared/skill-frontmatter/m1-deny/codex+claude-code
+= ce28ef6914151d236b9a6f62 shared/skill-frontmatter/m1-deny/claude-code+codex
+= ce28ef6914151d236b9a6f62 shared/skill-frontmatter/m1-deny/claude-code+cursor
+= c5b60a4122bcaaa6d838d277 shared/skill-frontmatter/m1-deny/codex+opencode
+= ce28ef6914151d236b9a6f62 shared/skill-frontmatter/m1-deny/deepseek+claude-code
+= d6e32de5b375a5e1df23b7a7 skill-frontmatter/m0-inherit/claude-code
+= 2c5c6f3d5e425d29067f3553 skill-frontmatter/m0-inherit/codex
+= 667e497a163fa235d1146621 skill-frontmatter/m0-inherit/cursor
+= 475c8f9aedbc268fae3cfbcd skill-frontmatter/m0-inherit/opencode
+= a29231bff8b7910ebac5075e skill-frontmatter/m0-inherit/deepseek
+= 3d555e4b883d0ee3df94b1fb skill-frontmatter/m0-inherit/pi
+= 9150d5311cb87ad9f5927331 shared/skill-frontmatter/m0-inherit/codex+claude-code
+= cbac96e8259e361107d15971 shared/skill-frontmatter/m0-inherit/claude-code+codex
+= 730c026167bac22508b04be5 shared/skill-frontmatter/m0-inherit/claude-code+cursor
+= b034da794bdf81e32109055a shared/skill-frontmatter/m0-inherit/codex+opencode
+= 730c026167bac22508b04be5 shared/skill-frontmatter/m0-inherit/deepseek+claude-code
+= fa879165a6c1947477b04dbb skill-frontmatter/m0-allow/claude-code
+= eb8e59abfad6e17f82fef353 skill-frontmatter/m0-allow/codex
+= 02c2d0d7d98d66a34068fd09 skill-frontmatter/m0-allow/cursor
+= b341dcecb3007c7725d5b826 skill-frontmatter/m0-allow/opencode
+= bd89b128e304875232ecb1b3 skill-frontmatter/m0-allow/deepseek
+= 4c5d907d954e8f605f152b3a skill-frontmatter/m0-allow/pi
+= 23014f9c665a4cc2ee81e257 shared/skill-frontmatter/m0-allow/codex+claude-code
+= 1989ac9b2962234084984254 shared/skill-frontmatter/m0-allow/claude-code+codex
+= 18c0be6e642ac2a288bf9932 shared/skill-frontmatter/m0-allow/claude-code+cursor
+= 333b291ced372b51d2db79fc shared/skill-frontmatter/m0-allow/codex+opencode
+= 18c0be6e642ac2a288bf9932 shared/skill-frontmatter/m0-allow/deepseek+claude-code
+= 47ac2cfed142f6c54995e1af skill-frontmatter/m0-deny/claude-code
+= 4c6cc6c60b2f787b7557259d skill-frontmatter/m0-deny/codex
+= 02c2d0d7d98d66a34068fd09 skill-frontmatter/m0-deny/cursor
+= b341dcecb3007c7725d5b826 skill-frontmatter/m0-deny/opencode
+= 7a54e0169954d1279cad6c40 skill-frontmatter/m0-deny/deepseek
+= 4c5d907d954e8f605f152b3a skill-frontmatter/m0-deny/pi
+= 3d34665c77c11200df44e53a shared/skill-frontmatter/m0-deny/codex+claude-code
+= f67e0f899103fbce6f1222f7 shared/skill-frontmatter/m0-deny/claude-code+codex
+= 465306e3cff416747789070b shared/skill-frontmatter/m0-deny/claude-code+cursor
+= 0dd749a7800701594fd673d0 shared/skill-frontmatter/m0-deny/codex+opencode
+= 465306e3cff416747789070b shared/skill-frontmatter/m0-deny/deepseek+claude-code
+= d8a398d2e9e63a6824882e16 skill-partial-frontmatter/m1-inherit/claude-code
+= babcae1965d0a3439cfdc710 skill-partial-frontmatter/m1-inherit/codex
+= 6786ac46cdcab47bf48ee782 skill-partial-frontmatter/m1-inherit/cursor
+= afaf9712b694cbebc0f402d3 skill-partial-frontmatter/m1-inherit/opencode
+= f57b1340b00a64f33b90602e skill-partial-frontmatter/m1-inherit/deepseek
+= 47512806dadc7fda6491e20a skill-partial-frontmatter/m1-inherit/pi
+= bfa390a9827b71dd50cb4ea3 shared/skill-partial-frontmatter/m1-inherit/codex+claude-code
+= 70296d3f5bd85b8c8801f608 shared/skill-partial-frontmatter/m1-inherit/claude-code+codex
+= 70296d3f5bd85b8c8801f608 shared/skill-partial-frontmatter/m1-inherit/claude-code+cursor
+= bfa390a9827b71dd50cb4ea3 shared/skill-partial-frontmatter/m1-inherit/codex+opencode
+= 70296d3f5bd85b8c8801f608 shared/skill-partial-frontmatter/m1-inherit/deepseek+claude-code
+= eed7e086a5f8f16bf7f532da skill-partial-frontmatter/m1-allow/claude-code
+= f8a2216e1ef041d4abad038c skill-partial-frontmatter/m1-allow/codex
+= 8ef381035d92b515252c8a25 skill-partial-frontmatter/m1-allow/cursor
+= 41977b6159d7878f18537589 skill-partial-frontmatter/m1-allow/opencode
+= 022ba8fb53e771a2528fcf53 skill-partial-frontmatter/m1-allow/deepseek
+= 063de977911764332daef649 skill-partial-frontmatter/m1-allow/pi
+= 3e81b0a431cc9ea680e39805 shared/skill-partial-frontmatter/m1-allow/codex+claude-code
+= ffae1c9eaee2c91df2f45a3c shared/skill-partial-frontmatter/m1-allow/claude-code+codex
+= ffae1c9eaee2c91df2f45a3c shared/skill-partial-frontmatter/m1-allow/claude-code+cursor
+= 3e81b0a431cc9ea680e39805 shared/skill-partial-frontmatter/m1-allow/codex+opencode
+= ffae1c9eaee2c91df2f45a3c shared/skill-partial-frontmatter/m1-allow/deepseek+claude-code
+= a4356364c302e6020d00641b skill-partial-frontmatter/m1-deny/claude-code
+= 005ec0bf1da4c770d2404379 skill-partial-frontmatter/m1-deny/codex
+= 8ef381035d92b515252c8a25 skill-partial-frontmatter/m1-deny/cursor
+= 41977b6159d7878f18537589 skill-partial-frontmatter/m1-deny/opencode
+= e8af9ad06bf404b5c20f0432 skill-partial-frontmatter/m1-deny/deepseek
+= 063de977911764332daef649 skill-partial-frontmatter/m1-deny/pi
+= 3be50b967ced0953bd1517f5 shared/skill-partial-frontmatter/m1-deny/codex+claude-code
+= 76c140bebdee4b7ea53349e6 shared/skill-partial-frontmatter/m1-deny/claude-code+codex
+= 76c140bebdee4b7ea53349e6 shared/skill-partial-frontmatter/m1-deny/claude-code+cursor
+= 3be50b967ced0953bd1517f5 shared/skill-partial-frontmatter/m1-deny/codex+opencode
+= 76c140bebdee4b7ea53349e6 shared/skill-partial-frontmatter/m1-deny/deepseek+claude-code
+= 3e7679a5b8ad5e148bd55a81 skill-partial-frontmatter/m0-inherit/claude-code
+= 855ed66e5d1159ac1af310d9 skill-partial-frontmatter/m0-inherit/codex
+= f52589a0404f36e3d8f80743 skill-partial-frontmatter/m0-inherit/cursor
+= 1529f7d013b419ad4443b4ff skill-partial-frontmatter/m0-inherit/opencode
+= 0f8a7b8e1cde18c9becfa421 skill-partial-frontmatter/m0-inherit/deepseek
+= 130701310c63fb0294336d91 skill-partial-frontmatter/m0-inherit/pi
+= 37ae5dfce0ffd5976f61a8fc shared/skill-partial-frontmatter/m0-inherit/codex+claude-code
+= 391f6a313cfb47655aef7f62 shared/skill-partial-frontmatter/m0-inherit/claude-code+codex
+= cefc208a044e1bd611dfc04f shared/skill-partial-frontmatter/m0-inherit/claude-code+cursor
+= 69759167427fbf49196b5b3c shared/skill-partial-frontmatter/m0-inherit/codex+opencode
+= cefc208a044e1bd611dfc04f shared/skill-partial-frontmatter/m0-inherit/deepseek+claude-code
+= 55526dbaacbdfb469c737b95 skill-partial-frontmatter/m0-allow/claude-code
+= 49f58a51d2acb6251ba9c945 skill-partial-frontmatter/m0-allow/codex
+= 216d306e44fa40331bf1d059 skill-partial-frontmatter/m0-allow/cursor
+= 15e756b6f255b986d2819b83 skill-partial-frontmatter/m0-allow/opencode
+= 7ff36653de704f2f2e67c740 skill-partial-frontmatter/m0-allow/deepseek
+= c6537e46411f2e980ef7ceeb skill-partial-frontmatter/m0-allow/pi
+= 062dda953bfdc4950f47464d shared/skill-partial-frontmatter/m0-allow/codex+claude-code
+= 43740441bdd1f80c02589576 shared/skill-partial-frontmatter/m0-allow/claude-code+codex
+= 9082e15abd1d9b8942e5e5ce shared/skill-partial-frontmatter/m0-allow/claude-code+cursor
+= 79d014c01d06aab2e422a0b7 shared/skill-partial-frontmatter/m0-allow/codex+opencode
+= 9082e15abd1d9b8942e5e5ce shared/skill-partial-frontmatter/m0-allow/deepseek+claude-code
+= 44d769b28dcab34cc6e293e8 skill-partial-frontmatter/m0-deny/claude-code
+= c89f269e2c5d9ef6b7a2a1ab skill-partial-frontmatter/m0-deny/codex
+= 216d306e44fa40331bf1d059 skill-partial-frontmatter/m0-deny/cursor
+= 15e756b6f255b986d2819b83 skill-partial-frontmatter/m0-deny/opencode
+= e3bb2709c26746f9805c4a07 skill-partial-frontmatter/m0-deny/deepseek
+= c6537e46411f2e980ef7ceeb skill-partial-frontmatter/m0-deny/pi
+= 8b676949d2b82d74ed5d6499 shared/skill-partial-frontmatter/m0-deny/codex+claude-code
+= c9cc84ca5dba7a78379151e4 shared/skill-partial-frontmatter/m0-deny/claude-code+codex
+= eebbffc846d02a5065a30850 shared/skill-partial-frontmatter/m0-deny/claude-code+cursor
+= 8983dfa7c7c13bd04999caf8 shared/skill-partial-frontmatter/m0-deny/codex+opencode
+= eebbffc846d02a5065a30850 shared/skill-partial-frontmatter/m0-deny/deepseek+claude-code
+= e974912f6923d8b968bb9603 skill-openai-no-policy/m1-inherit/claude-code
+= 90ba29bf0743f71182f8d70b skill-openai-no-policy/m1-inherit/codex
+= a540a1e0a8d09d1805cf8123 skill-openai-no-policy/m1-inherit/cursor
+= c02cb9ce5ace3181f27ac254 skill-openai-no-policy/m1-inherit/opencode
+= b3bcbaaef51e712d87c04318 skill-openai-no-policy/m1-inherit/deepseek
+= 2e0e8154f49d4aa2a95782d0 skill-openai-no-policy/m1-inherit/pi
+= a5426fb9feb91aa6f111c3a4 shared/skill-openai-no-policy/m1-inherit/codex+claude-code
+= 105015bee69894e6fa028964 shared/skill-openai-no-policy/m1-inherit/claude-code+codex
+= a3ec8812d8c9482485434f3d shared/skill-openai-no-policy/m1-inherit/claude-code+cursor
+= a5426fb9feb91aa6f111c3a4 shared/skill-openai-no-policy/m1-inherit/codex+opencode
+= a3ec8812d8c9482485434f3d shared/skill-openai-no-policy/m1-inherit/deepseek+claude-code
+= b5b95c2a9c91d9d36564b6ac skill-openai-no-policy/m1-allow/claude-code
+= 9f9368b98423aecfe0a6607d skill-openai-no-policy/m1-allow/codex
+= 234b74edfc670ccd6ee6b018 skill-openai-no-policy/m1-allow/cursor
+= 82d66f07405bcae25a095ee7 skill-openai-no-policy/m1-allow/opencode
+= 4d77b56ada621923624987f1 skill-openai-no-policy/m1-allow/deepseek
+= 8a4250b1b834c314b9b5d514 skill-openai-no-policy/m1-allow/pi
+= 8ea0e384582eab11fc754da6 shared/skill-openai-no-policy/m1-allow/codex+claude-code
+= 878d63b6d69c1ce58f58a5fa shared/skill-openai-no-policy/m1-allow/claude-code+codex
+= f084d78dec76fdb15dc0799c shared/skill-openai-no-policy/m1-allow/claude-code+cursor
+= 8ea0e384582eab11fc754da6 shared/skill-openai-no-policy/m1-allow/codex+opencode
+= f084d78dec76fdb15dc0799c shared/skill-openai-no-policy/m1-allow/deepseek+claude-code
+= 3a99a26cab7aef26f36e4d11 skill-openai-no-policy/m1-deny/claude-code
+= c164c132fed56f93800a5744 skill-openai-no-policy/m1-deny/codex
+= 234b74edfc670ccd6ee6b018 skill-openai-no-policy/m1-deny/cursor
+= 82d66f07405bcae25a095ee7 skill-openai-no-policy/m1-deny/opencode
+= 499be79bfe789ee20b7c42c2 skill-openai-no-policy/m1-deny/deepseek
+= 8a4250b1b834c314b9b5d514 skill-openai-no-policy/m1-deny/pi
+= 2901519e086c1ed4fd31251d shared/skill-openai-no-policy/m1-deny/codex+claude-code
+= 3f48ed65035433744295eb12 shared/skill-openai-no-policy/m1-deny/claude-code+codex
+= 2ee404301624160caf12e6bc shared/skill-openai-no-policy/m1-deny/claude-code+cursor
+= 2901519e086c1ed4fd31251d shared/skill-openai-no-policy/m1-deny/codex+opencode
+= 2ee404301624160caf12e6bc shared/skill-openai-no-policy/m1-deny/deepseek+claude-code
+= a5f9ccf6fce19e46d5e0cb24 skill-openai-no-policy/m0-inherit/claude-code
+= 457dfe3073397115bc8d24a1 skill-openai-no-policy/m0-inherit/codex
+= cbc33ae2ffed6bab4503e34d skill-openai-no-policy/m0-inherit/cursor
+= 66e292c148eba268e70d4e5d skill-openai-no-policy/m0-inherit/opencode
+= cfd6475df1a89ddcf8f2913f skill-openai-no-policy/m0-inherit/deepseek
+= e1d83eda54d3d77f919f3023 skill-openai-no-policy/m0-inherit/pi
+= 060c2bc9c30004c467d11e20 shared/skill-openai-no-policy/m0-inherit/codex+claude-code
+= 7e0ba5a1ed16ff0b83e5dc96 shared/skill-openai-no-policy/m0-inherit/claude-code+codex
+= 2394a9f38282cf91e0c5a99f shared/skill-openai-no-policy/m0-inherit/claude-code+cursor
+= 1cb9394c7e977a36da970d0d shared/skill-openai-no-policy/m0-inherit/codex+opencode
+= 2394a9f38282cf91e0c5a99f shared/skill-openai-no-policy/m0-inherit/deepseek+claude-code
+= 5eb9b0d57e92b4d007f3bbba skill-openai-no-policy/m0-allow/claude-code
+= 0d0f91ac460148129b4383d7 skill-openai-no-policy/m0-allow/codex
+= 251ddbfaddfd67652894ac86 skill-openai-no-policy/m0-allow/cursor
+= 5eb99482cfb732e01e82c26d skill-openai-no-policy/m0-allow/opencode
+= d7bb9d67d490d4257b59d6da skill-openai-no-policy/m0-allow/deepseek
+= 8fdd8dc2a7fb70984d404c2a skill-openai-no-policy/m0-allow/pi
+= b8bd18f74c834a6f0efcec47 shared/skill-openai-no-policy/m0-allow/codex+claude-code
+= 9cbe1446e5d5a9646fdc4d96 shared/skill-openai-no-policy/m0-allow/claude-code+codex
+= 90710470097c8e4514fafd03 shared/skill-openai-no-policy/m0-allow/claude-code+cursor
+= 6d0e6a77678ad743a23c6e03 shared/skill-openai-no-policy/m0-allow/codex+opencode
+= 90710470097c8e4514fafd03 shared/skill-openai-no-policy/m0-allow/deepseek+claude-code
+= 6c2a220fd7f23cba47fd113d skill-openai-no-policy/m0-deny/claude-code
+= c10490418fbd742f89487b53 skill-openai-no-policy/m0-deny/codex
+= 251ddbfaddfd67652894ac86 skill-openai-no-policy/m0-deny/cursor
+= 5eb99482cfb732e01e82c26d skill-openai-no-policy/m0-deny/opencode
+= b87f94aa42b29e3978aa3cac skill-openai-no-policy/m0-deny/deepseek
+= 8fdd8dc2a7fb70984d404c2a skill-openai-no-policy/m0-deny/pi
+= 79c40ff7b5b7f0683101cd5e shared/skill-openai-no-policy/m0-deny/codex+claude-code
+= d92d18d5081ef31cd9a430ee shared/skill-openai-no-policy/m0-deny/claude-code+codex
+= d6a77d6b674e4473eb106a2a shared/skill-openai-no-policy/m0-deny/claude-code+cursor
+= a8d6738555afb14ee2a2e863 shared/skill-openai-no-policy/m0-deny/codex+opencode
+= d6a77d6b674e4473eb106a2a shared/skill-openai-no-policy/m0-deny/deepseek+claude-code
+= 1457147d0427811ac69953b5 skill-executable-extra/m1-inherit/claude-code
+= 0ace64810829e5298aa62796 skill-executable-extra/m1-inherit/codex
+= 3b87d90792bb38baff275410 skill-executable-extra/m1-inherit/cursor
+= 21b0ead96dee3bbb6b229657 skill-executable-extra/m1-inherit/opencode
+= 5440d505b08f3bfc6d4813d5 skill-executable-extra/m1-inherit/deepseek
+= b9969a7477241766c54b38a7 skill-executable-extra/m1-inherit/pi
+= 4e227bfa30f31b0c255759b4 shared/skill-executable-extra/m1-inherit/codex+claude-code
+= 62b3f243eb5e10187522e9ca shared/skill-executable-extra/m1-inherit/claude-code+codex
+= 62b3f243eb5e10187522e9ca shared/skill-executable-extra/m1-inherit/claude-code+cursor
+= 4e227bfa30f31b0c255759b4 shared/skill-executable-extra/m1-inherit/codex+opencode
+= 62b3f243eb5e10187522e9ca shared/skill-executable-extra/m1-inherit/deepseek+claude-code
+= 921f51e60f4576f3f8d8777a skill-executable-extra/m1-allow/claude-code
+= eb93121d886615ed8a53b675 skill-executable-extra/m1-allow/codex
+= fb0b087b1ed0eaef507d87b3 skill-executable-extra/m1-allow/cursor
+= 5a7aba6b736d38b87f84e226 skill-executable-extra/m1-allow/opencode
+= d103b4f0e24c49585ed0c253 skill-executable-extra/m1-allow/deepseek
+= 9987e7d250a78cf729483818 skill-executable-extra/m1-allow/pi
+= d789c006e07235521dfa1cb0 shared/skill-executable-extra/m1-allow/codex+claude-code
+= 4684999065819986546fe3ac shared/skill-executable-extra/m1-allow/claude-code+codex
+= 4684999065819986546fe3ac shared/skill-executable-extra/m1-allow/claude-code+cursor
+= d789c006e07235521dfa1cb0 shared/skill-executable-extra/m1-allow/codex+opencode
+= 4684999065819986546fe3ac shared/skill-executable-extra/m1-allow/deepseek+claude-code
+= 61e637686a57e4a0328a085e skill-executable-extra/m1-deny/claude-code
+= 44347ac09768259c810c7bfa skill-executable-extra/m1-deny/codex
+= fb0b087b1ed0eaef507d87b3 skill-executable-extra/m1-deny/cursor
+= 5a7aba6b736d38b87f84e226 skill-executable-extra/m1-deny/opencode
+= 8f7f0cfddaa8c576a44fedca skill-executable-extra/m1-deny/deepseek
+= 9987e7d250a78cf729483818 skill-executable-extra/m1-deny/pi
+= 45175c6a37f2d86d66cb1d81 shared/skill-executable-extra/m1-deny/codex+claude-code
+= b64252f7e84ccd192b7a919a shared/skill-executable-extra/m1-deny/claude-code+codex
+= b64252f7e84ccd192b7a919a shared/skill-executable-extra/m1-deny/claude-code+cursor
+= 45175c6a37f2d86d66cb1d81 shared/skill-executable-extra/m1-deny/codex+opencode
+= b64252f7e84ccd192b7a919a shared/skill-executable-extra/m1-deny/deepseek+claude-code
+= fce44b46e83307ffc749b92b skill-executable-extra/m0-inherit/claude-code
+= e7e82e077e2b17174e226d19 skill-executable-extra/m0-inherit/codex
+= a60bf235adf09eb53bafcf6b skill-executable-extra/m0-inherit/cursor
+= 7beff5e46dc8cea5b7ca4778 skill-executable-extra/m0-inherit/opencode
+= 414c18373b8c54f3e6344acb skill-executable-extra/m0-inherit/deepseek
+= 1fdb9ae5bfff35200d225314 skill-executable-extra/m0-inherit/pi
+= 84336ca910ecc116e0123360 shared/skill-executable-extra/m0-inherit/codex+claude-code
+= b45578dbeed0f7b40907a27f shared/skill-executable-extra/m0-inherit/claude-code+codex
+= 39783e5d67246bf5bfcc4717 shared/skill-executable-extra/m0-inherit/claude-code+cursor
+= 033220d5029f4dba74048f45 shared/skill-executable-extra/m0-inherit/codex+opencode
+= 39783e5d67246bf5bfcc4717 shared/skill-executable-extra/m0-inherit/deepseek+claude-code
+= fe6aeaa4e59f863dbbe078a0 skill-executable-extra/m0-allow/claude-code
+= 04226dd3d0c0cd0c71cd6163 skill-executable-extra/m0-allow/codex
+= 6071ced840b1c387585e0d0b skill-executable-extra/m0-allow/cursor
+= 458e6a22060a4da6a510033d skill-executable-extra/m0-allow/opencode
+= 5e272c9913e2a941e6e516e6 skill-executable-extra/m0-allow/deepseek
+= 8fba9d5a077e4fe6e8b4970c skill-executable-extra/m0-allow/pi
+= 92737b1261e5624491ca0949 shared/skill-executable-extra/m0-allow/codex+claude-code
+= b76c89f61b69881e11981617 shared/skill-executable-extra/m0-allow/claude-code+codex
+= 1c7d4185aff68f4866ce540c shared/skill-executable-extra/m0-allow/claude-code+cursor
+= 3069543d24d52f9d0333e2fc shared/skill-executable-extra/m0-allow/codex+opencode
+= 1c7d4185aff68f4866ce540c shared/skill-executable-extra/m0-allow/deepseek+claude-code
+= bf9dd09315cbc12b94312abd skill-executable-extra/m0-deny/claude-code
+= 060b51a4e35f59ea8d18be3b skill-executable-extra/m0-deny/codex
+= 6071ced840b1c387585e0d0b skill-executable-extra/m0-deny/cursor
+= 458e6a22060a4da6a510033d skill-executable-extra/m0-deny/opencode
+= d3321d1fbfcb22561b9bdd94 skill-executable-extra/m0-deny/deepseek
+= 8fba9d5a077e4fe6e8b4970c skill-executable-extra/m0-deny/pi
+= b2cce1f7805eb3f18b978f0e shared/skill-executable-extra/m0-deny/codex+claude-code
+= 77daa129e16fef78b9cf926f shared/skill-executable-extra/m0-deny/claude-code+codex
+= 363b392a32c399513a56c103 shared/skill-executable-extra/m0-deny/claude-code+cursor
+= 45b5e732556496c8bafa0a60 shared/skill-executable-extra/m0-deny/codex+opencode
+= 363b392a32c399513a56c103 shared/skill-executable-extra/m0-deny/deepseek+claude-code
++ agent-portable/m1-inherit/claude-code
+    agent_document Some(HarnessDocument { content: "---\nname: code-reviewer\ndescription: \"Reviews: code # carefully\"\nmodel: inherit\n---\n\nReview agent instructions.\n", media_type: "text/markdown" })
+    render User
+      root=/agents-root path=agents/code-reviewer.md primary=code-reviewer.md directory=false compatibility=Exact
+      note=Rendered as a native custom-agent definition.
+      file code-reviewer.md -> code-reviewer.md exec=false media=text/markdown
+        |---
+        |name: code-reviewer
+        |description: "Reviews: code # carefully"
+        |model: inherit
+        |---
+        |
+        |Review agent instructions.
+        |
+    render Project
+      root=/agents-root path=.claude/agents/code-reviewer.md primary=code-reviewer.md directory=false compatibility=Exact
+      note=Rendered as a native custom-agent definition.
+      file code-reviewer.md -> code-reviewer.md exec=false media=text/markdown
+        |---
+        |name: code-reviewer
+        |description: "Reviews: code # carefully"
+        |model: inherit
+        |---
+        |
+        |Review agent instructions.
+        |
++ agent-portable/m1-inherit/codex
+    agent_document Some(HarnessDocument { content: "name = \"code_reviewer\"\ndescription = \"Reviews: code # carefully\"\ndeveloper_instructions = \"Review agent instructions.\"\n", media_type: "application/toml" })
+    render User
+      root=/agents-root path=agents/code-reviewer.toml primary=code-reviewer.toml directory=false compatibility=Exact
+      note=Rendered as a native custom-agent definition.
+      file code-reviewer.toml -> code-reviewer.toml exec=false media=application/toml
+        |name = "code_reviewer"
+        |description = "Reviews: code # carefully"
+        |developer_instructions = "Review agent instructions."
+        |
+    render Project
+      root=/agents-root path=.codex/agents/code-reviewer.toml primary=code-reviewer.toml directory=false compatibility=Exact
+      note=Rendered as a native custom-agent definition.
+      file code-reviewer.toml -> code-reviewer.toml exec=false media=application/toml
+        |name = "code_reviewer"
+        |description = "Reviews: code # carefully"
+        |developer_instructions = "Review agent instructions."
+        |
++ agent-portable/m1-inherit/cursor
+    agent_document Some(HarnessDocument { content: "---\nname: code-reviewer\ndescription: \"Reviews: code # carefully\"\nmodel: inherit\n---\n\nReview agent instructions.\n", media_type: "text/markdown" })
+    render User
+      root=/agents-root path=agents/code-reviewer.md primary=code-reviewer.md directory=false compatibility=Mapped
+      note=Mapped to Cursor's custom subagent Markdown format; review tool and model fields.
+      file code-reviewer.md -> code-reviewer.md exec=false media=text/markdown
+        |---
+        |name: code-reviewer
+        |description: "Reviews: code # carefully"
+        |model: inherit
+        |---
+        |
+        |Review agent instructions.
+        |
+    render Project
+      root=/agents-root path=.cursor/agents/code-reviewer.md primary=code-reviewer.md directory=false compatibility=Mapped
+      note=Mapped to Cursor's custom subagent Markdown format; review tool and model fields.
+      file code-reviewer.md -> code-reviewer.md exec=false media=text/markdown
+        |---
+        |name: code-reviewer
+        |description: "Reviews: code # carefully"
+        |model: inherit
+        |---
+        |
+        |Review agent instructions.
+        |
++ agent-portable/m1-inherit/opencode
+    agent_document Some(HarnessDocument { content: "---\ndescription: \"Reviews: code # carefully\"\nmode: subagent\n---\n\nReview agent instructions.\n", media_type: "text/markdown" })
+    render User
+      root=/agents-root path=agents/code-reviewer.md primary=code-reviewer.md directory=false compatibility=Exact
+      note=Rendered as a native custom-agent definition.
+      file code-reviewer.md -> code-reviewer.md exec=false media=text/markdown
+        |---
+        |description: "Reviews: code # carefully"
+        |mode: subagent
+        |---
+        |
+        |Review agent instructions.
+        |
+    render Project
+      root=/agents-root path=.opencode/agents/code-reviewer.md primary=code-reviewer.md directory=false compatibility=Exact
+      note=Rendered as a native custom-agent definition.
+      file code-reviewer.md -> code-reviewer.md exec=false media=text/markdown
+        |---
+        |description: "Reviews: code # carefully"
+        |mode: subagent
+        |---
+        |
+        |Review agent instructions.
+        |
++ agent-portable/m1-inherit/deepseek
+    agent_document None
+    render User
+      error resource kind Agent is unsupported by harness DeepSeek
+    render Project
+      error resource kind Agent is unsupported by harness DeepSeek
++ agent-portable/m1-inherit/pi
+    agent_document None
+    render User
+      error resource kind Agent is unsupported by harness Pi
+    render Project
+      error resource kind Agent is unsupported by harness Pi
+= dbef22c9f581d0b7857a3f85 agent-portable/m1-allow/claude-code
+= 71ef2b298fb7b285eecedc8b agent-portable/m1-allow/codex
+= e8d972c180ba8b9e7a841016 agent-portable/m1-allow/cursor
+= b24da3da5b0fb89f32fc90e8 agent-portable/m1-allow/opencode
+= c48f372bb2ba24b3a9e75d3c agent-portable/m1-allow/deepseek
+= 5166210d55c6a4f974504cae agent-portable/m1-allow/pi
+= dbef22c9f581d0b7857a3f85 agent-portable/m1-deny/claude-code
+= 71ef2b298fb7b285eecedc8b agent-portable/m1-deny/codex
+= e8d972c180ba8b9e7a841016 agent-portable/m1-deny/cursor
+= b24da3da5b0fb89f32fc90e8 agent-portable/m1-deny/opencode
+= c48f372bb2ba24b3a9e75d3c agent-portable/m1-deny/deepseek
+= 5166210d55c6a4f974504cae agent-portable/m1-deny/pi
+= dbef22c9f581d0b7857a3f85 agent-portable/m0-inherit/claude-code
+= 71ef2b298fb7b285eecedc8b agent-portable/m0-inherit/codex
+= e8d972c180ba8b9e7a841016 agent-portable/m0-inherit/cursor
+= b24da3da5b0fb89f32fc90e8 agent-portable/m0-inherit/opencode
+= c48f372bb2ba24b3a9e75d3c agent-portable/m0-inherit/deepseek
+= 5166210d55c6a4f974504cae agent-portable/m0-inherit/pi
+= dbef22c9f581d0b7857a3f85 agent-portable/m0-allow/claude-code
+= 71ef2b298fb7b285eecedc8b agent-portable/m0-allow/codex
+= e8d972c180ba8b9e7a841016 agent-portable/m0-allow/cursor
+= b24da3da5b0fb89f32fc90e8 agent-portable/m0-allow/opencode
+= c48f372bb2ba24b3a9e75d3c agent-portable/m0-allow/deepseek
+= 5166210d55c6a4f974504cae agent-portable/m0-allow/pi
+= dbef22c9f581d0b7857a3f85 agent-portable/m0-deny/claude-code
+= 71ef2b298fb7b285eecedc8b agent-portable/m0-deny/codex
+= e8d972c180ba8b9e7a841016 agent-portable/m0-deny/cursor
+= b24da3da5b0fb89f32fc90e8 agent-portable/m0-deny/opencode
+= c48f372bb2ba24b3a9e75d3c agent-portable/m0-deny/deepseek
+= 5166210d55c6a4f974504cae agent-portable/m0-deny/pi
+= defd86bf99f964f2ffe8158c agent-claude/m1-inherit/claude-code
+= b231ef5dd652fec4567022cf agent-claude/m1-inherit/codex
+= 8a4c827fd9a8a24fe9a2222d agent-claude/m1-inherit/cursor
+= fdf47f8fec9222cca762909c agent-claude/m1-inherit/opencode
+= c48f372bb2ba24b3a9e75d3c agent-claude/m1-inherit/deepseek
+= 5166210d55c6a4f974504cae agent-claude/m1-inherit/pi
+= defd86bf99f964f2ffe8158c agent-claude/m1-allow/claude-code
+= b231ef5dd652fec4567022cf agent-claude/m1-allow/codex
+= 8a4c827fd9a8a24fe9a2222d agent-claude/m1-allow/cursor
+= fdf47f8fec9222cca762909c agent-claude/m1-allow/opencode
+= c48f372bb2ba24b3a9e75d3c agent-claude/m1-allow/deepseek
+= 5166210d55c6a4f974504cae agent-claude/m1-allow/pi
+= defd86bf99f964f2ffe8158c agent-claude/m1-deny/claude-code
+= b231ef5dd652fec4567022cf agent-claude/m1-deny/codex
+= 8a4c827fd9a8a24fe9a2222d agent-claude/m1-deny/cursor
+= fdf47f8fec9222cca762909c agent-claude/m1-deny/opencode
+= c48f372bb2ba24b3a9e75d3c agent-claude/m1-deny/deepseek
+= 5166210d55c6a4f974504cae agent-claude/m1-deny/pi
+= defd86bf99f964f2ffe8158c agent-claude/m0-inherit/claude-code
+= b231ef5dd652fec4567022cf agent-claude/m0-inherit/codex
+= 8a4c827fd9a8a24fe9a2222d agent-claude/m0-inherit/cursor
+= fdf47f8fec9222cca762909c agent-claude/m0-inherit/opencode
+= c48f372bb2ba24b3a9e75d3c agent-claude/m0-inherit/deepseek
+= 5166210d55c6a4f974504cae agent-claude/m0-inherit/pi
+= defd86bf99f964f2ffe8158c agent-claude/m0-allow/claude-code
+= b231ef5dd652fec4567022cf agent-claude/m0-allow/codex
+= 8a4c827fd9a8a24fe9a2222d agent-claude/m0-allow/cursor
+= fdf47f8fec9222cca762909c agent-claude/m0-allow/opencode
+= c48f372bb2ba24b3a9e75d3c agent-claude/m0-allow/deepseek
+= 5166210d55c6a4f974504cae agent-claude/m0-allow/pi
+= defd86bf99f964f2ffe8158c agent-claude/m0-deny/claude-code
+= b231ef5dd652fec4567022cf agent-claude/m0-deny/codex
+= 8a4c827fd9a8a24fe9a2222d agent-claude/m0-deny/cursor
+= fdf47f8fec9222cca762909c agent-claude/m0-deny/opencode
+= c48f372bb2ba24b3a9e75d3c agent-claude/m0-deny/deepseek
+= 5166210d55c6a4f974504cae agent-claude/m0-deny/pi
+= 63791bc483c3486581426bef agent-cursor/m1-inherit/claude-code
+= ecedf113db7408f2c67ef070 agent-cursor/m1-inherit/codex
+= 9cd2618f5e40ecc0a80dcdc2 agent-cursor/m1-inherit/cursor
+= 205162aa5752a6ddb46a6c7a agent-cursor/m1-inherit/opencode
+= c48f372bb2ba24b3a9e75d3c agent-cursor/m1-inherit/deepseek
+= 5166210d55c6a4f974504cae agent-cursor/m1-inherit/pi
+= 63791bc483c3486581426bef agent-cursor/m1-allow/claude-code
+= ecedf113db7408f2c67ef070 agent-cursor/m1-allow/codex
+= 9cd2618f5e40ecc0a80dcdc2 agent-cursor/m1-allow/cursor
+= 205162aa5752a6ddb46a6c7a agent-cursor/m1-allow/opencode
+= c48f372bb2ba24b3a9e75d3c agent-cursor/m1-allow/deepseek
+= 5166210d55c6a4f974504cae agent-cursor/m1-allow/pi
+= 63791bc483c3486581426bef agent-cursor/m1-deny/claude-code
+= ecedf113db7408f2c67ef070 agent-cursor/m1-deny/codex
+= 9cd2618f5e40ecc0a80dcdc2 agent-cursor/m1-deny/cursor
+= 205162aa5752a6ddb46a6c7a agent-cursor/m1-deny/opencode
+= c48f372bb2ba24b3a9e75d3c agent-cursor/m1-deny/deepseek
+= 5166210d55c6a4f974504cae agent-cursor/m1-deny/pi
+= 63791bc483c3486581426bef agent-cursor/m0-inherit/claude-code
+= ecedf113db7408f2c67ef070 agent-cursor/m0-inherit/codex
+= 9cd2618f5e40ecc0a80dcdc2 agent-cursor/m0-inherit/cursor
+= 205162aa5752a6ddb46a6c7a agent-cursor/m0-inherit/opencode
+= c48f372bb2ba24b3a9e75d3c agent-cursor/m0-inherit/deepseek
+= 5166210d55c6a4f974504cae agent-cursor/m0-inherit/pi
+= 63791bc483c3486581426bef agent-cursor/m0-allow/claude-code
+= ecedf113db7408f2c67ef070 agent-cursor/m0-allow/codex
+= 9cd2618f5e40ecc0a80dcdc2 agent-cursor/m0-allow/cursor
+= 205162aa5752a6ddb46a6c7a agent-cursor/m0-allow/opencode
+= c48f372bb2ba24b3a9e75d3c agent-cursor/m0-allow/deepseek
+= 5166210d55c6a4f974504cae agent-cursor/m0-allow/pi
+= 63791bc483c3486581426bef agent-cursor/m0-deny/claude-code
+= ecedf113db7408f2c67ef070 agent-cursor/m0-deny/codex
+= 9cd2618f5e40ecc0a80dcdc2 agent-cursor/m0-deny/cursor
+= 205162aa5752a6ddb46a6c7a agent-cursor/m0-deny/opencode
+= c48f372bb2ba24b3a9e75d3c agent-cursor/m0-deny/deepseek
+= 5166210d55c6a4f974504cae agent-cursor/m0-deny/pi
+= bf5c49e6cb0ccaa8a2718ecf agent-opencode/m1-inherit/claude-code
+= 66763f17117c1fc7c59ed734 agent-opencode/m1-inherit/codex
+= 2c1558758245c1ecc3eeabcb agent-opencode/m1-inherit/cursor
+= 8cb30d662793d8dde0e30919 agent-opencode/m1-inherit/opencode
+= c48f372bb2ba24b3a9e75d3c agent-opencode/m1-inherit/deepseek
+= 5166210d55c6a4f974504cae agent-opencode/m1-inherit/pi
+= bf5c49e6cb0ccaa8a2718ecf agent-opencode/m1-allow/claude-code
+= 66763f17117c1fc7c59ed734 agent-opencode/m1-allow/codex
+= 2c1558758245c1ecc3eeabcb agent-opencode/m1-allow/cursor
+= 8cb30d662793d8dde0e30919 agent-opencode/m1-allow/opencode
+= c48f372bb2ba24b3a9e75d3c agent-opencode/m1-allow/deepseek
+= 5166210d55c6a4f974504cae agent-opencode/m1-allow/pi
+= bf5c49e6cb0ccaa8a2718ecf agent-opencode/m1-deny/claude-code
+= 66763f17117c1fc7c59ed734 agent-opencode/m1-deny/codex
+= 2c1558758245c1ecc3eeabcb agent-opencode/m1-deny/cursor
+= 8cb30d662793d8dde0e30919 agent-opencode/m1-deny/opencode
+= c48f372bb2ba24b3a9e75d3c agent-opencode/m1-deny/deepseek
+= 5166210d55c6a4f974504cae agent-opencode/m1-deny/pi
+= bf5c49e6cb0ccaa8a2718ecf agent-opencode/m0-inherit/claude-code
+= 66763f17117c1fc7c59ed734 agent-opencode/m0-inherit/codex
+= 2c1558758245c1ecc3eeabcb agent-opencode/m0-inherit/cursor
+= 8cb30d662793d8dde0e30919 agent-opencode/m0-inherit/opencode
+= c48f372bb2ba24b3a9e75d3c agent-opencode/m0-inherit/deepseek
+= 5166210d55c6a4f974504cae agent-opencode/m0-inherit/pi
+= bf5c49e6cb0ccaa8a2718ecf agent-opencode/m0-allow/claude-code
+= 66763f17117c1fc7c59ed734 agent-opencode/m0-allow/codex
+= 2c1558758245c1ecc3eeabcb agent-opencode/m0-allow/cursor
+= 8cb30d662793d8dde0e30919 agent-opencode/m0-allow/opencode
+= c48f372bb2ba24b3a9e75d3c agent-opencode/m0-allow/deepseek
+= 5166210d55c6a4f974504cae agent-opencode/m0-allow/pi
+= bf5c49e6cb0ccaa8a2718ecf agent-opencode/m0-deny/claude-code
+= 66763f17117c1fc7c59ed734 agent-opencode/m0-deny/codex
+= 2c1558758245c1ecc3eeabcb agent-opencode/m0-deny/cursor
+= 8cb30d662793d8dde0e30919 agent-opencode/m0-deny/opencode
+= c48f372bb2ba24b3a9e75d3c agent-opencode/m0-deny/deepseek
+= 5166210d55c6a4f974504cae agent-opencode/m0-deny/pi
+= 0137998ddffad4bbd6087a7f agent-codex/m1-inherit/claude-code
+= a241a5297ca43b17ab6ae803 agent-codex/m1-inherit/codex
+= c39c7a4c2f9d95a55a643ca1 agent-codex/m1-inherit/cursor
+= 8cde7f22326a4598b58a6a28 agent-codex/m1-inherit/opencode
+= c48f372bb2ba24b3a9e75d3c agent-codex/m1-inherit/deepseek
+= 5166210d55c6a4f974504cae agent-codex/m1-inherit/pi
+= 0137998ddffad4bbd6087a7f agent-codex/m1-allow/claude-code
+= a241a5297ca43b17ab6ae803 agent-codex/m1-allow/codex
+= c39c7a4c2f9d95a55a643ca1 agent-codex/m1-allow/cursor
+= 8cde7f22326a4598b58a6a28 agent-codex/m1-allow/opencode
+= c48f372bb2ba24b3a9e75d3c agent-codex/m1-allow/deepseek
+= 5166210d55c6a4f974504cae agent-codex/m1-allow/pi
+= 0137998ddffad4bbd6087a7f agent-codex/m1-deny/claude-code
+= a241a5297ca43b17ab6ae803 agent-codex/m1-deny/codex
+= c39c7a4c2f9d95a55a643ca1 agent-codex/m1-deny/cursor
+= 8cde7f22326a4598b58a6a28 agent-codex/m1-deny/opencode
+= c48f372bb2ba24b3a9e75d3c agent-codex/m1-deny/deepseek
+= 5166210d55c6a4f974504cae agent-codex/m1-deny/pi
+= 0137998ddffad4bbd6087a7f agent-codex/m0-inherit/claude-code
+= a241a5297ca43b17ab6ae803 agent-codex/m0-inherit/codex
+= c39c7a4c2f9d95a55a643ca1 agent-codex/m0-inherit/cursor
+= 8cde7f22326a4598b58a6a28 agent-codex/m0-inherit/opencode
+= c48f372bb2ba24b3a9e75d3c agent-codex/m0-inherit/deepseek
+= 5166210d55c6a4f974504cae agent-codex/m0-inherit/pi
+= 0137998ddffad4bbd6087a7f agent-codex/m0-allow/claude-code
+= a241a5297ca43b17ab6ae803 agent-codex/m0-allow/codex
+= c39c7a4c2f9d95a55a643ca1 agent-codex/m0-allow/cursor
+= 8cde7f22326a4598b58a6a28 agent-codex/m0-allow/opencode
+= c48f372bb2ba24b3a9e75d3c agent-codex/m0-allow/deepseek
+= 5166210d55c6a4f974504cae agent-codex/m0-allow/pi
+= 0137998ddffad4bbd6087a7f agent-codex/m0-deny/claude-code
+= a241a5297ca43b17ab6ae803 agent-codex/m0-deny/codex
+= c39c7a4c2f9d95a55a643ca1 agent-codex/m0-deny/cursor
+= 8cde7f22326a4598b58a6a28 agent-codex/m0-deny/opencode
+= c48f372bb2ba24b3a9e75d3c agent-codex/m0-deny/deepseek
+= 5166210d55c6a4f974504cae agent-codex/m0-deny/pi
+= 855418bef20032f1571279dc agent-codex-invalid/m1-inherit/claude-code
+= 8e3928eb1b1ba14c25235163 agent-codex-invalid/m1-inherit/codex
+= 38c67c062117533e3cc23da1 agent-codex-invalid/m1-inherit/cursor
+= de8c3e7f68239f19901e4e05 agent-codex-invalid/m1-inherit/opencode
+= c48f372bb2ba24b3a9e75d3c agent-codex-invalid/m1-inherit/deepseek
+= 5166210d55c6a4f974504cae agent-codex-invalid/m1-inherit/pi
+= 855418bef20032f1571279dc agent-codex-invalid/m1-allow/claude-code
+= 8e3928eb1b1ba14c25235163 agent-codex-invalid/m1-allow/codex
+= 38c67c062117533e3cc23da1 agent-codex-invalid/m1-allow/cursor
+= de8c3e7f68239f19901e4e05 agent-codex-invalid/m1-allow/opencode
+= c48f372bb2ba24b3a9e75d3c agent-codex-invalid/m1-allow/deepseek
+= 5166210d55c6a4f974504cae agent-codex-invalid/m1-allow/pi
+= 855418bef20032f1571279dc agent-codex-invalid/m1-deny/claude-code
+= 8e3928eb1b1ba14c25235163 agent-codex-invalid/m1-deny/codex
+= 38c67c062117533e3cc23da1 agent-codex-invalid/m1-deny/cursor
+= de8c3e7f68239f19901e4e05 agent-codex-invalid/m1-deny/opencode
+= c48f372bb2ba24b3a9e75d3c agent-codex-invalid/m1-deny/deepseek
+= 5166210d55c6a4f974504cae agent-codex-invalid/m1-deny/pi
+= 855418bef20032f1571279dc agent-codex-invalid/m0-inherit/claude-code
+= 8e3928eb1b1ba14c25235163 agent-codex-invalid/m0-inherit/codex
+= 38c67c062117533e3cc23da1 agent-codex-invalid/m0-inherit/cursor
+= de8c3e7f68239f19901e4e05 agent-codex-invalid/m0-inherit/opencode
+= c48f372bb2ba24b3a9e75d3c agent-codex-invalid/m0-inherit/deepseek
+= 5166210d55c6a4f974504cae agent-codex-invalid/m0-inherit/pi
+= 855418bef20032f1571279dc agent-codex-invalid/m0-allow/claude-code
+= 8e3928eb1b1ba14c25235163 agent-codex-invalid/m0-allow/codex
+= 38c67c062117533e3cc23da1 agent-codex-invalid/m0-allow/cursor
+= de8c3e7f68239f19901e4e05 agent-codex-invalid/m0-allow/opencode
+= c48f372bb2ba24b3a9e75d3c agent-codex-invalid/m0-allow/deepseek
+= 5166210d55c6a4f974504cae agent-codex-invalid/m0-allow/pi
+= 855418bef20032f1571279dc agent-codex-invalid/m0-deny/claude-code
+= 8e3928eb1b1ba14c25235163 agent-codex-invalid/m0-deny/codex
+= 38c67c062117533e3cc23da1 agent-codex-invalid/m0-deny/cursor
+= de8c3e7f68239f19901e4e05 agent-codex-invalid/m0-deny/opencode
+= c48f372bb2ba24b3a9e75d3c agent-codex-invalid/m0-deny/deepseek
+= 5166210d55c6a4f974504cae agent-codex-invalid/m0-deny/pi
++ command-portable/m1-inherit/claude-code
+    command_document "---\nname: code-reviewer\ndescription: \"Reviews: code # carefully\"\ndisable-model-invocation: true\n---\n\nRun the review.\n"
+    render User
+      root=/root path=skills/code-reviewer primary=SKILL.md directory=true compatibility=Mapped
+      note=Claude Code commands use explicitly invoked skills.
+      file SKILL.md -> SKILL.md exec=false media=text/markdown
+        |---
+        |name: code-reviewer
+        |description: "Reviews: code # carefully"
+        |---
+        |
+        |Run the review.
+        |
+    render Project
+      root=/root path=.claude/skills/code-reviewer primary=SKILL.md directory=true compatibility=Mapped
+      note=Claude Code commands use explicitly invoked skills.
+      file SKILL.md -> SKILL.md exec=false media=text/markdown
+        |---
+        |name: code-reviewer
+        |description: "Reviews: code # carefully"
+        |---
+        |
+        |Run the review.
+        |
++ command-portable/m1-inherit/codex
+    command_document "Run the review.\n"
+    render User
+      root=/root path=prompts/code-reviewer.md primary=code-reviewer.md directory=false compatibility=Lossy
+      note=Codex custom prompts are deprecated and user-only.
+      file code-reviewer.md -> code-reviewer.md exec=false media=text/markdown
+        |Run the review.
+        |
+    render Project
+      root=/root path=.agents/skills/code-reviewer primary=SKILL.md directory=true compatibility=Lossy
+      note=Codex has no project prompt surface; mapped to a project skill.
+      file SKILL.md -> SKILL.md exec=false media=text/markdown
+        |---
+        |name: code-reviewer
+        |description: "Reviews: code # carefully"
+        |---
+        |
+        |Run the review.
+        |
++ command-portable/m1-inherit/cursor
+    command_document "Run the review.\n"
+    render User
+      root=/root path=commands/code-reviewer.md primary=code-reviewer.md directory=false compatibility=Exact
+      note=Rendered as a native slash-command definition.
+      file code-reviewer.md -> code-reviewer.md exec=false media=text/markdown
+        |Run the review.
+        |
+    render Project
+      root=/root path=.cursor/commands/code-reviewer.md primary=code-reviewer.md directory=false compatibility=Exact
+      note=Rendered as a native slash-command definition.
+      file code-reviewer.md -> code-reviewer.md exec=false media=text/markdown
+        |Run the review.
+        |
++ command-portable/m1-inherit/opencode
+    command_document "---\ndescription: \"Reviews: code # carefully\"\n---\n\nRun the review.\n"
+    render User
+      root=/root path=commands/code-reviewer.md primary=code-reviewer.md directory=false compatibility=Exact
+      note=Rendered as a native slash-command definition.
+      file code-reviewer.md -> code-reviewer.md exec=false media=text/markdown
+        |---
+        |description: "Reviews: code # carefully"
+        |---
+        |
+        |Run the review.
+        |
+    render Project
+      root=/root path=.opencode/commands/code-reviewer.md primary=code-reviewer.md directory=false compatibility=Exact
+      note=Rendered as a native slash-command definition.
+      file code-reviewer.md -> code-reviewer.md exec=false media=text/markdown
+        |---
+        |description: "Reviews: code # carefully"
+        |---
+        |
+        |Run the review.
+        |
++ command-portable/m1-inherit/deepseek
+    command_document "Run the review.\n"
+    render User
+      root=/root path=skills/code-reviewer primary=SKILL.md directory=true compatibility=Mapped
+      note=Mapped to a user-invocable DeepSeek Skill.
+      file SKILL.md -> SKILL.md exec=false media=text/markdown
+        |---
+        |name: code-reviewer
+        |description: "Reviews: code # carefully"
+        |user-invocable: true
+        |---
+        |
+        |Run the review.
+        |
+    render Project
+      root=/root path=.dsh/skills/code-reviewer primary=SKILL.md directory=true compatibility=Mapped
+      note=Mapped to a user-invocable DeepSeek Skill.
+      file SKILL.md -> SKILL.md exec=false media=text/markdown
+        |---
+        |name: code-reviewer
+        |description: "Reviews: code # carefully"
+        |user-invocable: true
+        |---
+        |
+        |Run the review.
+        |
++ command-portable/m1-inherit/pi
+    command_document "---\ndescription: \"Reviews: code # carefully\"\n---\n\nRun the review.\n"
+    render User
+      root=/root path=prompts/code-reviewer.md primary=code-reviewer.md directory=false compatibility=Exact
+      note=Rendered as a native Pi prompt template.
+      file code-reviewer.md -> code-reviewer.md exec=false media=text/markdown
+        |---
+        |description: "Reviews: code # carefully"
+        |---
+        |
+        |Run the review.
+        |
+    render Project
+      root=/root path=.pi/prompts/code-reviewer.md primary=code-reviewer.md directory=false compatibility=Exact
+      note=Rendered as a native Pi prompt template.
+      file code-reviewer.md -> code-reviewer.md exec=false media=text/markdown
+        |---
+        |description: "Reviews: code # carefully"
+        |---
+        |
+        |Run the review.
+        |
+= 677ddf7ca5b128b421e28a65 command-portable/m1-allow/claude-code
+= 6f5deda34c079537039b9ae3 command-portable/m1-allow/codex
+= 4b74cd54fec459aae878a0de command-portable/m1-allow/cursor
+= 991d07b30fb531042e143cfb command-portable/m1-allow/opencode
+= a26e0371cd8552b780892116 command-portable/m1-allow/deepseek
+= 7491c8a42b71dc75da74d5c8 command-portable/m1-allow/pi
+= bba55d2a3f79a41a1047959a command-portable/m1-deny/claude-code
+= 6f5deda34c079537039b9ae3 command-portable/m1-deny/codex
+= 4b74cd54fec459aae878a0de command-portable/m1-deny/cursor
+= 991d07b30fb531042e143cfb command-portable/m1-deny/opencode
+= 57dc3bbffb2798c7ad741223 command-portable/m1-deny/deepseek
+= 7491c8a42b71dc75da74d5c8 command-portable/m1-deny/pi
+= 4d643b1ed1e2e5b11296c680 command-portable/m0-inherit/claude-code
+= 6f5deda34c079537039b9ae3 command-portable/m0-inherit/codex
+= 58b3bbbf12fbea28d9854934 command-portable/m0-inherit/cursor
+= 67ef40a2644b1327842c56c0 command-portable/m0-inherit/opencode
+= e76e072800ee6af82c9d5b5d command-portable/m0-inherit/deepseek
+= 67ef5c1991889e3d23f17d2d command-portable/m0-inherit/pi
+= 1efbfeb155ef006252975e4e command-portable/m0-allow/claude-code
+= 6f5deda34c079537039b9ae3 command-portable/m0-allow/codex
+= 58b3bbbf12fbea28d9854934 command-portable/m0-allow/cursor
+= 67ef40a2644b1327842c56c0 command-portable/m0-allow/opencode
+= 0c934205e56f18cb65dac67f command-portable/m0-allow/deepseek
+= 67ef5c1991889e3d23f17d2d command-portable/m0-allow/pi
+= 89a2d3c285dd69e92162962f command-portable/m0-deny/claude-code
+= 6f5deda34c079537039b9ae3 command-portable/m0-deny/codex
+= 58b3bbbf12fbea28d9854934 command-portable/m0-deny/cursor
+= 67ef40a2644b1327842c56c0 command-portable/m0-deny/opencode
+= 5cc7d8b64a706de9df7b40ee command-portable/m0-deny/deepseek
+= 67ef5c1991889e3d23f17d2d command-portable/m0-deny/pi
+= 4829aaca9c89e36c4d852e3a command-claude/m1-inherit/claude-code
+= 24412680598c0e43c6c6a10b command-claude/m1-inherit/codex
+= 5dc39072534eb18138037647 command-claude/m1-inherit/cursor
+= 9f163321d697a0954f932411 command-claude/m1-inherit/opencode
+= 2914bb12a5a7bda11729a7de command-claude/m1-inherit/deepseek
+= de8c6b91bfd101f685765f67 command-claude/m1-inherit/pi
+= 83e9df6aa599ac72a1b0e478 command-claude/m1-allow/claude-code
+= 24412680598c0e43c6c6a10b command-claude/m1-allow/codex
+= 5dc39072534eb18138037647 command-claude/m1-allow/cursor
+= 9f163321d697a0954f932411 command-claude/m1-allow/opencode
+= 2914bb12a5a7bda11729a7de command-claude/m1-allow/deepseek
+= de8c6b91bfd101f685765f67 command-claude/m1-allow/pi
+= 92220564a48d0950da93f63c command-claude/m1-deny/claude-code
+= 24412680598c0e43c6c6a10b command-claude/m1-deny/codex
+= 5dc39072534eb18138037647 command-claude/m1-deny/cursor
+= 9f163321d697a0954f932411 command-claude/m1-deny/opencode
+= 764ffaa6b9fe5b18e4c3bc65 command-claude/m1-deny/deepseek
+= de8c6b91bfd101f685765f67 command-claude/m1-deny/pi
+= 08f455ac2e04706504687574 command-claude/m0-inherit/claude-code
+= 24412680598c0e43c6c6a10b command-claude/m0-inherit/codex
+= 76d52e452d2769502edb1ec3 command-claude/m0-inherit/cursor
+= bec21954239e1c3ccc2be4da command-claude/m0-inherit/opencode
+= 5ec20f8aa77e33a7e1fc3aa4 command-claude/m0-inherit/deepseek
+= f18ad9a7974b56d481cf896c command-claude/m0-inherit/pi
+= be0f63b5bfb14dfdc9da355a command-claude/m0-allow/claude-code
+= 24412680598c0e43c6c6a10b command-claude/m0-allow/codex
+= 76d52e452d2769502edb1ec3 command-claude/m0-allow/cursor
+= bec21954239e1c3ccc2be4da command-claude/m0-allow/opencode
+= c6a8482b8c3c242320cf6151 command-claude/m0-allow/deepseek
+= f18ad9a7974b56d481cf896c command-claude/m0-allow/pi
+= cdca827a43e9be9c7e2f43ef command-claude/m0-deny/claude-code
+= 24412680598c0e43c6c6a10b command-claude/m0-deny/codex
+= 76d52e452d2769502edb1ec3 command-claude/m0-deny/cursor
+= bec21954239e1c3ccc2be4da command-claude/m0-deny/opencode
+= 8286a992b00d4422ae09ff31 command-claude/m0-deny/deepseek
+= f18ad9a7974b56d481cf896c command-claude/m0-deny/pi
+= 831a5cd754c27cbb74e0e20e command-opencode/m1-inherit/claude-code
+= 8d660d9a19f93963f29573a9 command-opencode/m1-inherit/codex
+= 78720a86012f55a622db8492 command-opencode/m1-inherit/cursor
+= 06200dac55cb0c1d3c9b33ea command-opencode/m1-inherit/opencode
+= 6ad50a1cf43085e2b6791e7e command-opencode/m1-inherit/deepseek
+= 5b22d06e1d5a9e2021931af3 command-opencode/m1-inherit/pi
+= 9a6b88ba795e7e867378cf15 command-opencode/m1-allow/claude-code
+= 8d660d9a19f93963f29573a9 command-opencode/m1-allow/codex
+= 78720a86012f55a622db8492 command-opencode/m1-allow/cursor
+= 06200dac55cb0c1d3c9b33ea command-opencode/m1-allow/opencode
+= 6ad50a1cf43085e2b6791e7e command-opencode/m1-allow/deepseek
+= 5b22d06e1d5a9e2021931af3 command-opencode/m1-allow/pi
+= e6c5999ca78ddb8735d0a394 command-opencode/m1-deny/claude-code
+= 8d660d9a19f93963f29573a9 command-opencode/m1-deny/codex
+= 78720a86012f55a622db8492 command-opencode/m1-deny/cursor
+= 06200dac55cb0c1d3c9b33ea command-opencode/m1-deny/opencode
+= 0d9e93718a5959fc128340ca command-opencode/m1-deny/deepseek
+= 5b22d06e1d5a9e2021931af3 command-opencode/m1-deny/pi
+= 5d695280a85ed71581ac987b command-opencode/m0-inherit/claude-code
+= 8d660d9a19f93963f29573a9 command-opencode/m0-inherit/codex
+= 9bced07064aa677ecc7ffa6d command-opencode/m0-inherit/cursor
+= 55eac3f638d326bbf2c183da command-opencode/m0-inherit/opencode
+= 4a1b379284e478e25de01484 command-opencode/m0-inherit/deepseek
+= 23e0cfaea1abbd3b0311d06a command-opencode/m0-inherit/pi
+= d0e3158383e8da7db98cb724 command-opencode/m0-allow/claude-code
+= 8d660d9a19f93963f29573a9 command-opencode/m0-allow/codex
+= 9bced07064aa677ecc7ffa6d command-opencode/m0-allow/cursor
+= 55eac3f638d326bbf2c183da command-opencode/m0-allow/opencode
+= 143a770d33f35827f3426e3e command-opencode/m0-allow/deepseek
+= 23e0cfaea1abbd3b0311d06a command-opencode/m0-allow/pi
+= 8bc2825f8de85532f9da99f8 command-opencode/m0-deny/claude-code
+= 8d660d9a19f93963f29573a9 command-opencode/m0-deny/codex
+= 9bced07064aa677ecc7ffa6d command-opencode/m0-deny/cursor
+= 55eac3f638d326bbf2c183da command-opencode/m0-deny/opencode
+= ae96e61248ffc02e58ab59b6 command-opencode/m0-deny/deepseek
+= 23e0cfaea1abbd3b0311d06a command-opencode/m0-deny/pi
+= 1ae59d80ac2105b2bbbd6dc5 command-frontmatter/m1-inherit/claude-code
+= 939d95a2605ff5a044b449a1 command-frontmatter/m1-inherit/codex
+= c07bcdc0d25143ecd7ac9559 command-frontmatter/m1-inherit/cursor
+= 00d8a8ce443221ab4b6a2e71 command-frontmatter/m1-inherit/opencode
+= ed4d59cdd68b650f1882a69a command-frontmatter/m1-inherit/deepseek
+= 15f1984284b56b8c54889326 command-frontmatter/m1-inherit/pi
+= dc57d808ba7847419122d7f2 command-frontmatter/m1-allow/claude-code
+= 939d95a2605ff5a044b449a1 command-frontmatter/m1-allow/codex
+= c07bcdc0d25143ecd7ac9559 command-frontmatter/m1-allow/cursor
+= 00d8a8ce443221ab4b6a2e71 command-frontmatter/m1-allow/opencode
+= ed4d59cdd68b650f1882a69a command-frontmatter/m1-allow/deepseek
+= 15f1984284b56b8c54889326 command-frontmatter/m1-allow/pi
+= f0bfc5ad37fb06c6dc593495 command-frontmatter/m1-deny/claude-code
+= 939d95a2605ff5a044b449a1 command-frontmatter/m1-deny/codex
+= c07bcdc0d25143ecd7ac9559 command-frontmatter/m1-deny/cursor
+= 00d8a8ce443221ab4b6a2e71 command-frontmatter/m1-deny/opencode
+= a4ddd0c067ab9a230800097b command-frontmatter/m1-deny/deepseek
+= 15f1984284b56b8c54889326 command-frontmatter/m1-deny/pi
+= fb934c53cbdbfd687db29b5b command-frontmatter/m0-inherit/claude-code
+= 939d95a2605ff5a044b449a1 command-frontmatter/m0-inherit/codex
+= 93ae352cd79f8069d9f3557c command-frontmatter/m0-inherit/cursor
+= 231765ce083361ef059d9861 command-frontmatter/m0-inherit/opencode
+= 79962d39c0c136f96902f49d command-frontmatter/m0-inherit/deepseek
+= bf1ddefd12f2ba689d987424 command-frontmatter/m0-inherit/pi
+= 1d5543ff8fda222eb6861ba9 command-frontmatter/m0-allow/claude-code
+= 939d95a2605ff5a044b449a1 command-frontmatter/m0-allow/codex
+= 93ae352cd79f8069d9f3557c command-frontmatter/m0-allow/cursor
+= 231765ce083361ef059d9861 command-frontmatter/m0-allow/opencode
+= 4cb42cdb2ab4f600dd86dd29 command-frontmatter/m0-allow/deepseek
+= bf1ddefd12f2ba689d987424 command-frontmatter/m0-allow/pi
+= 9f4d9f690d480ca7a18b8d36 command-frontmatter/m0-deny/claude-code
+= 939d95a2605ff5a044b449a1 command-frontmatter/m0-deny/codex
+= 93ae352cd79f8069d9f3557c command-frontmatter/m0-deny/cursor
+= 231765ce083361ef059d9861 command-frontmatter/m0-deny/opencode
+= 252f0da43108317a67f26083 command-frontmatter/m0-deny/deepseek
+= bf1ddefd12f2ba689d987424 command-frontmatter/m0-deny/pi
++ instruction/m0-inherit/-/claude-code
+    render User
+      root=/instructions-root path=CLAUDE.md primary=CLAUDE.md directory=false compatibility=Exact
+      note=Rendered as a standalone instruction file; existing files are never merged.
+      file CLAUDE.md -> CLAUDE.md exec=false media=text/markdown
+        |# Instructions
+        |
+    render Project
+      root=/instructions-root path=CLAUDE.md primary=CLAUDE.md directory=false compatibility=Exact
+      note=Rendered as a standalone instruction file; existing files are never merged.
+      file CLAUDE.md -> CLAUDE.md exec=false media=text/markdown
+        |# Instructions
+        |
++ instruction/m0-inherit/-/codex
+    render User
+      root=/instructions-root path=AGENTS.md primary=AGENTS.md directory=false compatibility=Exact
+      note=Rendered as a standalone instruction file; existing files are never merged.
+      file AGENTS.md -> AGENTS.md exec=false media=text/markdown
+        |# Instructions
+        |
+    render Project
+      root=/instructions-root path=AGENTS.md primary=AGENTS.md directory=false compatibility=Exact
+      note=Rendered as a standalone instruction file; existing files are never merged.
+      file AGENTS.md -> AGENTS.md exec=false media=text/markdown
+        |# Instructions
+        |
++ instruction/m0-inherit/-/cursor
+    render User
+      root=/instructions-root path=AGENTS.md primary=AGENTS.md directory=false compatibility=Exact
+      note=Rendered as a standalone instruction file; existing files are never merged.
+      file AGENTS.md -> AGENTS.md exec=false media=text/markdown
+        |# Instructions
+        |
+    render Project
+      root=/instructions-root path=AGENTS.md primary=AGENTS.md directory=false compatibility=Exact
+      note=Rendered as a standalone instruction file; existing files are never merged.
+      file AGENTS.md -> AGENTS.md exec=false media=text/markdown
+        |# Instructions
+        |
++ instruction/m0-inherit/-/opencode
+    render User
+      root=/instructions-root path=AGENTS.md primary=AGENTS.md directory=false compatibility=Exact
+      note=Rendered as a standalone instruction file; existing files are never merged.
+      file AGENTS.md -> AGENTS.md exec=false media=text/markdown
+        |# Instructions
+        |
+    render Project
+      root=/instructions-root path=AGENTS.md primary=AGENTS.md directory=false compatibility=Exact
+      note=Rendered as a standalone instruction file; existing files are never merged.
+      file AGENTS.md -> AGENTS.md exec=false media=text/markdown
+        |# Instructions
+        |
++ instruction/m0-inherit/-/deepseek
+    render User
+      root=/instructions-root path=AGENTS.md primary=AGENTS.md directory=false compatibility=Exact
+      note=Rendered as a standalone instruction file; existing files are never merged.
+      file AGENTS.md -> AGENTS.md exec=false media=text/markdown
+        |# Instructions
+        |
+    render Project
+      root=/instructions-root path=AGENTS.md primary=AGENTS.md directory=false compatibility=Exact
+      note=Rendered as a standalone instruction file; existing files are never merged.
+      file AGENTS.md -> AGENTS.md exec=false media=text/markdown
+        |# Instructions
+        |
++ instruction/m0-inherit/-/pi
+    render User
+      root=/instructions-root path=AGENTS.md primary=AGENTS.md directory=false compatibility=Exact
+      note=Rendered as a standalone instruction file; existing files are never merged.
+      file AGENTS.md -> AGENTS.md exec=false media=text/markdown
+        |# Instructions
+        |
+    render Project
+      root=/instructions-root path=AGENTS.md primary=AGENTS.md directory=false compatibility=Exact
+      note=Rendered as a standalone instruction file; existing files are never merged.
+      file AGENTS.md -> AGENTS.md exec=false media=text/markdown
+        |# Instructions
+        |
+= b70fea8ea28de507fdc3afa7 instruction/m0-inherit/"docs/CUSTOM.md"/claude-code
+= 628b102563aa38c99d37ab70 instruction/m0-inherit/"docs/CUSTOM.md"/codex
+= 628b102563aa38c99d37ab70 instruction/m0-inherit/"docs/CUSTOM.md"/cursor
+= 628b102563aa38c99d37ab70 instruction/m0-inherit/"docs/CUSTOM.md"/opencode
+= 62f8720023cb3113dd11d019 instruction/m0-inherit/"docs/CUSTOM.md"/deepseek
+= 628b102563aa38c99d37ab70 instruction/m0-inherit/"docs/CUSTOM.md"/pi
+= b70fea8ea28de507fdc3afa7 instruction/m0-inherit/"../escape.md"/claude-code
+= 628b102563aa38c99d37ab70 instruction/m0-inherit/"../escape.md"/codex
+= 628b102563aa38c99d37ab70 instruction/m0-inherit/"../escape.md"/cursor
+= 628b102563aa38c99d37ab70 instruction/m0-inherit/"../escape.md"/opencode
+= 628b102563aa38c99d37ab70 instruction/m0-inherit/"../escape.md"/deepseek
+= 628b102563aa38c99d37ab70 instruction/m0-inherit/"../escape.md"/pi
+= b70fea8ea28de507fdc3afa7 instruction/m0-inherit/"/absolute.md"/claude-code
+= 628b102563aa38c99d37ab70 instruction/m0-inherit/"/absolute.md"/codex
+= 628b102563aa38c99d37ab70 instruction/m0-inherit/"/absolute.md"/cursor
+= 628b102563aa38c99d37ab70 instruction/m0-inherit/"/absolute.md"/opencode
+= 628b102563aa38c99d37ab70 instruction/m0-inherit/"/absolute.md"/deepseek
+= 628b102563aa38c99d37ab70 instruction/m0-inherit/"/absolute.md"/pi
+= b70fea8ea28de507fdc3afa7 instruction/m0-inherit/""/claude-code
+= 628b102563aa38c99d37ab70 instruction/m0-inherit/""/codex
+= 628b102563aa38c99d37ab70 instruction/m0-inherit/""/cursor
+= 628b102563aa38c99d37ab70 instruction/m0-inherit/""/opencode
+= 628b102563aa38c99d37ab70 instruction/m0-inherit/""/deepseek
+= 628b102563aa38c99d37ab70 instruction/m0-inherit/""/pi

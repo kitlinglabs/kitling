@@ -1,0 +1,11 @@
+# A compiled program and an archive, which a reader cannot review as text.
+
+[[flags]]
+kind = "script"
+path = "bin/render"
+detail = "ELF"
+
+[[flags]]
+kind = "encoded-text"
+path = "assets/fonts.zip"
+detail = "ZIP"

@@ -1,0 +1,538 @@
+//! Release Criterion coverage for `SQLite` page, token-footprint, portable snapshot, write, and
+//! native-adoption costs.
+//!
+//! All databases and canonical bundles are generated below a disposable `TempDir` during setup.
+//! Setup is outside measured iterations, and every fixture asserts nonzero resource and footprint
+//! rows before it is used as benchmark input.
+
+use criterion::{BatchSize, BenchmarkId, Criterion, black_box, criterion_group, criterion_main};
+use domain::{inputs::CreateResourceInput, resource::ResourceKind};
+use engine::insights::{activity::ActivityWindow, resource_ordering::ResourceSort};
+use engine::queries::ResourcePageRequest;
+use engine::{
+    commands::{CommandResult, LibraryCommand},
+    config::CoordinatorConfig,
+    coordinator::LibraryCoordinator,
+    ids::LibraryId,
+    mutations::{LibraryMutation, MutationOutcome},
+};
+use harnesses::{discovery::discover_native_resources, inventory::HarnessEnvironment};
+use library_backend::SqliteLibraryBackend;
+use storage::{
+    authoring::ResourceAuthoring,
+    library_store::{LibraryStore, ResourceActivityEvent, ResourceTokenFootprint},
+};
+use tempfile::TempDir;
+
+struct PreparedLibrary {
+    root: TempDir,
+    store: LibraryStore,
+    snapshot: domain::library::LibrarySnapshot,
+    resource_bundles: Vec<(String, String)>,
+    footprints: Vec<ResourceTokenFootprint>,
+}
+
+fn prepared_library(resource_count: usize) -> PreparedLibrary {
+    prepared_library_with_bytes(resource_count, 0)
+}
+
+fn prepared_library_with_bytes(resource_count: usize, content_bytes: usize) -> PreparedLibrary {
+    let root = tempfile::tempdir().unwrap_or_else(|error| panic!("create fixture root: {error}"));
+    let authoring = ResourceAuthoring::default();
+    let mut resources = Vec::with_capacity(resource_count);
+    for index in 0..resource_count {
+        let resource = authoring
+            .create_resource(
+                root.path(),
+                CreateResourceInput {
+                    name: format!("Benchmark resource {index:04}"),
+                    description: "Disposable Criterion fixture".to_owned(),
+                    kind: ResourceKind::Skill,
+                    content: format!(
+                        "# Benchmark resource {index:04}\n\n{}",
+                        "x".repeat(content_bytes)
+                    ),
+                    tags: vec!["benchmark".to_owned(), format!("group-{index}")],
+                    invocation_policy: domain::resource::InvocationPolicy::default(),
+                },
+            )
+            .unwrap_or_else(|error| panic!("create fixture resource: {error}"));
+        resources.push(resource);
+    }
+    assert!(
+        !resources.is_empty(),
+        "SQLite benchmark fixture must contain rows"
+    );
+
+    let mut store = LibraryStore::open(root.path())
+        .unwrap_or_else(|error| panic!("open SQLite benchmark fixture: {error}"));
+    let snapshot = store
+        .authoritative_snapshot()
+        .unwrap_or_else(|error| panic!("read fixture snapshot: {error}"));
+    assert_eq!(snapshot.resources.len(), resource_count);
+
+    let resource_bundles = resources
+        .iter()
+        .map(|resource| (resource.id.to_string(), resource.bundle_digest.to_string()))
+        .collect::<Vec<_>>();
+    let footprints = resources
+        .iter()
+        .enumerate()
+        .map(|(index, resource)| ResourceTokenFootprint {
+            resource_id: resource.id.to_string(),
+            bundle_digest: resource.bundle_digest.to_string(),
+            harness: "codex".to_owned(),
+            scope: "user".to_owned(),
+            target_identity: format!("benchmark-codex-user-{index:04}"),
+            primary_relative_path: "SKILL.md".to_owned(),
+            tokenizer_profile: "benchmark-bpe-v1".to_owned(),
+            adapter_contract_version: 1,
+            instruction_tokens: 96,
+            supporting_text_tokens: 24,
+            full_text_tokens: 120,
+            excluded_file_count: 0,
+            computed_at_ms: 1_700_000_000_000 + i64::try_from(index).unwrap_or(i64::MAX),
+            listing_tokens: None,
+            listing_chars: None,
+        })
+        .collect::<Vec<_>>();
+
+    PreparedLibrary {
+        root,
+        store,
+        snapshot,
+        resource_bundles,
+        footprints,
+    }
+}
+
+fn benchmark_empty_page(
+    c: &mut Criterion,
+    fixture: &mut PreparedLibrary,
+    resource_count: usize,
+    dimensions: &str,
+) {
+    let mut group = c.benchmark_group(format!("sqlite_page/warm_db/{dimensions}/footprints_empty"));
+    group.bench_function(BenchmarkId::new("resource_page", dimensions), |benchmark| {
+        benchmark.iter(|| {
+            let page = fixture
+                .store
+                .indexed_resource_page(&ResourcePageRequest::new(0, resource_count, "", None))
+                .unwrap_or_else(|error| panic!("resource page: {error}"));
+            assert_eq!(page.total_count, resource_count);
+            assert!(!page.entries.is_empty());
+            black_box(page);
+        });
+    });
+    group.finish();
+}
+
+fn initialize_footprints(fixture: &mut PreparedLibrary, resource_count: usize) {
+    let written = fixture
+        .store
+        .replace_current_token_footprints(&fixture.resource_bundles, &fixture.footprints)
+        .unwrap_or_else(|error| panic!("initialize token footprints: {error}"));
+    assert_eq!(written, resource_count);
+    let populated_rows = fixture
+        .footprints
+        .iter()
+        .map(|footprint| {
+            fixture
+                .store
+                .current_token_footprints(&footprint.resource_id, &footprint.bundle_digest)
+                .unwrap_or_else(|error| panic!("read token footprints: {error}"))
+                .len()
+        })
+        .sum::<usize>();
+    assert_eq!(populated_rows, resource_count);
+}
+
+fn benchmark_footprints(
+    c: &mut Criterion,
+    fixture: &mut PreparedLibrary,
+    resource_count: usize,
+    dimensions: &str,
+) {
+    let mut group = c.benchmark_group(format!(
+        "sqlite_token_footprints/warm_db/{dimensions}/rows_{resource_count}"
+    ));
+    group.bench_function("replace_current", |benchmark| {
+        benchmark.iter(|| {
+            let written = fixture
+                .store
+                .replace_current_token_footprints(&fixture.resource_bundles, &fixture.footprints)
+                .unwrap_or_else(|error| panic!("replace token footprints: {error}"));
+            assert_eq!(written, resource_count);
+            black_box(written);
+        });
+    });
+    group.bench_function("current_query_first_resource", |benchmark| {
+        let first = &fixture.footprints[0];
+        benchmark.iter(|| {
+            let rows = fixture
+                .store
+                .current_token_footprints(&first.resource_id, &first.bundle_digest)
+                .unwrap_or_else(|error| panic!("current token footprint query: {error}"));
+            assert_eq!(rows.len(), 1);
+            black_box(rows);
+        });
+    });
+    group.finish();
+}
+
+fn benchmark_page_with_insights(
+    c: &mut Criterion,
+    fixture: &mut PreparedLibrary,
+    resource_count: usize,
+    dimensions: &str,
+) {
+    let mut group = c.benchmark_group(format!(
+        "sqlite_page_with_insights/warm_db/{dimensions}/footprints_initialized"
+    ));
+    group.bench_function("current_footprint_sort", |benchmark| {
+        benchmark.iter(|| {
+            let page = fixture
+                .store
+                .indexed_resource_page(
+                    &ResourcePageRequest::new(0, resource_count, "", None)
+                        .with_activity_window(ActivityWindow::Lifetime)
+                        .with_sort(ResourceSort::CurrentFootprintDescending),
+                )
+                .unwrap_or_else(|error| panic!("resource page with insights: {error}"));
+            assert_eq!(page.total_count, resource_count);
+            assert!(!page.entries.is_empty());
+            black_box(page);
+        });
+    });
+    group.finish();
+}
+
+fn benchmark_snapshot_serialization(
+    c: &mut Criterion,
+    fixture: &PreparedLibrary,
+    resource_count: usize,
+    dimensions: &str,
+) {
+    let encoded = serde_json::to_vec(&fixture.snapshot)
+        .unwrap_or_else(|error| panic!("serialize snapshot fixture: {error}"));
+    assert!(!encoded.is_empty());
+    let mut group = c.benchmark_group(format!(
+        "portable_snapshot_serialization/warm_memory/{dimensions}"
+    ));
+    group.bench_function("serialize", |benchmark| {
+        benchmark.iter(|| {
+            let bytes = serde_json::to_vec(black_box(&fixture.snapshot))
+                .unwrap_or_else(|error| panic!("serialize snapshot: {error}"));
+            black_box(bytes);
+        });
+    });
+    group.bench_function("deserialize", |benchmark| {
+        benchmark.iter(|| {
+            let snapshot: domain::library::LibrarySnapshot =
+                serde_json::from_slice(black_box(&encoded))
+                    .unwrap_or_else(|error| panic!("deserialize snapshot: {error}"));
+            assert_eq!(snapshot.resources.len(), resource_count);
+            black_box(snapshot);
+        });
+    });
+    group.finish();
+}
+
+fn sqlite_page_and_footprints(c: &mut Criterion) {
+    for resource_count in [10, 100, 128] {
+        let dimensions = format!("resources_{resource_count}_files_per_resource_1");
+        let mut fixture = prepared_library(resource_count);
+        benchmark_empty_page(c, &mut fixture, resource_count, &dimensions);
+        initialize_footprints(&mut fixture, resource_count);
+        benchmark_footprints(c, &mut fixture, resource_count, &dimensions);
+        benchmark_page_with_insights(c, &mut fixture, resource_count, &dimensions);
+        benchmark_snapshot_serialization(c, &fixture, resource_count, &dimensions);
+    }
+}
+
+fn initialize_activity(fixture: &mut PreparedLibrary, event_count: usize) {
+    let events = (0..event_count)
+        .map(|index| {
+            let resource = &fixture.snapshot.resources[index % fixture.snapshot.resources.len()];
+            ResourceActivityEvent {
+                event_key: format!("criterion-activity-{index:08}"),
+                resource_id: resource.id.to_string(),
+                harness: "codex".to_owned(),
+                source_id: "sessions-jsonl-v1".to_owned(),
+                scope: Some("user".to_owned()),
+                observed_at_ms: 1_700_000_000_000 + i64::try_from(index).unwrap_or(i64::MAX),
+                bundle_digest: Some(resource.bundle_digest.to_string()),
+                confidence: "confirmed".to_owned(),
+                detection_method: "criterion".to_owned(),
+                instruction_tokens: Some(120),
+                tokenizer_profile: Some("benchmark-bpe-v1".to_owned()),
+                adapter_contract_version: Some(1),
+            }
+        })
+        .collect::<Vec<_>>();
+    let written = fixture
+        .store
+        .record_activity_events(&events, None)
+        .unwrap_or_else(|error| panic!("record activity benchmark fixture: {error}"));
+    assert_eq!(written, event_count);
+}
+
+fn benchmark_activity_scaling(c: &mut Criterion, event_count: usize) {
+    let mut fixture = prepared_library(10);
+    initialize_activity(&mut fixture, event_count);
+    let mut group = c.benchmark_group(format!(
+        "sqlite_activity_aggregation/warm_db/resources_10/events_{event_count}"
+    ));
+    group.sample_size(10);
+    group.bench_function("last_observed_page", |benchmark| {
+        benchmark.iter(|| {
+            let page = fixture
+                .store
+                .indexed_resource_page(
+                    &ResourcePageRequest::new(0, 10, "", None)
+                        .with_activity_window(ActivityWindow::Lifetime)
+                        .with_sort(ResourceSort::LastObservedNewest),
+                )
+                .unwrap_or_else(|error| panic!("resource activity page: {error}"));
+            assert_eq!(page.total_count, 10);
+            black_box(page);
+        });
+    });
+    group.finish();
+}
+
+fn sqlite_activity_scaling(c: &mut Criterion) {
+    for event_count in [1_000, 100_000] {
+        benchmark_activity_scaling(c, event_count);
+    }
+}
+
+fn receipt_publication(c: &mut Criterion) {
+    let mut group = c.benchmark_group("receipt_publication/warm_db");
+    for (resources, bytes) in [(10, 256), (100, 256), (100, 65536)] {
+        let mut fixture = prepared_library_with_bytes(resources, bytes);
+        let _lock = storage::authoring::LibraryWriteSession::acquire(fixture.root.path())
+            .unwrap_or_else(|error| panic!("fixture lock: {error}"));
+        let resource = &fixture.snapshot.resources[0];
+        let target = domain::installation::HarnessTarget {
+            id: domain::identifiers::TargetId::try_new("benchmark-cursor")
+                .unwrap_or_else(|error| panic!("target id: {error}")),
+            harness: domain::harness::HarnessId::Cursor,
+            scope: domain::resource::Scope::User,
+            label: "Benchmark Cursor".to_owned(),
+            root_path: fixture
+                .root
+                .path()
+                .join("native")
+                .to_string_lossy()
+                .into_owned(),
+            install_roots: domain::installation::ResourceInstallRoots::default(),
+            project_id: None,
+            available: true,
+        };
+        let receipt = domain::installation::InstallationReceipt {
+            id: domain::identifiers::InstallationId::try_new("benchmark-receipt")
+                .unwrap_or_else(|error| panic!("receipt id: {error}")),
+            resource_id: resource.id.clone(),
+            target_id: target.id.clone(),
+            harness: target.harness,
+            scope: target.scope,
+            target_label: target.label.clone(),
+            absolute_path: format!("{}/skills/{}/SKILL.md", target.root_path, resource.slug),
+            artifact_root: format!("{}/skills/{}", target.root_path, resource.slug),
+            digest: resource.bundle_digest.to_string(),
+            files: Vec::new(),
+            installed_at: "2026-09-05T00:00:00Z".to_owned(),
+            status: domain::installation::InstallationStatus::InSync,
+            shared_skill_harnesses: Vec::new(),
+            linked_alias: None,
+        };
+        let precondition = storage::authoring::InstallationPrecondition {
+            expected_bundle_digest: resource.bundle_digest.to_string(),
+            expected_target_root: target.root_path.clone(),
+        };
+        group.bench_function(
+            BenchmarkId::new(
+                "one_receipt",
+                format!("resources_{resources}_bytes_{bytes}"),
+            ),
+            |benchmark| {
+                benchmark.iter_custom(|iterations| {
+                    let mut elapsed = std::time::Duration::ZERO;
+                    for _ in 0..iterations {
+                        fixture
+                            .store
+                            .publish_authoritative_snapshot(&fixture.snapshot, "benchmark-reset")
+                            .unwrap_or_else(|error| panic!("reset receipt and history: {error}"));
+                        let started = std::time::Instant::now();
+                        fixture
+                            .store
+                            .record_installation_authoritative(
+                                receipt.clone(),
+                                &target,
+                                &precondition,
+                            )
+                            .unwrap_or_else(|error| panic!("receipt publication: {error}"));
+                        elapsed += started.elapsed();
+                    }
+                    elapsed
+                });
+            },
+        );
+    }
+    group.finish();
+}
+
+fn full_snapshot_publication(c: &mut Criterion) {
+    let mut group = c.benchmark_group("full_snapshot_publication/warm_db");
+    group.sample_size(10);
+    for (resources, bytes) in [(100, 256), (100, 65536)] {
+        let mut fixture = prepared_library_with_bytes(resources, bytes);
+        let _lock = storage::authoring::LibraryWriteSession::acquire(fixture.root.path())
+            .unwrap_or_else(|error| panic!("fixture lock: {error}"));
+        group.bench_function(
+            BenchmarkId::new("unchanged", format!("resources_{resources}_bytes_{bytes}")),
+            |benchmark| {
+                benchmark.iter(|| {
+                    fixture
+                        .store
+                        .publish_authoritative_snapshot(&fixture.snapshot, "benchmark-publish")
+                        .unwrap_or_else(|error| panic!("full snapshot publication: {error}"));
+                });
+            },
+        );
+    }
+    group.finish();
+}
+
+fn resource_search_index(c: &mut Criterion) {
+    let resource_count = 500;
+    let mut fixture = prepared_library(resource_count);
+    let mut group = c.benchmark_group(format!(
+        "resource_search/warm_db/resources_{resource_count}"
+    ));
+    group.sample_size(10);
+    group.bench_function("search_page", |benchmark| {
+        benchmark.iter(|| {
+            let page = fixture
+                .store
+                .indexed_resource_page(&ResourcePageRequest::new(0, 25, "resource 04", None))
+                .unwrap_or_else(|error| panic!("search page: {error}"));
+            assert!(page.total_count > 0);
+            black_box(page);
+        });
+    });
+    let authoring = ResourceAuthoring::default();
+    let resource = fixture.snapshot.resources[resource_count / 2].clone();
+    let mut generation = 0_u64;
+    group.bench_function("editor_rename_upsert", |benchmark| {
+        benchmark.iter(|| {
+            generation += 1;
+            // The benchmark measures the editor commit; the head read models the editor's
+            // already-held head revision.
+            let head = fixture
+                .store
+                .resource_head(&resource.id)
+                .unwrap_or_else(|error| panic!("resource head: {error}"))
+                .unwrap_or_else(|| panic!("benchmark Resource has no head"))
+                .revision_id;
+            let updated = authoring
+                .update_resource(
+                    fixture.root.path(),
+                    domain::inputs::UpdateResourceInput {
+                        id: resource.id.clone(),
+                        name: format!("Renamed benchmark resource {generation}"),
+                        description: resource.description.clone(),
+                        content: resource.entrypoint_content.clone(),
+                        tags: resource.tags.clone(),
+                        invocation_policy: resource.invocation_policy,
+                    },
+                    &domain::lineage::Precondition::Head(head),
+                )
+                .unwrap_or_else(|error| panic!("editor rename: {error}"));
+            black_box(updated);
+        });
+    });
+    group.finish();
+}
+
+/// One native-adoption batch through the coordinator, from a fresh library each iteration.
+fn adoption_batch(c: &mut Criterion) {
+    const RESOURCE_COUNT: usize = 129;
+    let mut group = c.benchmark_group("adoption_batch/cold_library");
+    group.sample_size(10);
+    group.bench_function(format!("resources_{RESOURCE_COUNT}"), |benchmark| {
+        benchmark.iter_batched(
+            || {
+                let library = tempfile::tempdir()
+                    .unwrap_or_else(|error| panic!("create library root: {error}"));
+                let home =
+                    tempfile::tempdir().unwrap_or_else(|error| panic!("create home: {error}"));
+                let skills = home.path().join(".cursor/skills");
+                for index in 0..RESOURCE_COUNT {
+                    let name = format!("performance-skill-{index:03}");
+                    let root = skills.join(&name);
+                    std::fs::create_dir_all(&root)
+                        .unwrap_or_else(|error| panic!("create skill fixture: {error}"));
+                    std::fs::write(
+                        root.join("SKILL.md"),
+                        format!(
+                            "---\nname: {name}\ndescription: Performance fixture {index}\n---\n\n# {name}\n"
+                        ),
+                    )
+                    .unwrap_or_else(|error| panic!("write skill fixture: {error}"));
+                }
+                let environment = HarnessEnvironment::for_home(home.path());
+                let scan = discover_native_resources(&environment, &[])
+                    .unwrap_or_else(|error| panic!("discover fixtures: {error}"));
+                assert_eq!(scan.candidates.len(), RESOURCE_COUNT);
+                let coordinator = LibraryCoordinator::new(
+                    LibraryId::from_u128(1),
+                    SqliteLibraryBackend::new(library.path(), environment),
+                    CoordinatorConfig::default(),
+                );
+                (library, home, coordinator, scan.candidates)
+            },
+            |(_library, _home, coordinator, candidates)| {
+                let generation = coordinator
+                    .current_generation()
+                    .unwrap_or_else(|error| panic!("library generation: {error}"));
+                let result = coordinator
+                    .execute(LibraryCommand::Mutate {
+                        generation,
+                        mutation: LibraryMutation::AdoptNativeResources {
+                            candidates: candidates.into_boxed_slice(),
+                        },
+                    })
+                    .unwrap_or_else(|error| panic!("adoption batch: {error}"));
+                let CommandResult::Mutation {
+                    outcome:
+                        MutationOutcome::Adoption {
+                            adopted_count,
+                            failures,
+                            ..
+                        },
+                    ..
+                } = result
+                else {
+                    panic!("adoption batch did not complete");
+                };
+                assert_eq!(adopted_count, RESOURCE_COUNT as u64);
+                assert!(failures.is_empty());
+            },
+            BatchSize::PerIteration,
+        );
+    });
+    group.finish();
+}
+
+criterion_group!(
+    benches,
+    sqlite_page_and_footprints,
+    sqlite_activity_scaling,
+    receipt_publication,
+    full_snapshot_publication,
+    resource_search_index,
+    adoption_batch
+);
+criterion_main!(benches);

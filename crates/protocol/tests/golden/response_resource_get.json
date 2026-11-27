@@ -1,0 +1,25 @@
+{
+  "schema": "kitling.cli/1",
+  "ok": true,
+  "data": {
+    "id": "res-0001",
+    "kind": "skill",
+    "name": "Code Review",
+    "slug": "code-review",
+    "description": "Reviews diffs",
+    "tags": ["review"],
+    "content": "# Review\n",
+    "format": "agent-skill",
+    "head_revision_id": "rev-0001",
+    "bundle_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "updated_at": "2026-09-26T00:00:00Z",
+    "provenance": {
+      "kind": "upstream",
+      "label": "Received from acme/skills at commit 0123456",
+      "source": "acme/skills",
+      "commit": "0123456789abcdef"
+    }
+  },
+  "etag": "authored:sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "error": null
+}

@@ -1,0 +1,8 @@
+{
+  "schema": "kitling.cli/1",
+  "actor": "cli:kitling",
+  "op": "source_preview",
+  "url": "https://github.com/acme/skills",
+  "reference": "main",
+  "path": "skills"
+}

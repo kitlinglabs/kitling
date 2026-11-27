@@ -1,0 +1,893 @@
+//! The Evals page's entity: the overview read and the selection (docs/evals-plan.md, Desktop).
+//!
+//! The overview is an interactive read beside the query store, read again on every visit and
+//! whenever the Library's status changes while it shows. Runs and checks belong to the app
+//! (`desktop_app::eval_runs::EvalRuns`): the page starts and stops runs there, follows their
+//! progress, and reads the overview again when one ends. A run updates the row and the inspector
+//! in place and never blocks the window.
+
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
+use crate::busy_backoff::BusyRetry;
+use crate::routes::library::library_session_controller::{
+    LibrarySessionController, LibrarySessionEvent,
+};
+use crate::routes::resource_editor::controller::submit_resource_mutation;
+use crate::shell::desktop_shell::MutationState;
+use crate::shell::shell_state::ShellState;
+use desktop_app::eval_runs::{EvalRun, EvalRuns, EvalRunsEvent};
+use desktop_app::navigation::Route;
+use desktop_app::supervisor::LibraryRequestHandle;
+use desktop_app::supervisor::SupervisorRequestError;
+use domain::harness::HarnessId;
+use domain::identifiers::{ResourceId, RevisionId};
+use engine::errors::FailureClass;
+use engine::eval_checks::{before_update_follows, manual_run};
+use engine::eval_overview::{EvalOverview, EvalSkillCard};
+use engine::eval_records::CheckSwitch;
+use engine::eval_records::EvalChecks;
+use engine::mutations::LibraryMutation;
+use gpui::{
+    AnyWindowHandle, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle,
+    ParentElement as _, ScrollHandle, SharedString, Styled as _, Subscription, Task, Window, px,
+};
+use runtime::evals::{EvalRunFailure, EvalRunFinished};
+use runtime::outcomes::LibraryMutationUpdate;
+
+use super::eval_sheet::title as sheet_title;
+use super::eval_sheet_view::{EVAL_SHEET_WIDTH, EvalSheet, EvalSheetEvent, SheetTarget};
+use super::evals_presenters::{
+    EvalsPage, change_failed, check_failed, evals_page, finish_notice, finish_notification,
+    follow_up_failed, read_failed, saved_notice,
+};
+use gpui_component::WindowExt as _;
+use gpui_component::input::{InputEvent, InputState};
+
+/// The key context of the open try viewer: ← → move between tries, Esc or Space closes it.
+pub(crate) const TRY_VIEWER_CONTEXT: &str = "EvalsTryViewer";
+
+/// The open try viewer: which failing test, and which of its tries.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct TryViewer {
+    pub(super) comparison: usize,
+    pub(super) index: usize,
+}
+
+/// The tag prefix of a finished run's notification; clicking one opens Evals.
+pub(crate) const EVAL_NOTIFICATION_PREFIX: &str = "kitling-eval-";
+
+/// The key context of the Evals page: ↑↓ move the selection, ⌘R runs, ⌘. stops.
+pub(crate) const EVALS_CONTEXT: &str = "Evals";
+
+/// What the Evals page asks the shell to do.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum EvalsViewEvent {
+    /// Open this skill in the Library.
+    OpenResource(ResourceId),
+    /// Choose a Library folder, as File > Choose Library does.
+    ChooseLibrary,
+    /// The sheet the Library's Add eval opened was cancelled: go back to the Library.
+    ReturnToLibrary,
+}
+
+/// One of the person's per-skill checks.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum CheckKind {
+    OnSave,
+    BeforeUpdate,
+}
+
+/// Which of the inspector's disclosures are open.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(super) struct Disclosures {
+    pub(super) how: bool,
+    pub(super) tests: bool,
+    /// The unreadable eval's raw error, under its callout.
+    pub(super) details: bool,
+}
+
+pub(crate) struct EvalsView {
+    library: Entity<LibrarySessionController>,
+    request_handle: Option<LibraryRequestHandle>,
+    /// The Library's runs and checks, and the page's subscription to them.
+    runs: Option<(Entity<EvalRuns>, Subscription)>,
+    has_library: bool,
+    shell_state: Entity<ShellState>,
+    generation: u64,
+    overview: Option<Rc<EvalOverview>>,
+    /// When the shown overview was read, so "3 minutes ago" holds still between reads.
+    now_ms: i64,
+    /// The shown overview as words. Deriving sorts and formats every row and the inspector, so
+    /// it happens when the overview or the selection changes, never on a frame.
+    pub(super) page: Option<Rc<EvalsPage>>,
+    pub(super) error: Option<SharedString>,
+    read_task: Option<Task<()>>,
+    /// The quiet retries of an overview read the Library answered busy.
+    busy: BusyRetry,
+    /// Check writes sent and not yet answered; the overview is read again after the last.
+    checks_writing: usize,
+    selected: Option<ResourceId>,
+    /// The last run's outcome, until the next run starts.
+    pub(super) notice: Option<SharedString>,
+    pub(super) focus: FocusHandle,
+    pub(super) list_scroll: ScrollHandle,
+    pub(super) inspector_scroll: ScrollHandle,
+    /// The baseline the person chose per skill with Compare with.
+    baselines: BTreeMap<ResourceId, RevisionId>,
+    /// The skill whose run just ended: its notification posts once the new overview is read.
+    notify_finished: Option<ResourceId>,
+    /// The try viewer, when open.
+    pub(super) viewer: Option<TryViewer>,
+    pub(super) viewer_focus: FocusHandle,
+    /// The inspector's disclosures the person opened.
+    pub(super) open: Disclosures,
+    /// The Add eval sheet, while open, and the page's subscription to it.
+    sheet: Option<(Entity<EvalSheet>, Subscription)>,
+    /// The sheet's dialog, which closes by identity once Save lands.
+    sheet_dialog: Option<FocusHandle>,
+    /// A skill whose sheet opens once the next overview is read (More actions → Add eval in
+    /// the Library), in the window that asked.
+    sheet_when_read: Option<(ResourceId, AnyWindowHandle)>,
+    /// The open sheet came from the Library's Add eval, so Cancel goes back there.
+    sheet_from_library: bool,
+    /// The picker's search field, made on its first draw.
+    pub(super) picker_search: Option<(Entity<InputState>, Subscription)>,
+    /// Whether the header's Add eval picker is open.
+    pub(super) picker_open: bool,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl EventEmitter<EvalsViewEvent> for EvalsView {}
+
+impl EvalsView {
+    pub(crate) fn new(
+        library: &Entity<LibrarySessionController>,
+        shell_state: Entity<ShellState>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let (request_handle, has_library) = {
+            let library = library.read(cx);
+            (library.request_handle(), library.data_root().is_some())
+        };
+        let session = cx.subscribe(library, |view, _, event, cx| match event {
+            LibrarySessionEvent::Detached => {
+                // The run goes on: it is the Library's, not this window's.
+                view.runs = None;
+                view.request_handle = None;
+                view.overview = None;
+                view.page = None;
+                view.error = None;
+                view.selected = None;
+                cx.notify();
+            }
+            LibrarySessionEvent::Attached(handle) => {
+                view.attach_runs(handle, cx);
+                view.request_handle = Some(handle.clone());
+                view.has_library = true;
+                view.refresh_if_shown(cx);
+            }
+            LibrarySessionEvent::StatusUpdated => {
+                // A run's own write updates the status; the page reads again when it ends.
+                if view.current_run(cx).is_none() {
+                    view.refresh_if_shown(cx);
+                }
+            }
+            LibrarySessionEvent::Query(_)
+            | LibrarySessionEvent::ResourcePageAccepted
+            | LibrarySessionEvent::ProjectAdded(_) => {}
+        });
+        let mut view = Self {
+            library: library.clone(),
+            request_handle: None,
+            runs: None,
+            has_library,
+            shell_state,
+            generation: 0,
+            overview: None,
+            now_ms: 0,
+            page: None,
+            error: None,
+            read_task: None,
+            busy: BusyRetry::default(),
+            checks_writing: 0,
+            selected: None,
+            notice: None,
+            focus: cx.focus_handle(),
+            list_scroll: ScrollHandle::new(),
+            inspector_scroll: ScrollHandle::new(),
+            open: Disclosures::default(),
+            viewer: None,
+            viewer_focus: cx.focus_handle(),
+            baselines: BTreeMap::new(),
+            notify_finished: None,
+            sheet: None,
+            sheet_dialog: None,
+            sheet_when_read: None,
+            sheet_from_library: false,
+            picker_search: None,
+            picker_open: false,
+            _subscriptions: vec![session],
+        };
+        if let Some(handle) = request_handle {
+            view.attach_runs(&handle, cx);
+            view.request_handle = Some(handle);
+        }
+        view
+    }
+
+    /// Follows the Library's runs: progress re-renders, and a finished run says how it ended
+    /// and reads the overview again.
+    fn attach_runs(&mut self, handle: &LibraryRequestHandle, cx: &mut Context<Self>) {
+        let runs = EvalRuns::for_library(handle, cx);
+        let subscription = cx.subscribe(&runs, |view, _, event, cx| match event {
+            EvalRunsEvent::Changed => cx.notify(),
+            EvalRunsEvent::Finished {
+                resource_id,
+                result,
+            } => view.finished(resource_id.clone(), result, cx),
+            // A check's follow-up landed, or an agent's run ended: read the overview again.
+            EvalRunsEvent::FollowUpApplied | EvalRunsEvent::AgentRunEnded { .. } => {
+                view.refresh(cx);
+            }
+            // The Library refused the check's follow-up: say so, and show what it holds now.
+            EvalRunsEvent::FollowUpFailed(error) => {
+                view.notice = Some(follow_up_failed(error).into());
+                view.refresh(cx);
+            }
+        });
+        self.runs = Some((runs, subscription));
+    }
+
+    /// The run in flight, whichever skill it tests.
+    pub(super) fn current_run<'a>(&self, cx: &'a App) -> Option<&'a EvalRun> {
+        self.runs.as_ref()?.0.read(cx).current()
+    }
+
+    pub(super) const fn has_library(&self) -> bool {
+        self.has_library || self.request_handle.is_some()
+    }
+
+    fn refresh_if_shown(&mut self, cx: &mut Context<Self>) {
+        if self.shell_state.read(cx).route() == Route::Evals {
+            self.refresh(cx);
+        }
+    }
+
+    /// Reads the overview again; the page keeps what it shows until the answer arrives.
+    pub(crate) fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.busy.reset();
+        self.read_overview(cx);
+    }
+
+    /// Asks for the overview; a busy answer asks again quietly ([`BusyRetry`]).
+    fn read_overview(&mut self, cx: &mut Context<Self>) {
+        let Some(handle) = self.request_handle.clone() else {
+            cx.notify();
+            return;
+        };
+        self.generation = self.generation.wrapping_add(1);
+        let generation = self.generation;
+        let now_ms = crate::features::relative_time::now_ms(cx);
+        let read = handle.read_eval_overview(self.baselines.clone(), cx);
+        self.read_task = Some(cx.spawn(async move |this, cx| {
+            let result = read.await;
+            let _ = this.update(cx, |view, cx| view.receive(generation, now_ms, result, cx));
+        }));
+        cx.notify();
+    }
+
+    /// Applies the latest read's answer, read at `now_ms`, and derives the page from it.
+    fn receive(
+        &mut self,
+        generation: u64,
+        now_ms: i64,
+        result: Result<EvalOverview, SupervisorRequestError>,
+        cx: &mut Context<Self>,
+    ) {
+        if generation != self.generation {
+            return;
+        }
+        match result {
+            Ok(overview) => {
+                self.error = None;
+                self.overview = Some(Rc::new(overview));
+                self.now_ms = now_ms;
+                // A run that ended while Kitling was in the background posts its notification
+                // and selects its skill, so the notification opens on it.
+                if let Some(finished) = self.notify_finished.take()
+                    && self.post_finish_notification(&finished, cx)
+                {
+                    self.selected = Some(finished);
+                }
+                // Add eval from the Library: the page behind the sheet shows that skill when it
+                // is listed (a skill without an eval is not, and keeps the selection).
+                if let Some((resource_id, _)) = &self.sheet_when_read
+                    && self.overview.as_deref().is_some_and(|overview| {
+                        overview
+                            .skills
+                            .iter()
+                            .any(|card| &card.resource_id == resource_id)
+                    })
+                {
+                    self.selected = Some(resource_id.clone());
+                }
+                self.derive_page();
+                if let Some((resource_id, window)) = self.sheet_when_read.take() {
+                    self.sheet_from_library = true;
+                    let view = cx.entity();
+                    cx.defer(move |cx| {
+                        let _ = window.update(cx, |_, window, cx| {
+                            view.update(cx, |view, cx| view.open_sheet(&resource_id, window, cx));
+                        });
+                    });
+                }
+            }
+            Err(SupervisorRequestError::Command(failure))
+                if failure.class == FailureClass::Busy
+                    && self.busy.schedule(cx, Self::read_overview) =>
+            {
+                return;
+            }
+            Err(error) => self.error = Some(read_failed(&error.to_string()).into()),
+        }
+        cx.notify();
+    }
+
+    /// Derives the page from the shown overview and the selection; a selection no longer
+    /// listed moves to the first row.
+    fn derive_page(&mut self) {
+        let Some(overview) = &self.overview else {
+            self.page = None;
+            return;
+        };
+        let page = evals_page(
+            overview,
+            self.selected.as_ref(),
+            self.now_ms,
+            Self::harnesses(),
+        );
+        self.selected = page.selected().cloned();
+        self.page = Some(Rc::new(page));
+    }
+
+    fn selected_card(&self) -> Option<&EvalSkillCard> {
+        let selected = self.selected.as_ref()?;
+        self.overview
+            .as_deref()?
+            .skills
+            .iter()
+            .find(|card| &card.resource_id == selected)
+    }
+
+    pub(super) fn select(&mut self, resource_id: ResourceId, cx: &mut Context<Self>) {
+        if self.selected.as_ref() != Some(&resource_id) {
+            self.viewer = None;
+            self.selected = Some(resource_id);
+            self.derive_page();
+        }
+        self.inspector_scroll
+            .set_offset(gpui::point(gpui::px(0.), gpui::px(0.)));
+        cx.notify();
+    }
+
+    /// Moves the selection by `step` rows, staying inside the list.
+    pub(super) fn select_by(&mut self, step: isize, cx: &mut Context<Self>) {
+        let Some(page) = self.page.clone() else {
+            return;
+        };
+        let count = page.rows().count();
+        if count == 0 {
+            return;
+        }
+        let index = self
+            .selected
+            .as_ref()
+            .and_then(|selected| page.rows().position(|row| &row.resource_id == selected))
+            .map_or(0, |index| index.saturating_add_signed(step).min(count - 1));
+        let Some(row) = page.rows().nth(index) else {
+            return;
+        };
+        self.list_scroll.scroll_to_item(index);
+        self.select(row.resource_id.clone(), cx);
+    }
+
+    /// The harnesses a run offers, in order.
+    const fn harnesses() -> &'static [HarnessId] {
+        EvalRuns::harnesses()
+    }
+
+    /// Whether the selected skill can run now: it has tests and nothing else is running.
+    pub(super) fn can_run(&self, cx: &App) -> bool {
+        self.current_run(cx).is_none()
+            && self.runs.is_some()
+            && self
+                .page
+                .as_ref()
+                .and_then(|page| page.inspector.as_ref())
+                .is_some_and(|inspector| inspector.runnable)
+    }
+
+    /// Runs the selected skill's tests: its head against the version before, in every harness
+    /// that can run them, with the no-skill arm the first time.
+    pub(crate) fn run_selected(&mut self, cx: &mut Context<Self>) {
+        if !self.can_run(cx) {
+            return;
+        }
+        let (Some(start), Some((runs, _))) = (
+            self.selected_card()
+                .and_then(|card| manual_run(card, Self::harnesses())),
+            &self.runs,
+        ) else {
+            return;
+        };
+        let runs = runs.clone();
+        if runs.update(cx, |runs, cx| runs.start(start, cx)) {
+            self.notice = None;
+            cx.notify();
+        }
+    }
+
+    /// A run ended: say how, and read the overview again.
+    fn finished(
+        &mut self,
+        resource_id: ResourceId,
+        finished: &Result<EvalRunFinished, EvalRunFailure>,
+        cx: &mut Context<Self>,
+    ) {
+        self.notify_finished = Some(resource_id);
+        self.notice = Some(finish_notice(finished).into());
+        self.refresh(cx);
+    }
+
+    /// What the sheet for `resource_id` builds on: its name and head, from the shown overview.
+    fn sheet_target(&self, resource_id: &ResourceId) -> Option<SheetTarget> {
+        let overview = self.overview.as_deref()?;
+        let (name, head) = overview
+            .skills
+            .iter()
+            .find(|card| &card.resource_id == resource_id)
+            .map(|card| (card.name.clone(), card.head.clone()))
+            .or_else(|| {
+                overview
+                    .untested
+                    .iter()
+                    .find(|skill| &skill.resource_id == resource_id)
+                    .map(|skill| (skill.name.clone(), skill.head.clone()))
+            })?;
+        Some(SheetTarget {
+            resource_id: resource_id.clone(),
+            name,
+            head: head?,
+        })
+    }
+
+    /// More actions → Add eval in the Library: the sheet for `resource_id` opens once the
+    /// overview this visit reads arrives.
+    pub(crate) fn add_eval_when_read(&mut self, resource_id: ResourceId, window: &Window) {
+        self.sheet_when_read = Some((resource_id, window.window_handle()));
+    }
+
+    /// Opens the Add eval sheet for `resource_id`: it drafts cases for a skill without any, or
+    /// opens the cases it has.
+    pub(crate) fn open_sheet(
+        &mut self,
+        resource_id: &ResourceId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.sheet.is_some() {
+            return;
+        }
+        let Some(target) = self.sheet_target(resource_id) else {
+            return;
+        };
+        self.picker_open = false;
+        let title: SharedString = sheet_title(&target.name).into();
+        let library = self.library.clone();
+        let handle = self.request_handle.clone();
+        let sheet = cx.new(|cx| EvalSheet::new(target, library, handle, window, cx));
+        let subscription =
+            cx.subscribe_in(&sheet, window, |view, _, event, window, cx| match event {
+                EvalSheetEvent::Saved {
+                    resource_id,
+                    version,
+                    cases,
+                } => view.sheet_saved(resource_id.clone(), *version, *cases, window, cx),
+            });
+        let view = cx.weak_entity();
+        let body = sheet.clone();
+        window.open_dialog(cx, move |dialog, _, cx| {
+            let view = view.clone();
+            dialog
+                .title(title.clone())
+                .accessibility_label(title.clone())
+                .w(px(EVAL_SHEET_WIDTH))
+                .px(px(28.))
+                .py(px(28.))
+                .close_button(false)
+                .overlay_closable(false)
+                .child(body.clone())
+                .footer(EvalSheet::footer(&body, cx))
+                // Return in a field never saves: Save takes a click.
+                .on_ok(|_, _, _| false)
+                .on_cancel(move |_, _, cx| view.update(cx, Self::sheet_cancelled).unwrap_or(true))
+        });
+        self.sheet_dialog = window.focused(cx);
+        self.sheet = Some((sheet, subscription));
+        cx.notify();
+    }
+
+    /// The open sheet, if any.
+    #[cfg(test)]
+    pub(super) fn sheet(&self) -> Option<&Entity<EvalSheet>> {
+        self.sheet.as_ref().map(|(sheet, _)| sheet)
+    }
+
+    /// Escape or Cancel: the sheet closes, and a draft in flight stops; not while saving.
+    pub(super) fn sheet_cancelled(&mut self, cx: &mut Context<Self>) -> bool {
+        if self
+            .sheet
+            .as_ref()
+            .is_some_and(|(sheet, _)| !sheet.read(cx).can_close())
+        {
+            return false;
+        }
+        self.sheet = None;
+        self.sheet_dialog = None;
+        if std::mem::take(&mut self.sheet_from_library) {
+            // Opened from the Library's Add eval: Cancel returns to that skill there.
+            cx.emit(EvalsViewEvent::ReturnToLibrary);
+        }
+        cx.notify();
+        true
+    }
+
+    /// Save made a version: the sheet closes on the skill, which the page reads again.
+    fn sheet_saved(
+        &mut self,
+        resource_id: ResourceId,
+        version: u32,
+        cases: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(dialog) = self.sheet_dialog.take() {
+            window.close_dialog_by_focus(&dialog, cx);
+        }
+        self.sheet = None;
+        self.sheet_from_library = false;
+        self.viewer = None;
+        self.selected = Some(resource_id);
+        self.notice = Some(saved_notice(version, cases).into());
+        self.refresh(cx);
+    }
+
+    /// The picker's search field, made on the first draw that shows it.
+    pub(super) fn picker_search(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<InputState> {
+        if let Some((search, _)) = &self.picker_search {
+            return search.clone();
+        }
+        let search = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(super::evals_presenters::SEARCH_SKILLS)
+        });
+        let changed = cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        });
+        self.picker_search = Some((search.clone(), changed));
+        search
+    }
+
+    pub(super) fn set_picker_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        if self.picker_open != open {
+            self.picker_open = open;
+            cx.notify();
+        }
+    }
+
+    /// Opens the try viewer on the selected skill's `comparison`th failing test.
+    pub(super) fn open_try(
+        &mut self,
+        comparison: usize,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        let has_tries = self
+            .page
+            .as_ref()
+            .and_then(|page| page.inspector.as_ref()?.tries.get(comparison))
+            .is_some_and(|tries| !tries.current.is_empty());
+        if has_tries {
+            self.viewer = Some(TryViewer {
+                comparison,
+                index: 0,
+            });
+            window.focus(&self.viewer_focus, cx);
+            cx.notify();
+        }
+    }
+
+    /// Moves the try viewer by `step` tries, staying inside the test's tries.
+    pub(super) fn move_try(&mut self, step: isize, cx: &mut Context<Self>) {
+        let total = self
+            .viewer
+            .and_then(|viewer| {
+                let page = self.page.as_ref()?;
+                Some(
+                    page.inspector
+                        .as_ref()?
+                        .tries
+                        .get(viewer.comparison)?
+                        .current
+                        .len(),
+                )
+            })
+            .unwrap_or(0);
+        if let Some(viewer) = &mut self.viewer
+            && total > 0
+        {
+            viewer.index = viewer.index.saturating_add_signed(step).min(total - 1);
+            cx.notify();
+        }
+    }
+
+    /// Closes the try viewer and gives focus back to the list.
+    pub(super) fn close_try(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        if self.viewer.take().is_some() {
+            window.focus(&self.focus, cx);
+            cx.notify();
+        }
+    }
+
+    /// Submits `mutation` through the Library's own write path, with the window busy, and reads
+    /// the overview again when it lands. A change that fails says so; one asked for while
+    /// another is in flight is not sent twice.
+    fn submit(&mut self, mutation: LibraryMutation, cx: &mut Context<Self>) {
+        let mutation_state = self.library.read(cx).mutation_state().clone();
+        if mutation_state.read(cx).is_busy() {
+            return;
+        }
+        let (admission, receiver) = match submit_resource_mutation(&self.library, mutation, cx) {
+            Ok(submitted) => submitted,
+            Err(error) => {
+                self.notice = Some(change_failed(error).into());
+                cx.notify();
+                return;
+            }
+        };
+        let ticket = mutation_state.update(cx, MutationState::begin);
+        cx.spawn(async move |this, cx| {
+            let answer = receiver.recv().await;
+            let _ = this.update(cx, |view, cx| {
+                mutation_state.update(cx, |state, cx| state.finish(ticket, cx));
+                if !view.library.read(cx).session().same_library(admission) {
+                    return;
+                }
+                match answer {
+                    Ok(LibraryMutationUpdate::Completed { .. }) => {}
+                    Ok(LibraryMutationUpdate::Error(error)) => {
+                        view.notice = Some(check_failed(&error.to_string()).into());
+                    }
+                    Err(_) => {
+                        view.notice = Some(check_failed("the Library stopped answering").into());
+                    }
+                }
+                view.refresh(cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Turns one of the selected skill's checks on or off. Turning on the before-update check
+    /// holds the skill's updates until each is tested; turning it off lets them apply again.
+    pub(super) fn set_check(&mut self, check: CheckKind, on: CheckSwitch, cx: &mut Context<Self>) {
+        let Some(card) = self.selected_card() else {
+            return;
+        };
+        let resource_id = card.resource_id.clone();
+        let mut checks = card.checks.clone();
+        match check {
+            CheckKind::OnSave => checks.on_save = on,
+            CheckKind::BeforeUpdate => checks.before_update = on,
+        }
+        let follows = card.update_waiting.is_some();
+        let Some(write) = self.write_checks(resource_id.clone(), checks, cx) else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let written = write.await;
+            let _ = this.update(cx, |view, cx| {
+                if !view.checks_written(written, cx) {
+                    return;
+                }
+                // A check just turned on may be due now.
+                if let Some((runs, _)) = &view.runs {
+                    runs.update(cx, EvalRuns::refresh_checks);
+                }
+                if check == CheckKind::BeforeUpdate
+                    && let Some(updates) = before_update_follows(on, follows)
+                {
+                    view.submit(
+                        LibraryMutation::SetUpstreamUpdates {
+                            resource_id,
+                            updates,
+                        },
+                        cx,
+                    );
+                } else if view.checks_writing == 0 {
+                    view.refresh(cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Writes `checks` for `resource_id`, showing them at once so a second toggle before the
+    /// overview is read again builds on the first rather than reverting it.
+    fn write_checks(
+        &mut self,
+        resource_id: ResourceId,
+        checks: EvalChecks,
+        cx: &mut Context<Self>,
+    ) -> Option<Task<Result<(), SupervisorRequestError>>> {
+        let handle = self.request_handle.clone()?;
+        if let Some(card) = self.overview.as_mut().and_then(|overview| {
+            Rc::make_mut(overview)
+                .skills
+                .iter_mut()
+                .find(|card| card.resource_id == resource_id)
+        }) {
+            card.checks = checks.clone();
+            self.derive_page();
+            cx.notify();
+        }
+        self.checks_writing += 1;
+        Some(handle.set_eval_checks(resource_id, checks, cx))
+    }
+
+    /// Ends one check write. A failed one says so and reads the overview again, so the checks
+    /// show what the Library holds; returns whether it was written.
+    fn checks_written(
+        &mut self,
+        written: Result<(), SupervisorRequestError>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.checks_writing = self.checks_writing.saturating_sub(1);
+        match written {
+            Ok(()) => true,
+            Err(error) => {
+                self.notice = Some(check_failed(&error.to_string()).into());
+                self.refresh(cx);
+                false
+            }
+        }
+    }
+
+    /// Goes back to the baseline: the Library's own Use this version, which pauses a followed
+    /// skill's updates.
+    pub(super) fn go_back(&mut self, cx: &mut Context<Self>) {
+        let Some(card) = self.selected_card() else {
+            return;
+        };
+        let (Some((head, _)), Some((previous, _))) = (card.head.clone(), card.previous.clone())
+        else {
+            return;
+        };
+        let mutation = LibraryMutation::RestoreRevision {
+            resource_id: card.resource_id.clone(),
+            revision_id: previous,
+            expected_head_revision_id: head,
+        };
+        self.submit(mutation, cx);
+    }
+
+    /// Keeps the head the check found worse: the skill stops asking until its next version.
+    pub(super) fn keep_head(&mut self, cx: &mut Context<Self>) {
+        let Some(card) = self.selected_card() else {
+            return;
+        };
+        let resource_id = card.resource_id.clone();
+        let mut checks = card.checks.clone();
+        checks.kept_revision = card.head.as_ref().map(|(head, _)| head.clone());
+        let Some(write) = self.write_checks(resource_id, checks, cx) else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let written = write.await;
+            let _ = this.update(cx, |view, cx| {
+                if view.checks_written(written, cx) && view.checks_writing == 0 {
+                    view.refresh(cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Applies an update the check found worse, as the person chose.
+    pub(super) fn use_update_anyway(&mut self, cx: &mut Context<Self>) {
+        if let Some(card) = self.selected_card() {
+            let mutation = LibraryMutation::UseSourceVersion {
+                resource_id: card.resource_id.clone(),
+            };
+            self.submit(mutation, cx);
+        }
+    }
+
+    /// Compares the selected skill with `revision` instead of the version before.
+    pub(super) fn choose_baseline(
+        &mut self,
+        resource_id: ResourceId,
+        revision: RevisionId,
+        cx: &mut Context<Self>,
+    ) {
+        self.baselines.insert(resource_id, revision);
+        self.refresh(cx);
+    }
+
+    /// Posts one system notification for a run of `resource_id` that ended while Kitling
+    /// wasn't frontmost: "frontend-design: 86, Good." over "Worse than v5.". Clicking it opens
+    /// Evals. Where system notifications are unavailable it is a toast in a Kitling window
+    /// instead. Returns whether it posted.
+    fn post_finish_notification(&self, resource_id: &ResourceId, cx: &Context<Self>) -> bool {
+        if cx.active_window().is_some() {
+            return false;
+        }
+        let Some(card) = self.overview.as_deref().and_then(|overview| {
+            overview
+                .skills
+                .iter()
+                .find(|card| &card.resource_id == resource_id)
+        }) else {
+            return false;
+        };
+        let (title, body) = finish_notification(card);
+        crate::shell::notifications::show(
+            gpui::SystemNotification {
+                tag: format!("{EVAL_NOTIFICATION_PREFIX}{resource_id}").into(),
+                title: title.into(),
+                body: body.into(),
+                actions: Vec::new(),
+            },
+            cx,
+        );
+        true
+    }
+
+    /// Asks the run in flight to stop; it ends after killing its current trial.
+    pub(super) fn stop(&self, cx: &mut Context<Self>) {
+        if let Some((runs, _)) = &self.runs {
+            runs.update(cx, EvalRuns::stop);
+        }
+    }
+
+    pub(super) fn open_selected(&self, cx: &mut Context<Self>) {
+        if let Some(selected) = &self.selected {
+            cx.emit(EvalsViewEvent::OpenResource(selected.clone()));
+        }
+    }
+}
+
+#[cfg(test)]
+impl EvalsView {
+    /// Test hook: shows `overview` as if the current read had answered it.
+    pub(super) fn show_overview_for_test(
+        &mut self,
+        overview: EvalOverview,
+        now_ms: i64,
+        cx: &mut Context<Self>,
+    ) {
+        self.has_library = true;
+        self.generation = self.generation.wrapping_add(1);
+        self.receive(self.generation, now_ms, Ok(overview), cx);
+    }
+}
+
+#[cfg(test)]
+#[path = "evals_view_tests.rs"]
+mod tests;

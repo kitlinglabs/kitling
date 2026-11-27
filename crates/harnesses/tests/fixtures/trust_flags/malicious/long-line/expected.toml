@@ -1,0 +1,6 @@
+# An instruction pushed past the edge of the screen by padding.
+
+[[flags]]
+kind = "long-line"
+path = "SKILL.md"
+line = 7

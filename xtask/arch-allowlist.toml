@@ -1,0 +1,5 @@
+# Known violations of the layer rules in docs/ddd-architecture-plan.md, checked by
+# `cargo xtask arch`. This list may only shrink: fix a violation, then run
+# `cargo xtask arch --prune`. Never add an entry.
+
+violation = []

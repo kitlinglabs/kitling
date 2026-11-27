@@ -1,0 +1,2877 @@
+diff --git a/gpui-pre/src/app/test_context.rs b/gpui-pre/src/app/test_context.rs
+index b2b8179..099744a 100644
+--- a/gpui-pre/src/app/test_context.rs
++++ b/gpui-pre/src/app/test_context.rs
+@@ -1244,6 +1244,41 @@ mod tests {
+     use std::path::PathBuf;
+     use std::rc::Rc;
+ 
++    #[gpui::test]
++    async fn test_undeliverable_system_notifications_reach_the_handler_after_posting(
++        cx: &mut TestAppContext,
++    ) {
++        let notification = SystemNotification {
++            tag: "thread-1".into(),
++            title: "Task finished".into(),
++            body: "All tests passed".into(),
++            actions: Vec::new(),
++        };
++        let undeliverable = Rc::new(RefCell::new(Vec::new()));
++        cx.update(|cx| {
++            cx.on_system_notification_undeliverable({
++                let undeliverable = undeliverable.clone();
++                move |notification, _cx| undeliverable.borrow_mut().push(notification)
++            });
++            cx.show_system_notification(notification.clone());
++        });
++        assert!(
++            undeliverable.borrow().is_empty(),
++            "the handler never runs inside show_system_notification"
++        );
++        cx.run_until_parked();
++        assert_eq!(*undeliverable.borrow(), [notification.clone()]);
++        assert!(cx.shown_system_notifications().is_empty());
++
++        cx.update(|cx| {
++            cx.set_app_identity("com.example.tasks", "Tasks");
++            cx.show_system_notification(notification.clone());
++        });
++        cx.run_until_parked();
++        assert_eq!(*undeliverable.borrow(), [notification.clone()]);
++        assert_eq!(cx.shown_system_notifications(), [notification]);
++    }
++
+     #[gpui::test]
+     async fn test_system_notifications_require_identity_and_replace_matching_tags(
+         cx: &mut TestAppContext,
+diff --git a/gpui-pre/src/app/visual_test_context.rs b/gpui-pre/src/app/visual_test_context.rs
+index b54802a..deff8aa 100644
+--- a/gpui-pre/src/app/visual_test_context.rs
++++ b/gpui-pre/src/app/visual_test_context.rs
+@@ -90,6 +90,7 @@ impl VisualTestAppContext {
+     ///
+     /// The window is positioned at (-10000, -10000) so it's not visible on any display,
+     /// but it's still fully rendered by the compositor and can be captured via ScreenCaptureKit.
++    /// It is not constrained to the screen, so it keeps `size` on a display smaller than it.
+     ///
+     /// # Arguments
+     /// * `size` - The size of the window to create
+@@ -112,6 +113,7 @@ impl VisualTestAppContext {
+                 window_bounds: Some(WindowBounds::Windowed(bounds)),
+                 focus: false,
+                 show: true,
++                constrain_to_screen: false,
+                 ..Default::default()
+             },
+             build_root,
+diff --git a/gpui-pre/src/app.rs b/gpui-pre/src/app.rs
+index f4a23b9..7d4e347 100644
+--- a/gpui-pre/src/app.rs
++++ b/gpui-pre/src/app.rs
+@@ -1630,12 +1630,32 @@ impl App {
+     ///
+     /// Posting a notification whose [`SystemNotification::tag`] matches an
+     /// earlier one replaces that notification where the platform supports it.
+-    /// No-op on platforms without notification support, or when delivery is
+-    /// unavailable (e.g. authorization was denied).
++    /// No-op on platforms without notification support. Where the platform
++    /// finds it can't deliver one (e.g. not running from an app bundle, or
++    /// authorization was denied), the notification goes to the
++    /// [`App::on_system_notification_undeliverable`] handler instead.
+     pub fn show_system_notification(&self, notification: SystemNotification) {
+         self.platform.show_system_notification(notification);
+     }
+ 
++    /// Registers the handler for notifications [`App::show_system_notification`]
++    /// could not deliver, so the application can show them another way (e.g.
++    /// in a window). It runs later on the main thread, never inside the
++    /// `show_system_notification` call. Subsequent registrations replace the
++    /// handler.
++    pub fn on_system_notification_undeliverable<F>(&self, mut callback: F)
++    where
++        F: 'static + FnMut(SystemNotification, &mut App),
++    {
++        let this = self.this.clone();
++        self.platform
++            .on_system_notification_undeliverable(Box::new(move |notification| {
++                if let Some(app) = this.upgrade() {
++                    callback(notification, &mut app.borrow_mut());
++                }
++            }));
++    }
++
+     /// Removes the delivered or pending notification with this tag.
+     ///
+     /// Best-effort: some platforms cannot retract a notification once shown,
+diff --git a/gpui-pre/src/element.rs b/gpui-pre/src/element.rs
+index d655625..5b8747a 100644
+--- a/gpui-pre/src/element.rs
++++ b/gpui-pre/src/element.rs
+@@ -227,10 +227,19 @@ impl Display for GlobalElementId {
+ }
+ 
+ impl GlobalElementId {
+-    pub(crate) fn accesskit_node_id(&self) -> accesskit::NodeId {
++    /// The AccessKit node id of the element with this global id. It hashes the
++    /// path, so it is stable across frames for as long as the path is.
++    pub fn accesskit_node_id(&self) -> accesskit::NodeId {
++        Self::accesskit_node_id_of(&self.0)
++    }
++
++    /// The AccessKit node id of the element at `path` (its whole global id),
++    /// as [`Self::accesskit_node_id`] computes it. Lets a test map an element
++    /// path to its node in a tree update.
++    pub fn accesskit_node_id_of(path: &[ElementId]) -> accesskit::NodeId {
+         use std::hash::{Hash, Hasher};
+         let mut hasher = std::hash::DefaultHasher::default();
+-        self.hash(&mut hasher);
++        path.hash(&mut hasher);
+         accesskit::NodeId(hasher.finish())
+     }
+ }
+@@ -378,7 +387,7 @@ impl<E: Element> Drawable<E> {
+                                 y1: ((bounds.origin.y.0 + bounds.size.height.0) * scale) as f64,
+                             });
+                             self.element.write_a11y_info(&mut node);
+-                            window.a11y.node_bounds.insert(node_id, bounds);
++                            window.a11y.set_node_bounds(node_id, bounds);
+                             pushed_a11y_node = window.a11y.nodes.push(node_id, node);
+                             #[cfg(debug_assertions)]
+                             if pushed_a11y_node {
+diff --git a/gpui-pre/src/elements/div.rs b/gpui-pre/src/elements/div.rs
+index c32ac99..76b8bfd 100644
+--- a/gpui-pre/src/elements/div.rs
++++ b/gpui-pre/src/elements/div.rs
+@@ -1390,12 +1390,41 @@ pub trait StatefulInteractiveElement: InteractiveElement {
+         self
+     }
+ 
++    /// Mark this element disabled for assistive technology: it is shown but cannot act.
++    fn aria_disabled(mut self, disabled: bool) -> Self {
++        self.interactivity().aria.disabled = disabled;
++        self
++    }
++
++    /// Hide this element and everything in it from assistive technology, as behind a modal
++    /// dialog: it stays painted, but a screen reader neither reads it nor moves into it.
++    fn aria_hidden(mut self, hidden: bool) -> Self {
++        self.interactivity().aria.hidden = hidden;
++        self
++    }
++
+     /// Set the expanded state for this element.
+     fn aria_expanded(mut self, expanded: bool) -> Self {
+         self.interactivity().aria.expanded = Some(expanded);
+         self
+     }
+ 
++    /// Says that activating this element opens a popup of the given kind (a
++    /// menu button's menu, say), written to the accessibility node as
++    /// `has_popup`.
++    fn aria_has_popup(mut self, has_popup: accesskit::HasPopup) -> Self {
++        self.interactivity().aria.has_popup = Some(has_popup);
++        self
++    }
++
++    /// Make this element a live region: a screen reader announces its text when it appears or
++    /// changes, `Polite` after what it is saying, `Assertive` at once. An `Alert` is
++    /// `Assertive` unless set otherwise; use `Polite` for status lines.
++    fn aria_live(mut self, live: accesskit::Live) -> Self {
++        self.interactivity().aria.live = Some(live);
++        self
++    }
++
+     /// Set the toggled state for this element.
+     fn aria_toggled(mut self, toggled: accesskit::Toggled) -> Self {
+         self.interactivity().aria.toggled = Some(toggled);
+@@ -1884,6 +1913,27 @@ impl ParentElement for Div {
+     }
+ }
+ 
++/// An element with an id and an accessible label but no role has no node, so its label is never
++/// read. Test builds panic; other debug builds log it once.
++#[cfg(any(test, feature = "test-support", debug_assertions))]
++fn report_label_without_role(interactivity: &Interactivity) {
++    let location = interactivity
++        .source_location()
++        .map_or_else(|| "unknown location".to_owned(), ToString::to_string);
++    let message = format!(
++        "element {:?} at {location} has an accessible label ({:?}) but no role, so it has no \
++         accessibility node; give it a role",
++        interactivity.element_id, interactivity.aria.label,
++    );
++    #[cfg(any(test, feature = "test-support"))]
++    panic!("{message}");
++    #[cfg(not(any(test, feature = "test-support")))]
++    {
++        static REPORTED: std::sync::Once = std::sync::Once::new();
++        REPORTED.call_once(|| log::warn!("a11y: {message}"));
++    }
++}
++
+ impl Element for Div {
+     type RequestLayoutState = DivFrameState;
+     type PrepaintState = Option<Hitbox>;
+@@ -1926,6 +1976,13 @@ impl Element for Div {
+         window: &mut Window,
+         cx: &mut App,
+     ) -> (LayoutId, Self::RequestLayoutState) {
++        #[cfg(any(test, feature = "test-support", debug_assertions))]
++        if global_id.is_some()
++            && self.interactivity.aria.label.is_some()
++            && self.a11y_role().is_none()
++        {
++            report_label_without_role(&self.interactivity);
++        }
+         let mut child_layout_ids = SmallVec::new();
+         let image_cache = self
+             .image_cache
+@@ -2103,7 +2160,11 @@ pub(crate) struct AriaProperties {
+     pub(crate) description: Option<SharedString>,
+     pub(crate) keyshortcuts: Option<SharedString>,
+     pub(crate) selected: Option<bool>,
++    pub(crate) disabled: bool,
++    pub(crate) hidden: bool,
+     pub(crate) expanded: Option<bool>,
++    pub(crate) has_popup: Option<accesskit::HasPopup>,
++    pub(crate) live: Option<accesskit::Live>,
+     pub(crate) toggled: Option<accesskit::Toggled>,
+     pub(crate) numeric_value: Option<f64>,
+     pub(crate) min_numeric_value: Option<f64>,
+@@ -2321,20 +2382,16 @@ impl Interactivity {
+             window.set_focus_handle(focus_handle, cx);
+ 
+             if window.a11y.is_active() {
+-                if let Some(global_id) = global_id {
+-                    let node_id = global_id.accesskit_node_id();
+-                    window.a11y.set_focusable(node_id, focus_handle.id);
+-                    if focus_handle.is_focused(window) {
+-                        window.a11y.set_focus(node_id);
+-                    }
+-                } else if focus_handle.is_focused(window) {
+-                    // Focusable, but with no element id it can't have an
+-                    // accessibility node, so screen readers fall back to the
+-                    // whole window.
+-                    window
+-                        .a11y
+-                        .note_focus_without_node(focus_handle.id, "it has no element id");
+-                }
++                let focused = focus_handle.is_focused(window);
++                let path = global_id.cloned().unwrap_or_else(|| {
++                    GlobalElementId(std::sync::Arc::from(&*window.element_id_stack))
++                });
++                window.a11y.register_focusable(
++                    global_id.map(GlobalElementId::accesskit_node_id),
++                    focus_handle.id,
++                    path,
++                    focused,
++                );
+             }
+         }
+ 
+@@ -2580,9 +2637,25 @@ impl Interactivity {
+                                                 );
+                                             }
+ 
++                                            // An element with click listeners is
++                                            // clicked by assistive technology
++                                            // through them, unless it handles the
++                                            // Click action itself.
++                                            let a11y_click_node = global_id
++                                                .filter(|_| {
++                                                    window.a11y.is_active()
++                                                        && !self.a11y_action_listeners.iter().any(
++                                                            |(action, _)| {
++                                                                *action
++                                                                    == accesskit::Action::Click
++                                                            },
++                                                        )
++                                                })
++                                                .map(GlobalElementId::accesskit_node_id);
+                                             self.paint_mouse_listeners(
+                                                 hitbox,
+                                                 element_state.as_mut(),
++                                                a11y_click_node,
+                                                 window,
+                                                 cx,
+                                             );
+@@ -2753,6 +2826,7 @@ impl Interactivity {
+         &mut self,
+         hitbox: &Hitbox,
+         element_state: Option<&mut InteractiveElementState>,
++        a11y_click_node: Option<accesskit::NodeId>,
+         window: &mut Window,
+         cx: &mut App,
+     ) {
+@@ -3007,6 +3081,30 @@ impl Interactivity {
+                     }
+                 });
+ 
++                // Assistive technology's Click (AXPress) calls the click
++                // listeners directly, as a keyboard activation does: no hit
++                // test, so it works on a control scrolled out of view, and the
++                // mouse position is left alone.
++                if let Some(node_id) = a11y_click_node
++                    && !click_listeners.is_empty()
++                {
++                    let click_listeners = click_listeners.clone();
++                    let bounds = hitbox.bounds;
++                    window.on_a11y_action(
++                        node_id,
++                        accesskit::Action::Click,
++                        move |_, window, cx| {
++                            let click_event = ClickEvent::Keyboard(KeyboardClickEvent {
++                                button: KeyboardButton::Enter,
++                                bounds,
++                            });
++                            for listener in &click_listeners {
++                                listener(&click_event, window, cx);
++                            }
++                        },
++                    );
++                }
++
+                 if is_focused {
+                     // Record the focus generation at which an enter/space key
+                     // down event happened on this element. The next key up
+@@ -3537,9 +3635,25 @@ impl Interactivity {
+         if let Some(selected) = self.aria.selected {
+             node.set_selected(selected);
+         }
++        if self.aria.disabled {
++            node.set_disabled();
++        }
++        if self.aria.hidden {
++            node.set_hidden();
++        }
+         if let Some(expanded) = self.aria.expanded {
+             node.set_expanded(expanded);
+         }
++        if let Some(has_popup) = self.aria.has_popup {
++            node.set_has_popup(has_popup);
++        }
++        match self.aria.live {
++            Some(live) => node.set_live(live),
++            None if node.role() == accesskit::Role::Alert => {
++                node.set_live(accesskit::Live::Assertive)
++            }
++            None => {}
++        }
+         if let Some(toggled) = self.aria.toggled {
+             node.set_toggled(toggled);
+         }
+@@ -5244,6 +5358,22 @@ mod tests {
+         );
+     }
+ 
++    #[test]
++    fn an_alert_is_an_assertive_live_region_and_others_opt_in() {
++        let mut alert = accesskit::Node::new(accesskit::Role::Alert);
++        Interactivity::default().write_a11y_info(&mut alert);
++        assert_eq!(alert.live(), Some(accesskit::Live::Assertive));
++
++        let mut quiet_alert = accesskit::Node::new(accesskit::Role::Alert);
++        let mut element = div().id("toast").aria_live(accesskit::Live::Polite);
++        element.interactivity().write_a11y_info(&mut quiet_alert);
++        assert_eq!(quiet_alert.live(), Some(accesskit::Live::Polite));
++
++        let mut label = accesskit::Node::new(accesskit::Role::Label);
++        Interactivity::default().write_a11y_info(&mut label);
++        assert_eq!(label.live(), None);
++    }
++
+     #[test]
+     fn test_accessibility_id_builder_writes_author_id() {
+         let mut element = div()
+diff --git a/gpui-pre/src/gpui.rs b/gpui-pre/src/gpui.rs
+index 51585b5..530d914 100644
+--- a/gpui-pre/src/gpui.rs
++++ b/gpui-pre/src/gpui.rs
+@@ -88,7 +88,7 @@ mod seal {
+ 
+ pub use accesskit;
+ pub use accesskit::Action as AccessibleAction;
+-pub use accesskit::{Orientation, Role, Toggled};
++pub use accesskit::{Live, Orientation, Role, Toggled};
+ pub use action::*;
+ pub use anyhow::Result;
+ pub use app::*;
+diff --git a/gpui-pre/src/platform/test/platform.rs b/gpui-pre/src/platform/test/platform.rs
+index 77a6441..c60758e 100644
+--- a/gpui-pre/src/platform/test/platform.rs
++++ b/gpui-pre/src/platform/test/platform.rs
+@@ -106,6 +106,7 @@ pub(crate) struct TestSystemNotifications {
+     pub(crate) delivered: Vec<SystemNotification>,
+     pub(crate) dismissed: Vec<SharedString>,
+     response_callback: Option<Box<dyn FnMut(SystemNotificationResponse)>>,
++    undeliverable_callback: Option<Box<dyn FnMut(SystemNotification)>>,
+ }
+ 
+ #[cfg(any(test, feature = "test-support"))]
+@@ -596,6 +597,29 @@ impl Platform for TestPlatform {
+     fn show_system_notification(&self, notification: SystemNotification) {
+         let mut system_notifications = self.system_notifications.borrow_mut();
+         if system_notifications.app_identity.is_none() {
++            // Like a macOS build outside an app bundle: undeliverable, reported
++            // after the caller returns.
++            let platform = self.weak.clone();
++            self.foreground_executor
++                .spawn(async move {
++                    let Some(platform) = platform.upgrade() else {
++                        return;
++                    };
++                    let callback = platform
++                        .system_notifications
++                        .borrow_mut()
++                        .undeliverable_callback
++                        .take();
++                    if let Some(mut callback) = callback {
++                        callback(notification);
++                        platform
++                            .system_notifications
++                            .borrow_mut()
++                            .undeliverable_callback
++                            .get_or_insert(callback);
++                    }
++                })
++                .detach();
+             return;
+         }
+ 
+@@ -611,6 +635,13 @@ impl Platform for TestPlatform {
+         system_notifications.shown.push(notification);
+     }
+ 
++    fn on_system_notification_undeliverable(
++        &self,
++        callback: Box<dyn FnMut(SystemNotification)>,
++    ) {
++        self.system_notifications.borrow_mut().undeliverable_callback = Some(callback);
++    }
++
+     fn dismiss_system_notification(&self, tag: &str) {
+         let mut system_notifications = self.system_notifications.borrow_mut();
+         system_notifications
+diff --git a/gpui-pre/src/platform.rs b/gpui-pre/src/platform.rs
+index c03653e..d6ac724 100644
+--- a/gpui-pre/src/platform.rs
++++ b/gpui-pre/src/platform.rs
+@@ -328,12 +328,29 @@ pub trait Platform: 'static {
+     ///
+     /// Posting a notification whose [`SystemNotification::tag`] matches an
+     /// earlier one replaces that notification where the platform supports it.
+-    /// No-op on platforms without notification support, or when delivery is
+-    /// unavailable (e.g. authorization was denied).
++    /// No-op on platforms without notification support. Where the platform
++    /// finds it can't deliver one (e.g. authorization was denied), it hands
++    /// the notification to the
++    /// [`Platform::on_system_notification_undeliverable`] callback instead.
+     fn show_system_notification(&self, notification: SystemNotification) {
+         _ = notification;
+     }
+ 
++    /// Registers the callback that receives each notification
++    /// [`Platform::show_system_notification`] could not deliver: the app does
++    /// not run from an app bundle, or authorization was denied or failed. A
++    /// notification posted while authorization is still being asked for waits
++    /// for the answer, then is delivered or handed to the callback.
++    ///
++    /// Implementations must invoke the callback on the main thread, and never
++    /// from inside `show_system_notification`.
++    fn on_system_notification_undeliverable(
++        &self,
++        callback: Box<dyn FnMut(SystemNotification)>,
++    ) {
++        _ = callback;
++    }
++
+     /// Removes the delivered or pending notification with this tag.
+     ///
+     /// Best-effort: some platforms cannot retract a notification once shown,
+@@ -798,6 +815,28 @@ pub struct A11yCallbacks {
+     pub deactivation: Box<dyn Fn() + Send + 'static>,
+ }
+ 
++/// One element as the platform's accessibility API serves it.
++#[derive(Clone, Debug, Default, Eq, PartialEq)]
++pub struct NativeA11yElement {
++    /// The platform role string (`AXButton` on macOS), if the element has one.
++    pub role: Option<String>,
++    /// The platform subrole string (`AXDialog` for a dialog, whose role on macOS is
++    /// `AXWindow`), if the element has one.
++    pub subrole: Option<String>,
++    /// The element's name (on macOS its title, else its label), when not blank.
++    pub name: Option<String>,
++}
++
++/// What the platform's accessibility API serves for a window: the element it reports focused
++/// and every element below the window's view, in document order.
++#[derive(Clone, Debug, Default, Eq, PartialEq)]
++pub struct NativeA11ySnapshot {
++    /// The element reported focused; `None` when nothing is.
++    pub focused: Option<NativeA11yElement>,
++    /// Every element below the window's view.
++    pub elements: Vec<NativeA11yElement>,
++}
++
+ #[derive(Debug, Copy, Clone, Eq, PartialEq, Default)]
+ #[expect(missing_docs)]
+ pub struct RequestFrameOptions {
+@@ -1075,6 +1114,13 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
+     /// Inform the adapter of updated window bounds.
+     fn a11y_update_window_bounds(&self) {}
+ 
++    /// What the platform's accessibility API serves for this window, read back the way a
++    /// screen reader reads it, so tests can check the platform mapping. `None` where the
++    /// platform cannot be asked.
++    fn native_a11y_snapshot(&self) -> Option<NativeA11ySnapshot> {
++        None
++    }
++
+     #[cfg(any(test, feature = "test-support", feature = "bench-support"))]
+     fn as_test(&mut self) -> Option<&mut TestWindow> {
+         None
+@@ -2240,6 +2286,14 @@ pub struct WindowOptions {
+ 
+     /// Tab group name, allows opening the window as a native tab on macOS 10.12+. Windows with the same tabbing identifier will be grouped together.
+     pub tabbing_identifier: Option<String>,
++
++    /// Whether the platform may move and shrink the window to fit the screen. Only has an
++    /// effect on macOS, where AppKit constrains a titled window to the screen's visible frame
++    /// (`constrainFrameRect:toScreen:`) when it is created, shown, or moved.
++    ///
++    /// Set this to `false` for windows that must keep the size asked for whatever the display,
++    /// such as offscreen windows rendered for visual tests.
++    pub constrain_to_screen: bool,
+ }
+ 
+ /// The variables that can be configured when creating a new window
+@@ -2305,6 +2359,10 @@ pub struct WindowParams {
+ 
+     #[cfg(target_os = "macos")]
+     pub tabbing_identifier: Option<String>,
++
++    /// Whether the platform may move and shrink the window to fit the screen (macOS only)
++    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
++    pub constrain_to_screen: bool,
+ }
+ 
+ /// Represents the status of how a window should be opened.
+@@ -2366,6 +2424,7 @@ impl Default for WindowOptions {
+             window_min_size: None,
+             window_decorations: None,
+             tabbing_identifier: None,
++            constrain_to_screen: true,
+         }
+     }
+ }
+@@ -2443,6 +2502,33 @@ pub enum WindowAppearance {
+     VibrantDark,
+ }
+ 
++/// A step of opening a platform window, reported to the observer installed with
++/// [`set_window_creation_observer`], so an app can time window creation.
++#[derive(Copy, Clone, Debug, PartialEq, Eq)]
++pub enum WindowCreationStep {
++    /// The window's renderer exists.
++    RendererReady,
++    /// The window was ordered to the front (shown).
++    OrderedFront,
++    /// The window's first display link (frame source) started.
++    DisplayLinkStarted,
++}
++
++static WINDOW_CREATION_OBSERVER: std::sync::OnceLock<fn(WindowCreationStep)> =
++    std::sync::OnceLock::new();
++
++/// Installs the process's window-creation observer; only the first call takes effect.
++pub fn set_window_creation_observer(observer: fn(WindowCreationStep)) {
++    let _ = WINDOW_CREATION_OBSERVER.set(observer);
++}
++
++/// Reports a window-creation step to the installed observer, if any. Called by platforms.
++pub fn report_window_creation_step(step: WindowCreationStep) {
++    if let Some(observer) = WINDOW_CREATION_OBSERVER.get() {
++        observer(step);
++    }
++}
++
+ /// The appearance of the background of the window itself, when there is
+ /// no content or the content is transparent.
+ #[derive(Copy, Clone, Debug, Default, PartialEq)]
+@@ -2462,12 +2548,61 @@ pub enum WindowBackgroundAppearance {
+     ///
+     /// Not always supported.
+     Blurred,
++    /// A platform-native backdrop intended for persistent navigation sidebars.
++    ///
++    /// Unsupported platforms resolve this to [`WindowBackgroundAppearance::Opaque`].
++    Sidebar,
+     /// The Mica backdrop material, supported on Windows 11.
+     MicaBackdrop,
+     /// The Mica Alt backdrop material, supported on Windows 11.
+     MicaAltBackdrop,
+ }
+ 
++impl WindowBackgroundAppearance {
++    /// Resolves a requested appearance against the platform capabilities.
++    pub const fn effective(self, sidebar_supported: bool) -> Self {
++        match (self, sidebar_supported) {
++            (Self::Sidebar, false) => Self::Opaque,
++            (appearance, _) => appearance,
++        }
++    }
++}
++
++#[cfg(test)]
++mod window_background_appearance_tests {
++    use super::WindowBackgroundAppearance;
++
++    #[test]
++    fn unsupported_sidebar_falls_back_to_opaque() {
++        assert_eq!(
++            WindowBackgroundAppearance::Sidebar.effective(false),
++            WindowBackgroundAppearance::Opaque
++        );
++    }
++
++    #[test]
++    fn supported_sidebar_remains_native() {
++        assert_eq!(
++            WindowBackgroundAppearance::Sidebar.effective(true),
++            WindowBackgroundAppearance::Sidebar
++        );
++    }
++
++    #[test]
++    fn non_sidebar_appearances_are_unchanged() {
++        for appearance in [
++            WindowBackgroundAppearance::Opaque,
++            WindowBackgroundAppearance::Transparent,
++            WindowBackgroundAppearance::Blurred,
++            WindowBackgroundAppearance::MicaBackdrop,
++            WindowBackgroundAppearance::MicaAltBackdrop,
++        ] {
++            assert_eq!(appearance.effective(false), appearance);
++            assert_eq!(appearance.effective(true), appearance);
++        }
++    }
++}
++
+ /// The text rendering mode to use for drawing glyphs.
+ #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+ pub enum TextRenderingMode {
+diff --git a/gpui-pre/src/window/a11y/debug.rs b/gpui-pre/src/window/a11y/debug.rs
+index ae98aa5..8089673 100644
+--- a/gpui-pre/src/window/a11y/debug.rs
++++ b/gpui-pre/src/window/a11y/debug.rs
+@@ -91,27 +91,25 @@ impl A11yDebug {
+         });
+     }
+ 
++    #[cfg(any(test, feature = "test-support"))]
++    pub(crate) fn last_tree_update(&self) -> Option<&TreeUpdate> {
++        self.last_tree_update.as_ref()
++    }
++
+     #[cfg(debug_assertions)]
+     pub(crate) fn capture_node_info(&mut self, node_info: &FxHashMap<NodeId, NodeDebugInfo>) {
+         self.last_node_info = node_info.clone();
+     }
+ 
+-    /// Serialize the last tree update to a readable JSON string. Node ids are
+-    /// replaced with short ephemeral ids (`a`, `b`, ..., `z`, `aa`, ...).
++    /// Serialize the last tree update to a readable JSON string. Nodes are
++    /// keyed by their AccessKit id, which is stable across frames (it hashes
++    /// the element's global id), so two dumps can be compared.
+     pub(crate) fn to_json(&self) -> Option<String> {
+         let update = self.last_tree_update.as_ref()?;
+ 
+-        let mut ephemeral: FxHashMap<NodeId, String> = FxHashMap::default();
+-        for (index, (id, _)) in update.nodes.iter().enumerate() {
+-            ephemeral.insert(*id, ephemeral_id(index));
+-        }
+-
+         let mut nodes = serde_json::Map::new();
+         for (id, node) in &update.nodes {
+-            let key = ephemeral
+-                .get(id)
+-                .cloned()
+-                .unwrap_or_else(|| id.0.to_string());
++            let key = id.0.to_string();
+             #[cfg(debug_assertions)]
+             let provenance = self
+                 .last_node_info
+@@ -127,7 +125,7 @@ impl A11yDebug {
+                 .unwrap_or_default();
+             #[cfg(not(debug_assertions))]
+             let provenance = NodeProvenance::default();
+-            let value = node_to_json(*id, node, &ephemeral, &provenance);
++            let value = node_to_json(*id, node, &provenance);
+             nodes.insert(key, value);
+         }
+ 
+@@ -146,16 +144,13 @@ impl A11yDebug {
+             })
+         });
+ 
+-        let root = update
+-            .tree
+-            .as_ref()
+-            .map(|tree| tree.root)
+-            .and_then(|id| ephemeral.get(&id).cloned());
++        let root = update.tree.as_ref().map(|tree| tree.root.0.to_string());
+ 
+         let value = serde_json::json!({
+             "root": root,
+-            "gpui_focus": self.last_gpui_focus.and_then(|id| ephemeral.get(&id).cloned()),
+-            "active_descendant_focus": self.last_active_descendant.and_then(|id| ephemeral.get(&id).cloned()),
++            "focus": update.focus.0.to_string(),
++            "gpui_focus": self.last_gpui_focus.map(|id| id.0.to_string()),
++            "active_descendant_focus": self.last_active_descendant.map(|id| id.0.to_string()),
+             "frame": frame,
+             "nodes": nodes,
+         });
+@@ -174,7 +169,6 @@ struct NodeProvenance<'a> {
+ fn node_to_json(
+     id: NodeId,
+     node: &accesskit::Node,
+-    ephemeral: &FxHashMap<NodeId, String>,
+     provenance: &NodeProvenance,
+ ) -> serde_json::Value {
+     use serde_json::json;
+@@ -185,12 +179,7 @@ fn node_to_json(
+     let children: Vec<String> = node
+         .children()
+         .iter()
+-        .map(|child| {
+-            ephemeral
+-                .get(child)
+-                .cloned()
+-                .unwrap_or_else(|| child.0.to_string())
+-        })
++        .map(|child| child.0.to_string())
+         .collect();
+     if !children.is_empty() {
+         map.insert("children".into(), json!(children));
+@@ -313,18 +302,3 @@ fn node_to_json(
+ 
+     serde_json::Value::Object(map)
+ }
+-
+-/// Maps a 0-based index to a short id in the sequence `a, b, ..., z, aa, ab,
+-/// ...` (bijective base-26).
+-fn ephemeral_id(mut index: usize) -> String {
+-    let mut bytes = Vec::new();
+-    loop {
+-        bytes.push(b'a' + (index % 26) as u8);
+-        if index < 26 {
+-            break;
+-        }
+-        index = index / 26 - 1;
+-    }
+-    bytes.reverse();
+-    String::from_utf8(bytes).unwrap_or_default()
+-}
+diff --git b/gpui-pre/src/window/a11y/window_tests.rs b/gpui-pre/src/window/a11y/window_tests.rs
+new file mode 100644
+index 0000000..75fed64
+--- /dev/null
++++ b/gpui-pre/src/window/a11y/window_tests.rs
+@@ -0,0 +1,347 @@
++//! Window-level tests of the accessibility tree: cached views, focus, and
++//! actions, with accessibility forced on (`Window::force_a11y_active_for_tests`).
++
++use crate::{
++    AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
++    ParentElement as _, Render, StatefulInteractiveElement as _, StyleRefinement, Styled as _,
++    TestAppContext, Window, WindowHandle, div, px,
++};
++use accesskit::{Action, ActionRequest, NodeId, Role, TreeId, TreeUpdate};
++use std::{cell::Cell, collections::BTreeSet, rc::Rc};
++
++/// A cached panel with one focusable, clickable button.
++struct Panel {
++    focus: FocusHandle,
++    renders: Rc<Cell<usize>>,
++    clicks: Rc<Cell<usize>>,
++}
++
++impl Render for Panel {
++    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++        self.renders.set(self.renders.get() + 1);
++        let clicks = self.clicks.clone();
++        div().id("panel").role(Role::Group).size_full().child(
++            div()
++                .id("x")
++                .role(Role::Button)
++                .aria_label("X")
++                .track_focus(&self.focus)
++                .w(px(40.))
++                .h(px(20.))
++                .on_click(move |_, _, _| clicks.set(clicks.get() + 1)),
++        )
++    }
++}
++
++struct Shell {
++    panel: Entity<Panel>,
++    renders: Rc<Cell<usize>>,
++}
++
++impl Render for Shell {
++    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++        self.renders.set(self.renders.get() + 1);
++        div()
++            .id("shell")
++            .size_full()
++            .child(self.panel.clone().cached(StyleRefinement::default().size_full()))
++    }
++}
++
++struct Fixture {
++    window: WindowHandle<Shell>,
++    focus: FocusHandle,
++    panel_renders: Rc<Cell<usize>>,
++    shell_renders: Rc<Cell<usize>>,
++    clicks: Rc<Cell<usize>>,
++}
++
++fn open_shell(cx: &mut TestAppContext) -> Fixture {
++    let panel_renders = Rc::new(Cell::new(0));
++    let shell_renders = Rc::new(Cell::new(0));
++    let clicks = Rc::new(Cell::new(0));
++    let mut focus = None;
++    let window = cx.add_window(|window, cx| {
++        window.force_a11y_active_for_tests(true);
++        let handle = cx.focus_handle();
++        focus = Some(handle.clone());
++        Shell {
++            panel: cx.new(|_| Panel {
++                focus: handle,
++                renders: panel_renders.clone(),
++                clicks: clicks.clone(),
++            }),
++            renders: shell_renders.clone(),
++        }
++    });
++    draw(&window, cx);
++    Fixture {
++        window,
++        focus: focus.unwrap(),
++        panel_renders,
++        shell_renders,
++        clicks,
++    }
++}
++
++fn draw<V: 'static>(window: &WindowHandle<V>, cx: &mut TestAppContext) {
++    cx.run_until_parked();
++    window
++        .update(cx, |_, window, cx| window.draw(cx).clear(cx))
++        .unwrap();
++}
++
++/// Notifies only the shell (the cached panel stays clean) and draws.
++fn redraw_shell_only(fixture: &Fixture, cx: &mut TestAppContext) {
++    fixture
++        .window
++        .update(cx, |_, _, cx| cx.notify())
++        .unwrap();
++    draw(&fixture.window, cx);
++}
++
++fn tree<V: 'static>(window: &WindowHandle<V>, cx: &mut TestAppContext) -> TreeUpdate {
++    window
++        .update(cx, |_, window, _| {
++            window.last_a11y_tree().cloned().expect("a tree update")
++        })
++        .unwrap()
++}
++
++fn labelled(tree: &TreeUpdate, label: &str) -> NodeId {
++    tree.nodes
++        .iter()
++        .find(|(_, node)| node.label() == Some(label))
++        .map(|(id, _)| *id)
++        .unwrap_or_else(|| panic!("no node labelled {label:?}"))
++}
++
++fn edges(tree: &TreeUpdate) -> BTreeSet<(u64, u64)> {
++    tree.nodes
++        .iter()
++        .flat_map(|(id, node)| node.children().iter().map(move |child| (id.0, child.0)))
++        .collect()
++}
++
++fn request(action: Action, target_node: NodeId) -> ActionRequest {
++    ActionRequest {
++        action,
++        target_tree: TreeId::ROOT,
++        target_node,
++        data: None,
++    }
++}
++
++fn dispatch<V: 'static>(window: &WindowHandle<V>, request: ActionRequest, cx: &mut TestAppContext) {
++    window
++        .update(cx, |_, window, cx| window.dispatch_a11y_action(request, cx))
++        .unwrap();
++    cx.run_until_parked();
++}
++
++/// A cached view that hits its cache keeps its nodes, their ids, and the
++/// parent-child edges.
++#[crate::test]
++fn cached_view_replays_its_nodes_with_the_same_ids(cx: &mut TestAppContext) {
++    let fixture = open_shell(cx);
++    let before = tree(&fixture.window, cx);
++    let button = labelled(&before, "X");
++    let shell_renders = fixture.shell_renders.get();
++    let panel_renders = fixture.panel_renders.get();
++
++    redraw_shell_only(&fixture, cx);
++
++    assert!(fixture.shell_renders.get() > shell_renders, "the shell drew again");
++    assert_eq!(fixture.panel_renders.get(), panel_renders, "the panel hit its cache");
++    let after = tree(&fixture.window, cx);
++    assert_eq!(labelled(&after, "X"), button);
++    let ids = |tree: &TreeUpdate| tree.nodes.iter().map(|(id, _)| id.0).collect::<BTreeSet<_>>();
++    assert_eq!(ids(&after), ids(&before));
++    assert_eq!(edges(&after), edges(&before));
++    let debug = fixture
++        .window
++        .update(cx, |_, window, _| window.debug_a11y_tree_json().unwrap())
++        .unwrap();
++    let debug: serde_json::Value = serde_json::from_str(&debug).unwrap();
++    assert_eq!(
++        debug["nodes"][button.0.to_string()]["aria"]["label"],
++        "X",
++        "the debug dump is keyed by AccessKit id"
++    );
++}
++
++/// Focus inside a cached view is still reported on its node after a replay.
++#[crate::test]
++fn cached_view_keeps_reporting_focus(cx: &mut TestAppContext) {
++    let fixture = open_shell(cx);
++    let focus = fixture.focus.clone();
++    fixture
++        .window
++        .update(cx, |_, window, cx| window.focus(&focus, cx))
++        .unwrap();
++    draw(&fixture.window, cx);
++    let renders = fixture.panel_renders.get();
++
++    redraw_shell_only(&fixture, cx);
++
++    assert_eq!(fixture.panel_renders.get(), renders, "the panel hit its cache");
++    let after = tree(&fixture.window, cx);
++    assert_eq!(after.focus, labelled(&after, "X"));
++}
++
++/// A replayed view's action listeners still run.
++#[crate::test]
++fn cached_view_still_handles_click(cx: &mut TestAppContext) {
++    let fixture = open_shell(cx);
++    redraw_shell_only(&fixture, cx);
++    assert_eq!(fixture.panel_renders.get(), 1, "the panel hit its cache");
++    let after = tree(&fixture.window, cx);
++    let button = labelled(&after, "X");
++    let node = &after.nodes.iter().find(|(id, _)| *id == button).unwrap().1;
++    assert!(node.supports_action(Action::Click));
++
++    dispatch(&fixture.window, request(Action::Click, button), cx);
++
++    assert_eq!(fixture.clicks.get(), 1);
++}
++
++/// A text field whose focus handle sits on an inner element without a role.
++struct Field {
++    editor: FocusHandle,
++}
++
++impl Render for Field {
++    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++        div().id("root").size_full().child(
++            div()
++                .id("field")
++                .role(Role::TextInput)
++                .aria_label("Name")
++                .w(px(100.))
++                .h(px(20.))
++                .child(
++                    div()
++                        .id("editor")
++                        .track_focus(&self.editor)
++                        .size_full(),
++                ),
++        )
++    }
++}
++
++/// Focus on an element with no node is reported on its innermost ancestor
++/// node, and that node's Focus action focuses the element.
++#[crate::test]
++fn focus_without_a_node_is_reported_on_the_ancestor(cx: &mut TestAppContext) {
++    let mut editor = None;
++    let window = cx.add_window(|window, cx| {
++        window.force_a11y_active_for_tests(true);
++        let handle = cx.focus_handle();
++        editor = Some(handle.clone());
++        Field { editor: handle }
++    });
++    let editor = editor.unwrap();
++    draw(&window, cx);
++    let field = labelled(&tree(&window, cx), "Name");
++
++    dispatch(&window, request(Action::Focus, field), cx);
++    draw(&window, cx);
++
++    let focused = window
++        .update(cx, |_, window, _| editor.is_focused(window))
++        .unwrap();
++    assert!(focused, "the Focus action reached the inner editor");
++    assert_eq!(tree(&window, cx).focus, field);
++}
++
++/// A button scrolled out of its container's clip.
++struct Scroller {
++    clicks: Rc<Cell<usize>>,
++    backdrop_clicks: Rc<Cell<usize>>,
++}
++
++impl Render for Scroller {
++    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++        let clicks = self.clicks.clone();
++        let backdrop_clicks = self.backdrop_clicks.clone();
++        div()
++            .id("backdrop")
++            .size_full()
++            .on_click(move |_, _, _| backdrop_clicks.set(backdrop_clicks.get() + 1))
++            .child(
++                div()
++                    .id("scroll")
++                    .role(Role::ScrollView)
++                    .overflow_y_scroll()
++                    .w(px(100.))
++                    .h(px(50.))
++                    .child(div().w_full().h(px(500.)))
++                    .child(
++                        div()
++                            .id("far")
++                            .role(Role::Button)
++                            .aria_label("Far")
++                            .w(px(40.))
++                            .h(px(20.))
++                            .on_click(move |_, _, _| clicks.set(clicks.get() + 1)),
++                    ),
++            )
++    }
++}
++
++/// Click on a control outside its clip calls its click listener directly:
++/// nothing drawn at its center is clicked, and the mouse does not move.
++#[crate::test]
++fn click_reaches_a_control_scrolled_out_of_view(cx: &mut TestAppContext) {
++    let clicks = Rc::new(Cell::new(0));
++    let backdrop_clicks = Rc::new(Cell::new(0));
++    let window = cx.add_window(|window, _| {
++        window.force_a11y_active_for_tests(true);
++        Scroller {
++            clicks: clicks.clone(),
++            backdrop_clicks: backdrop_clicks.clone(),
++        }
++    });
++    draw(&window, cx);
++    let far = labelled(&tree(&window, cx), "Far");
++    let mouse_before = window
++        .update(cx, |_, window, _| window.mouse_position())
++        .unwrap();
++
++    dispatch(&window, request(Action::Click, far), cx);
++
++    assert_eq!(clicks.get(), 1);
++    assert_eq!(backdrop_clicks.get(), 0);
++    let mouse_after = window
++        .update(cx, |_, window, _| window.mouse_position())
++        .unwrap();
++    assert_eq!(mouse_after, mouse_before);
++}
++
++/// `aria_has_popup` is written to the node.
++#[crate::test]
++fn has_popup_is_written_to_the_node(cx: &mut TestAppContext) {
++    struct Trigger;
++    impl Render for Trigger {
++        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++            div()
++                .id("trigger")
++                .role(Role::Button)
++                .aria_label("Filters")
++                .aria_has_popup(accesskit::HasPopup::Menu)
++                .aria_expanded(false)
++                .w(px(40.))
++                .h(px(20.))
++        }
++    }
++    let window = cx.add_window(|window, _| {
++        window.force_a11y_active_for_tests(true);
++        Trigger
++    });
++    draw(&window, cx);
++    let tree = tree(&window, cx);
++    let trigger = labelled(&tree, "Filters");
++    let node = &tree.nodes.iter().find(|(id, _)| *id == trigger).unwrap().1;
++    assert_eq!(node.has_popup(), Some(accesskit::HasPopup::Menu));
++    assert_eq!(node.is_expanded(), Some(false));
++}
+diff --git a/gpui-pre/src/window/a11y.rs b/gpui-pre/src/window/a11y.rs
+index 234e7f0..05ad1df 100644
+--- a/gpui-pre/src/window/a11y.rs
++++ b/gpui-pre/src/window/a11y.rs
+@@ -96,17 +96,31 @@
+ //!
+ //! These are cleared at the start of a frame, and re-populated during painting.
+ //!
++//! ### Cached views
++//!
++//! A cached view that hits its cache is neither prepainted nor painted, so
++//! none of the above runs for its subtree. To keep it in the tree, every
++//! builder step is also appended to a per-frame history of [`A11yRecord`]s
++//! (nodes, focusables, bounds, active descendants), and every action listener
++//! to a per-frame list. `Window::prepaint_index` and `Window::paint_index`
++//! note how long both were, and `Window::reuse_prepaint` and
++//! `Window::reuse_paint` replay the previous frame's range into the current
++//! one, as they do for the scene, hitboxes and tab stops. Nodes are cloned
++//! from the history; action listeners, which cannot be cloned, are moved, as
++//! mouse listeners are.
++//!
+ //! [`NodeId`]: accesskit::NodeId
+ 
+ use crate::*;
+ 
+ pub(crate) mod debug;
+ 
+-use crate::{App, Bounds, FocusId, Pixels, SharedString, Window};
++use crate::{App, Bounds, FocusId, GlobalElementId, Pixels, SharedString, Window};
+ use accesskit::{Action, NodeId, TreeUpdate};
+ use collections::{FxHashMap, FxHashSet};
+ use smallvec::SmallVec;
+ use std::hash::{Hash, Hasher};
++use std::ops::Range;
+ use std::sync::{
+     Arc,
+     atomic::{AtomicBool, Ordering},
+@@ -148,13 +162,28 @@ pub(crate) struct A11y {
+     pub(crate) nodes: A11yNodeBuilder,
+     pub(crate) focus_ids: FxHashMap<NodeId, FocusId>,
+     pub(crate) node_bounds: FxHashMap<NodeId, Bounds<Pixels>>,
+-    pub(crate) action_listeners: FxHashMap<NodeId, Vec<(Action, A11yActionListener)>>,
++    /// This frame's action listeners, in registration order. A listener is
++    /// `None` while it runs (see `Window::handle_a11y_action`).
++    pub(crate) action_listeners: Vec<(NodeId, Action, Option<A11yActionListener>)>,
++    /// The previous frame's action listeners, which a cached view moves into
++    /// [`Self::action_listeners`] when it reuses its paint.
++    rendered_action_listeners: Vec<(NodeId, Action, Option<A11yActionListener>)>,
++    /// Forces [`Self::is_active`] on, so tests can build and inspect the tree
++    /// without a platform adapter.
++    #[cfg(any(test, feature = "test-support"))]
++    pub(crate) forced_active: bool,
+     /// The window's title, used to label the root node so assistive
+     /// technology can tell windows apart.
+     window_title: Option<SharedString>,
+     /// The focus id we most recently reported as having no accessibility node,
+     /// used to log at most once per focus change rather than every frame.
+     last_focus_without_node: Option<FocusId>,
++    /// Whether the previous frame was built with accessibility active, so its
++    /// history covers every cached view.
++    history_complete: bool,
++    /// Whether this frame's focus was reported on an ancestor of the
++    /// focused element (see [`Self::register_focusable`]).
++    focus_is_fallback: bool,
+     /// Retains the last tree update (and, in debug builds, per-node provenance)
+     /// so it can be dumped via [`crate::Window::debug_a11y_tree_json`].
+     debug: debug::A11yDebug,
+@@ -176,9 +205,14 @@ impl A11y {
+             nodes: A11yNodeBuilder::new(),
+             focus_ids: FxHashMap::default(),
+             node_bounds: FxHashMap::default(),
+-            action_listeners: FxHashMap::default(),
++            action_listeners: Vec::new(),
++            rendered_action_listeners: Vec::new(),
++            #[cfg(any(test, feature = "test-support"))]
++            forced_active: false,
+             window_title,
+             last_focus_without_node: None,
++            history_complete: false,
++            focus_is_fallback: false,
+             debug: debug::A11yDebug::default(),
+             #[cfg(debug_assertions)]
+             view_type_names: FxHashMap::default(),
+@@ -190,11 +224,16 @@ impl A11y {
+     /// happens, screen readers fall back to announcing the whole window instead
+     /// of the focused element. The fix is to give the element both an
+     /// `.id(...)` and a `.role(...)`.
+-    pub(crate) fn note_focus_without_node(&mut self, focus_id: FocusId, reason: &str) {
++    pub(crate) fn note_focus_without_node(
++        &mut self,
++        focus_id: FocusId,
++        path: &GlobalElementId,
++        reason: &str,
++    ) {
+         if self.last_focus_without_node != Some(focus_id) {
+             self.last_focus_without_node = Some(focus_id);
+             log::info!(
+-                "a11y: focused element ({focus_id:?}) has no accessibility node \
++                "a11y: focused element {path} ({focus_id:?}) has no accessibility node \
+                  ({reason}); assistive technology will announce the whole window \
+                  instead. Give it both an `.id(...)` and a `.role(...)` to expose it."
+             );
+@@ -210,22 +249,115 @@ impl A11y {
+     /// See the docs for [`Self::active_flag`] and [`Self::active_this_frame`]
+     /// for more commentary.
+     pub(crate) fn sync_active_flag(&mut self) {
+-        self.active_this_frame = !self.force_disabled && self.active_flag.load(Ordering::SeqCst);
++        #[cfg(any(test, feature = "test-support"))]
++        let forced = self.forced_active;
++        #[cfg(not(any(test, feature = "test-support")))]
++        let forced = false;
++        self.active_this_frame =
++            !self.force_disabled && (forced || self.active_flag.load(Ordering::SeqCst));
+     }
+ 
+     pub(crate) fn is_active(&self) -> bool {
+         self.active_this_frame
+     }
+ 
++    /// Records the window-relative bounds of `node_id`, used by the built-in
++    /// Click fallback.
++    pub(crate) fn set_node_bounds(&mut self, node_id: NodeId, bounds: Bounds<Pixels>) {
++        self.nodes.records.push(A11yRecord::Bounds(node_id, bounds));
++        self.node_bounds.insert(node_id, bounds);
++    }
++
++    /// Registers an element tracking the focus handle `focus_id`, and reports
++    /// it as focused when `focused`. `node_id` is the element's node id, or
++    /// `None` when it has no element id.
++    ///
++    /// An element without a role (or without an id) has no node of its own (a
++    /// text input's inner editor, say). Its focus is then reported on the
++    /// innermost node it is drawn inside, so assistive technology hears the
++    /// control rather than the whole window; that node keeps its own focus
++    /// handle, if it has one, for the built-in Focus action.
++    pub(crate) fn register_focusable(
++        &mut self,
++        node_id: Option<NodeId>,
++        focus_id: FocusId,
++        path: GlobalElementId,
++        focused: bool,
++    ) {
++        self.nodes
++            .records
++            .push(A11yRecord::Focusable(node_id, focus_id, path.clone()));
++        let path = &path;
++        let ancestor = self
++            .nodes
++            .current_id()
++            .filter(|ancestor| *ancestor != ROOT_NODE_ID);
++        let (target, fallback) = match (node_id, ancestor) {
++            (Some(node_id), _) if self.nodes.has_node(node_id) => {
++                self.focus_ids.insert(node_id, focus_id);
++                (node_id, false)
++            }
++            (_, Some(ancestor)) => {
++                self.focus_ids.entry(ancestor).or_insert(focus_id);
++                (ancestor, true)
++            }
++            (Some(node_id), None) => {
++                self.focus_ids.insert(node_id, focus_id);
++                (node_id, false)
++            }
++            (None, None) => {
++                if focused {
++                    self.note_focus_without_node(focus_id, path, "it has no element id");
++                }
++                return;
++            }
++        };
++        if !focused {
++            return;
++        }
++        // Several elements can track the focused handle (a control and its
++        // inner editor); a node of the element's own wins over a fallback,
++        // and of two fallbacks the innermost node wins: a field's wrapper and
++        // the editor inside its text input both fall back, and the input is
++        // the control.
++        if fallback {
++            match self.nodes.focus {
++                None => {
++                    self.set_focus(target);
++                    self.focus_is_fallback = true;
++                }
++                Some(current)
++                    if self.focus_is_fallback
++                        && current != target
++                        && self.nodes.is_open(current) =>
++                {
++                    self.nodes.focus = None;
++                    self.set_focus(target);
++                }
++                Some(_) => {}
++            }
++        } else {
++            if std::mem::take(&mut self.focus_is_fallback) {
++                self.nodes.focus = None;
++            }
++            if !self.set_focus(target) {
++                // The element registered a focus handle and an id, but never got a
++                // node because it has no role, and no ancestor has one either.
++                self.note_focus_without_node(focus_id, path, "it has an id but no role");
++            }
++        }
++    }
++
++    #[cfg(test)]
+     pub(crate) fn set_focusable(&mut self, node_id: NodeId, focus_id: FocusId) {
+         self.focus_ids.insert(node_id, focus_id);
+     }
+ 
+     /// Report `node_id` as the currently-focused node, if it is present in the
+-    /// tree.
++    /// tree; returns whether it is.
+     ///
+     /// Must only be called once per frame.
+-    pub(crate) fn set_focus(&mut self, node_id: NodeId) {
++    pub(crate) fn set_focus(&mut self, node_id: NodeId) -> bool {
+         // A focused node must have been registered as focusable this frame.
+         if !self.focus_ids.contains_key(&node_id) {
+             if cfg!(debug_assertions) {
+@@ -242,16 +374,16 @@ impl A11y {
+             // later focus on a node-less element logs again.
+             self.last_focus_without_node = None;
+             self.nodes.set_focus(node_id);
++            true
+         } else {
+-            // The element registered a focus handle and an id, but never got a
+-            // node because it has no role.
+-            if let Some(focus_id) = self.focus_ids.get(&node_id).copied() {
+-                self.note_focus_without_node(focus_id, "it has an id but no role");
+-            }
++            false
+         }
+     }
+ 
+     pub(crate) fn set_active_descendant(&mut self, node_id: NodeId) {
++        self.nodes
++            .records
++            .push(A11yRecord::ActiveDescendant(node_id));
+         // The active descendant must be a descendant of the focused container,
+         // not the focused node itself.
+         if self.nodes.node_is_focused(node_id) {
+@@ -267,12 +399,124 @@ impl A11y {
+         }
+     }
+ 
++    /// The current length of this frame's builder history, for
++    /// `Window::prepaint_index`.
++    pub(crate) fn records_index(&self) -> usize {
++        self.nodes.records.len()
++    }
++
++    /// The current number of this frame's action listeners, for
++    /// `Window::paint_index`.
++    pub(crate) fn action_listeners_index(&self) -> usize {
++        self.action_listeners.len()
++    }
++
++    /// Replays the previous frame's builder steps in `range` (a cached view's
++    /// prepaint) into this frame, attaching its subtree under the current
++    /// node. `window_focus` is the window's focused handle: a replayed
++    /// focusable that tracks it is reported as focused.
++    pub(crate) fn reuse_records(&mut self, range: Range<usize>, window_focus: Option<FocusId>) {
++        if !self.active_this_frame {
++            return;
++        }
++        let mut records = std::mem::take(&mut self.nodes.rendered_records);
++        if let Some(records) = records.get_mut(range) {
++            // Whether each replayed push succeeded, so its pop is skipped when
++            // it did not (a duplicate id), as `Drawable::prepaint` does.
++            let mut pushed: SmallVec<[bool; 16]> = SmallVec::new();
++            for record in records {
++                match record {
++                    A11yRecord::Push(id) => {
++                        pushed.push(self.nodes.push(*id, accesskit::Node::default()));
++                    }
++                    A11yRecord::Pop(node) => {
++                        if pushed.pop() == Some(true) {
++                            self.nodes.pop_with(std::mem::take(node));
++                        }
++                    }
++                    A11yRecord::Leaf(id, node) => {
++                        self.nodes.push_leaf(*id, std::mem::take(node));
++                    }
++                    A11yRecord::Bounds(id, bounds) => self.set_node_bounds(*id, *bounds),
++                    A11yRecord::Focusable(id, focus_id, path) => {
++                        self.register_focusable(
++                            *id,
++                            *focus_id,
++                            path.clone(),
++                            window_focus == Some(*focus_id),
++                        );
++                    }
++                    A11yRecord::ActiveDescendant(id) => self.set_active_descendant(*id),
++                    #[cfg(debug_assertions)]
++                    A11yRecord::Info(id, info) => {
++                        self.nodes.record_node_info(*id, std::mem::take(info));
++                    }
++                }
++            }
++            // A range that ends inside a node (it never should) leaves the
++            // stack as it found it.
++            while let Some(pushed) = pushed.pop() {
++                if pushed {
++                    self.nodes.pop();
++                }
++            }
++        }
++        self.nodes.rendered_records = records;
++    }
++
++    /// Moves the previous frame's action listeners in `range` (a cached view's
++    /// paint) into this frame.
++    pub(crate) fn reuse_action_listeners(&mut self, range: Range<usize>) {
++        if !self.active_this_frame {
++            return;
++        }
++        if let Some(listeners) = self.rendered_action_listeners.get_mut(range) {
++            self.action_listeners.extend(
++                listeners
++                    .iter_mut()
++                    .map(|(node_id, action, listener)| (*node_id, *action, listener.take())),
++            );
++        }
++    }
++
++    /// Registers `listener` for `action` on `node_id` for this frame.
++    pub(crate) fn add_action_listener(
++        &mut self,
++        node_id: NodeId,
++        action: Action,
++        listener: A11yActionListener,
++    ) {
++        self.action_listeners
++            .push((node_id, action, Some(listener)));
++    }
++
+     /// Clear per-frame state and push the root node to start a new frame.
+-    pub(crate) fn begin_frame(&mut self) {
++    ///
++    /// Returns whether the previous frame's history is complete. When it is
++    /// not (accessibility was just activated), the caller must redraw every
++    /// cached view rather than replay it.
++    #[must_use]
++    pub(crate) fn begin_frame(&mut self) -> bool {
+         self.focus_ids.clear();
+         self.node_bounds.clear();
++        std::mem::swap(
++            &mut self.action_listeners,
++            &mut self.rendered_action_listeners,
++        );
+         self.action_listeners.clear();
+         self.nodes.begin_frame(self.window_title.as_ref());
++        self.focus_is_fallback = false;
++        std::mem::replace(&mut self.history_complete, true)
++    }
++
++    /// Drops the recorded history of a frame drawn without accessibility, so
++    /// no cached view replays a range from an older frame.
++    pub(crate) fn clear_history(&mut self) {
++        self.nodes.records.clear();
++        self.nodes.rendered_records.clear();
++        self.action_listeners.clear();
++        self.rendered_action_listeners.clear();
++        self.history_complete = false;
+     }
+ 
+     /// Finalize the tree and produce a [`TreeUpdate`] for the platform adapter.
+@@ -293,6 +537,32 @@ impl A11y {
+     pub(crate) fn debug_tree_json(&self) -> Option<String> {
+         self.debug.to_json()
+     }
++
++    /// The last tree update built, whether or not it was sent to a platform
++    /// adapter.
++    #[cfg(any(test, feature = "test-support"))]
++    pub(crate) fn last_tree_update(&self) -> Option<&TreeUpdate> {
++        self.debug.last_tree_update()
++    }
++}
++
++/// One step of building a frame's accessibility tree, kept so a cached view
++/// can replay its subtree in the next frame (see the module docs).
++pub(crate) enum A11yRecord {
++    /// A node was pushed and became the current node.
++    Push(NodeId),
++    /// The current node was popped; this is its final content. Its children
++    /// are rebuilt by the replay.
++    Pop(accesskit::Node),
++    /// A leaf (synthetic child) was added under the current node.
++    Leaf(NodeId, accesskit::Node),
++    Bounds(NodeId, Bounds<Pixels>),
++    /// An element tracking a focus handle (see [`A11y::register_focusable`]), with its element
++    /// path (its own id, or its ancestors' when it has none).
++    Focusable(Option<NodeId>, FocusId, GlobalElementId),
++    ActiveDescendant(NodeId),
++    #[cfg(debug_assertions)]
++    Info(NodeId, debug::NodeDebugInfo),
+ }
+ 
+ /// Builder API for synthetic children. See the docs for
+@@ -381,6 +651,10 @@ pub(crate) struct A11yNodeBuilder {
+     active_descendant: Option<NodeId>,
+     #[cfg(debug_assertions)]
+     node_info: FxHashMap<NodeId, debug::NodeDebugInfo>,
++    /// This frame's builder steps (see [`A11yRecord`]).
++    pub(crate) records: Vec<A11yRecord>,
++    /// The previous frame's builder steps, replayed by cached views.
++    pub(crate) rendered_records: Vec<A11yRecord>,
+ }
+ 
+ impl A11yNodeBuilder {
+@@ -394,12 +668,15 @@ impl A11yNodeBuilder {
+             active_descendant: None,
+             #[cfg(debug_assertions)]
+             node_info: FxHashMap::default(),
++            records: Vec::new(),
++            rendered_records: Vec::new(),
+         }
+     }
+ 
+     /// Records provenance for a node already pushed this frame. Debug builds only.
+     #[cfg(debug_assertions)]
+     pub(crate) fn record_node_info(&mut self, id: NodeId, info: debug::NodeDebugInfo) {
++        self.records.push(A11yRecord::Info(id, info.clone()));
+         self.node_info.insert(id, info);
+     }
+ 
+@@ -432,6 +709,7 @@ impl A11yNodeBuilder {
+         }
+         self.ids_stack.push(id);
+         self.nodes_stack.push(node);
++        self.records.push(A11yRecord::Push(id));
+         true
+     }
+ 
+@@ -448,6 +726,7 @@ impl A11yNodeBuilder {
+         if let Some(parent) = self.nodes_stack.last_mut() {
+             parent.push_child(id);
+         }
++        self.records.push(A11yRecord::Leaf(id, node.clone()));
+         self.all_nodes.push((id, node));
+         true
+     }
+@@ -456,19 +735,37 @@ impl A11yNodeBuilder {
+         self.nodes_stack.last_mut()
+     }
+ 
++    /// The innermost node on the stack (the root when none is open).
++    pub(crate) fn current_id(&self) -> Option<NodeId> {
++        self.ids_stack.last().copied()
++    }
++
+     /// Pop the current node off the stack and finalize it into the all_nodes
+     /// list.
+     pub(crate) fn pop(&mut self) {
+         debug_assert!(self.ids_stack.len() > 1, "pop would remove the root node");
+ 
+         if let (Some(id), Some(node)) = (self.ids_stack.pop(), self.nodes_stack.pop()) {
++            self.records.push(A11yRecord::Pop(node.clone()));
+             self.all_nodes.push((id, node));
+         }
+     }
+ 
++    /// Replaces the current node's content with `node`, keeping the children
++    /// added since it was pushed, then pops it. Used to replay a recorded pop.
++    fn pop_with(&mut self, mut node: accesskit::Node) {
++        if let Some(current) = self.nodes_stack.last_mut() {
++            node.set_children(current.children().to_vec());
++            *current = node;
++        }
++        self.pop();
++    }
++
+     /// Push the root node to start a new frame.
+     fn begin_frame(&mut self, window_title: Option<&SharedString>) {
+         self.all_nodes.clear();
++        std::mem::swap(&mut self.records, &mut self.rendered_records);
++        self.records.clear();
+         self.ids_stack.clear();
+         self.nodes_stack.clear();
+         self.seen_ids.clear();
+@@ -490,6 +787,12 @@ impl A11yNodeBuilder {
+         id == ROOT_NODE_ID || self.seen_ids.contains(&id)
+     }
+ 
++    /// Whether `id` is on the stack: pushed and not yet popped, so the node
++    /// being built now is inside it.
++    fn is_open(&self, id: NodeId) -> bool {
++        self.ids_stack.contains(&id)
++    }
++
+     /// Returns whether `id` is the node currently reported as focused.
+     pub(crate) fn node_is_focused(&self, id: NodeId) -> bool {
+         self.focus == Some(id)
+@@ -629,12 +932,15 @@ impl A11yNodeBuilder {
+     }
+ }
+ 
++#[cfg(test)]
++mod window_tests;
++
+ #[cfg(test)]
+ mod tests {
+     // Import specific items rather than glob-importing `super`, which would pull
+     // in gpui's own `test` attribute macro and shadow the standard one.
+     use super::{A11y, A11yNodeBuilder, ROOT_NODE_ID};
+-    use crate::FocusId;
++    use crate::{FocusId, GlobalElementId};
+     use accesskit::{NodeId, Role};
+     use std::sync::{Arc, atomic::AtomicBool};
+ 
+@@ -650,7 +956,7 @@ mod tests {
+ 
+     fn new_a11y() -> A11y {
+         let mut a11y = A11y::new(Arc::new(AtomicBool::new(true)), false, None);
+-        a11y.begin_frame();
++        let _ = a11y.begin_frame();
+         a11y
+     }
+ 
+@@ -885,4 +1191,65 @@ mod tests {
+         let update = a11y.end_frame(Default::default());
+         assert_eq!(update.focus, a);
+     }
++
++    // An element with a focus handle but no node (no role) reports focus on
++    // the innermost node it is drawn inside.
++    #[test]
++    fn focus_on_an_element_without_a_node_falls_back_to_its_ancestor() {
++        let mut a11y = new_a11y();
++        let parent = NodeId(1);
++        let child_without_node = NodeId(2);
++
++        assert!(a11y.nodes.push(parent, test_node()));
++        a11y.register_focusable(
++            Some(child_without_node),
++            FocusId::default(),
++            GlobalElementId::default(),
++            true,
++        );
++        a11y.nodes.pop(); // parent
++
++        let update = a11y.end_frame(Default::default());
++        assert_eq!(update.focus, parent);
++    }
++
++    // A field's wrapper and the editor inside its text input both track the
++    // input's handle without a node of their own: focus lands on the text
++    // input, the innermost node, not on the field around it.
++    #[test]
++    fn of_two_fallbacks_the_innermost_node_wins() {
++        let mut a11y = new_a11y();
++        let field = NodeId(1);
++        let wrapper = NodeId(2);
++        let input = NodeId(3);
++        let editor = NodeId(4);
++        let focus = FocusId::default();
++
++        assert!(a11y.nodes.push(field, test_node()));
++        a11y.register_focusable(Some(wrapper), focus, GlobalElementId::default(), true);
++        assert!(a11y.nodes.push(input, test_node()));
++        a11y.register_focusable(Some(editor), focus, GlobalElementId::default(), true);
++        a11y.nodes.pop(); // input
++        // A later fallback outside the chosen node does not take focus back.
++        a11y.register_focusable(None, focus, GlobalElementId::default(), true);
++        a11y.nodes.pop(); // field
++
++        let update = a11y.end_frame(Default::default());
++        assert_eq!(update.focus, input);
++    }
++
++    // With no ancestor node either, focus stays on the window.
++    #[test]
++    fn focus_without_any_node_stays_on_the_window() {
++        let mut a11y = new_a11y();
++        a11y.register_focusable(
++            Some(NodeId(2)),
++            FocusId::default(),
++            GlobalElementId::default(),
++            true,
++        );
++
++        let update = a11y.end_frame(Default::default());
++        assert_eq!(update.focus, ROOT_NODE_ID);
++    }
+ }
+diff --git a/gpui-pre/src/window.rs b/gpui-pre/src/window.rs
+index 636cb6d..9867402 100644
+--- a/gpui-pre/src/window.rs
++++ b/gpui-pre/src/window.rs
+@@ -1008,6 +1008,9 @@ pub(crate) struct PrepaintStateIndex {
+     dispatch_tree_index: usize,
+     accessed_element_states_index: usize,
+     line_layout_index: LineLayoutIndex,
++    /// The length of the accessibility builder history (nodes, focusables,
++    /// bounds), replayed by a cached view.
++    a11y_index: usize,
+ }
+ 
+ #[derive(Clone, Default)]
+@@ -1021,6 +1024,8 @@ pub(crate) struct PaintIndex {
+     accessed_element_states_index: usize,
+     tab_handle_index: usize,
+     line_layout_index: LineLayoutIndex,
++    /// The number of accessibility action listeners, moved by a cached view.
++    a11y_action_listeners_index: usize,
+ }
+ 
+ impl Frame {
+@@ -1539,6 +1544,7 @@ impl Window {
+             icon,
+             #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
+             tabbing_identifier,
++            constrain_to_screen,
+         } = options;
+ 
+         let initial_window_title = titlebar
+@@ -1564,6 +1570,7 @@ impl Window {
+                 icon,
+                 #[cfg(target_os = "macos")]
+                 tabbing_identifier,
++                constrain_to_screen,
+             },
+         )?;
+ 
+@@ -2287,6 +2294,14 @@ impl Window {
+             .and_then(|id| FocusHandle::for_id(id, &cx.focus_handles))
+     }
+ 
++    /// Whether the element tracking `handle` is focused or contains the focused element, in the
++    /// most recently drawn frame. Unlike [`FocusHandle::contains_focused`] called while painting,
++    /// this reads the frame as drawn, so an element replayed from a cached view is current.
++    pub fn focus_within(&self, handle: &FocusHandle) -> bool {
++        self.focus
++            .is_some_and(|focused| handle.id.contains(focused, self))
++    }
++
+     /// While focus-lost listeners are being dispatched, returns the closest ancestor of the
+     /// previously focused element that can still receive focus, making it a suitable target
+     /// for focus restoration. Returns `None` at all other times, or when no such ancestor exists.
+@@ -2903,6 +2918,14 @@ impl Window {
+             .set_background_appearance(background_appearance);
+     }
+ 
++    /// Returns the effective background appearance selected by the platform.
++    ///
++    /// This may differ from the requested appearance when the platform does not
++    /// support a semantic backdrop, such as [`WindowBackgroundAppearance::Sidebar`].
++    pub fn background_appearance(&self) -> WindowBackgroundAppearance {
++        self.platform_window.background_appearance()
++    }
++
+     /// Mark the window as dirty at the platform level.
+     pub fn set_window_edited(&mut self, edited: bool) {
+         self.platform_window.set_edited(edited);
+@@ -3512,7 +3535,13 @@ impl Window {
+ 
+         self.a11y.sync_active_flag();
+         if self.a11y.is_active() {
+-            self.a11y.begin_frame();
++            if !self.a11y.begin_frame() {
++                // Accessibility was just activated: cached views recorded no
++                // accessibility history, so they must draw again this frame.
++                self.refreshing = true;
++            }
++        } else {
++            self.a11y.clear_history();
+         }
+ 
+         let _inspector_width: Pixels = rems(30.0).to_pixels(self.rem_size());
+@@ -3816,6 +3845,7 @@ impl Window {
+             dispatch_tree_index: self.next_frame.dispatch_tree.len(),
+             accessed_element_states_index: self.next_frame.accessed_element_states.len(),
+             line_layout_index: self.text_system.layout_index(),
++            a11y_index: self.a11y.records_index(),
+         }
+     }
+ 
+@@ -3840,6 +3870,13 @@ impl Window {
+         self.text_system
+             .reuse_layouts(range.start.line_layout_index..range.end.line_layout_index);
+ 
++        // Re-attach the view's accessibility subtree (nodes, focus, bounds)
++        // under the node it is drawn in now.
++        self.a11y.reuse_records(
++            range.start.a11y_index..range.end.a11y_index,
++            self.focus,
++        );
++
+         let reused_subtree = self.next_frame.dispatch_tree.reuse_subtree(
+             range.start.dispatch_tree_index..range.end.dispatch_tree_index,
+             &mut self.rendered_frame.dispatch_tree,
+@@ -3881,6 +3918,7 @@ impl Window {
+             accessed_element_states_index: self.next_frame.accessed_element_states.len(),
+             tab_handle_index: self.next_frame.tab_stops.paint_index(),
+             line_layout_index: self.text_system.layout_index(),
++            a11y_action_listeners_index: self.a11y.action_listeners_index(),
+         }
+     }
+ 
+@@ -3917,6 +3955,9 @@ impl Window {
+                 .iter()
+                 .map(|(id, type_id)| (id.clone(), *type_id)),
+         );
++        self.a11y.reuse_action_listeners(
++            range.start.a11y_action_listeners_index..range.end.a11y_action_listeners_index,
++        );
+         self.next_frame.tab_stops.replay(
+             &self.rendered_frame.tab_stops.insertion_history
+                 [range.start.tab_handle_index..range.end.tab_handle_index],
+@@ -6783,6 +6824,38 @@ impl Window {
+         self.a11y.debug_tree_json()
+     }
+ 
++    /// The last accessibility tree update this window built, whether or not
++    /// a platform adapter received it. `None` until a frame is drawn with
++    /// accessibility active.
++    #[cfg(any(test, feature = "test-support"))]
++    pub fn last_a11y_tree(&self) -> Option<&accesskit::TreeUpdate> {
++        self.a11y.last_tree_update()
++    }
++
++    /// What the platform's accessibility API serves for this window, asked as a screen reader
++    /// asks it (on macOS, `NSAccessibility` on the window's view, after the AccessKit adapter
++    /// mapped [`Self::last_a11y_tree`]). `None` where the platform cannot be asked.
++    #[cfg(any(test, feature = "test-support"))]
++    pub fn native_a11y_snapshot(&self) -> Option<crate::NativeA11ySnapshot> {
++        self.platform_window.native_a11y_snapshot()
++    }
++
++    /// Forces accessibility on (or back to the platform's state) for this
++    /// window, as if a screen reader had connected, so tests can build and
++    /// inspect the tree with [`Self::last_a11y_tree`]. Schedules a redraw.
++    #[cfg(any(test, feature = "test-support"))]
++    pub fn force_a11y_active_for_tests(&mut self, active: bool) {
++        self.a11y.forced_active = active;
++        self.refresh();
++    }
++
++    /// Handles `request` as if assistive technology had sent it to this
++    /// window, as the platform adapter's action callback does.
++    #[cfg(all(any(test, feature = "test-support"), not(target_family = "wasm")))]
++    pub fn dispatch_a11y_action(&mut self, request: accesskit::ActionRequest, cx: &mut App) {
++        self.handle_a11y_action(request, cx);
++    }
++
+     /// Register a listener for an accessibility action on a specific node.
+     /// The listener will be called when a screen reader requests the given
+     /// action on the node identified by `node_id`.
+@@ -6795,31 +6868,34 @@ impl Window {
+         listener: impl FnMut(Option<&accesskit::ActionData>, &mut Window, &mut App) + 'static,
+     ) {
+         self.a11y
+-            .action_listeners
+-            .entry(node_id)
+-            .or_default()
+-            .push((action, Box::new(listener)));
++            .add_action_listener(node_id, action, Box::new(listener));
+     }
+ 
+     #[cfg(not(target_family = "wasm"))]
+     pub(crate) fn handle_a11y_action(&mut self, request: accesskit::ActionRequest, cx: &mut App) {
+-        // Take listeners out temporarily so the closures can borrow Window
+-        // mutably, then restore them afterward.
+-        if let Some(mut listeners) = self.a11y.action_listeners.remove(&request.target_node) {
+-            let extra_data = request.data.as_ref();
+-            let mut matched = false;
+-            for (action, listener) in &mut listeners {
+-                if *action == request.action {
++        // Take each matching listener out while it runs, so the closure can
++        // borrow Window mutably, then put it back.
++        let extra_data = request.data.as_ref();
++        let mut matched = false;
++        let mut index = 0;
++        while index < self.a11y.action_listeners.len() {
++            let (node_id, action, listener) = &mut self.a11y.action_listeners[index];
++            if *node_id == request.target_node && *action == request.action {
++                if let Some(mut listener) = listener.take() {
+                     listener(extra_data, self, cx);
+                     matched = true;
++                    if let Some((node_id, _, slot)) = self.a11y.action_listeners.get_mut(index)
++                        && *node_id == request.target_node
++                        && slot.is_none()
++                    {
++                        *slot = Some(listener);
++                    }
+                 }
+             }
+-            self.a11y
+-                .action_listeners
+-                .insert(request.target_node, listeners);
+-            if matched {
+-                return;
+-            }
++            index += 1;
++        }
++        if matched {
++            return;
+         }
+ 
+         // Fall back to built-in action handling.
+diff --git a/gpui-pre-macos/Cargo.toml b/gpui-pre-macos/Cargo.toml
+index 0a17132..b99157f 100644
+--- a/gpui-pre-macos/Cargo.toml
++++ b/gpui-pre-macos/Cargo.toml
+@@ -176,6 +176,7 @@ features = [
+     "NSScreen",
+     "NSTrackingArea",
+     "NSView",
++    "NSVisualEffectView",
+     "NSWindow",
+     "NSWorkspace",
+     "block2",
+diff --git a/gpui-pre-macos/src/platform.rs b/gpui-pre-macos/src/platform.rs
+index bda0469..53281ed 100644
+--- a/gpui-pre-macos/src/platform.rs
++++ b/gpui-pre-macos/src/platform.rs
+@@ -1043,6 +1043,16 @@ impl Platform for MacPlatform {
+         state.system_notifications.show(&executor, notification);
+     }
+ 
++    fn on_system_notification_undeliverable(
++        &self,
++        callback: Box<dyn FnMut(gpui::SystemNotification)>,
++    ) {
++        self.0
++            .lock()
++            .system_notifications
++            .on_undeliverable(callback);
++    }
++
+     fn dismiss_system_notification(&self, tag: &str) {
+         let mut state = self.0.lock();
+         let executor = state.foreground_executor.clone();
+diff --git a/gpui-pre-macos/src/system_notifications.rs b/gpui-pre-macos/src/system_notifications.rs
+index 4bfd952..774edea 100644
+--- a/gpui-pre-macos/src/system_notifications.rs
++++ b/gpui-pre-macos/src/system_notifications.rs
+@@ -5,7 +5,7 @@
+ //! not-in-a-bundle abort) until the application posts a notification or
+ //! registers a response callback.
+ 
+-use std::cell::{Cell, RefCell};
++use std::cell::RefCell;
+ use std::collections::HashMap;
+ use std::rc::Rc;
+ 
+@@ -28,13 +28,24 @@ use objc2_user_notifications::{
+     UNUserNotificationCenterDelegate,
+ };
+ 
+-type ResponseCallback = Rc<RefCell<Option<Box<dyn FnMut(SystemNotificationResponse)>>>>;
++type Callback<T> = Rc<RefCell<Option<Box<dyn FnMut(T)>>>>;
++
++/// What the main-thread task handles: responses from the delegate and the
++/// authorization answer (both on an arbitrary thread), and notifications that
++/// can't be delivered (deferred so the callback never runs inside `show`).
++enum CenterEvent {
++    Response(SystemNotificationResponse),
++    Authorized(bool),
++    Undeliverable(SystemNotification),
++}
+ 
+ pub(crate) struct SystemNotificationState {
+     initialized: bool,
+-    center: Option<NotificationCenter>,
+-    callback: ResponseCallback,
+-    _response_task: Option<Task<()>>,
++    center: Option<Rc<NotificationCenter>>,
++    sender: Option<mpsc::UnboundedSender<CenterEvent>>,
++    response_callback: Callback<SystemNotificationResponse>,
++    undeliverable_callback: Callback<SystemNotification>,
++    _event_task: Option<Task<()>>,
+ }
+ 
+ impl SystemNotificationState {
+@@ -42,8 +53,10 @@ impl SystemNotificationState {
+         Self {
+             initialized: false,
+             center: None,
+-            callback: Rc::new(RefCell::new(None)),
+-            _response_task: None,
++            sender: None,
++            response_callback: Rc::new(RefCell::new(None)),
++            undeliverable_callback: Rc::new(RefCell::new(None)),
++            _event_task: None,
+         }
+     }
+ 
+@@ -51,6 +64,10 @@ impl SystemNotificationState {
+         self.initialize(executor);
+         if let Some(center) = &self.center {
+             center.show(notification);
++        } else if let Some(sender) = &self.sender {
++            sender
++                .unbounded_send(CenterEvent::Undeliverable(notification))
++                .ok();
+         }
+     }
+ 
+@@ -67,7 +84,11 @@ impl SystemNotificationState {
+         callback: Box<dyn FnMut(SystemNotificationResponse)>,
+     ) {
+         self.initialize(executor);
+-        *self.callback.borrow_mut() = Some(callback);
++        *self.response_callback.borrow_mut() = Some(callback);
++    }
++
++    pub(crate) fn on_undeliverable(&mut self, callback: Box<dyn FnMut(SystemNotification)>) {
++        *self.undeliverable_callback.borrow_mut() = Some(callback);
+     }
+ 
+     fn initialize(&mut self, executor: &ForegroundExecutor) {
+@@ -77,29 +98,47 @@ impl SystemNotificationState {
+         self.initialized = true;
+ 
+         let (sender, mut receiver) = mpsc::unbounded();
+-        self.center = NotificationCenter::new(sender);
+-        if self.center.is_none() {
+-            return;
+-        }
++        self.center = NotificationCenter::new(sender.clone()).map(Rc::new);
++        self.sender = Some(sender);
+ 
+-        // Responses arrive from the delegate on an arbitrary thread; this task
+-        // hands them to the registered callback on the main thread.
+-        let callback = self.callback.clone();
+-        self._response_task = Some(executor.spawn(async move {
+-            while let Some(response) = receiver.next().await {
+-                // Take the callback out for the call: it may re-enter the
+-                // platform (e.g. to dismiss the notification it was told
+-                // about) or replace itself.
+-                let taken = callback.borrow_mut().take();
+-                if let Some(mut taken) = taken {
+-                    taken(response);
+-                    callback.borrow_mut().get_or_insert(taken);
++        // Events arrive from the delegate and the authorization completion
++        // handler on an arbitrary thread; this task handles them on the main
++        // thread.
++        let center = self.center.clone();
++        let response_callback = self.response_callback.clone();
++        let undeliverable_callback = self.undeliverable_callback.clone();
++        self._event_task = Some(executor.spawn(async move {
++            while let Some(event) = receiver.next().await {
++                match event {
++                    CenterEvent::Response(response) => call(&response_callback, response),
++                    CenterEvent::Authorized(granted) => {
++                        let Some(center) = &center else {
++                            continue;
++                        };
++                        for notification in center.answered(granted) {
++                            call(&undeliverable_callback, notification);
++                        }
++                    }
++                    CenterEvent::Undeliverable(notification) => {
++                        call(&undeliverable_callback, notification);
++                    }
+                 }
+             }
+         }));
+     }
+ }
+ 
++/// Calls the registered callback, if any. It is taken out for the call: it may
++/// re-enter the platform (e.g. to dismiss the notification it was told about,
++/// or post another) or replace itself.
++fn call<T>(callback: &Callback<T>, value: T) {
++    let taken = callback.borrow_mut().take();
++    if let Some(mut taken) = taken {
++        taken(value);
++        callback.borrow_mut().get_or_insert(taken);
++    }
++}
++
+ struct NotificationCenter {
+     center: Retained<UNUserNotificationCenter>,
+     /// The center's `delegate` property is weak; keeping the delegate retained
+@@ -111,11 +150,12 @@ struct NotificationCenter {
+     categories: RefCell<
+         HashMap<Vec<SystemNotificationAction>, (SharedString, Retained<UNNotificationCategory>)>,
+     >,
+-    authorization_requested: Cell<bool>,
++    authorization: RefCell<Authorization>,
++    sender: mpsc::UnboundedSender<CenterEvent>,
+ }
+ 
+ impl NotificationCenter {
+-    fn new(sender: mpsc::UnboundedSender<SystemNotificationResponse>) -> Option<Self> {
++    fn new(sender: mpsc::UnboundedSender<CenterEvent>) -> Option<Self> {
+         // `UNUserNotificationCenter` raises `NSInternalInconsistencyException`
+         // ("bundleProxyForCurrentProcess is nil"), aborting the process, when
+         // the binary isn't part of an app bundle — which is how dev builds run
+@@ -127,32 +167,45 @@ impl NotificationCenter {
+         }
+ 
+         let center = UNUserNotificationCenter::currentNotificationCenter();
+-        let delegate = NotificationResponseDelegate::new(sender);
++        let delegate = NotificationResponseDelegate::new(sender.clone());
+         center.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+ 
+         Some(Self {
+             center,
+             _delegate: delegate,
+             categories: RefCell::new(HashMap::new()),
+-            authorization_requested: Cell::new(false),
++            authorization: RefCell::new(Authorization::default()),
++            sender,
+         })
+     }
+ 
+     fn request_authorization(&self) {
+-        if self.authorization_requested.replace(true) {
+-            return;
+-        }
+-        let completion = RcBlock::new(|granted: Bool, error: *mut NSError| {
++        let sender = self.sender.clone();
++        // Runs once, on an arbitrary thread.
++        let completion = RcBlock::new(move |granted: Bool, error: *mut NSError| {
+             // SAFETY: when non-null, `error` is a valid `NSError` for the
+             // duration of the callback.
+-            if let Some(error) = unsafe { error.as_ref() } {
+-                log::warn!(
+-                    "system notification authorization failed: {}",
+-                    error.localizedDescription()
+-                );
+-            } else if !granted.as_bool() {
+-                log::info!("system notification authorization denied");
++            let error = unsafe { error.as_ref() };
++            let granted = error.is_none() && granted.as_bool();
++            if !granted {
++                // Unsigned and ad-hoc signed bundles get "notifications not
++                // allowed" (UNErrorDomain code 1); every notification goes to
++                // the undeliverable callback from now on.
++                match error {
++                    Some(error) => log::info!(
++                        "system notifications unavailable (authorization failed: {}); \
++                         expected for unsigned or ad-hoc signed builds",
++                        error.localizedDescription()
++                    ),
++                    None => log::info!(
++                        "system notifications unavailable: authorization denied \
++                         (or not allowed for an unsigned or ad-hoc signed build)"
++                    ),
++                }
+             }
++            sender
++                .unbounded_send(CenterEvent::Authorized(granted))
++                .ok();
+         });
+         self.center
+             .requestAuthorizationWithOptions_completionHandler(
+@@ -162,8 +215,33 @@ impl NotificationCenter {
+     }
+ 
+     fn show(&self, notification: SystemNotification) {
+-        self.request_authorization();
++        let route = self.authorization.borrow_mut().post(notification);
++        match route {
++            Route::RequestAuthorization => self.request_authorization(),
++            Route::Wait => {}
++            Route::Post(notification) => self.post(notification),
++            Route::Undeliverable(notification) => {
++                self.sender
++                    .unbounded_send(CenterEvent::Undeliverable(notification))
++                    .ok();
++            }
++        }
++    }
+ 
++    /// Records the authorization answer: posts the notifications that waited
++    /// for it when granted, and returns them when not.
++    fn answered(&self, granted: bool) -> Vec<SystemNotification> {
++        let waiting = self.authorization.borrow_mut().answer(granted);
++        if !granted {
++            return waiting;
++        }
++        for notification in waiting {
++            self.post(notification);
++        }
++        Vec::new()
++    }
++
++    fn post(&self, notification: SystemNotification) {
+         let content = UNMutableNotificationContent::new();
+         content.setTitle(&NSString::from_str(&notification.title));
+         content.setBody(&NSString::from_str(&notification.body));
+@@ -231,6 +309,7 @@ impl NotificationCenter {
+     }
+ 
+     fn dismiss(&self, tag: &str) {
++        self.authorization.borrow_mut().dismiss(tag);
+         let identifiers = NSArray::from_retained_slice(&[NSString::from_str(tag)]);
+         self.center
+             .removePendingNotificationRequestsWithIdentifiers(&identifiers);
+@@ -239,8 +318,74 @@ impl NotificationCenter {
+     }
+ }
+ 
++/// Where notification authorization stands. Main thread only: the
++/// completion handler sends its answer through the event channel.
++#[derive(Default)]
++enum Authorization {
++    #[default]
++    Unrequested,
++    /// Asked; these notifications wait for the answer, so the first one after
++    /// launch is neither posted into an undecided request nor lost.
++    Pending(Vec<SystemNotification>),
++    Granted,
++    /// Denied, or failed (unsigned and ad-hoc signed builds).
++    Unavailable,
++}
++
++/// What to do with a notification being posted.
++#[derive(Debug, PartialEq)]
++enum Route {
++    /// It waits; ask for authorization (the first post).
++    RequestAuthorization,
++    /// It waits for the answer already asked for.
++    Wait,
++    Post(SystemNotification),
++    Undeliverable(SystemNotification),
++}
++
++impl Authorization {
++    fn post(&mut self, notification: SystemNotification) -> Route {
++        match self {
++            Self::Unrequested => {
++                *self = Self::Pending(vec![notification]);
++                Route::RequestAuthorization
++            }
++            Self::Pending(waiting) => {
++                // A newer notification for the same tag replaces the older
++                // one, as it would once posted.
++                waiting.retain(|waiting| waiting.tag != notification.tag);
++                waiting.push(notification);
++                Route::Wait
++            }
++            Self::Granted => Route::Post(notification),
++            Self::Unavailable => Route::Undeliverable(notification),
++        }
++    }
++
++    /// Records the answer and returns the notifications that waited for it.
++    /// Only the first answer counts.
++    fn answer(&mut self, granted: bool) -> Vec<SystemNotification> {
++        let Self::Pending(waiting) = self else {
++            return Vec::new();
++        };
++        let waiting = std::mem::take(waiting);
++        *self = if granted {
++            Self::Granted
++        } else {
++            Self::Unavailable
++        };
++        waiting
++    }
++
++    fn dismiss(&mut self, tag: &str) {
++        if let Self::Pending(waiting) = self {
++            waiting.retain(|waiting| waiting.tag != tag);
++        }
++    }
++}
++
+ struct DelegateIvars {
+-    sender: mpsc::UnboundedSender<SystemNotificationResponse>,
++    sender: mpsc::UnboundedSender<CenterEvent>,
+ }
+ 
+ define_class!(
+@@ -275,10 +420,10 @@ define_class!(
+             };
+             self.ivars()
+                 .sender
+-                .unbounded_send(SystemNotificationResponse {
++                .unbounded_send(CenterEvent::Response(SystemNotificationResponse {
+                     tag: SharedString::from(tag),
+                     action_id,
+-                })
++                }))
+                 .ok();
+             completion_handler.call(());
+         }
+@@ -301,9 +446,80 @@ define_class!(
+ );
+ 
+ impl NotificationResponseDelegate {
+-    fn new(sender: mpsc::UnboundedSender<SystemNotificationResponse>) -> Retained<Self> {
++    fn new(sender: mpsc::UnboundedSender<CenterEvent>) -> Retained<Self> {
+         let this = Self::alloc().set_ivars(DelegateIvars { sender });
+         // SAFETY: `NSObject`'s `init` is its designated initializer.
+         unsafe { msg_send![super(this), init] }
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::{Authorization, Route};
++    use gpui::SystemNotification;
++
++    fn notification(tag: &str, title: &str) -> SystemNotification {
++        SystemNotification {
++            tag: tag.to_string().into(),
++            title: title.to_string().into(),
++            body: "Body".into(),
++            actions: Vec::new(),
++        }
++    }
++
++    #[test]
++    fn notifications_wait_while_authorization_is_pending() {
++        let mut authorization = Authorization::default();
++        assert_eq!(
++            authorization.post(notification("a", "First")),
++            Route::RequestAuthorization
++        );
++        assert_eq!(authorization.post(notification("b", "Second")), Route::Wait);
++        assert_eq!(authorization.post(notification("a", "Newer")), Route::Wait);
++        assert_eq!(authorization.post(notification("c", "Dismissed")), Route::Wait);
++        authorization.dismiss("c");
++
++        assert_eq!(
++            authorization.answer(true),
++            [notification("b", "Second"), notification("a", "Newer")]
++        );
++    }
++
++    #[test]
++    fn granted_authorization_posts_from_then_on() {
++        let mut authorization = Authorization::default();
++        authorization.post(notification("a", "First"));
++        assert_eq!(authorization.answer(true), [notification("a", "First")]);
++
++        assert_eq!(
++            authorization.post(notification("b", "Second")),
++            Route::Post(notification("b", "Second"))
++        );
++        assert!(authorization.answer(false).is_empty(), "only the first answer counts");
++        assert_eq!(
++            authorization.post(notification("c", "Third")),
++            Route::Post(notification("c", "Third"))
++        );
++    }
++
++    #[test]
++    fn denied_authorization_routes_every_notification_to_the_fallback() {
++        let mut authorization = Authorization::default();
++        authorization.post(notification("a", "First"));
++        authorization.post(notification("b", "Second"));
++        assert_eq!(
++            authorization.answer(false),
++            [notification("a", "First"), notification("b", "Second")]
++        );
++
++        assert_eq!(
++            authorization.post(notification("c", "Third")),
++            Route::Undeliverable(notification("c", "Third"))
++        );
++        assert!(authorization.answer(true).is_empty(), "only the first answer counts");
++        assert_eq!(
++            authorization.post(notification("d", "Fourth")),
++            Route::Undeliverable(notification("d", "Fourth"))
++        );
++    }
++}
+diff --git a/gpui-pre-macos/src/window.rs b/gpui-pre-macos/src/window.rs
+index 4156294..b8d3082 100644
+--- a/gpui-pre-macos/src/window.rs
++++ b/gpui-pre-macos/src/window.rs
+@@ -55,10 +55,14 @@ use objc2::{
+     runtime::{AnyObject as Objc2Object, ProtocolObject},
+ };
+ use objc2_app_kit::{
+-    NSAlert, NSAlertStyle, NSBeep, NSButton as Objc2NSButton, NSDraggingImageComponent,
+-    NSDraggingImageComponentIconKey, NSDraggingItem, NSPasteboardWriting, NSTrackingArea,
+-    NSTrackingAreaOptions, NSView as Objc2NSView, NSWindow as Objc2NSWindow,
+-    NSWindowButton as Objc2NSWindowButton, NSWorkspace,
++    NSAlert, NSAlertStyle, NSAutoresizingMaskOptions as Objc2NSAutoresizingMaskOptions, NSBeep,
++    NSButton as Objc2NSButton, NSDraggingImageComponent, NSDraggingImageComponentIconKey,
++    NSDraggingItem, NSPasteboardWriting, NSTrackingArea, NSTrackingAreaOptions,
++    NSView as Objc2NSView, NSVisualEffectBlendingMode as Objc2NSVisualEffectBlendingMode,
++    NSVisualEffectMaterial as Objc2NSVisualEffectMaterial,
++    NSVisualEffectState as Objc2NSVisualEffectState, NSVisualEffectView as Objc2NSVisualEffectView,
++    NSWindow as Objc2NSWindow, NSWindowButton as Objc2NSWindowButton,
++    NSWindowOrderingMode as Objc2NSWindowOrderingMode, NSWorkspace,
+ };
+ use objc2_foundation::{NSPoint as Objc2NSPoint, NSRect as Objc2NSRect, NSURL};
+ use parking_lot::Mutex;
+@@ -81,6 +85,10 @@ use std::{
+ };
+ 
+ const WINDOW_STATE_IVAR: &str = "windowState";
++/// `YES` when the window opts out of AppKit's `constrainFrameRect:toScreen:`
++/// (`WindowParams::constrain_to_screen` is `false`). Kept outside the window state so AppKit can
++/// read it while the state is locked or not yet installed (during `initWithContentRect:`).
++const UNCONSTRAINED_IVAR: &str = "unconstrainedToScreen";
+ 
+ static RESTORES_WORKSPACE_AT_LAUNCH_DEFAULT: Once = Once::new();
+ 
+@@ -429,6 +437,7 @@ unsafe fn build_window_class(name: &'static str, superclass: &Class) -> *const C
+     unsafe {
+         let mut decl = ClassDecl::new(name, superclass).unwrap();
+         decl.add_ivar::<*mut c_void>(WINDOW_STATE_IVAR);
++        decl.add_ivar::<bool>(UNCONSTRAINED_IVAR);
+         decl.add_method(sel!(dealloc), dealloc_window as extern "C" fn(&Object, Sel));
+ 
+         decl.add_method(
+@@ -463,6 +472,10 @@ unsafe fn build_window_class(name: &'static str, superclass: &Class) -> *const C
+             sel!(windowDidExitFullScreen:),
+             window_did_exit_fullscreen as extern "C" fn(&Object, Sel, id),
+         );
++        decl.add_method(
++            sel!(constrainFrameRect:toScreen:),
++            constrain_frame_rect_to_screen as extern "C" fn(&Object, Sel, NSRect, id) -> NSRect,
++        );
+         decl.add_method(
+             sel!(windowDidMove:),
+             window_did_move as extern "C" fn(&Object, Sel, id),
+@@ -654,13 +667,76 @@ unsafe fn apply_simple_fullscreen_plan(
+     }
+ }
+ 
++enum BackgroundEffect {
++    Blurred(id),
++    Sidebar(Retained<Objc2NSVisualEffectView>),
++}
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++enum BackgroundEffectKind {
++    Blurred,
++    Sidebar,
++}
++
++fn background_effect_kind(appearance: WindowBackgroundAppearance) -> Option<BackgroundEffectKind> {
++    match appearance {
++        WindowBackgroundAppearance::Blurred => Some(BackgroundEffectKind::Blurred),
++        WindowBackgroundAppearance::Sidebar => Some(BackgroundEffectKind::Sidebar),
++        _ => None,
++    }
++}
++
++fn should_replace_background_effect(
++    current: Option<BackgroundEffectKind>,
++    requested: WindowBackgroundAppearance,
++) -> bool {
++    current != background_effect_kind(requested)
++}
++
++fn resolve_sidebar_installation(
++    appearance: WindowBackgroundAppearance,
++    installed: bool,
++) -> WindowBackgroundAppearance {
++    if appearance == WindowBackgroundAppearance::Sidebar && !installed {
++        WindowBackgroundAppearance::Opaque
++    } else {
++        appearance
++    }
++}
++
++fn install_sidebar_effect(native_window: id) -> Option<Retained<Objc2NSVisualEffectView>> {
++    let main_thread = MainThreadMarker::new()?;
++    unsafe {
++        let content_view = &*native_window.contentView().cast::<Objc2NSView>();
++        let Some(effect_view): Option<Retained<Objc2NSVisualEffectView>> = objc2::msg_send![
++            main_thread.alloc::<Objc2NSVisualEffectView>(),
++            initWithFrame: content_view.bounds()
++        ] else {
++            return None;
++        };
++        effect_view.setMaterial(Objc2NSVisualEffectMaterial::Sidebar);
++        effect_view.setBlendingMode(Objc2NSVisualEffectBlendingMode::BehindWindow);
++        effect_view.setState(Objc2NSVisualEffectState::FollowsWindowActiveState);
++        effect_view.setAutoresizingMask(
++            Objc2NSAutoresizingMaskOptions::ViewWidthSizable
++                | Objc2NSAutoresizingMaskOptions::ViewHeightSizable,
++        );
++        content_view.addSubview_positioned_relativeTo(
++            &effect_view,
++            Objc2NSWindowOrderingMode::Below,
++            None,
++        );
++        Some(effect_view)
++    }
++}
++
+ struct MacWindowState {
+     handle: AnyWindowHandle,
+     foreground_executor: ForegroundExecutor,
+     background_executor: BackgroundExecutor,
+     native_window: id,
+     native_view: NonNull<Object>,
+-    blurred_view: Option<id>,
++    background_effect: Option<BackgroundEffect>,
+     background_appearance: WindowBackgroundAppearance,
+     cursor_style: CursorStyle,
+     cursor_visible: Arc<AtomicBool>,
+@@ -848,7 +924,10 @@ impl MacWindowState {
+         };
+         let data = self.native_view.as_ptr() as *mut c_void;
+         self.frame_source
+-            .get_or_insert_with(|| WindowFrameSource::new(data, step))
++            .get_or_insert_with(|| {
++                gpui::report_window_creation_step(gpui::WindowCreationStep::DisplayLinkStarted);
++                WindowFrameSource::new(data, step)
++            })
+             .start(display_id)
+             .log_err();
+     }
+@@ -971,6 +1050,7 @@ impl MacWindow {
+             display_id,
+             window_min_size,
+             tabbing_identifier,
++            constrain_to_screen,
+             ..
+         }: WindowParams,
+         cursor_visible: Arc<AtomicBool>,
+@@ -1024,6 +1104,8 @@ impl MacWindow {
+                     msg_send![PANEL_CLASS, alloc]
+                 }
+             };
++            // Set before `init…`, which may already constrain the frame to the screen.
++            (*native_window).set_ivar(UNCONSTRAINED_IVAR, !constrain_to_screen);
+ 
+             let display = display_id
+                 .and_then(MacDisplay::find_by_id)
+@@ -1093,7 +1175,7 @@ impl MacWindow {
+                 background_executor,
+                 native_window,
+                 native_view: NonNull::new_unchecked(native_view),
+-                blurred_view: None,
++                background_effect: None,
+                 background_appearance: WindowBackgroundAppearance::Opaque,
+                 cursor_style: CursorStyle::Arrow,
+                 cursor_visible,
+@@ -1147,6 +1229,7 @@ impl MacWindow {
+                 sheet_parent: None,
+             }));
+             let mut window = Self(state, marker);
++            gpui::report_window_creation_step(gpui::WindowCreationStep::RendererReady);
+ 
+             (*native_window).set_ivar(
+                 WINDOW_STATE_IVAR,
+@@ -1290,6 +1373,9 @@ impl MacWindow {
+             } else if show {
+                 native_window.orderFront_(nil);
+             }
++            if show {
++                gpui::report_window_creation_step(gpui::WindowCreationStep::OrderedFront);
++            }
+ 
+             // Set the initial position of the window to the specified origin.
+             // Although we already specified the position using `initWithContentRect_styleMask_backing_defer_screen_`,
+@@ -1856,9 +1942,10 @@ impl PlatformWindow for MacWindow {
+ 
+     fn set_background_appearance(&self, background_appearance: WindowBackgroundAppearance) {
+         let mut this = self.0.as_ref().lock();
+-        this.background_appearance = background_appearance;
++        let effective_appearance = background_appearance.effective(true);
++        this.background_appearance = effective_appearance;
+ 
+-        let opaque = background_appearance == WindowBackgroundAppearance::Opaque;
++        let opaque = effective_appearance == WindowBackgroundAppearance::Opaque;
+         this.renderer.update_transparency(!opaque);
+ 
+         unsafe {
+@@ -1871,12 +1958,27 @@ impl PlatformWindow for MacWindow {
+             };
+             this.native_window.setBackgroundColor_(background_color);
+ 
+-            if background_appearance != WindowBackgroundAppearance::Blurred {
+-                if let Some(blur_view) = this.blurred_view {
+-                    NSView::removeFromSuperview(blur_view);
+-                    this.blurred_view = None;
++            let current_effect_kind = match &this.background_effect {
++                Some(BackgroundEffect::Blurred(_)) => Some(BackgroundEffectKind::Blurred),
++                Some(BackgroundEffect::Sidebar(_)) => Some(BackgroundEffectKind::Sidebar),
++                None => None,
++            };
++            if should_replace_background_effect(current_effect_kind, effective_appearance) {
++                if let Some(effect) = this.background_effect.take() {
++                    match effect {
++                        BackgroundEffect::Blurred(blur_view) => {
++                            NSView::removeFromSuperview(blur_view);
++                        }
++                        BackgroundEffect::Sidebar(effect_view) => {
++                            effect_view.removeFromSuperview();
++                        }
++                    }
+                 }
+-            } else if this.blurred_view.is_none() {
++            }
++
++            if effective_appearance == WindowBackgroundAppearance::Blurred
++                && this.background_effect.is_none()
++            {
+                 let content_view = this.native_window.contentView();
+                 let frame = NSView::bounds(content_view);
+                 let mut blur_view: id = msg_send![BLURRED_VIEW_CLASS, alloc];
+@@ -1889,7 +1991,23 @@ impl PlatformWindow for MacWindow {
+                     positioned: NSWindowOrderingMode::NSWindowBelow
+                     relativeTo: nil
+                 ];
+-                this.blurred_view = Some(blur_view.autorelease());
++                this.background_effect = Some(BackgroundEffect::Blurred(blur_view.autorelease()));
++            }
++
++            if effective_appearance == WindowBackgroundAppearance::Sidebar
++                && this.background_effect.is_none()
++            {
++                let Some(effect_view) = install_sidebar_effect(this.native_window) else {
++                    this.background_appearance =
++                        resolve_sidebar_installation(effective_appearance, false);
++                    this.renderer.update_transparency(false);
++                    this.native_window.setOpaque_(YES);
++                    let background_color =
++                        NSColor::colorWithSRGBRed_green_blue_alpha_(nil, 0f64, 0f64, 0f64, 1f64);
++                    this.native_window.setBackgroundColor_(background_color);
++                    return;
++                };
++                this.background_effect = Some(BackgroundEffect::Sidebar(effect_view));
+             }
+         }
+     }
+@@ -2361,9 +2479,12 @@ impl PlatformWindow for MacWindow {
+         };
+         let action_handler = A11yActionHandler(callbacks.action);
+ 
++        // Attach to `GPUIView`, the window's first responder, not the content view: AppKit
++        // resolves `AXFocusedUIElement` through the first responder, so only an adapter on that
++        // view reports the focused control rather than the window.
+         let adapter = unsafe {
+-            accesskit_macos::SubclassingAdapter::for_window(
+-                lock.native_window as *mut c_void,
++            accesskit_macos::SubclassingAdapter::new(
++                lock.native_view.as_ptr() as *mut c_void,
+                 activation_handler,
+                 action_handler,
+             )
+@@ -2387,6 +2508,122 @@ impl PlatformWindow for MacWindow {
+     fn a11y_update_window_bounds(&self) {
+         // macOS handles window bounds tracking automatically via NSAccessibility.
+     }
++
++    fn native_a11y_snapshot(&self) -> Option<gpui::NativeA11ySnapshot> {
++        // Answered as for the key window, the one a screen reader reads: an offscreen or
++        // background window tells the adapter its view is unfocused, and the adapter then
++        // reports nothing focused. The key state is put back afterwards.
++        let (view, window) = {
++            let lock = self.0.lock();
++            (lock.native_view.as_ptr(), lock.native_window)
++        };
++        // SAFETY: the window and its view live as long as this `MacWindow`, and GPUI calls the
++        // platform window on the main thread, where AppKit is used.
++        let is_key: BOOL = unsafe { msg_send![window, isKeyWindow] };
++        let set_view_focus = |focused: bool| {
++            // The lock is released before raising: raising calls back into the adapter.
++            let events = self
++                .0
++                .lock()
++                .accesskit_adapter
++                .as_mut()
++                .and_then(|adapter| adapter.update_view_focus_state(focused));
++            if let Some(events) = events {
++                events.raise();
++            }
++        };
++        if is_key == NO {
++            set_view_focus(true);
++        }
++        // SAFETY: as above; every object asked about below is one the view's accessibility
++        // answers handed out inside this autorelease pool. The lock is not held: the adapter
++        // answers through GPUI's callbacks.
++        let snapshot = unsafe {
++            let pool = NSAutoreleasePool::new(nil);
++            let focused = a11y_answer(view, sel!(accessibilityFocusedUIElement));
++            let mut snapshot = gpui::NativeA11ySnapshot {
++                focused: (focused != nil).then(|| native_a11y_element(focused)),
++                elements: Vec::new(),
++            };
++            // Bounded, so a cycle in what the adapter serves cannot hang the caller.
++            const MAX_ELEMENTS: usize = 10_000;
++            let mut stack = a11y_children(view);
++            while let Some(next) = stack.pop() {
++                if snapshot.elements.len() >= MAX_ELEMENTS {
++                    break;
++                }
++                snapshot.elements.push(native_a11y_element(next));
++                stack.extend(a11y_children(next));
++            }
++            pool.drain();
++            snapshot
++        };
++        if is_key == NO {
++            set_view_focus(false);
++        }
++        Some(snapshot)
++    }
++}
++
++/// `object`'s answer to the accessibility getter `selector`, or `nil` when it has none.
++///
++/// # Safety
++///
++/// `object` is a live Objective-C object, used on the main thread.
++unsafe fn a11y_answer(object: id, selector: Sel) -> id {
++    unsafe {
++        let answers: BOOL = msg_send![object, respondsToSelector: selector];
++        if answers == NO {
++            return nil;
++        }
++        msg_send![object, performSelector: selector]
++    }
++}
++
++/// `object`'s accessibility children, last first, so popping them walks in document order.
++///
++/// # Safety
++///
++/// As [`a11y_answer`].
++unsafe fn a11y_children(object: id) -> Vec<id> {
++    unsafe {
++        let children = a11y_answer(object, sel!(accessibilityChildren));
++        if children == nil {
++            return Vec::new();
++        }
++        (0..NSArray::count(children))
++            .rev()
++            .map(|index| NSArray::objectAtIndex(children, index))
++            .collect()
++    }
++}
++
++/// `object`'s role and subrole, and its title, else its label, as a screen reader reads them.
++///
++/// # Safety
++///
++/// As [`a11y_answer`].
++unsafe fn native_a11y_element(object: id) -> gpui::NativeA11yElement {
++    unsafe {
++        let text = |selector: Sel| {
++            let value = a11y_answer(object, selector);
++            let is_string: BOOL = if value == nil {
++                NO
++            } else {
++                msg_send![value, isKindOfClass: class!(NSString)]
++            };
++            (is_string == YES).then(|| value.to_str().trim().to_owned())
++        };
++        let name = [sel!(accessibilityTitle), sel!(accessibilityLabel)]
++            .into_iter()
++            .filter_map(text)
++            .find(|name| !name.is_empty());
++        gpui::NativeA11yElement {
++            role: text(sel!(accessibilityRole)),
++            subrole: text(sel!(accessibilitySubrole)),
++            name,
++        }
++    }
+ }
+ 
+ struct A11yActivationHandler {
+@@ -2471,6 +2708,28 @@ extern "C" fn yes(_: &Object, _: Sel) -> BOOL {
+     YES
+ }
+ 
++/// AppKit's `constrainFrameRect:toScreen:`, which moves a titled window onto the screen and
++/// shrinks it to the visible frame, unless the window opted out: then the frame is kept as asked.
++extern "C" fn constrain_frame_rect_to_screen(
++    this: &Object,
++    _: Sel,
++    frame: NSRect,
++    screen: id,
++) -> NSRect {
++    unsafe {
++        let unconstrained: bool = *this.get_ivar(UNCONSTRAINED_IVAR);
++        if unconstrained {
++            return frame;
++        }
++        let is_panel: bool = msg_send![this, isKindOfClass: PANEL_CLASS];
++        if is_panel {
++            msg_send![super(this, class!(NSPanel)), constrainFrameRect: frame toScreen: screen]
++        } else {
++            msg_send![super(this, class!(NSWindow)), constrainFrameRect: frame toScreen: screen]
++        }
++    }
++}
++
+ extern "C" fn dealloc_window(this: &Object, _: Sel) {
+     unsafe {
+         drop_window_state(this);
+@@ -3889,4 +4148,56 @@ mod tests {
+     fn display_id_for_screen_returns_none_for_null_screen() {
+         assert_eq!(display_id_for_screen(nil), None);
+     }
++
++    #[test]
++    fn background_effect_transitions_replace_the_single_effect_slot() {
++        let requests = [
++            WindowBackgroundAppearance::Opaque,
++            WindowBackgroundAppearance::Sidebar,
++            WindowBackgroundAppearance::Blurred,
++            WindowBackgroundAppearance::Opaque,
++        ];
++        let mut current = None;
++
++        for request in requests {
++            if should_replace_background_effect(current, request) {
++                current = background_effect_kind(request);
++            }
++        }
++
++        assert_eq!(current, None);
++    }
++
++    #[test]
++    fn repeated_sidebar_requests_install_one_effect() {
++        let mut current = None;
++        let mut replacements = 0;
++
++        for _ in 0..3 {
++            let request = WindowBackgroundAppearance::Sidebar;
++            if should_replace_background_effect(current, request) {
++                replacements += 1;
++                current = background_effect_kind(request);
++            }
++        }
++
++        assert_eq!(replacements, 1);
++        assert_eq!(current, Some(BackgroundEffectKind::Sidebar));
++    }
++
++    #[test]
++    fn failed_sidebar_installation_falls_back_to_opaque() {
++        assert_eq!(
++            resolve_sidebar_installation(WindowBackgroundAppearance::Sidebar, false),
++            WindowBackgroundAppearance::Opaque
++        );
++        assert_eq!(
++            resolve_sidebar_installation(WindowBackgroundAppearance::Sidebar, true),
++            WindowBackgroundAppearance::Sidebar
++        );
++        assert_eq!(
++            resolve_sidebar_installation(WindowBackgroundAppearance::Blurred, false),
++            WindowBackgroundAppearance::Blurred
++        );
++    }
+ }

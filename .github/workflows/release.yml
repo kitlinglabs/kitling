@@ -1,0 +1,163 @@
+name: Tester Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: "Publish a GitHub Release after the build succeeds"
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tester-release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  ci:
+    name: CI
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
+  macos:
+    name: macOS tester release
+    needs: ci
+    runs-on: macos-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      arch: ${{ steps.version.outputs.arch }}
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      # rust-toolchain.toml pins the channel and components.
+      - name: Install pinned Rust toolchain
+        run: |
+          rustup toolchain install
+          rustc --version
+
+      - name: Resolve and validate version
+        id: version
+        shell: bash
+        run: |
+          version=$(cargo metadata --locked --format-version 1 --no-deps \
+            | jq -r '.packages[] | select(.name == "kitling") | .version')
+
+          if [[ -z "$version" || "$version" == "null" ]]; then
+            echo "::error::Could not resolve the kitling package version"
+            exit 1
+          fi
+          if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then
+            tag_version="${GITHUB_REF_NAME#v}"
+            if [[ "$tag_version" != "$version" ]]; then
+              echo "::error::Tag $GITHUB_REF_NAME does not match Cargo version $version"
+              exit 1
+            fi
+          fi
+
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+          echo "arch=$RUNNER_ARCH" >> "$GITHUB_OUTPUT"
+
+      # Unsigned tester build. For a Developer ID build, import the certificate
+      # into a temporary keychain and set KITLING_SIGNING_IDENTITY and
+      # KITLING_BUNDLE_IDENTITY=production instead of KITLING_SKIP_CODESIGN
+      # (see README "Release signing").
+      # Release bundles precompile the Metal shaders (no `runtime-shaders` feature).
+      - name: Install Metal toolchain
+        run: xcodebuild -downloadComponent MetalToolchain
+
+      - name: Build and package unsigned tester app
+        env:
+          KITLING_SKIP_CODESIGN: "1"
+        run: cargo xtask macos package
+
+      - name: Prepare release assets
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          ARCH: ${{ steps.version.outputs.arch }}
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          source="target/Kitling-${VERSION}-macos.zip"
+          disk_image="target/Kitling-${VERSION}-macos.dmg"
+          versioned="release-assets/Kitling-${VERSION}-macos-${ARCH}.zip"
+          versioned_dmg="release-assets/Kitling-${VERSION}-macos-${ARCH}.dmg"
+          latest="release-assets/Kitling-macos-${ARCH}.zip"
+          latest_dmg="release-assets/Kitling-macos-${ARCH}.dmg"
+
+          test -s "$source"
+          test -s "$disk_image"
+          cp "$source" "$versioned"
+          cp "$disk_image" "$versioned_dmg"
+          cp "$source" "$latest"
+          cp "$disk_image" "$latest_dmg"
+          (
+            cd release-assets
+            shasum -a 256 "$(basename "$versioned")" > "$(basename "$versioned").sha256"
+            shasum -a 256 "$(basename "$versioned_dmg")" > "$(basename "$versioned_dmg").sha256"
+            shasum -a 256 "$(basename "$latest")" > "$(basename "$latest").sha256"
+            shasum -a 256 "$(basename "$latest_dmg")" > "$(basename "$latest_dmg").sha256"
+            shasum -a 256 *.zip *.dmg > SHA256SUMS
+          )
+
+      - name: Upload release assets
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: kitling-tester-release-${{ steps.version.outputs.version }}-${{ steps.version.outputs.arch }}
+          path: release-assets/*
+          if-no-files-found: error
+
+      # Debug symbols stay out of the release so the updater's SHA256SUMS and
+      # asset list are unchanged; keep them long enough to symbolicate reports.
+      - name: Upload debug symbols
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: kitling-dsym-${{ steps.version.outputs.version }}-${{ steps.version.outputs.arch }}
+          path: target/Kitling-${{ steps.version.outputs.version }}-macos-dSYM.zip
+          if-no-files-found: warn
+          retention-days: 90
+
+  publish:
+    name: Publish GitHub Release
+    needs: macos
+    if: github.event_name == 'push' || inputs.publish_release == true
+    runs-on: ubuntu-latest
+    # Publishing uses RELEASES_TOKEN, not GITHUB_TOKEN, so this job needs no write access here.
+    permissions:
+      contents: read
+
+    steps:
+      - name: Download release assets
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: kitling-tester-release-${{ needs.macos.outputs.version }}-${{ needs.macos.outputs.arch }}
+          path: release-assets
+
+      # Releases go to the public kitling/releases repository, which the updater
+      # (apps/desktop/src/infrastructure/releases.rs), the tester install script and the landing
+      # download link read; this source repository is private, so its releases 404 for them.
+      # RELEASES_TOKEN is a fine-grained personal access token scoped to kitling/releases only,
+      # with Contents: read and write. The tag is created on that repository's default branch:
+      # this repository's commits don't exist there.
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+        with:
+          repository: kitling/releases
+          token: ${{ secrets.RELEASES_TOKEN }}
+          tag_name: ${{ needs.macos.outputs.tag }}
+          generate_release_notes: true
+          files: release-assets/*

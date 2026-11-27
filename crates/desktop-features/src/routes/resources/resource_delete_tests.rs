@@ -1,0 +1,803 @@
+use super::*;
+use crate::routes::library::library_route::project_library_route_resources;
+use crate::shell::desktop_shell::KitlingDesktop;
+use crate::test_harness::{TempLibrary, open_library, settle_library};
+
+#[test]
+fn deletion_only_clears_the_resource_that_completed() {
+    let deleted = desktop_app::test_id::<domain::identifiers::ResourceId>("deleted");
+    assert!(deletion_removed_current_selection(Some(&deleted), &deleted));
+    assert!(!deletion_removed_current_selection(
+        Some(&desktop_app::test_id("new-selection")),
+        &deleted
+    ));
+    assert!(!deletion_removed_current_selection(None, &deleted));
+}
+
+/// A Library open on one Skill with its detail loaded.
+fn open_with_selected_skill(
+    cx: &mut gpui::TestAppContext,
+) -> (
+    TempLibrary,
+    ResourceId,
+    gpui::Entity<KitlingDesktop>,
+    &mut gpui::VisualTestContext,
+) {
+    let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+    let resource_id = library
+        .create_skill("Review", "# Review")
+        .unwrap_or_else(|error| panic!("{error}"));
+    let (view, cx) = open_library(cx, &library);
+    view.update_in(cx, |view, window, cx| {
+        view.resource_route.update(cx, |route, cx| {
+            route.select(Some(resource_id.clone()), cx);
+            route.request_detail(window, cx);
+        });
+    });
+    settle_library(cx);
+    (library, resource_id, view, cx)
+}
+
+fn pending(
+    view: &gpui::Entity<KitlingDesktop>,
+    resource_id: &ResourceId,
+    cx: &gpui::VisualTestContext,
+) -> bool {
+    view.read_with(cx, |view, cx| {
+        view.library_route
+            .read(cx)
+            .resource_mutation_pending(resource_id)
+    })
+}
+
+/// How many notices the window shows.
+fn notice_count(cx: &mut gpui::VisualTestContext) -> usize {
+    cx.update(|window, cx| {
+        gpui_component::Root::read(window, cx)
+            .notification
+            .read(cx)
+            .notifications()
+            .len()
+    })
+}
+
+fn visible_rows(view: &gpui::Entity<KitlingDesktop>, cx: &gpui::VisualTestContext) -> usize {
+    view.read_with(cx, |view, cx| {
+        project_library_route_resources(view.library_route.read(cx))
+            .page
+            .map_or(0, |page| page.entries.len())
+    })
+}
+
+/// Opens the Delete sheet on the selected Resource and waits for its plan.
+fn open_delete_sheet(view: &gpui::Entity<KitlingDesktop>, cx: &mut gpui::VisualTestContext) {
+    view.update_in(cx, |view, window, cx| {
+        view.resource_route.update(cx, |route, cx| {
+            route.request_resource_deletion(window, cx);
+        });
+    });
+    settle_library(cx);
+}
+
+/// Delete in the sheet, with its plan read `aged_ms` ago.
+fn press_delete_aged(
+    view: &gpui::Entity<KitlingDesktop>,
+    aged_ms: i64,
+    cx: &mut gpui::VisualTestContext,
+) {
+    view.update_in(cx, |view, window, cx| {
+        view.resource_route.update(cx, |route, cx| {
+            route.delete_sheet.update(cx, |sheet, _| {
+                sheet.edit_shown_plans(|plan| plan.created_at_ms -= aged_ms);
+            });
+            route.confirm_delete_sheet(window, cx);
+        });
+    });
+}
+
+/// Older than the sheet keeps a plan for Delete.
+const STALE_MS: i64 = sheet::PLAN_REFRESH_AFTER_MS + 1;
+
+fn sheet_state<R>(
+    view: &gpui::Entity<KitlingDesktop>,
+    cx: &gpui::VisualTestContext,
+    read: impl FnOnce(&sheet::DeleteSheet) -> R,
+) -> R {
+    view.read_with(cx, |view, cx| {
+        read(view.resource_route.read(cx).delete_sheet.read(cx))
+    })
+}
+
+/// The plan is asked for as the sheet opens, and the sheet shows nothing to delete until it
+/// answers: a spinner, and Delete disabled.
+#[gpui::test]
+fn the_sheet_reads_the_plan_before_it_offers_delete(cx: &mut gpui::TestAppContext) {
+    use crate::routes::resources::delete_sheet_presenters::{SheetAction, SheetBody};
+    let (_library, _resource_id, view, cx) = open_with_selected_skill(cx);
+    view.update_in(cx, |view, window, cx| {
+        view.resource_route.update(cx, |route, cx| {
+            route.request_resource_deletion(window, cx);
+        });
+    });
+    assert!(sheet_state(&view, cx, sheet::DeleteSheet::is_open));
+    assert_eq!(
+        sheet_state(&view, cx, sheet::DeleteSheet::body),
+        SheetBody::Loading
+    );
+    assert_eq!(
+        sheet_state(&view, cx, sheet::DeleteSheet::action),
+        SheetAction::Delete {
+            label: "Delete skill".to_owned(),
+            enabled: false
+        }
+    );
+    settle_library(cx);
+    assert!(matches!(
+        sheet_state(&view, cx, sheet::DeleteSheet::body),
+        SheetBody::Ready { .. }
+    ));
+    assert_eq!(
+        sheet_state(&view, cx, sheet::DeleteSheet::action),
+        SheetAction::Delete {
+            label: "Delete skill".to_owned(),
+            enabled: true
+        }
+    );
+}
+
+/// Delete with a plan older than four minutes reads it again first; nothing is held while it
+/// does, and the same plan deletes.
+#[gpui::test]
+fn a_stale_plan_is_read_again_before_delete(cx: &mut gpui::TestAppContext) {
+    let (library, resource_id, view, cx) = open_with_selected_skill(cx);
+    open_delete_sheet(&view, cx);
+    press_delete_aged(&view, STALE_MS, cx);
+    assert!(
+        sheet_state(&view, cx, sheet::DeleteSheet::busy),
+        "the plan was not read again"
+    );
+    assert!(
+        !pending(&view, &resource_id, cx),
+        "the Resource was held while its plan was read again"
+    );
+    settle_library(cx);
+    assert!(
+        library.head(&resource_id).is_err(),
+        "the delete did not run"
+    );
+    assert!(!sheet_state(&view, cx, sheet::DeleteSheet::is_open));
+}
+
+/// A plan that differs when read again is shown with "This changed since you opened it.", and
+/// nothing goes until Delete is pressed again.
+#[gpui::test]
+fn a_plan_that_changed_waits_for_a_second_delete(cx: &mut gpui::TestAppContext) {
+    let (library, resource_id, view, cx) = open_with_selected_skill(cx);
+    open_delete_sheet(&view, cx);
+    // The Resource is installed nowhere, so pretend the sheet showed a link it no longer has.
+    view.update_in(cx, |view, _, cx| {
+        view.resource_route.update(cx, |route, cx| {
+            route.delete_sheet.update(cx, |sheet, _| {
+                sheet.edit_shown_plans(|plan| {
+                    plan.linked_aliases
+                        .push(engine::insights::deletion::DeletionArtifactPlan {
+                            artifact_id: "gone".into(),
+                            display_path: "/gone".into(),
+                            harnesses: Vec::new(),
+                            scopes: Vec::new(),
+                            installation_ids: vec!["gone".into()],
+                            source_ids: Vec::new(),
+                            source_paths: Vec::new(),
+                            source_aliases: Vec::new(),
+                            project_ids: Vec::new(),
+                            state: engine::insights::deletion::DeletionArtifactState::Clean,
+                            reason: None,
+                            expected_fingerprint: Some("gone".into()),
+                        });
+                });
+            });
+        });
+    });
+    press_delete_aged(&view, STALE_MS, cx);
+    settle_library(cx);
+    assert!(sheet_state(&view, cx, sheet::DeleteSheet::changed));
+    assert!(sheet_state(&view, cx, sheet::DeleteSheet::is_open));
+    assert!(
+        library.head(&resource_id).is_ok(),
+        "it went without a second press"
+    );
+
+    press_delete_aged(&view, 0, cx);
+    settle_library(cx);
+    assert!(
+        library.head(&resource_id).is_err(),
+        "the second press did not delete"
+    );
+}
+
+/// A Usage row read before its Resource changed asks with a stale version: the sheet reads the
+/// current version, shows its plan with "This changed since you opened it.", and deletes only
+/// on a second press.
+#[gpui::test]
+fn a_usage_row_that_changed_shows_the_current_plan(cx: &mut gpui::TestAppContext) {
+    use crate::routes::resources::delete_sheet_presenters::{SheetAction, SheetBody};
+    let (library, resource_id, view, cx) = open_with_selected_skill(cx);
+    let target = view.read_with(cx, |view, cx| {
+        let route = view.resource_route.read(cx);
+        DeletionTarget::from_detail(
+            route
+                .selected_detail()
+                .unwrap_or_else(|| panic!("no detail")),
+        )
+    });
+    let head = library
+        .head(&resource_id)
+        .unwrap_or_else(|error| panic!("{error}"));
+    library
+        .update_skill(&resource_id, "Review", "# Review, changed", &head)
+        .unwrap_or_else(|error| panic!("{error}"));
+    view.update_in(cx, |view, window, cx| {
+        view.resource_route.update(cx, |route, cx| {
+            route.request_targets_deletion(vec![target], &[], window, cx);
+        });
+    });
+    settle_library(cx);
+    assert!(sheet_state(&view, cx, sheet::DeleteSheet::is_open));
+    assert!(sheet_state(&view, cx, sheet::DeleteSheet::changed));
+    assert!(matches!(
+        sheet_state(&view, cx, sheet::DeleteSheet::body),
+        SheetBody::Ready { .. }
+    ));
+    assert_eq!(
+        sheet_state(&view, cx, sheet::DeleteSheet::action),
+        SheetAction::Delete {
+            label: "Delete skill".to_owned(),
+            enabled: true
+        }
+    );
+    assert_eq!(notice_count(cx), 0);
+    assert!(
+        library.head(&resource_id).is_ok(),
+        "it went without a second press"
+    );
+
+    press_delete_aged(&view, 0, cx);
+    settle_library(cx);
+    assert!(
+        library.head(&resource_id).is_err(),
+        "the second press did not delete"
+    );
+}
+
+/// The plan is read again after a re-open, so nothing was deleted: the sheet closes, the
+/// person hears so, and the row stays.
+#[gpui::test]
+fn a_reopen_while_a_deletion_is_planned_ends_it(cx: &mut gpui::TestAppContext) {
+    let (library, resource_id, view, cx) = open_with_selected_skill(cx);
+    open_delete_sheet(&view, cx);
+    press_delete_aged(&view, STALE_MS, cx);
+    view.update_in(cx, |view, window, cx| {
+        view.library
+            .update(cx, |library, cx| library.open_library(window, cx));
+    });
+    settle_library(cx);
+
+    assert!(!pending(&view, &resource_id, cx));
+    assert!(!sheet_state(&view, cx, sheet::DeleteSheet::is_open));
+    assert_eq!(visible_rows(&view, cx), 1, "the row stayed hidden");
+    assert_eq!(
+        library
+            .revision_count(&resource_id)
+            .unwrap_or_else(|error| panic!("{error}")),
+        1
+    );
+    assert_eq!(notice_count(cx), 1, "the Delete was dropped without a word");
+}
+
+/// A re-open at each step of a Delete pressed on a stale plan, from its second read on: whichever step it lands on,
+/// the Delete either happens or the person hears it did not, and nothing stays held. Split into
+/// [`STEP_SHARDS`](crate::test_harness::STEP_SHARDS) tests by step.
+mod a_reopen_at_any_step_of_a_delete_deletes_or_says_so {
+    #[gpui::test]
+    fn steps_0_mod_4(cx: &mut gpui::TestAppContext) {
+        super::reopen_at_each_step_of_a_delete(0, cx);
+    }
+
+    #[gpui::test]
+    fn steps_1_mod_4(cx: &mut gpui::TestAppContext) {
+        super::reopen_at_each_step_of_a_delete(1, cx);
+    }
+
+    #[gpui::test]
+    fn steps_2_mod_4(cx: &mut gpui::TestAppContext) {
+        super::reopen_at_each_step_of_a_delete(2, cx);
+    }
+
+    #[gpui::test]
+    fn steps_3_mod_4(cx: &mut gpui::TestAppContext) {
+        super::reopen_at_each_step_of_a_delete(3, cx);
+    }
+}
+
+/// One shard of [`a_reopen_at_any_step_of_a_delete_deletes_or_says_so`]: re-opens after each
+/// step [`crate::test_harness::shard_steps`] gives shard `first`.
+fn reopen_at_each_step_of_a_delete(first: usize, cx: &mut gpui::TestAppContext) {
+    for steps in crate::test_harness::shard_steps(first, 2_000) {
+        let (library, resource_id, view, cx) = open_with_selected_skill(cx);
+        open_delete_sheet(&view, cx);
+        press_delete_aged(&view, STALE_MS, cx);
+        for _ in 0..steps {
+            cx.executor().tick();
+        }
+        if !pending(&view, &resource_id, cx) && !sheet_state(&view, cx, sheet::DeleteSheet::busy) {
+            assert!(steps > 0, "the delete was not in flight");
+            return;
+        }
+        view.update_in(cx, |view, window, cx| {
+            view.library
+                .update(cx, |library, cx| library.open_library(window, cx));
+        });
+        settle_library(cx);
+        assert_eq!(
+            notice_count(cx),
+            1,
+            "a confirmed Delete ended silently, re-opening after {steps} steps"
+        );
+        assert!(
+            !pending(&view, &resource_id, cx),
+            "the Resource stayed held, re-opening after {steps} steps"
+        );
+        assert_eq!(
+            visible_rows(&view, cx),
+            usize::from(library.head(&resource_id).is_ok()),
+            "the list disagrees with the Library, re-opening after {steps} steps"
+        );
+    }
+    panic!("the delete never answered");
+}
+
+/// The row of a delete in flight does not come back across a re-open, and nothing can start
+/// on it again, until the delete answers.
+#[gpui::test]
+fn a_delete_in_flight_keeps_its_row_hidden_across_a_reopen(cx: &mut gpui::TestAppContext) {
+    let (library, resource_id, view, cx) = open_with_selected_skill(cx);
+    let (plan, context) = planned_deletion(&view, cx);
+    let listed = std::rc::Rc::new(std::cell::Cell::new(false));
+    let seen = std::rc::Rc::clone(&listed);
+    let observed = resource_id.clone();
+    let _subscription = cx.update(|_, cx| {
+        let route = view.read(cx).library_route.clone();
+        cx.observe(&route, move |route, cx| {
+            let page = project_library_route_resources(route.read(cx)).page;
+            if page.is_some_and(|page| page.entries.iter().any(|entry| entry.id == observed)) {
+                seen.set(true);
+            }
+        })
+    });
+    view.update_in(cx, |view, window, cx| {
+        view.resource_route.update(cx, |route, cx| {
+            route.confirm_resource_deletion(plan, "Review".into(), &context, window, cx);
+        });
+        view.library
+            .update(cx, |library, cx| library.open_library(window, cx));
+        assert!(
+            view.library_route
+                .read(cx)
+                .resource_mutation_pending(&resource_id),
+            "the re-open freed a Resource whose delete is in flight"
+        );
+    });
+    settle_library(cx);
+
+    assert!(!listed.get(), "the row came back while its delete ran");
+    assert!(library.head(&resource_id).is_err());
+    assert!(!pending(&view, &resource_id, cx));
+    assert_eq!(visible_rows(&view, cx), 0);
+}
+
+/// The delete answers while the window is detached, so no page can settle it then. The first
+/// page of the re-open does, and refreshes stop waiting for it.
+#[gpui::test]
+fn a_delete_answered_while_detached_settles_on_the_next_page(cx: &mut gpui::TestAppContext) {
+    let (library, resource_id, view, cx) = open_with_selected_skill(cx);
+    let (plan, context) = planned_deletion(&view, cx);
+    view.update_in(cx, |view, window, cx| {
+        view.resource_route.update(cx, |route, cx| {
+            route.confirm_resource_deletion(plan, "Review".into(), &context, window, cx);
+        });
+        view.library
+            .update(cx, |library, _| library.session_mut().detach_window());
+    });
+    settle_library(cx);
+    assert!(library.head(&resource_id).is_err());
+    assert!(
+        pending(&view, &resource_id, cx),
+        "a committed delete ended before a page showed the row gone"
+    );
+
+    view.update_in(cx, |view, window, cx| {
+        view.library
+            .update(cx, |library, cx| library.open_library(window, cx));
+    });
+    settle_library(cx);
+    assert!(
+        !view.read_with(cx, |view, cx| view
+            .library_route
+            .read(cx)
+            .has_resource_mutations()),
+        "refreshes wait for a delete that already ended"
+    );
+    assert_eq!(visible_rows(&view, cx), 0);
+}
+
+/// The delete itself answers after the re-open: it is pending no longer, and its row is gone
+/// because the Resource is.
+#[gpui::test]
+fn a_delete_answered_after_a_reopen_ends(cx: &mut gpui::TestAppContext) {
+    let (library, resource_id, view, cx) = open_with_selected_skill(cx);
+    view.update_in(cx, |view, window, cx| {
+        let context = view
+            .resource_route
+            .read(cx)
+            .deletion_context(cx)
+            .unwrap_or_else(|error| panic!("{error}"));
+        view.resource_route.update(cx, |route, cx| {
+            let plan_context = context.clone();
+            route
+                .request_deletion_plan(
+                    &plan_context,
+                    window,
+                    cx,
+                    move |route, reply, window, cx| {
+                        let Some(Ok(plan)) = reply else {
+                            panic!("the plan did not answer");
+                        };
+                        route.confirm_resource_deletion(
+                            plan,
+                            "Review".into(),
+                            &context,
+                            window,
+                            cx,
+                        );
+                        assert!(
+                            route.mutation_state.read(cx).is_busy(),
+                            "the delete was not submitted"
+                        );
+                        route
+                            .library
+                            .update(cx, |library, cx| library.open_library(window, cx));
+                    },
+                )
+                .unwrap_or_else(|error| panic!("{error}"));
+        });
+    });
+    settle_library(cx);
+
+    assert!(
+        !pending(&view, &resource_id, cx),
+        "the Resource stayed pending after its delete answered"
+    );
+    assert_eq!(visible_rows(&view, cx), 0, "the deleted Resource is listed");
+    assert!(
+        library.head(&resource_id).is_err(),
+        "the delete did not commit"
+    );
+    assert!(
+        !view.read_with(cx, |view, cx| view.mutation_state.read(cx).is_busy()),
+        "the shell stayed busy after the delete answered"
+    );
+    assert_eq!(notice_count(cx), 1, "the delete's notice was dropped");
+    assert!(
+        view.read_with(cx, |view, cx| view
+            .resource_route
+            .read(cx)
+            .selected_id(cx)
+            .is_none()),
+        "the deleted Resource stayed selected"
+    );
+}
+
+/// The selected Resource's deletion, planned and ready to submit.
+fn planned_deletion(
+    view: &gpui::Entity<KitlingDesktop>,
+    cx: &mut gpui::VisualTestContext,
+) -> (ResourceDeletionPlan, ResourceDeletionContext) {
+    let planned = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let slot = std::rc::Rc::clone(&planned);
+    let context = view.update_in(cx, |view, window, cx| {
+        let context = view
+            .resource_route
+            .read(cx)
+            .deletion_context(cx)
+            .unwrap_or_else(|error| panic!("{error}"));
+        view.resource_route.update(cx, |route, cx| {
+            route
+                .request_deletion_plan(&context, window, cx, move |_, reply, _, _| {
+                    *slot.borrow_mut() = reply;
+                })
+                .unwrap_or_else(|error| panic!("{error}"));
+        });
+        context
+    });
+    settle_library(cx);
+    let Some(Ok(plan)) = planned.borrow_mut().take() else {
+        panic!("the plan did not answer");
+    };
+    (plan, context)
+}
+
+/// The delete failed after the re-open: the person hears so, and the row is still there.
+#[gpui::test]
+fn a_delete_refused_after_a_reopen_says_so(cx: &mut gpui::TestAppContext) {
+    let (library, resource_id, view, cx) = open_with_selected_skill(cx);
+    let (plan, context) = planned_deletion(&view, cx);
+    // The plan read the old head, so the delete is refused.
+    let head = library
+        .head(&resource_id)
+        .unwrap_or_else(|error| panic!("{error}"));
+    library
+        .update_skill(&resource_id, "Review", "# Theirs", &head)
+        .unwrap_or_else(|error| panic!("{error}"));
+
+    view.update_in(cx, |view, window, cx| {
+        view.resource_route.update(cx, |route, cx| {
+            route.confirm_resource_deletion(plan, "Review".into(), &context, window, cx);
+        });
+        assert!(view.mutation_state.read(cx).is_busy());
+        view.library
+            .update(cx, |library, cx| library.open_library(window, cx));
+    });
+    settle_library(cx);
+
+    assert!(
+        !view.read_with(cx, |view, cx| view.mutation_state.read(cx).is_busy()),
+        "the shell stayed busy after the delete answered"
+    );
+    assert!(!pending(&view, &resource_id, cx));
+    assert_eq!(visible_rows(&view, cx), 1, "the row stayed hidden");
+    assert_eq!(notice_count(cx), 1, "the refused delete said nothing");
+}
+
+/// A delete of the old Library answers after a switch: nothing of it shows in the new one.
+#[gpui::test]
+fn a_delete_answered_after_a_switch_does_not_reach_the_new_library(cx: &mut gpui::TestAppContext) {
+    let other = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+    let (_library, _resource_id, view, cx) = open_with_selected_skill(cx);
+    let (plan, context) = planned_deletion(&view, cx);
+
+    view.update_in(cx, |view, window, cx| {
+        view.resource_route.update(cx, |route, cx| {
+            route.confirm_resource_deletion(plan, "Review".into(), &context, window, cx);
+        });
+        view.switch_to_library(other.path(), window, cx);
+    });
+    settle_library(cx);
+
+    assert_eq!(visible_rows(&view, cx), 0);
+    assert_eq!(notice_count(cx), 0, "the new Library shows the old notice");
+}
+
+/// A Remove copy the Library will refuse, submitted for the selected Resource: its plan names
+/// no artifact on disk.
+fn submit_refused_copy_removal(
+    route: &mut ResourceRoute,
+    window: &mut gpui::Window,
+    cx: &mut gpui::Context<ResourceRoute>,
+) -> PluginCopyRemoval {
+    let context = route
+        .deletion_context(cx)
+        .unwrap_or_else(|error| panic!("{error}"));
+    let removal = PluginCopyRemoval {
+        resource_id: context.resource_id.clone(),
+        target_id: "target-cc".into(),
+        phase: PluginCopyPhase::Removing,
+    };
+    route.start_plugin_copy_removal(removal.clone(), cx);
+    let availability = engine::insights::deletion::AvailabilityRemovalPlan {
+        resource_id: context.resource_id.clone(),
+        precondition: context.precondition.clone(),
+        artifact: engine::insights::deletion::DeletionArtifactPlan {
+            artifact_id: "missing".into(),
+            display_path: "missing".into(),
+            harnesses: Vec::new(),
+            scopes: Vec::new(),
+            installation_ids: Vec::new(),
+            source_ids: Vec::new(),
+            source_paths: Vec::new(),
+            source_aliases: Vec::new(),
+            project_ids: Vec::new(),
+            state: engine::insights::deletion::DeletionArtifactState::Clean,
+            reason: None,
+            expected_fingerprint: None,
+        },
+        created_at_ms: 0,
+    };
+    route.submit_plugin_copy_removal(availability, removal.clone(), &context, window, cx);
+    removal
+}
+
+/// A Remove copy's line shows how it ended, however often the Library re-opened meanwhile.
+#[gpui::test]
+fn a_copy_removal_answered_after_a_reopen_shows_how_it_ended(cx: &mut gpui::TestAppContext) {
+    let (_library, resource_id, view, cx) = open_with_selected_skill(cx);
+    view.update_in(cx, |view, window, cx| {
+        view.resource_route.update(cx, |route, cx| {
+            submit_refused_copy_removal(route, window, cx);
+        });
+        assert!(view.mutation_state.read(cx).is_busy());
+        view.library
+            .update(cx, |library, cx| library.open_library(window, cx));
+    });
+    settle_library(cx);
+
+    assert!(
+        !view.read_with(cx, |view, cx| view.mutation_state.read(cx).is_busy()),
+        "the shell stayed busy after the removal answered"
+    );
+    assert!(
+        !pending(&view, &resource_id, cx),
+        "Delete stayed held after the removal answered"
+    );
+    assert_eq!(
+        view.read_with(cx, |view, cx| {
+            view.resource_route
+                .read(cx)
+                .plugin_copy_removal()
+                .map(|removal| removal.phase)
+        }),
+        Some(PluginCopyPhase::Failed(COPY_NOT_REMOVED)),
+        "the line lost how its removal ended"
+    );
+}
+
+/// The phase on the Remove copy line.
+fn removal_phase(
+    view: &gpui::Entity<KitlingDesktop>,
+    cx: &gpui::VisualTestContext,
+) -> Option<PluginCopyPhase> {
+    view.read_with(cx, |view, cx| {
+        view.resource_route
+            .read(cx)
+            .plugin_copy_removal()
+            .map(|removal| removal.phase)
+    })
+}
+
+/// The same Resource and Target running a Remove copy of the new Library, as a Library holding
+/// the same Resource would: the old answer must not end it.
+fn start_same_removal_in_the_new_library(
+    resource_id: &ResourceId,
+    route: &mut ResourceRoute,
+    cx: &mut gpui::Context<ResourceRoute>,
+) {
+    route.select(Some(resource_id.clone()), cx);
+    route.start_plugin_copy_removal(
+        PluginCopyRemoval {
+            resource_id: resource_id.clone(),
+            target_id: "target-cc".into(),
+            phase: PluginCopyPhase::Removing,
+        },
+        cx,
+    );
+}
+
+fn assert_new_removal_still_runs(
+    resource_id: &ResourceId,
+    view: &gpui::Entity<KitlingDesktop>,
+    cx: &gpui::VisualTestContext,
+) {
+    assert_eq!(
+        removal_phase(view, cx),
+        Some(PluginCopyPhase::Removing),
+        "the old Library's answer reached the new Library's line"
+    );
+    assert!(
+        pending(view, resource_id, cx),
+        "the old Library's answer ended the new Library's hold"
+    );
+}
+
+/// A Remove copy of the old Library answers after a switch, with the new Library running one
+/// of the same Resource and Target: only that one's own answer ends it.
+#[gpui::test]
+fn a_copy_removal_answered_after_a_switch_does_not_reach_the_new_library(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (library, resource_id, view, cx) = open_with_selected_skill(cx);
+    let other = library.twin().unwrap_or_else(|error| panic!("{error}"));
+    view.update_in(cx, |view, window, cx| {
+        view.resource_route.update(cx, |route, cx| {
+            submit_refused_copy_removal(route, window, cx);
+        });
+        view.switch_to_library(other.path(), window, cx);
+        view.resource_route.update(cx, |route, cx| {
+            start_same_removal_in_the_new_library(&resource_id, route, cx);
+        });
+    });
+    settle_library(cx);
+    assert_new_removal_still_runs(&resource_id, &view, cx);
+}
+
+/// The same, with the old removal still waiting for its plan at the switch.
+#[gpui::test]
+fn a_copy_removal_planned_across_a_switch_does_not_reach_the_new_library(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (library, resource_id, view, cx) = open_with_selected_skill(cx);
+    let other = library.twin().unwrap_or_else(|error| panic!("{error}"));
+    view.update_in(cx, |view, window, cx| {
+        let context = view
+            .resource_route
+            .read(cx)
+            .deletion_context(cx)
+            .unwrap_or_else(|error| panic!("{error}"));
+        view.resource_route.update(cx, |route, cx| {
+            route.remove_plugin_copy(
+                PluginCopyRemoval {
+                    resource_id: resource_id.clone(),
+                    target_id: "target-cc".into(),
+                    phase: PluginCopyPhase::Removing,
+                },
+                &context,
+                window,
+                cx,
+            );
+        });
+        view.switch_to_library(other.path(), window, cx);
+        view.resource_route.update(cx, |route, cx| {
+            start_same_removal_in_the_new_library(&resource_id, route, cx);
+        });
+    });
+    settle_library(cx);
+    assert_new_removal_still_runs(&resource_id, &view, cx);
+}
+
+/// A re-open does not free a running Remove copy: Delete still waits for it, its line stays on
+/// Removing, and only its own answer ends them.
+#[gpui::test]
+fn a_copy_removal_keeps_holding_delete_across_a_reopen(cx: &mut gpui::TestAppContext) {
+    let (_library, resource_id, view, cx) = open_with_selected_skill(cx);
+    view.update_in(cx, |view, window, cx| {
+        view.resource_route.update(cx, |route, cx| {
+            submit_refused_copy_removal(route, window, cx);
+        });
+        view.library
+            .update(cx, |library, cx| library.open_library(window, cx));
+    });
+    // Detached has been delivered, and the removal has not answered: nothing has run since.
+    assert!(
+        pending(&view, &resource_id, cx),
+        "the re-open freed Delete beside a running Remove copy"
+    );
+    assert_eq!(
+        removal_phase(&view, cx),
+        Some(PluginCopyPhase::Removing),
+        "the re-open dropped the running line"
+    );
+    settle_library(cx);
+    assert!(!pending(&view, &resource_id, cx));
+    assert_eq!(
+        removal_phase(&view, cx),
+        Some(PluginCopyPhase::Failed(COPY_NOT_REMOVED))
+    );
+}
+
+/// A switch still ends everything of the old Library at once.
+#[gpui::test]
+fn a_switch_ends_a_running_copy_removal_at_once(cx: &mut gpui::TestAppContext) {
+    let other = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+    let (_library, resource_id, view, cx) = open_with_selected_skill(cx);
+    view.update_in(cx, |view, window, cx| {
+        view.resource_route.update(cx, |route, cx| {
+            submit_refused_copy_removal(route, window, cx);
+        });
+        view.switch_to_library(other.path(), window, cx);
+        assert!(
+            !view
+                .library_route
+                .read(cx)
+                .resource_mutation_pending(&resource_id)
+        );
+        assert_eq!(view.resource_route.read(cx).plugin_copy_removal(), None);
+    });
+}

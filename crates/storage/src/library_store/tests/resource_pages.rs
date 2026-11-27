@@ -1,0 +1,667 @@
+//! Indexed resource pages, project scoping, and harness filters.
+
+use super::*;
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn indexed_project_scope_filters_sources_and_receipts_with_consistent_counts()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = tempdir()?;
+    let authoring = ResourceAuthoring::default();
+    let project_source = authoring.create_resource(
+        root.path(),
+        skill_input("Project A source", "# Project A source"),
+    )?;
+    let project_receipt = authoring.create_resource(
+        root.path(),
+        CreateResourceInput {
+            kind: ResourceKind::Agent,
+            ..skill_input("Project A receipt", "# Project A receipt")
+        },
+    )?;
+    let other_project = authoring.create_resource(
+        root.path(),
+        CreateResourceInput {
+            kind: ResourceKind::Command,
+            ..skill_input("Project B source", "# Project B source")
+        },
+    )?;
+    let inherited_user =
+        authoring.create_resource(root.path(), skill_input("User fallback", "# User fallback"))?;
+    let project_member = authoring.create_resource(
+        root.path(),
+        skill_input("Project member", "# Project member"),
+    )?;
+    let user_local =
+        authoring.create_resource(root.path(), skill_input("User local", "# User local"))?;
+
+    let mut store = LibraryStore::open(root.path())?;
+    let mut snapshot = store.authoritative_snapshot()?;
+    snapshot.projects = vec![
+        Project {
+            id: "project-a".into(),
+            name: "Project A".into(),
+            path: "/tmp/project-a".into(),
+            resource_ids: vec![
+                project_member.id.to_string(),
+                project_receipt.id.to_string(),
+            ],
+        },
+        Project {
+            id: "project-b".into(),
+            name: "Project B".into(),
+            path: "/tmp/project-b".into(),
+            resource_ids: Vec::new(),
+        },
+    ];
+    for (resource, source_id, project_id) in [
+        (&project_source, "source-project-a", "project-a"),
+        (&other_project, "source-project-b", "project-b"),
+    ] {
+        let resource_state = snapshot
+            .resources
+            .iter_mut()
+            .find(|candidate| candidate.id == resource.id)
+            .ok_or("resource missing from authority")?;
+        resource_state.add_source(NativeSourceRef {
+            id: source_id.into(),
+            harness: domain::harness::HarnessId::Cursor,
+            scope: Scope::Project,
+            project_id: Some(project_id.into()),
+            logical_path: format!("/.cursor/{source_id}"),
+            real_path: format!("/tmp/{source_id}"),
+            format: if resource.kind == ResourceKind::Command {
+                RepresentationFormat::CursorCommandMarkdown
+            } else {
+                RepresentationFormat::CursorAgentMarkdown
+            },
+            adopted_digest: resource.bundle_digest.to_string(),
+            delivered_bundle_digest: None,
+            status: SourceStatus::InSync,
+            ownership: domain::resource::SourceOwnership::Uncommitted,
+            approved_digest: None,
+        })?;
+    }
+    let inherited_user_state = snapshot
+        .resources
+        .iter_mut()
+        .find(|candidate| candidate.id == inherited_user.id)
+        .ok_or("inherited user resource missing from authority")?;
+    inherited_user_state.add_source(NativeSourceRef {
+        id: "source-user".into(),
+        harness: domain::harness::HarnessId::Cursor,
+        scope: Scope::User,
+        project_id: None,
+        logical_path: "/.cursor/source-user".into(),
+        real_path: "/tmp/source-user".into(),
+        format: RepresentationFormat::CursorAgentMarkdown,
+        adopted_digest: inherited_user.bundle_digest.to_string(),
+        delivered_bundle_digest: None,
+        status: SourceStatus::InSync,
+        ownership: domain::resource::SourceOwnership::Uncommitted,
+        approved_digest: None,
+    })?;
+    inherited_user_state.add_source(NativeSourceRef {
+        id: "source-project-b-extra-harness".into(),
+        harness: domain::harness::HarnessId::OpenCode,
+        scope: Scope::Project,
+        project_id: Some("project-b".into()),
+        logical_path: "/.opencode/source-project-b-extra-harness".into(),
+        real_path: "/tmp/source-project-b-extra-harness".into(),
+        format: RepresentationFormat::OpenCodeAgentMarkdown,
+        adopted_digest: inherited_user.bundle_digest.to_string(),
+        delivered_bundle_digest: None,
+        status: SourceStatus::InSync,
+        ownership: domain::resource::SourceOwnership::Uncommitted,
+        approved_digest: None,
+    })?;
+    snapshot.targets.push(HarnessTarget {
+        id: crate::test_support::test_id("target-project-a"),
+        harness: domain::harness::HarnessId::Cursor,
+        scope: Scope::Project,
+        label: "Project A".into(),
+        root_path: "/tmp/project-a/.cursor".into(),
+        install_roots: domain::installation::ResourceInstallRoots::default(),
+        project_id: Some("project-a".into()),
+        available: true,
+    });
+    snapshot.targets.push(HarnessTarget {
+        id: crate::test_support::test_id("target-user"),
+        harness: domain::harness::HarnessId::Cursor,
+        scope: Scope::User,
+        label: "User".into(),
+        root_path: "/tmp/user/.cursor".into(),
+        install_roots: domain::installation::ResourceInstallRoots::default(),
+        project_id: None,
+        available: true,
+    });
+    snapshot.installation_receipts.push(InstallationReceipt {
+        id: crate::test_support::test_id("receipt-project-a"),
+        resource_id: project_receipt.id.clone(),
+        target_id: crate::test_support::test_id("target-project-a"),
+        harness: domain::harness::HarnessId::Cursor,
+        scope: Scope::Project,
+        target_label: "Project A".into(),
+        absolute_path: "/tmp/project-a/.cursor/agents/project-a.md".into(),
+        artifact_root: "/tmp/project-a/.cursor/agents".into(),
+        digest: project_receipt.bundle_digest.to_string(),
+        files: Vec::new(),
+        installed_at: "2026-08-31T00:00:00Z".into(),
+        status: InstallationStatus::InSync,
+        shared_skill_harnesses: Vec::new(),
+        linked_alias: None,
+    });
+    snapshot.installation_receipts.push(InstallationReceipt {
+        id: crate::test_support::test_id("receipt-user"),
+        resource_id: inherited_user.id.clone(),
+        target_id: crate::test_support::test_id("target-user"),
+        harness: domain::harness::HarnessId::Cursor,
+        scope: Scope::User,
+        target_label: "User".into(),
+        absolute_path: "/tmp/user/.cursor/agents/user.md".into(),
+        artifact_root: "/tmp/user/.cursor/agents".into(),
+        digest: inherited_user.bundle_digest.to_string(),
+        files: Vec::new(),
+        installed_at: "2026-08-31T00:00:00Z".into(),
+        status: InstallationStatus::InSync,
+        shared_skill_harnesses: Vec::new(),
+        linked_alias: None,
+    });
+    store.publish_authoritative_snapshot(&snapshot, "project-scope-query")?;
+
+    let user_page = store.indexed_resource_page(&ResourcePageRequest::new(0, 25, "", None))?;
+    assert_eq!(user_page.total_count, 2);
+    let mut user_level_names = user_page
+        .entries
+        .iter()
+        .map(|entry| entry.name.as_str())
+        .collect::<Vec<_>>();
+    user_level_names.sort_unstable();
+    assert_eq!(user_level_names, ["User fallback", "User local"]);
+
+    let selected_pages = (0..5)
+        .map(|offset| {
+            store.indexed_resource_page(
+                &ResourcePageRequest::new(offset, 1, "", None).for_project("project-a"),
+            )
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    assert!(selected_pages.iter().all(|page| {
+        page.total_count == 5 && page.kind_counts == [4, 1, 0, 0] && page.entries.len() == 1
+    }));
+    let mut selected_names = selected_pages
+        .iter()
+        .map(|page| page.entries[0].name.as_str())
+        .collect::<Vec<_>>();
+    selected_names.sort_unstable();
+    assert_eq!(
+        selected_names,
+        [
+            "Project A receipt",
+            "Project A source",
+            "Project member",
+            "User fallback",
+            "User local",
+        ]
+    );
+    let inherited_user_entry = selected_pages
+        .iter()
+        .map(|page| &page.entries[0])
+        .find(|entry| entry.name == "User fallback")
+        .ok_or("inherited user resource missing from selected pages")?;
+    assert_eq!(
+        inherited_user_entry.available_harnesses,
+        vec![domain::harness::HarnessId::Cursor]
+    );
+
+    let other_project_page = store.indexed_resource_page(
+        &ResourcePageRequest::new(0, 25, "", None).for_project("project-b"),
+    )?;
+    assert_eq!(other_project_page.total_count, 3);
+    assert_eq!(other_project_page.kind_counts, [2, 0, 1, 0]);
+    let mut other_project_names = other_project_page
+        .entries
+        .iter()
+        .map(|entry| entry.name.as_str())
+        .collect::<Vec<_>>();
+    other_project_names.sort_unstable();
+    assert_eq!(
+        other_project_names,
+        ["Project B source", "User fallback", "User local"]
+    );
+    let other_project_user_fallback = other_project_page
+        .entries
+        .iter()
+        .find(|entry| entry.name == "User fallback")
+        .ok_or("inherited user resource missing from other project")?;
+    assert_eq!(
+        other_project_user_fallback.available_harnesses,
+        vec![
+            domain::harness::HarnessId::Cursor,
+            domain::harness::HarnessId::OpenCode
+        ]
+    );
+    // The project-only lens lists what the project adds, without the user-level Resources.
+    let only_project_page = store.indexed_resource_page(
+        &ResourcePageRequest::new(0, 25, "", None)
+            .with_scope(engine::queries::ResourceScope::project_only("project-a")),
+    )?;
+    assert_eq!(only_project_page.total_count, 3);
+    assert_eq!(only_project_page.kind_counts, [2, 1, 0, 0]);
+    let mut only_project_names = only_project_page
+        .entries
+        .iter()
+        .map(|entry| entry.name.as_str())
+        .collect::<Vec<_>>();
+    only_project_names.sort_unstable();
+    assert_eq!(
+        only_project_names,
+        ["Project A receipt", "Project A source", "Project member"]
+    );
+    let only_missing_project =
+        store.indexed_resource_page(&ResourcePageRequest::new(0, 25, "", None).with_scope(
+            engine::queries::ResourceScope::project_only("missing-project"),
+        ))?;
+    assert_eq!(only_missing_project.total_count, 0);
+
+    let ghost_project_page = store.indexed_resource_page(
+        &ResourcePageRequest::new(0, 25, "", None).for_project("missing-project"),
+    )?;
+    assert_eq!(ghost_project_page.total_count, 0);
+    assert_eq!(ghost_project_page.kind_counts, [0, 0, 0, 0]);
+    assert!(ghost_project_page.entries.is_empty());
+    assert_eq!(
+        project_member.id,
+        snapshot
+            .resources
+            .iter()
+            .find(|resource| resource.name == "Project member")
+            .ok_or("project member missing")?
+            .id
+    );
+    assert_eq!(user_local.name, "User local");
+    Ok(())
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn harness_pages_include_only_resources_present_in_that_harness()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = tempdir()?;
+    let mut source_resource = create_test_resource(
+        root.path(),
+        CreateResourceInput {
+            tags: vec!["source".into()],
+            ..skill_input("Source Skill", "# Source")
+        },
+    )?;
+    let mut source_sources = source_resource.sources.clone();
+    source_sources.push(NativeSourceRef {
+        id: "source-claude".into(),
+        harness: HarnessId::ClaudeCode,
+        scope: domain::resource::Scope::User,
+        project_id: None,
+        logical_path: "~/.claude/skills/source/SKILL.md".into(),
+        real_path: "/native/claude/source/SKILL.md".into(),
+        format: domain::resource::RepresentationFormat::AgentSkill,
+        adopted_digest: source_resource.bundle_digest.to_string(),
+        delivered_bundle_digest: None,
+        status: domain::resource::SourceStatus::InSync,
+        ownership: domain::resource::SourceOwnership::Uncommitted,
+        approved_digest: None,
+    });
+    source_resource.replace_sources(source_sources)?;
+    let receipt_resource = create_test_resource(
+        root.path(),
+        CreateResourceInput {
+            kind: ResourceKind::Agent,
+            ..skill_input("Receipt Agent", "# Receipt")
+        },
+    )?;
+    let mut missing_resource = create_test_resource(
+        root.path(),
+        CreateResourceInput {
+            kind: ResourceKind::Command,
+            ..skill_input("Missing Command", "# Missing")
+        },
+    )?;
+    let mut missing_sources = missing_resource.sources.clone();
+    missing_sources.push(NativeSourceRef {
+        id: "source-missing".into(),
+        harness: HarnessId::ClaudeCode,
+        scope: domain::resource::Scope::User,
+        project_id: None,
+        logical_path: "~/.claude/commands/missing.md".into(),
+        real_path: "/native/claude/missing.md".into(),
+        format: domain::resource::RepresentationFormat::ClaudeCommandMarkdown,
+        adopted_digest: missing_resource.bundle_digest.to_string(),
+        delivered_bundle_digest: None,
+        status: domain::resource::SourceStatus::Missing,
+        ownership: domain::resource::SourceOwnership::Uncommitted,
+        approved_digest: None,
+    });
+    missing_resource.replace_sources(missing_sources)?;
+
+    let claude_target = HarnessTarget {
+        id: crate::test_support::test_id("claude-user"),
+        harness: HarnessId::ClaudeCode,
+        scope: domain::resource::Scope::User,
+        label: "Claude Code personal".into(),
+        root_path: "/native/claude".into(),
+        install_roots: domain::installation::ResourceInstallRoots::default(),
+        project_id: None,
+        available: true,
+    };
+    let codex_target = HarnessTarget {
+        id: crate::test_support::test_id("codex-user"),
+        harness: HarnessId::Codex,
+        scope: domain::resource::Scope::User,
+        label: "Codex personal".into(),
+        root_path: "/native/codex".into(),
+        install_roots: domain::installation::ResourceInstallRoots::default(),
+        project_id: None,
+        available: true,
+    };
+    let installation =
+        |id: &str, resource: &Resource, target: &HarnessTarget, status: InstallationStatus| {
+            InstallationReceipt {
+                id: crate::test_support::test_id(id),
+                resource_id: resource.id.clone(),
+                target_id: target.id.clone(),
+                harness: target.harness,
+                scope: target.scope,
+                target_label: target.label.clone(),
+                absolute_path: format!("{}/{}", target.root_path, resource.id),
+                artifact_root: format!("{}/{}", target.root_path, resource.id),
+                digest: resource.bundle_digest.to_string(),
+                files: Vec::new(),
+                installed_at: "2026-08-12T00:00:00Z".into(),
+                status,
+                shared_skill_harnesses: Vec::new(),
+                linked_alias: None,
+            }
+        };
+    let mut snapshot = empty_library_snapshot();
+    snapshot.resources = vec![
+        source_resource.clone(),
+        receipt_resource.clone(),
+        missing_resource.clone(),
+    ];
+    snapshot.targets = vec![claude_target.clone(), codex_target.clone()];
+    snapshot.installation_receipts = vec![
+        installation(
+            "source-also-tracked",
+            &source_resource,
+            &claude_target,
+            InstallationStatus::InSync,
+        ),
+        installation(
+            "source-codex",
+            &source_resource,
+            &codex_target,
+            InstallationStatus::InSync,
+        ),
+        installation(
+            "receipt-codex",
+            &receipt_resource,
+            &codex_target,
+            InstallationStatus::InSync,
+        ),
+        installation(
+            "missing-not-installed",
+            &missing_resource,
+            &codex_target,
+            InstallationStatus::NotInstalled,
+        ),
+    ];
+    let mut store = LibraryStore::open(root.path())?;
+    store.publish_authoritative_snapshot(&snapshot, "test-harness-pages")?;
+
+    let library = resource_page(&mut store, "", None, 0, 25)?;
+    assert_eq!(library.total_count, 3);
+    assert_eq!(
+        library.harness_counts,
+        vec![(HarnessId::ClaudeCode, 1), (HarnessId::Codex, 2)],
+        "harnesses with nothing are omitted; a missing source does not count"
+    );
+    let source_entry = library
+        .entries
+        .iter()
+        .find(|entry| entry.id == source_resource.id)
+        .ok_or("source entry missing from Library page")?;
+    assert_eq!(
+        source_entry.available_harnesses,
+        vec![HarnessId::ClaudeCode, HarnessId::Codex],
+        "badges are deduplicated and retain supported harness order"
+    );
+    let receipt_entry = library
+        .entries
+        .iter()
+        .find(|entry| entry.id == receipt_resource.id)
+        .ok_or("receipt entry missing from Library page")?;
+    assert_eq!(receipt_entry.available_harnesses, vec![HarnessId::Codex]);
+    let missing_entry = library
+        .entries
+        .iter()
+        .find(|entry| entry.id == missing_resource.id)
+        .ok_or("missing entry missing from Library page")?;
+    // The index names the same origin folder as the in-memory read model: a present source
+    // before a missing one.
+    for (entry, resource) in [
+        (source_entry, &source_resource),
+        (receipt_entry, &receipt_resource),
+        (missing_entry, &missing_resource),
+    ] {
+        assert_eq!(
+            entry.origin_summary,
+            engine::read_models::ResourceListEntry::from(resource).origin_summary
+        );
+    }
+    assert!(
+        source_entry.origin_summary.is_some(),
+        "a Resource with a native source names where it came from"
+    );
+    assert!(missing_entry.available_harnesses.is_empty());
+
+    // Exclusion must be applied before pagination and counted across the whole query.
+    for sort in [ResourceSort::Name, ResourceSort::LastObservedNewest] {
+        let request = ResourcePageRequest::new(0, 1, "", Some(ResourceKind::Skill))
+            .with_kind_operator(engine::queries::ResourceFilterOperator::IsNot)
+            .with_sort(sort);
+        let first = store.indexed_resource_page(&request)?;
+        let second = store.indexed_resource_page(&ResourcePageRequest {
+            offset: 1,
+            ..request
+        })?;
+        assert_eq!(first.total_count, 2);
+        assert_eq!(first.kind_counts, [1, 1, 1, 0]);
+        assert_eq!(first.entries[0].id, missing_resource.id);
+        assert_eq!(second.entries[0].id, receipt_resource.id);
+    }
+    let not_claude = store.indexed_resource_page(
+        &ResourcePageRequest::new(0, 25, "", None)
+            .for_harness(HarnessId::ClaudeCode)
+            .with_harness_operator(engine::queries::ResourceFilterOperator::IsNot),
+    )?;
+    assert_eq!(not_claude.total_count, 2);
+    assert_eq!(not_claude.kind_counts, [0, 1, 1, 0]);
+    assert!(
+        not_claude
+            .entries
+            .iter()
+            .all(|entry| entry.id != source_resource.id)
+    );
+    let excluded_with_search = store.indexed_resource_page(
+        &ResourcePageRequest::new(0, 25, "missing", Some(ResourceKind::Agent))
+            .with_kind_operator(engine::queries::ResourceFilterOperator::IsNot)
+            .for_harness(HarnessId::Codex)
+            .with_harness_operator(engine::queries::ResourceFilterOperator::IsNot),
+    )?;
+    assert_eq!(excluded_with_search.total_count, 1);
+    assert_eq!(excluded_with_search.entries[0].id, missing_resource.id);
+
+    let claude = resource_page_for_harness(&mut store, "", None, HarnessId::ClaudeCode, 0, 25)?;
+    assert_eq!(claude.total_count, 1);
+    assert_eq!(claude.kind_counts, [1, 0, 0, 0]);
+    assert_eq!(
+        claude.harness_counts, library.harness_counts,
+        "harness counts ignore the selected harness filter"
+    );
+    assert_eq!(claude.entries[0].id, source_resource.id);
+    assert_eq!(
+        claude.entries[0].harness_source_status,
+        Some(domain::resource::SourceStatus::InSync)
+    );
+    assert_eq!(
+        claude.entries[0].harness_installation_status,
+        Some(InstallationStatus::InSync)
+    );
+
+    let codex = resource_page_for_harness(&mut store, "", None, HarnessId::Codex, 0, 25)?;
+    assert_eq!(codex.total_count, 2);
+    assert_eq!(codex.kind_counts, [1, 1, 0, 0]);
+    let codex_receipt = codex
+        .entries
+        .iter()
+        .find(|entry| entry.id == receipt_resource.id)
+        .ok_or("receipt entry missing from Codex page")?;
+    assert_eq!(codex_receipt.harness_source_status, None);
+    assert_eq!(
+        codex_receipt.harness_installation_status,
+        Some(InstallationStatus::InSync)
+    );
+
+    let searched = resource_page_for_harness(
+        &mut store,
+        "source",
+        Some(ResourceKind::Skill),
+        HarnessId::ClaudeCode,
+        0,
+        25,
+    )?;
+    assert_eq!(searched.total_count, 1);
+    assert_eq!(searched.entries[0].name, "Source Skill");
+    assert_eq!(
+        searched.harness_counts, library.harness_counts,
+        "harness counts describe the whole Library, not the search or kind filter"
+    );
+    assert_eq!(
+        resource_page_for_harness(&mut store, "", None, HarnessId::Cursor, 0, 25)?.total_count,
+        0
+    );
+    Ok(())
+}
+
+/// Only a copy Kitling delivered that is not as delivered needs attention; a native copy that
+/// is gone settles on its own (forgotten, or its harness stops being sent the Resource).
+#[test]
+fn the_needs_attention_page_lists_only_resources_needing_attention()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = tempdir()?;
+    let in_sync = create_test_resource(root.path(), skill_input("In sync", "# In sync"))?;
+    let modified = create_test_resource(root.path(), skill_input("Modified", "# Modified"))?;
+    let mut missing = create_test_resource(root.path(), skill_input("Missing", "# Missing"))?;
+    let untouched = create_test_resource(root.path(), skill_input("Untouched", "# Untouched"))?;
+    let mut missing_sources = missing.sources.clone();
+    missing_sources.push(NativeSourceRef {
+        id: "source-missing".into(),
+        harness: HarnessId::ClaudeCode,
+        scope: domain::resource::Scope::User,
+        project_id: None,
+        logical_path: "~/.claude/skills/missing/SKILL.md".into(),
+        real_path: "/native/claude/missing/SKILL.md".into(),
+        format: domain::resource::RepresentationFormat::AgentSkill,
+        adopted_digest: missing.bundle_digest.to_string(),
+        delivered_bundle_digest: None,
+        status: domain::resource::SourceStatus::Missing,
+        ownership: domain::resource::SourceOwnership::Uncommitted,
+        approved_digest: None,
+    });
+    missing.replace_sources(missing_sources)?;
+    let target = HarnessTarget {
+        id: crate::test_support::test_id("codex-user"),
+        harness: HarnessId::Codex,
+        scope: domain::resource::Scope::User,
+        label: "Codex personal".into(),
+        root_path: "/native/codex".into(),
+        install_roots: domain::installation::ResourceInstallRoots::default(),
+        project_id: None,
+        available: true,
+    };
+    let installation = |resource: &Resource, status: InstallationStatus| InstallationReceipt {
+        id: crate::test_support::test_id(resource.id.as_str()),
+        resource_id: resource.id.clone(),
+        target_id: target.id.clone(),
+        harness: target.harness,
+        scope: target.scope,
+        target_label: target.label.clone(),
+        absolute_path: format!("{}/{}", target.root_path, resource.id),
+        artifact_root: format!("{}/{}", target.root_path, resource.id),
+        digest: resource.bundle_digest.to_string(),
+        files: Vec::new(),
+        installed_at: "2026-08-12T00:00:00Z".into(),
+        status,
+        shared_skill_harnesses: Vec::new(),
+        linked_alias: None,
+    };
+    let mut snapshot = empty_library_snapshot();
+    snapshot.installation_receipts = vec![
+        installation(&in_sync, InstallationStatus::InSync),
+        installation(&modified, InstallationStatus::Modified),
+    ];
+    snapshot.resources = vec![in_sync, modified, missing, untouched];
+    snapshot.targets = vec![target.clone()];
+    let mut store = LibraryStore::open(root.path())?;
+    store.publish_authoritative_snapshot(&snapshot, "test-attention-pages")?;
+
+    let page = store.indexed_resource_page(
+        &ResourcePageRequest::new(0, 25, "", None).with_needs_attention(true),
+    )?;
+    let names = page
+        .entries
+        .iter()
+        .map(|entry| entry.name.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(names, ["Modified"]);
+    assert_eq!(page.total_count, 1);
+    assert_eq!(page.kind_counts.iter().sum::<usize>(), 1);
+    assert_eq!(
+        store
+            .indexed_resource_page(
+                &ResourcePageRequest::new(0, 25, "in sync", None).with_needs_attention(true)
+            )?
+            .total_count,
+        0,
+        "the attention filter combines with search"
+    );
+    assert_eq!(resource_page(&mut store, "", None, 0, 25)?.total_count, 4);
+    Ok(())
+}
+
+#[test]
+fn stale_resource_removal_is_not_bounded_by_sqlite_variable_limits()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = tempdir()?;
+    let mut store = LibraryStore::open(root.path())?;
+    let summary = |index: usize| crate::LibraryResourceSummary {
+        id: format!("resource-{index}"),
+        name: format!("Resource {index}"),
+        description: String::new(),
+        kind: ResourceKind::Skill,
+        file_count: 1,
+        source_count: 0,
+        tags: Vec::new(),
+    };
+    // SQLite's default SQLITE_MAX_VARIABLE_NUMBER is 32766.
+    let summaries = (0..32_800).map(summary).collect::<Vec<_>>();
+    let transaction = store
+        .connection
+        .transaction_with_behavior(TransactionBehavior::Immediate)?;
+    replace_resource_metadata(&transaction, &summaries, None)?;
+    replace_resource_metadata(&transaction, &summaries[..2], None)?;
+    let remaining = transaction.query_row("SELECT COUNT(*) FROM resources", [], |row| {
+        row.get::<_, i64>(0)
+    })?;
+    assert_eq!(remaining, 2);
+    Ok(())
+}

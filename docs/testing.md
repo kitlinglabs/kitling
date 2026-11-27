@@ -1,0 +1,93 @@
+# Testing
+
+How tests are written here, so the suite stays fast and every test can fail for a reason.
+Background and measurements: [dev-loop-optimisation-plan.md](dev-loop-optimisation-plan.md).
+
+## What a test is for
+
+- Test behaviour through the public API of the module or crate. A test that breaks when the code
+  is refactored without changing behaviour is a cost, not protection.
+- Assert the outcome exactly. A refusal names its error: match the variant or code
+  (`assert!(matches!(result, Err(Error::Refused { .. })), "{result:?}")`), never `is_err()`
+  alone, which also passes when the call fails for the wrong reason. Likewise `is_ok()` /
+  `is_some()` / `!is_empty()` only when the value itself does not matter.
+- Don't test what cannot fail usefully: a constant compared with its own literal, a match arm
+  restated arm by arm, a one-line setter, a derived trait, or std and third-party behaviour.
+- Pin UI copy once, in the presenter's test. View tests check roles, presence, and wiring, and
+  compare a label with the presenter's output rather than repeating the literal.
+- Copy-pasted tests that differ only in input become one table. Keep every case.
+- A test named for a claim checks that claim. "Deduplicates shared parents" asserts no path is
+  watched twice; a test that ends in `Ok(())` without an assertion proves only that nothing
+  panicked.
+
+## Routes that read data
+
+Every route view that reads data has a test for each of these transitions
+([ui-states-plan.md](ui-states-plan.md)), asserting on the rendered nodes, not only on the
+view's fields:
+
+- **A failed refresh keeps the content.** Content shown, a re-read fails: the content is still
+  drawn, with an inline refresh-failed status and its retry, and no full-page error.
+- **Retrying clears the error.** A first load fails, then a new read begins: the error is gone
+  and the loading state is drawn.
+- **A first-load failure is never an empty state.** Nothing loaded and the read fails: the
+  error state with its retry, never "No … yet".
+- **Busy does not surface.** Busy answers are retried quietly (advance the test clock past the
+  backoff, never sleep): no error or retry is drawn after any step while it recovers, and only a
+  read still busy past the backoff becomes an error.
+
+The route's `verify_scenarios.rs` covers the same states end to end with read faults
+(`loading`, `load-failed`, `refresh-failed`, `busy-recovers`; see
+[agent-verification.md](agent-verification.md#faults)).
+
+## Keep these, even when they look repetitive
+
+Crash and durability matrices, sandbox and confinement tests, golden wire formats
+(`crates/protocol/tests/golden`), the `trust_flags` corpus, stale-completion and reopen races,
+and accessibility and Tab-order tests. Make them faster, never smaller in coverage.
+
+## Speed
+
+The suite runs under `cargo nextest`, one process per test, so total work divided by cores is
+the floor for wall time.
+
+- **Durability.** On macOS, `File::sync_all` is a full device flush (`F_FULLFSYNC`), which
+  serialises every parallel test on the drive. Debug builds started by cargo
+  (`KITLING_TEST_RELAXED_DURABILITY=1` in `.cargo/config.toml`) use a plain `fsync` at those
+  sites instead (`storage::durability`, harnesses `filesystem::confinement`). Crash tests inject
+  crashes as panics, so none of them depend on the device flush. New code that flushes the
+  device goes through those helpers. Release builds always flush.
+- **No real waiting.** Use GPUI's test clock (`advance_clock`, `run_until_parked`), an injected
+  `now`, or an injected limit or budget instead of `thread::sleep` and wall-clock polling. A limit
+  test injects a small limit (`GitLimits`, `BundleLimits`, `UpdateCheckLimiter`) instead of writing
+  thousands of files or making dozens of requests.
+- **Split serial matrices.** A loop over cases inside one test can't be scheduled in parallel.
+  Generate one test per case with a small `macro_rules!`, as the harnesses crash sweeps and the
+  per-route scenario tests do, and add a guard test so no case silently drops out.
+- **Sweep only reachable points.** A step sweep stops once the operation completes within the
+  swept ticks; a crash sweep crashes only at points the run actually reached
+  (`crash::REACHED`).
+- **Native watchers** (`Watching::Native`) only in the test that needs real FSEvents; it runs in
+  nextest's `native-watch` group (`.config/nextest.toml`). Everything else uses
+  `Watching::Inert`.
+- **One integration-test binary per crate** (`tests/integration/main.rs` with modules). Each
+  extra `tests/*.rs` file is another crate to compile and link.
+- `.config/nextest.toml` flags a test as slow after 30 s and fails tests that leak child
+  processes.
+
+## Measuring
+
+```sh
+# Summed vs wall time, and the slowest tests
+NEXTEST_EXPERIMENTAL_LIBTEST_JSON=1 cargo nextest run -p <crate> --message-format libtest-json \
+  > tests.jsonl
+jq -s '[.[]|select(.type=="test" and .event=="ok")]|sort_by(-.exec_time)[0:10]' tests.jsonl
+
+# Which tests actually catch bugs (on demand, never a gate; needs cargo-mutants)
+cargo xtask mutants <package>          # code changed against HEAD
+cargo xtask mutants <package> --all    # the whole package
+```
+
+A "missed" mutant in non-trivial code is a missing test. A test that never uniquely catches a
+mutant is a deletion candidate. `cargo xtask mutants` mutates in place (a copy of the tree would
+be a cold build), so run it while no other session edits the tree.

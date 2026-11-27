@@ -1,0 +1,69 @@
+[package]
+name = "desktop-features"
+description = "Kitling desktop's presentation: routes, the shell, feature components, and the scenario registry"
+edition.workspace = true
+rust-version.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# The test hooks other crates' tests use. Like `cfg(test)` here, it keeps every test off the
+# real machine.
+test-support = [
+    "desktop-app/test-support",
+    "desktop-ui/test-support",
+    "gpui/test-support",
+    "gpui-component/test-support",
+    "dep:gpui-verify",
+    "gpui-verify/test-support",
+]
+dev-fps = ["dep:gpui-fps", "dep:core-graphics"]
+# The scenario registry and mounting the `kitling-desktop verify` runner uses.
+verify = ["dep:gpui-verify", "gpui-verify/test-support", "desktop-app/verify"]
+
+[dependencies]
+anyhow.workspace = true
+async-channel.workspace = true
+chrono.workspace = true
+desktop-app.workspace = true
+desktop-ui.workspace = true
+domain.workspace = true
+engine.workspace = true
+futures.workspace = true
+gpui.workspace = true
+gpui-base.workspace = true
+gpui-component.workspace = true
+gpui-fps = { workspace = true, optional = true }
+gpui-updater = { package = "gpui-updater-pre", version = "0.1.0" }
+gpui-verify = { workspace = true, optional = true }
+indexmap.workspace = true
+protocol.workspace = true
+runtime.workspace = true
+# Why a shared skill (`.zip`) was not opened, worded in the Install sheet.
+harnesses.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+core-graphics = { version = "0.24", optional = true }
+png = "0.18"
+tray-icon = "0.24.2"
+
+[dev-dependencies]
+desktop-app = { workspace = true, features = ["test-support"] }
+desktop-ui = { workspace = true, features = ["test-support"] }
+gpui = { workspace = true, features = ["test-support"] }
+gpui-component = { workspace = true, features = ["test-support"] }
+gpui-verify = { workspace = true, features = ["test-support"] }
+library-backend.workspace = true
+notify = "8"
+storage.workspace = true
+tempfile.workspace = true
+zip.workspace = true
+
+[lints]
+workspace = true

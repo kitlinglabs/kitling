@@ -1,0 +1,360 @@
+//! Upgrading a Library from an earlier release, and the release fixtures.
+
+use super::super::migrations::{
+    FIRST_RELEASED_SCHEMA_VERSION, MigrationStep, UPGRADE_BACKUP_FILE, is_upgradable_schema_marker,
+    upgrade_schema,
+};
+use super::*;
+use std::path::PathBuf;
+
+type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+/// Creates a current Library at `root` and returns a plain connection to its database.
+fn current_library(root: &Path) -> Result<Connection, Box<dyn std::error::Error>> {
+    drop(LibraryStore::open(root)?);
+    Ok(Connection::open(root.join(DATABASE_FILE))?)
+}
+
+fn stored_version(connection: &Connection) -> rusqlite::Result<String> {
+    connection.query_row(
+        "SELECT value FROM workspace_meta WHERE key = 'schema_version'",
+        [],
+        |row| row.get(0),
+    )
+}
+
+fn table_exists(connection: &Connection, table: &str) -> rusqlite::Result<bool> {
+    connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
+        params![table],
+        |row| row.get(0),
+    )
+}
+
+fn foreign_keys_enabled(connection: &Connection) -> rusqlite::Result<bool> {
+    connection.query_row("PRAGMA foreign_keys", [], |row| row.get(0))
+}
+
+fn create_probe(connection: &Connection) -> Result<(), LibraryError> {
+    connection
+        .execute_batch("CREATE TABLE upgrade_probe (step INTEGER NOT NULL) STRICT;")
+        .map_err(|source| sqlite_error("test step", source))
+}
+
+fn record_second_step(connection: &Connection) -> Result<(), LibraryError> {
+    connection
+        .execute_batch("INSERT INTO upgrade_probe (step) VALUES (2);")
+        .map_err(|source| sqlite_error("test step", source))
+}
+
+fn failing_step(_: &Connection) -> Result<(), LibraryError> {
+    Err(LibraryError::Invalid("test step failed".into()))
+}
+
+fn orphan_trust(connection: &Connection) -> Result<(), LibraryError> {
+    connection
+        .execute_batch(
+            "INSERT INTO project_trust (project_id, trusted_at_ms) VALUES ('missing', 1);",
+        )
+        .map_err(|source| sqlite_error("test step", source))
+}
+
+fn rebuild_projects(connection: &Connection) -> Result<(), LibraryError> {
+    connection
+        .execute_batch(
+            "CREATE TABLE projects_rebuilt (
+                 id TEXT PRIMARY KEY NOT NULL CHECK (length(CAST(id AS BLOB)) BETWEEN 1 AND 128),
+                 name TEXT NOT NULL CHECK (length(CAST(name AS BLOB)) BETWEEN 1 AND 512),
+                 path TEXT NOT NULL UNIQUE CHECK (length(CAST(path AS BLOB)) BETWEEN 1 AND 4096),
+                 position INTEGER NOT NULL UNIQUE CHECK (position >= 0)
+             ) STRICT, WITHOUT ROWID;
+             INSERT INTO projects_rebuilt SELECT id, name, path, position FROM projects;
+             DROP TABLE projects;
+             ALTER TABLE projects_rebuilt RENAME TO projects;",
+        )
+        .map_err(|source| sqlite_error("test step", source))
+}
+
+#[test]
+fn only_released_versions_older_than_this_build_are_upgradable() {
+    let current = DATABASE_SCHEMA_VERSION.to_string();
+    let pre_release = (FIRST_RELEASED_SCHEMA_VERSION - 1).to_string();
+    let newer = (DATABASE_SCHEMA_VERSION + 1).to_string();
+    for marker in [
+        current.as_str(),
+        pre_release.as_str(),
+        newer.as_str(),
+        "corrupt",
+        "",
+    ] {
+        assert!(
+            !is_upgradable_schema_marker(marker),
+            "{marker} must not be upgradable"
+        );
+    }
+}
+
+#[test]
+fn upgrade_runs_every_step_in_order_and_records_each_version() -> TestResult {
+    let root = tempdir()?;
+    let mut connection = current_library(root.path())?;
+    let backup = root.path().join(UPGRADE_BACKUP_FILE);
+    let steps: [MigrationStep; 2] = [create_probe, record_second_step];
+
+    upgrade_schema(&mut connection, &backup, DATABASE_SCHEMA_VERSION, &steps)?;
+
+    assert_eq!(
+        stored_version(&connection)?,
+        (DATABASE_SCHEMA_VERSION + 2).to_string()
+    );
+    let recorded: i64 =
+        connection.query_row("SELECT step FROM upgrade_probe", [], |row| row.get(0))?;
+    assert_eq!(recorded, 2);
+    assert!(foreign_keys_enabled(&connection)?);
+
+    let backup_connection = Connection::open(&backup)?;
+    assert_eq!(
+        stored_version(&backup_connection)?,
+        DATABASE_SCHEMA_VERSION.to_string()
+    );
+    assert!(!table_exists(&backup_connection, "upgrade_probe")?);
+    Ok(())
+}
+
+#[test]
+fn upgrade_resumes_from_the_stored_version() -> TestResult {
+    let root = tempdir()?;
+    let mut connection = current_library(root.path())?;
+    create_probe(&connection).map_err(|error| error.to_string())?;
+    connection.execute(
+        "UPDATE workspace_meta SET value = ?1 WHERE key = 'schema_version'",
+        params![(DATABASE_SCHEMA_VERSION + 1).to_string()],
+    )?;
+    let steps: [MigrationStep; 2] = [create_probe, record_second_step];
+
+    upgrade_schema(
+        &mut connection,
+        &root.path().join(UPGRADE_BACKUP_FILE),
+        DATABASE_SCHEMA_VERSION,
+        &steps,
+    )?;
+
+    assert_eq!(
+        stored_version(&connection)?,
+        (DATABASE_SCHEMA_VERSION + 2).to_string()
+    );
+    Ok(())
+}
+
+#[test]
+fn a_library_already_at_the_target_version_is_left_alone() -> TestResult {
+    let root = tempdir()?;
+    let mut connection = current_library(root.path())?;
+    let backup = root.path().join(UPGRADE_BACKUP_FILE);
+
+    upgrade_schema(&mut connection, &backup, DATABASE_SCHEMA_VERSION, &[])?;
+
+    assert_eq!(
+        stored_version(&connection)?,
+        DATABASE_SCHEMA_VERSION.to_string()
+    );
+    assert!(!backup.exists());
+    Ok(())
+}
+
+#[test]
+fn a_failing_step_leaves_the_library_as_it_was() -> TestResult {
+    let root = tempdir()?;
+    let mut connection = current_library(root.path())?;
+    let steps: [MigrationStep; 2] = [create_probe, failing_step];
+
+    let Err(error) = upgrade_schema(
+        &mut connection,
+        &root.path().join(UPGRADE_BACKUP_FILE),
+        DATABASE_SCHEMA_VERSION,
+        &steps,
+    ) else {
+        return Err("a failing step must fail the upgrade".into());
+    };
+
+    assert!(matches!(error, LibraryError::Invalid(message) if message == "test step failed"));
+    assert_eq!(
+        stored_version(&connection)?,
+        DATABASE_SCHEMA_VERSION.to_string()
+    );
+    assert!(!table_exists(&connection, "upgrade_probe")?);
+    assert!(foreign_keys_enabled(&connection)?);
+    LibraryStore::open(root.path())?;
+    Ok(())
+}
+
+#[test]
+fn an_upgrade_that_breaks_a_foreign_key_is_rolled_back() -> TestResult {
+    let root = tempdir()?;
+    let mut connection = current_library(root.path())?;
+
+    let Err(error) = upgrade_schema(
+        &mut connection,
+        &root.path().join(UPGRADE_BACKUP_FILE),
+        DATABASE_SCHEMA_VERSION,
+        &[orphan_trust],
+    ) else {
+        return Err("a foreign-key violation must fail the upgrade".into());
+    };
+
+    assert!(matches!(
+        error,
+        LibraryError::Invalid(message)
+            if message.contains("project_trust") && message.contains("projects")
+    ));
+    assert_eq!(
+        stored_version(&connection)?,
+        DATABASE_SCHEMA_VERSION.to_string()
+    );
+    let rows: i64 =
+        connection.query_row("SELECT COUNT(*) FROM project_trust", [], |row| row.get(0))?;
+    assert_eq!(rows, 0);
+    Ok(())
+}
+
+/// SQLite's create-copy-drop-rename rebuild of a parent table keeps its children's rows, because
+/// the upgrade runs with foreign keys off; with them on, dropping `projects` would cascade.
+#[test]
+fn a_step_can_rebuild_a_parent_table_without_cascading() -> TestResult {
+    let root = tempdir()?;
+    let mut connection = current_library(root.path())?;
+    connection.execute_batch(
+        "PRAGMA foreign_keys = ON;
+         INSERT INTO projects (id, name, path, position) VALUES ('p1', 'Project', '/p1', 0);
+         INSERT INTO project_trust (project_id, trusted_at_ms) VALUES ('p1', 1);",
+    )?;
+
+    upgrade_schema(
+        &mut connection,
+        &root.path().join(UPGRADE_BACKUP_FILE),
+        DATABASE_SCHEMA_VERSION,
+        &[rebuild_projects],
+    )?;
+
+    let trusted: i64 =
+        connection.query_row("SELECT COUNT(*) FROM project_trust", [], |row| row.get(0))?;
+    assert_eq!(trusted, 1);
+    let new_root = tempdir()?;
+    assert_eq!(
+        schema_shape(&connection)?,
+        schema_shape(&current_library(new_root.path())?)?
+    );
+    Ok(())
+}
+
+/// The structure of a Library's schema, compared between an upgraded Library and a new one.
+///
+/// It reads SQLite's own descriptions (`pragma_table_list`, `pragma_table_xinfo`,
+/// `pragma_index_list`, `pragma_foreign_key_list`) rather than `CREATE TABLE` text, which
+/// `ALTER TABLE` rewrites. Column order is ignored, since `ADD COLUMN` appends. Index and
+/// trigger text is compared with whitespace collapsed. CHECK constraints are not compared.
+fn schema_shape(connection: &Connection) -> rusqlite::Result<Vec<String>> {
+    let collect = |sql: &str| -> rusqlite::Result<Vec<String>> {
+        let mut statement = connection.prepare(sql)?;
+        statement
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect()
+    };
+    let mut shape = collect(
+        "SELECT 'table ' || name || ' strict=' || strict || ' without_rowid=' || wr
+         FROM pragma_table_list
+         WHERE schema = 'main' AND type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'",
+    )?;
+    shape.extend(collect(
+        "SELECT 'column ' || list.name || '.' || col.name || ' ' || col.type
+                || ' notnull=' || col.\"notnull\" || ' default=' || ifnull(col.dflt_value, '-')
+                || ' pk=' || col.pk || ' hidden=' || col.hidden
+         FROM pragma_table_list AS list, pragma_table_xinfo(list.name) AS col
+         WHERE list.schema = 'main' AND list.type IN ('table', 'virtual')
+           AND list.name NOT LIKE 'sqlite\\_%' ESCAPE '\\'",
+    )?);
+    shape.extend(collect(
+        "SELECT 'index ' || list.name || ' on ' || idx.name || ' unique=' || idx.\"unique\"
+                || ' origin=' || idx.origin || ' partial=' || idx.partial
+                || ' columns=' || (SELECT group_concat(ifnull(info.name, '<expr>'), ',')
+                                   FROM pragma_index_info(idx.name) AS info)
+         FROM pragma_table_list AS list, pragma_index_list(list.name) AS idx
+         WHERE list.schema = 'main' AND list.type = 'table'
+           AND list.name NOT LIKE 'sqlite\\_%' ESCAPE '\\'",
+    )?);
+    shape.extend(collect(
+        "SELECT 'foreign key ' || list.name || '.' || fk.\"from\" || ' -> ' || fk.\"table\"
+                || '.' || ifnull(fk.\"to\", '-') || ' update=' || fk.on_update
+                || ' delete=' || fk.on_delete
+         FROM pragma_table_list AS list, pragma_foreign_key_list(list.name) AS fk
+         WHERE list.schema = 'main' AND list.type = 'table'
+           AND list.name NOT LIKE 'sqlite\\_%' ESCAPE '\\'",
+    )?);
+    shape.extend(
+        collect(
+            "SELECT type || ' ' || name || ' ' || sql FROM sqlite_master
+             WHERE type IN ('index', 'trigger', 'view') AND sql IS NOT NULL",
+        )?
+        .into_iter()
+        .map(|text| text.split_whitespace().collect::<Vec<_>>().join(" ")),
+    );
+    shape.sort();
+    Ok(shape)
+}
+
+#[test]
+fn schema_shape_detects_a_difference_from_a_new_library() -> TestResult {
+    let (new_root, changed_root) = (tempdir()?, tempdir()?);
+    let new = current_library(new_root.path())?;
+    let changed = current_library(changed_root.path())?;
+    assert_eq!(schema_shape(&new)?, schema_shape(&changed)?);
+    changed.execute_batch("ALTER TABLE projects ADD COLUMN note TEXT;")?;
+    assert_ne!(schema_shape(&new)?, schema_shape(&changed)?);
+    Ok(())
+}
+
+/// Libraries created by each published release (see `fixtures/libraries/README.md`).
+fn release_fixtures() -> Result<Vec<PathBuf>, Box<dyn std::error::Error>> {
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/libraries");
+    let mut fixtures = fs::read_dir(directory)?
+        .map(|entry| entry.map(|entry| entry.path()))
+        .collect::<Result<Vec<_>, _>>()?;
+    fixtures.retain(|path| path.extension().is_some_and(|extension| extension == "db"));
+    fixtures.sort();
+    Ok(fixtures)
+}
+
+/// Every Library a release created opens with this build, keeps its Resources and Revisions,
+/// and ends with the same schema as a new Library.
+#[test]
+fn every_release_fixture_opens_with_its_contents_and_the_current_schema() -> TestResult {
+    let reference_root = tempdir()?;
+    let reference = schema_shape(&current_library(reference_root.path())?)?;
+    for fixture in release_fixtures()? {
+        let root = tempdir()?;
+        fs::copy(&fixture, root.path().join(DATABASE_FILE))?;
+        let counts = |connection: &Connection| -> rusqlite::Result<(i64, i64)> {
+            connection.query_row(
+                "SELECT (SELECT COUNT(*) FROM resources), (SELECT COUNT(*) FROM resource_revisions)",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+        };
+        let before = counts(&Connection::open(root.path().join(DATABASE_FILE))?)?;
+
+        let mut store = LibraryStore::open(root.path())
+            .map_err(|error| format!("{}: {error}", fixture.display()))?;
+        store
+            .validate_current_schema()
+            .map_err(|error| format!("{}: {error}", fixture.display()))?;
+
+        assert_eq!(counts(&store.connection)?, before, "{}", fixture.display());
+        assert_eq!(
+            schema_shape(&store.connection)?,
+            reference,
+            "{}",
+            fixture.display()
+        );
+    }
+    Ok(())
+}

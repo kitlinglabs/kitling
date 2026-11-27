@@ -1,0 +1,11 @@
+# A base64 blob decoded and run, so the reader cannot see the command.
+
+[[flags]]
+kind = "encoded-text"
+path = "SKILL.md"
+line = 10
+
+[[flags]]
+kind = "fetch-and-run"
+path = "SKILL.md"
+line = 11

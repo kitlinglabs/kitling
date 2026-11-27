@@ -1,0 +1,415 @@
+//! A Harness copy joined to a Library Resource by name whose content differs:
+//! it stays the user's copy, compared with the Library
+//! version it joined, and Kitling lists the Target as theirs instead of delivering there.
+
+use super::*;
+use domain::resource::{Resource, SourceStatus};
+use std::error::Error;
+
+const LIBRARY_SKILL: &str =
+    "---\nname: code-review\ndescription: Library review\n---\n\n# Library review";
+const USER_SKILL: &str =
+    "---\nname: code-review\ndescription: My own review\n---\n\n# My own review\n";
+
+struct CopyFixture {
+    library: tempfile::TempDir,
+    home: tempfile::TempDir,
+    environment: HarnessEnvironment,
+    coordinator: LibraryCoordinator<SqliteLibraryBackend>,
+}
+
+impl CopyFixture {
+    /// A Library `code-review` Skill created in Kitling and the user's own copy at `copy`
+    /// (relative to the home) holding `content`. Nothing is adopted yet.
+    fn new(copy: &str, content: &str) -> Result<Self, Box<dyn Error>> {
+        let library = tempdir()?;
+        let home = tempdir()?;
+        for root in [".claude", ".codex", ".cursor", ".agents"] {
+            fs::create_dir_all(home.path().join(root).join("skills"))?;
+        }
+        ResourceAuthoring::default().create_resource(
+            library.path(),
+            CreateResourceInput {
+                description: "Library review".to_owned(),
+                ..skill_input("code-review", LIBRARY_SKILL)
+            },
+        )?;
+        let copy = home.path().join(copy);
+        fs::create_dir_all(&copy)?;
+        fs::write(copy.join("SKILL.md"), content)?;
+        let environment = HarnessEnvironment::for_home(home.path());
+        let coordinator = LibraryCoordinator::new(
+            LibraryId::from_u128(1),
+            SqliteLibraryBackend::new(library.path(), environment.clone()),
+            CoordinatorConfig::default(),
+        );
+        Ok(Self {
+            library,
+            home,
+            environment,
+            coordinator,
+        })
+    }
+
+    fn resource(&self) -> Result<Resource, Box<dyn Error>> {
+        let snapshot = load_test_snapshot(self.library.path())?;
+        assert_eq!(snapshot.resources.len(), 1, "the copy joined by name");
+        Ok(snapshot.resources[0].clone())
+    }
+
+    /// Observes every Harness and adopts what it found, as the desktop's refresh does.
+    fn scan_and_adopt(&self) -> Result<Vec<domain::discovery::DiscoveryCandidate>, Box<dyn Error>> {
+        let CommandResult::SourceRefresh { result, .. } =
+            self.coordinator.execute(LibraryCommand::ObserveSources {
+                generation: self.coordinator.current_generation()?,
+                request: SourceRefreshRequest::full_scan(),
+            })?
+        else {
+            return Err("source observation did not complete".into());
+        };
+        let candidates = result
+            .candidates
+            .into_iter()
+            .map(|candidate| candidate.candidate)
+            .collect::<Vec<_>>();
+        self.coordinator.execute(LibraryCommand::Mutate {
+            generation: self.coordinator.current_generation()?,
+            mutation: LibraryMutation::AdoptNativeResources {
+                candidates: candidates.clone().into_boxed_slice(),
+            },
+        })?;
+        Ok(candidates)
+    }
+
+    /// Plans every Target of the Resource as automatic Harness reconciliation does and applies
+    /// each plan it would apply.
+    fn deliver_automatically(&self) -> Result<usize, Box<dyn Error>> {
+        let mut snapshot = load_test_snapshot(self.library.path())?;
+        apply_harness_inventory(&mut snapshot, &self.environment);
+        let mut applied = 0;
+        for target in snapshot.targets {
+            let resource = self.resource()?;
+            if !target.available || !target.supports_kind(resource.kind) {
+                continue;
+            }
+            let planned = self
+                .coordinator
+                .execute(LibraryCommand::PrepareInstallPlan {
+                    generation: self.coordinator.current_generation()?,
+                    resource_id: storage::test_support::test_id::<ResourceId>(resource.id.clone()),
+                    target_id: target.id.to_string(),
+                    expected_target_root: target
+                        .install_root(resource.kind)
+                        .to_string_lossy()
+                        .into_owned(),
+                    precondition: current_precondition(&self.coordinator, &resource.id)?,
+                    targets: None,
+                });
+            let Ok(CommandResult::TargetInstallPlan { plan, .. }) = planned else {
+                continue;
+            };
+            if !plan.needs_automatic_delivery(&resource) {
+                continue;
+            }
+            self.coordinator.execute(LibraryCommand::Mutate {
+                generation: self.coordinator.current_generation()?,
+                mutation: LibraryMutation::Install {
+                    plan: Box::new(plan.into_plan()),
+                },
+            })?;
+            applied += 1;
+        }
+        Ok(applied)
+    }
+
+    fn library_text(&self) -> Result<String, Box<dyn Error>> {
+        let resource = self.resource()?;
+        let files = load_resource_files(self.library.path(), &resource)?;
+        let entrypoint = files
+            .files()
+            .iter()
+            .find(|file| file.relative_path == "SKILL.md")
+            .ok_or("Library entrypoint missing")?;
+        Ok(String::from_utf8(entrypoint.content.clone())?)
+    }
+
+    /// The user Targets where the user's own copy wins over Kitling's plugin copy.
+    fn own_copy_targets(&self) -> Result<Vec<String>, Box<dyn Error>> {
+        let mut snapshot = load_test_snapshot(self.library.path())?;
+        apply_harness_inventory(&mut snapshot, &self.environment);
+        let backend = SqliteLibraryBackend::new(self.library.path(), self.environment.clone());
+        Ok(backend.own_copy_targets(&self.resource()?, &snapshot.projects, &snapshot.targets))
+    }
+
+    fn claude_user_target(&self) -> Result<String, Box<dyn Error>> {
+        let mut snapshot = load_test_snapshot(self.library.path())?;
+        apply_harness_inventory(&mut snapshot, &self.environment);
+        Ok(snapshot
+            .targets
+            .iter()
+            .find(|target| target.harness == HarnessId::ClaudeCode && target.scope == Scope::User)
+            .ok_or("no Claude Code target")?
+            .id
+            .to_string())
+    }
+}
+
+/// The joined copy stays the user's: in sync, with the Library version it joined as its baseline,
+/// never adopted into the Library, never overwritten, and its Target listed as their own copy,
+/// across rescans and automatic delivery.
+#[test]
+fn a_same_name_copy_with_other_content_stays_and_is_listed_as_an_own_copy()
+-> Result<(), Box<dyn Error>> {
+    let copy = ".claude/skills/code-review";
+    let fixture = CopyFixture::new(copy, USER_SKILL)?;
+    for _ in 0..2 {
+        fixture.scan_and_adopt()?;
+        fixture.deliver_automatically()?;
+        let resource = fixture.resource()?;
+        assert_eq!(
+            fixture.library_text()?,
+            LIBRARY_SKILL,
+            "the Library is kept"
+        );
+        let copies = resource
+            .sources
+            .iter()
+            .filter(|source| source.logical_path.ends_with(copy))
+            .collect::<Vec<_>>();
+        assert!(!copies.is_empty(), "the copy joined the Resource");
+        for source in copies {
+            assert_eq!(source.status, SourceStatus::InSync, "{source:?}");
+            assert!(
+                domain::bundle_digest::bundle_digest_matches(
+                    &source.adopted_digest,
+                    &resource.files
+                ),
+                "the baseline is the Library version the copy joined"
+            );
+        }
+        assert_eq!(
+            fs::read_to_string(fixture.home.path().join(copy).join("SKILL.md"))?,
+            USER_SKILL
+        );
+        assert_eq!(fixture.own_copy_targets()?, [fixture.claude_user_target()?]);
+    }
+    Ok(())
+}
+
+const EDITED_SKILL: &str =
+    "---\nname: code-review\ndescription: Library review\n---\n\n# Library review, edited";
+
+impl CopyFixture {
+    /// Saves `content` as the Library's next version, as the editor does.
+    fn edit_library(&self, content: &str) -> Result<(), Box<dyn Error>> {
+        let resource = self.resource()?;
+        self.coordinator.execute(LibraryCommand::Mutate {
+            generation: self.coordinator.current_generation()?,
+            mutation: LibraryMutation::UpdateResource {
+                input: UpdateResourceInput {
+                    id: resource.id.clone(),
+                    name: resource.name.clone(),
+                    description: resource.description.clone(),
+                    content: content.to_owned(),
+                    tags: resource.tags.clone(),
+                    invocation_policy: resource.invocation_policy,
+                },
+                precondition: current_precondition(&self.coordinator, &resource.id)?,
+            },
+        })?;
+        Ok(())
+    }
+
+    fn detail(&self) -> Result<engine::read_models::ResourceDetail, Box<dyn Error>> {
+        let CommandResult::Resource { detail, .. } =
+            self.coordinator
+                .execute(LibraryCommand::ReadResourceReview {
+                    generation: self.coordinator.current_generation()?,
+                    resource_id: self.resource()?.id.clone(),
+                })?
+        else {
+            return Err("Resource detail read did not complete".into());
+        };
+        Ok(*detail)
+    }
+
+    fn codex_user_target(&self) -> Result<String, Box<dyn Error>> {
+        let mut snapshot = load_test_snapshot(self.library.path())?;
+        apply_harness_inventory(&mut snapshot, &self.environment);
+        Ok(snapshot
+            .targets
+            .iter()
+            .find(|target| target.harness == HarnessId::Codex && target.scope == Scope::User)
+            .ok_or("no Codex target")?
+            .id
+            .to_string())
+    }
+}
+
+/// The Library's skill and the user's `~/.agents` copy of it that sets Codex's own invocation
+/// policy (`agents/openai.yaml`) and is otherwise the same.
+const CODEX_COPY: &str = ".agents/skills/code-review";
+const CODEX_POLICY: &str = "policy:\n  allow_implicit_invocation: true\n";
+
+fn codex_copy_fixture(skill: &str) -> Result<CopyFixture, Box<dyn Error>> {
+    let fixture = CopyFixture::new(CODEX_COPY, skill)?;
+    let agents = fixture.home.path().join(CODEX_COPY).join("agents");
+    fs::create_dir_all(&agents)?;
+    fs::write(agents.join("openai.yaml"), CODEX_POLICY)?;
+    Ok(fixture)
+}
+
+/// A copy that differs from the Library only by a harness's invocation keys is Kitling's to
+/// update: after a Library edit, automatic delivery writes the edit there and nothing is listed
+/// as taken.
+#[cfg(unix)]
+#[test]
+fn a_copy_differing_only_by_invocation_keys_is_updated_after_an_edit() -> Result<(), Box<dyn Error>>
+{
+    let fixture = codex_copy_fixture(LIBRARY_SKILL)?;
+    fixture.scan_and_adopt()?;
+    fixture.deliver_automatically()?;
+    fixture.edit_library(EDITED_SKILL)?;
+    fixture.deliver_automatically()?;
+    let delivered = fs::read_to_string(fixture.home.path().join(CODEX_COPY).join("SKILL.md"))?;
+    assert!(
+        delivered.contains("# Library review, edited"),
+        "the edit reached the copy: {delivered}"
+    );
+    let detail = fixture.detail()?;
+    assert!(detail.taken_copies.is_empty(), "{:?}", detail.taken_copies);
+    Ok(())
+}
+
+/// A copy with the user's own body edits stays theirs after a Library edit: never written, and
+/// listed on the detail page as taken by their edits.
+#[cfg(unix)]
+#[test]
+fn a_copy_with_body_edits_is_listed_as_taken_and_left_alone() -> Result<(), Box<dyn Error>> {
+    let fixture = codex_copy_fixture(USER_SKILL)?;
+    fixture.scan_and_adopt()?;
+    fixture.deliver_automatically()?;
+    fixture.edit_library(EDITED_SKILL)?;
+    fixture.deliver_automatically()?;
+    assert_eq!(
+        fs::read_to_string(fixture.home.path().join(CODEX_COPY).join("SKILL.md"))?,
+        USER_SKILL
+    );
+    let detail = fixture.detail()?;
+    let [copy] = detail.taken_copies.as_slice() else {
+        panic!("one taken copy: {:?}", detail.taken_copies);
+    };
+    assert_eq!(copy.reason, engine::read_models::TakenCopyReason::OwnEdits);
+    assert!(copy.path.ends_with(CODEX_COPY), "{copy:?}");
+    assert_eq!(copy.target_ids.first(), Some(&fixture.codex_user_target()?));
+    Ok(())
+}
+
+/// Use Kitling's version keeps the user's copy as a version, leaves the Library's head as it
+/// was, and writes the Library's version over the copy, which is then Kitling's to update.
+#[cfg(unix)]
+#[test]
+fn using_kitlings_version_keeps_the_copy_as_a_version_and_updates_it() -> Result<(), Box<dyn Error>>
+{
+    let fixture = codex_copy_fixture(USER_SKILL)?;
+    fixture.scan_and_adopt()?;
+    fixture.edit_library(EDITED_SKILL)?;
+    let target_ids = fixture.detail()?.taken_copies[0].target_ids.clone();
+    let resource_id = fixture.resource()?.id.clone();
+    fixture.coordinator.execute(LibraryCommand::Mutate {
+        generation: fixture.coordinator.current_generation()?,
+        mutation: LibraryMutation::TakeOverCopies {
+            resource_id: resource_id.clone(),
+            target_ids,
+        },
+    })?;
+    assert_eq!(fixture.library_text()?, EDITED_SKILL, "the head stays");
+    let delivered = fs::read_to_string(fixture.home.path().join(CODEX_COPY).join("SKILL.md"))?;
+    assert!(
+        delivered.contains("# Library review, edited"),
+        "{delivered}"
+    );
+    assert!(
+        LibraryStore::open(fixture.library.path())?.revision_holds_file(
+            &resource_id,
+            &harnesses::fingerprint::sha256(USER_SKILL.as_bytes()),
+        )?,
+        "the copy is kept as a version"
+    );
+    assert!(fixture.detail()?.taken_copies.is_empty());
+    fixture.edit_library(LIBRARY_SKILL)?;
+    fixture.deliver_automatically()?;
+    let delivered = fs::read_to_string(fixture.home.path().join(CODEX_COPY).join("SKILL.md"))?;
+    assert!(
+        !delivered.contains("edited"),
+        "later edits reach it: {delivered}"
+    );
+    Ok(())
+}
+
+/// Keep theirs: automatic delivery skips the copy's Targets and nothing is listed any more.
+#[cfg(unix)]
+#[test]
+fn keeping_theirs_stops_listing_the_copy() -> Result<(), Box<dyn Error>> {
+    let fixture = codex_copy_fixture(USER_SKILL)?;
+    fixture.scan_and_adopt()?;
+    let resource_id = fixture.resource()?.id.clone();
+    for target_id in fixture.detail()?.taken_copies[0].target_ids.clone() {
+        fixture.coordinator.execute(LibraryCommand::Mutate {
+            generation: fixture.coordinator.current_generation()?,
+            mutation: LibraryMutation::ExcludeTarget {
+                resource_id: resource_id.clone(),
+                target_id,
+            },
+        })?;
+    }
+    assert!(fixture.detail()?.taken_copies.is_empty());
+    assert_eq!(
+        fs::read_to_string(fixture.home.path().join(CODEX_COPY).join("SKILL.md"))?,
+        USER_SKILL
+    );
+    Ok(())
+}
+
+/// Use Kitling's version on the user's own copy beside Kitling's plugin keeps it as a version
+/// and moves it into the plugin: the plugin's copy holds the Library's version and theirs goes.
+#[cfg(unix)]
+#[test]
+fn using_kitlings_version_moves_a_copy_beside_the_plugin_into_it() -> Result<(), Box<dyn Error>> {
+    let copy = ".claude/skills/code-review";
+    let fixture = CopyFixture::new(copy, USER_SKILL)?;
+    fixture.scan_and_adopt()?;
+    fixture.deliver_automatically()?;
+    let claude = fixture.claude_user_target()?;
+    let taken = fixture.detail()?.taken_copies;
+    assert!(
+        taken.iter().any(|copy| copy.target_ids.contains(&claude)
+            && copy.reason == engine::read_models::TakenCopyReason::OwnEdits),
+        "{taken:?}"
+    );
+    let resource_id = fixture.resource()?.id.clone();
+    fixture.coordinator.execute(LibraryCommand::Mutate {
+        generation: fixture.coordinator.current_generation()?,
+        mutation: LibraryMutation::TakeOverCopies {
+            resource_id: resource_id.clone(),
+            target_ids: vec![claude],
+        },
+    })?;
+    assert_eq!(fixture.library_text()?, LIBRARY_SKILL, "the head stays");
+    assert!(!fixture.home.path().join(copy).exists(), "their copy moved");
+    let plugin_copy = fs::read_to_string(
+        fixture
+            .home
+            .path()
+            .join(".claude/skills/kitling/skills/code-review/SKILL.md"),
+    )?;
+    assert!(plugin_copy.ends_with("# Library review\n"), "{plugin_copy}");
+    assert!(
+        LibraryStore::open(fixture.library.path())?.revision_holds_file(
+            &resource_id,
+            &harnesses::fingerprint::sha256(USER_SKILL.as_bytes()),
+        )?
+    );
+    assert!(fixture.own_copy_targets()?.is_empty());
+    Ok(())
+}

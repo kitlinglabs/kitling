@@ -1,0 +1,741 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kitling · Personal sync wireframes</title>
+<style>
+/* Tokens: crates/desktop-ui/src/theme.json (Kitling Light / Kitling Dark), role for role. */
+:root {
+  color-scheme: light;
+  --bg: #FAF9F8; --fg: #161514; --border: #1615141A; --sidebar: #F5F4F2; --sidebar-accent: #16151414;
+  --group: #FFFFFF; --popover: #FFFFFF; --list: #FFFFFF; --muted-bg: #EEEDEB; --muted-fg: #5F5B58;
+  --btn: #FFFFFF; --btn-hover: #F4F3F1; --primary: #C2410C; --primary-fg: #FFFFFF;
+  --accent-bg: #F26B1D1A; --brand: #FF641F; --link: #C2410C; --ring: #C2410C;
+  --info: #2C7077; --success: #2A7550; --warning: #9A5D09; --danger: #B83343;
+  --input-border: #1615142B; --overlay: #1615141F; --window-border: #1615142B; --row-border: #16151414;
+  --switch: #CCC9C6; --skeleton: #E7E5E3; --seg: #EEEDEB;
+  --shadow: 0 12px 32px #16151424, 0 1px 3px #1615141A;
+  --page: #EFEDEA;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  color-scheme: dark;
+  --bg: #131211; --fg: #F4F3F2; --border: #F4F3F214; --sidebar: #1D1C1B; --sidebar-accent: #F4F3F21A;
+  --group: #242322; --popover: #242322; --list: #161514; --muted-bg: #2B2A28; --muted-fg: #A39F9B;
+  --btn: #242322; --btn-hover: #2B2A28; --primary: #F26A21; --primary-fg: #1A0B03;
+  --accent-bg: #F26A211F; --brand: #FF641F; --link: #FF9A62; --ring: #FF9A62;
+  --info: #5CA7A5; --success: #55B985; --warning: #D99A3B; --danger: #E76673;
+  --input-border: #F4F3F226; --overlay: #00000070; --window-border: #F4F3F226; --row-border: #F4F3F212;
+  --switch: #44423F; --skeleton: #353331; --seg: #1F1E1C;
+  --shadow: 0 12px 32px #00000080, 0 1px 3px #00000066;
+  --page: #0B0A0A;
+} }
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #131211; --fg: #F4F3F2; --border: #F4F3F214; --sidebar: #1D1C1B; --sidebar-accent: #F4F3F21A;
+  --group: #242322; --popover: #242322; --list: #161514; --muted-bg: #2B2A28; --muted-fg: #A39F9B;
+  --btn: #242322; --btn-hover: #2B2A28; --primary: #F26A21; --primary-fg: #1A0B03;
+  --accent-bg: #F26A211F; --brand: #FF641F; --link: #FF9A62; --ring: #FF9A62;
+  --info: #5CA7A5; --success: #55B985; --warning: #D99A3B; --danger: #E76673;
+  --input-border: #F4F3F226; --overlay: #00000070; --window-border: #F4F3F226; --row-border: #F4F3F212;
+  --switch: #44423F; --skeleton: #353331; --seg: #1F1E1C;
+  --shadow: 0 12px 32px #00000080, 0 1px 3px #00000066;
+  --page: #0B0A0A;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--page); color: var(--fg); font: 13px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif; -webkit-font-smoothing: antialiased; }
+p { margin: 0; }
+a { color: var(--link); }
+
+/* ---------- document chrome (not product UI) ---------- */
+.topbar { position: sticky; top: 0; z-index: 20; background: color-mix(in srgb, var(--page) 88%, transparent); backdrop-filter: blur(12px); border-bottom: 1px solid var(--border); }
+.topbar .in { max-width: 1280px; margin: 0 auto; padding: 10px 24px; display: flex; gap: 16px; align-items: center; }
+.topbar .brand { display: flex; gap: 8px; align-items: center; font-weight: 600; margin-right: auto; }
+.topbar nav { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; }
+.topbar nav a { color: var(--muted-fg); text-decoration: none; }
+.topbar nav a:hover { color: var(--fg); }
+.seg { display: inline-flex; background: var(--seg); border-radius: 8px; padding: 2px; gap: 2px; font-size: 12px; }
+.seg span { padding: 2px 10px; border-radius: 6px; color: var(--muted-fg); cursor: pointer; }
+.seg .on { background: var(--group); color: var(--fg); box-shadow: 0 1px 2px #0000001a; }
+.doc { max-width: 1280px; margin: 0 auto; padding: 48px 24px 120px; }
+.hero h1 { font-size: 34px; line-height: 1.15; letter-spacing: -.02em; margin: 0 0 10px; font-weight: 700; }
+.hero p { color: var(--muted-fg); font-size: 15px; max-width: 720px; }
+.principles { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-top: 28px; }
+.pr { background: var(--bg); border: 1px solid var(--border); border-radius: 14px; padding: 16px 18px; }
+.pr b { display: block; margin-bottom: 4px; font-size: 14px; }
+.pr span { color: var(--muted-fg); }
+.flows { margin-top: 28px; background: var(--bg); border: 1px solid var(--border); border-radius: 14px; padding: 6px 18px; }
+.flow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 12px 0; border-top: 1px solid var(--row-border); }
+.flow:first-child { border-top: 0; }
+.flow .fl { width: 160px; font-weight: 600; flex: none; }
+.chip { display: inline-flex; gap: 6px; align-items: center; border: 1px solid var(--border); background: var(--group); border-radius: 999px; padding: 2px 10px 2px 4px; text-decoration: none; color: var(--fg); font-size: 12px; white-space: nowrap; }
+.chip i { font-style: normal; background: var(--muted-bg); color: var(--muted-fg); border-radius: 999px; padding: 0 6px; font-size: 11px; font-weight: 600; }
+.chip.alt { border-style: dashed; }
+.arrow { color: var(--muted-fg); }
+.side-tag { font-size: 11px; color: var(--muted-fg); margin-left: 2px; }
+h2.sec { font-size: 22px; letter-spacing: -.01em; margin: 72px 0 6px; font-weight: 700; }
+.sec-lede { color: var(--muted-fg); max-width: 760px; margin-bottom: 24px; }
+.frame { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 28px; align-items: start; margin-top: 36px; }
+@media (max-width: 1080px) { .frame { grid-template-columns: 1fr; } }
+.frame h3 { grid-column: 1 / -1; margin: 0 0 -16px; font-size: 14px; font-weight: 600; display: flex; gap: 8px; align-items: center; }
+.frame h3 .id { font-size: 11px; font-weight: 700; color: var(--muted-fg); background: var(--muted-bg); border-radius: 6px; padding: 1px 7px; }
+.ann { display: flex; flex-direction: column; gap: 12px; }
+.notes { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; font-size: 12.5px; color: var(--muted-fg); }
+.notes li { display: flex; gap: 10px; }
+.co { flex: none; display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--info); color: #fff; font-size: 10px; font-weight: 700; margin-top: 1px; }
+.states-h { font-size: 11px; font-weight: 600; color: var(--muted-fg); letter-spacing: .02em; margin-top: 4px; }
+.states { display: flex; flex-direction: column; gap: 8px; }
+.st { background: var(--group); border: 1px dashed var(--input-border); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; }
+.st .lbl { font-size: 10.5px; font-weight: 600; color: var(--muted-fg); }
+.pin { position: absolute; z-index: 5; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--info); color: #fff; font-size: 10px; font-weight: 700; box-shadow: 0 0 0 3px color-mix(in srgb, var(--info) 25%, transparent); }
+
+/* ---------- product UI: window ---------- */
+.win { position: relative; background: var(--bg); border: 1px solid var(--window-border); border-radius: 12px; overflow: hidden; box-shadow: var(--shadow); height: 560px; display: flex; }
+.lights { display: flex; gap: 8px; align-items: center; height: 40px; padding: 0 14px; flex: none; }
+.lights i { width: 12px; height: 12px; border-radius: 50%; background: #FF5F57; display: inline-block; }
+.lights i:nth-child(2) { background: #FEBC2E; } .lights i:nth-child(3) { background: #28C840; }
+.lights .navs { margin-left: auto; display: flex; gap: 10px; color: var(--muted-fg); }
+.side { flex: none; width: 210px; background: var(--sidebar); border-right: 1px solid var(--border); display: flex; flex-direction: column; position: relative; z-index: 2; }
+.side .items { padding: 4px 8px; display: flex; flex-direction: column; gap: 1px; flex: 1; }
+.nav { height: 30px; display: flex; align-items: center; gap: 9px; padding: 0 8px; border-radius: 7px; white-space: nowrap; font-size: 13.5px; }
+.nav.on { background: var(--sidebar-accent); }
+.nav .ic { color: var(--fg); opacity: .85; }
+.side .lbl { font-size: 11.5px; color: var(--muted-fg); padding: 6px 8px 2px; }
+.side .rule { height: 1px; background: var(--border); margin: 6px 8px; }
+.side .foot { display: flex; gap: 14px; align-items: center; padding: 12px 16px; color: var(--fg); position: relative; }
+.main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: relative; }
+.ic { display: inline-flex; flex: none; }
+.ic svg { display: block; }
+
+/* settings page */
+.settings { flex: 1; overflow: hidden; padding: 44px 32px 24px; }
+.settings .col { max-width: 520px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
+.ptitle { font-size: 20px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 4px; }
+.grp { display: flex; flex-direction: column; gap: 6px; }
+.gt { font-size: 12.5px; font-weight: 600; color: var(--muted-fg); padding: 0 4px; }
+.gb { background: var(--group); border-radius: 10px; padding: 0 14px; }
+.r { display: flex; align-items: center; gap: 12px; padding: 12px 0; min-width: 0; }
+.gb > .r + .r { border-top: 1px solid var(--row-border); }
+.st .r, .setup .r { padding: 0; }
+.r .t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.r .d { color: var(--muted-fg); max-width: 330px; }
+.r .lead { color: var(--muted-fg); }
+.ok { color: var(--success); } .warn { color: var(--warning); } .bad { color: var(--danger); }
+.inline-ok { display: flex; gap: 6px; align-items: center; color: var(--success); font-size: 12px; }
+
+/* controls */
+.btn { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 11px; border-radius: 7px; border: 1px solid var(--input-border); background: var(--btn); color: var(--fg); font: inherit; font-size: 13px; white-space: nowrap; flex: none; }
+.btn.primary { background: var(--primary); border-color: transparent; color: var(--primary-fg); }
+.btn.destructive { background: color-mix(in srgb, var(--danger) 10%, var(--btn)); border-color: color-mix(in srgb, var(--danger) 35%, transparent); color: var(--danger); }
+.btn.ghost { border-color: transparent; background: transparent; color: var(--link); padding: 0 4px; }
+.btn.dis { opacity: .45; }
+.btn.lg { height: 30px; padding: 0 16px; }
+.kbd { opacity: .8; font-size: 12px; }
+.input { height: 28px; border: 1px solid var(--input-border); border-radius: 7px; background: var(--list); padding: 0 9px; display: flex; align-items: center; gap: 6px; min-width: 0; }
+.input.focus { border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring) 22%, transparent); }
+.input.err { border-color: var(--danger); }
+.input .n { color: var(--muted-fg); font-size: 11px; width: 16px; text-align: right; flex: none; }
+.err-t { color: var(--danger); font-size: 12px; display: flex; gap: 6px; align-items: center; }
+.spinner { width: 13px; height: 13px; border-radius: 50%; border: 2px solid var(--muted-fg); border-right-color: transparent; display: inline-block; flex: none; }
+@media (prefers-reduced-motion: no-preference) { .spinner { animation: spin .9s linear infinite; } }
+@keyframes spin { to { transform: rotate(360deg); } }
+.bar { height: 4px; border-radius: 999px; background: var(--muted-bg); overflow: hidden; }
+.bar span { display: block; height: 100%; background: var(--brand); border-radius: 999px; }
+.mac { color: var(--muted-fg); }
+
+/* dialog and sheet (in-app, like resources-delete-confirm and evals sheet) */
+.scrim { position: absolute; inset: 0; background: var(--overlay); z-index: 3; display: flex; justify-content: center; align-items: flex-start; padding-top: 56px; }
+.dlg { background: var(--popover); border: 1px solid var(--window-border); border-radius: 14px; box-shadow: var(--shadow); width: 400px; max-width: calc(100% - 32px); padding: 22px 24px 18px; display: flex; flex-direction: column; gap: 12px; }
+.dlg.wide { width: 460px; }
+.dlg .h { font-size: 15px; font-weight: 700; }
+.dlg .b { color: var(--muted-fg); }
+.dlg .f { display: flex; gap: 8px; align-items: center; margin-top: 6px; }
+.dlg .f .sp { margin-right: auto; color: var(--muted-fg); }
+.words { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px 12px; background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; font: 13px/1.4 ui-monospace, "SF Mono", Menlo, monospace; }
+.words span b { font-weight: 400; color: var(--muted-fg); display: inline-block; width: 20px; text-align: right; margin-right: 8px; font-size: 11px; }
+.digits { display: flex; gap: 6px; align-items: center; justify-content: center; }
+.digits span:not(.pin) { width: 38px; height: 46px; border: 1px solid var(--input-border); border-radius: 8px; background: var(--list); display: grid; place-items: center; font: 600 22px ui-monospace, "SF Mono", Menlo, monospace; }
+.digits span.focus { border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring) 22%, transparent); }
+.digits span.gap { width: 10px; border: 0; background: none; }
+.codebig { font: 600 44px/1 ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: .14em; }
+
+/* setup (like setup-first-run) */
+.setup { flex: 1; display: flex; flex-direction: column; padding: 8px 48px 0; }
+.setup .logo { display: flex; gap: 8px; align-items: center; font-weight: 600; font-size: 14px; margin-top: 8px; }
+.setup .logo .fox svg { width: 24px; height: 24px; }
+.steps { display: flex; gap: 5px; align-items: center; margin-top: 22px; color: var(--muted-fg); font-size: 12px; }
+.steps i { width: 26px; height: 3px; border-radius: 2px; background: var(--muted-bg); display: inline-block; }
+.steps i.on { background: var(--fg); width: 30px; }
+.steps span { margin-left: 8px; }
+.setup h1 { font-size: 26px; line-height: 1.2; letter-spacing: -.015em; margin: 26px 0 6px; font-weight: 700; }
+.setup .sub { color: var(--muted-fg); font-size: 14.5px; }
+.setup .body { flex: 1; display: flex; flex-direction: column; gap: 14px; padding-top: 22px; }
+.setup .foot { border-top: 1px solid var(--border); display: flex; align-items: center; gap: 8px; padding: 14px 0 18px; }
+.setup .foot .sp { margin-right: auto; }
+.wfields { display: grid; grid-template-columns: repeat(3, minmax(0, 150px)); gap: 8px 10px; }
+
+/* library (like resources-approval-link) */
+.toolbar { height: 40px; border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 12px; padding: 0 14px; color: var(--fg); flex: none; }
+.listpane { width: 320px; flex: none; background: var(--list); border-right: 1px solid var(--border); display: flex; flex-direction: column; }
+.mark.quiet { color: var(--muted-fg); }
+.skel { height: 34px; border-radius: 8px; background: var(--skeleton); max-width: 460px; }
+.li { display: flex; gap: 12px; padding: 9px 14px 9px 16px; align-items: flex-start; position: relative; }
+.li .ic { margin-top: 3px; color: var(--muted-fg); }
+.li .nm { font-weight: 600; font-size: 13.5px; }
+.li .ds { color: var(--muted-fg); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.li .tx { min-width: 0; flex: 1; }
+.li.sel { background: var(--accent-bg); box-shadow: inset 3px 0 0 var(--brand); }
+.li.sel .ic { color: var(--primary); }
+.mark { font-weight: 400; font-size: 12px; color: var(--warning); margin-left: 6px; }
+.detail { flex: 1; min-width: 0; padding: 0 20px; display: flex; flex-direction: column; gap: 12px; }
+.dhead { height: 48px; display: flex; align-items: center; gap: 10px; }
+.dhead .icobox { width: 28px; height: 28px; border-radius: 7px; background: var(--muted-bg); display: grid; place-items: center; color: var(--muted-fg); }
+.dhead .name { font-size: 18px; font-weight: 700; margin-right: auto; }
+.card { background: var(--muted-bg); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+.card .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.meta { display: grid; grid-template-columns: 88px 1fr; gap: 6px 10px; color: var(--muted-fg); font-size: 12.5px; }
+.meta a { text-decoration: underline; text-underline-offset: 2px; }
+.prose { font-size: 13px; color: var(--fg); }
+.prose .lbl { color: var(--muted-fg); font-size: 12px; margin-bottom: 2px; }
+
+/* desktop + system UI */
+.desk { position: relative; height: 560px; border-radius: 12px; overflow: hidden; border: 1px solid var(--window-border); background: radial-gradient(120% 90% at 20% 10%, #f4c7a8, transparent 55%), radial-gradient(90% 90% at 90% 90%, #7aa6a8, transparent 60%), #b9b2ac; box-shadow: var(--shadow); }
+:root[data-theme="dark"] .desk { background: radial-gradient(120% 90% at 20% 10%, #5a3424, transparent 55%), radial-gradient(90% 90% at 90% 90%, #1f3b3d, transparent 60%), #1b1918; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .desk { background: radial-gradient(120% 90% at 20% 10%, #5a3424, transparent 55%), radial-gradient(90% 90% at 90% 90%, #1f3b3d, transparent 60%), #1b1918; } }
+.menubar { height: 24px; background: color-mix(in srgb, var(--bg) 55%, transparent); backdrop-filter: blur(20px); display: flex; align-items: center; gap: 16px; padding: 0 14px; font-size: 12px; }
+.notif { position: absolute; top: 34px; right: 12px; width: 330px; background: color-mix(in srgb, var(--popover) 88%, transparent); backdrop-filter: blur(24px); border: 1px solid var(--window-border); border-radius: 16px; box-shadow: var(--shadow); padding: 11px 12px; display: flex; gap: 10px; }
+.appicon { width: 34px; height: 34px; border-radius: 8px; background: #FFF8ED; display: grid; place-items: center; flex: none; border: 1px solid #0000000f; }
+.appicon svg { width: 26px; height: 26px; }
+.sysdlg { position: absolute; left: 50%; top: 130px; transform: translateX(-50%); width: 270px; background: color-mix(in srgb, var(--popover) 94%, transparent); backdrop-filter: blur(30px); border: 1px solid var(--window-border); border-radius: 16px; box-shadow: var(--shadow); padding: 20px 16px 14px; text-align: center; display: flex; flex-direction: column; gap: 8px; align-items: center; }
+.sysdlg .fp { color: #E5484D; }
+.sysdlg .bt { display: flex; gap: 8px; width: 100%; margin-top: 6px; }
+.sysdlg .bt .btn { flex: 1; justify-content: center; }
+.tip { position: absolute; background: var(--popover); border: 1px solid var(--window-border); border-radius: 7px; padding: 3px 8px; font-size: 12px; box-shadow: var(--shadow); white-space: nowrap; }
+.dot { position: absolute; width: 7px; height: 7px; border-radius: 50%; background: var(--warning); top: -1px; right: -2px; box-shadow: 0 0 0 2px var(--sidebar); }
+
+table.info { border-collapse: collapse; width: 100%; background: var(--bg); border-radius: 14px; overflow: hidden; border: 1px solid var(--border); }
+table.info th, table.info td { text-align: left; vertical-align: top; padding: 10px 14px; border-bottom: 1px solid var(--row-border); }
+table.info th { color: var(--muted-fg); font-weight: 600; font-size: 12px; background: var(--group); }
+table.info tr:last-child td { border-bottom: 0; }
+</style>
+</head>
+<body>
+
+<div class="topbar"><div class="in">
+  <div class="brand"><span class="fox" style="width:20px;height:20px"></span>Personal sync</div>
+  <nav><a href="#turn-on">Turn on</a><a href="#add">Add a Mac</a><a href="#everyday">Everyday</a><a href="#shares">What a Mac shares</a></nav>
+  <div class="seg" role="radiogroup" aria-label="Appearance" id="themeSeg">
+    <span data-t="auto" class="on" role="radio" tabindex="0">Auto</span><span data-t="light" role="radio" tabindex="-1">Light</span><span data-t="dark" role="radio" tabindex="-1">Dark</span>
+  </div>
+</div></div>
+
+<div class="doc">
+<div class="hero">
+  <h1>One Library on every Mac</h1>
+  <p>Wireframes for <code>docs/personal-sync-plan.md</code>, built on the app as it ships today: tokens from <code>theme.json</code>, the Settings page and group style, the Setup screens, the in-app dialog, and the decision card on a Resource page. Numbered dots are design notes, not UI.</p>
+</div>
+
+<div class="principles">
+  <div class="pr"><b>One switch</b><span>Turn on sync is the only setting. Signing in, keys and uploads happen behind it.</span></div>
+  <div class="pr"><b>Your Macs hold the keys</b><span>Encrypted before it leaves the Mac. The recovery key is shown once, never again.</span></div>
+  <div class="pr"><b>Type the code</b><span>A new Mac joins only when you type its code on a Mac you already use.</span></div>
+  <div class="pr"><b>Quiet until it needs you</b><span>No notice for each change. One small mark when you have to act.</span></div>
+</div>
+
+<div class="flows">
+  <div class="flow"><span class="fl">Turn on sync</span><a class="chip" href="#y1"><i>Y1</i>Sync off</a><span class="arrow">→</span><a class="chip" href="#y2"><i>Y2</i>Save key</a><span class="arrow">→</span><a class="chip" href="#y3"><i>Y3</i>Check key</a><span class="arrow">→</span><a class="chip" href="#y4"><i>Y4</i>Sync on</a></div>
+  <div class="flow"><span class="fl">Add a Mac</span><a class="chip" href="#y6"><i>Y6</i>Setup</a><span class="arrow">→</span><a class="chip" href="#y7"><i>Y7</i>Show code</a><span class="arrow">→</span><a class="chip" href="#y8"><i>Y8</i>Type code</a><span class="side-tag">other Mac</span><span class="arrow">→</span><a class="chip" href="#y9"><i>Y9</i>Touch ID</a><span class="arrow">→</span><a class="chip" href="#y11"><i>Y11</i>Download</a><span class="arrow">·</span><a class="chip alt" href="#y10"><i>Y10</i>Recovery key instead</a></div>
+  <div class="flow"><span class="fl">Everyday</span><a class="chip" href="#y5"><i>Y5</i>Needs you</a><a class="chip" href="#y12"><i>Y12</i>Changed on two Macs</a><a class="chip" href="#y13"><i>Y13</i>Confirmations</a></div>
+</div>
+
+<!-- =============================================================== TURN ON -->
+<h2 class="sec" id="turn-on">Turn on sync</h2>
+<p class="sec-lede">A new page in Settings, after Account, shown only when the Kitling service offers sync. Two steps, then it runs on its own.</p>
+
+<div class="frame" id="y1">
+  <h3><span class="id">Y1</span>Settings › Sync, off</h3>
+  <div class="win">
+    <div class="side">
+      <div class="lights"><i></i><i></i><i></i><span class="navs"><span data-i="arrowL"></span><span data-i="arrowR" style="opacity:.4"></span></span></div>
+      <div class="items">
+        <div class="nav"><span data-i="arrowL"></span>Back to Library</div>
+        <div class="lbl">Settings</div>
+        <div class="nav"><span data-i="gear"></span>General</div><div class="nav"><span data-i="network"></span>Harnesses</div><div class="nav"><span data-i="terminal"></span>Agent access</div><div class="nav"><span data-i="globe"></span>Sources</div><div class="nav"><span data-i="palette"></span>Appearance</div><div class="nav"><span data-i="user"></span>Account</div><div class="nav on"><span data-i="sync"></span>Sync</div><div class="nav"><span data-i="info"></span>About</div>
+      </div>
+    </div>
+    <div class="main"><div class="settings"><div class="col">
+      <div class="ptitle">Sync</div>
+      <div class="gb">
+        <div class="r" style="position:relative"><div class="t"><span>Sync your Library across your Macs</span><span class="d">End-to-end encrypted. Kitling can't read your skills.</span></div><span class="btn primary">Turn on sync</span><span class="pin" style="right:-30px;top:14px">1</span></div>
+        <div class="r" style="position:relative"><div class="t"><span>What syncs</span><span class="d">Skills and their history, sources, settings and usage. Never approvals, drafts or file paths.</span></div><span class="pin" style="right:-30px;top:14px">2</span></div>
+      </div>
+    </div></div></div>
+  </div>
+  <div class="ann">
+    <ol class="notes">
+      <li><span class="co">1</span>One button in every state. Signed out or on a guest account, it signs in through the browser first (as Settings › Account does), then opens Y2.</li>
+      <li><span class="co">2</span>What syncs is answered before you commit, in the row itself: no extra step, no "learn more".</li>
+      <li><span class="co">3</span>The page is absent when the service doesn't offer sync, so released builds look exactly as today.</li>
+    </ol>
+  </div>
+</div>
+
+<div class="frame" id="y2">
+  <h3><span class="id">Y2</span>Save your recovery key</h3>
+  <div class="win">
+    <div class="side">
+      <div class="lights"><i></i><i></i><i></i></div>
+      <div class="items"><div class="nav"><span data-i="arrowL"></span>Back to Library</div><div class="lbl">Settings</div><div class="nav"><span data-i="gear"></span>General</div><div class="nav"><span data-i="network"></span>Harnesses</div><div class="nav"><span data-i="user"></span>Account</div><div class="nav on"><span data-i="sync"></span>Sync</div></div>
+    </div>
+    <div class="main"><div class="settings"><div class="col"><div class="ptitle">Sync</div><div class="gb"><div class="r"><div class="t"><span>Sync your Library across your Macs</span><span class="d">End-to-end encrypted.</span></div><span class="btn primary">Turn on sync</span></div></div></div></div></div>
+    <div class="scrim"><div class="dlg wide" role="dialog" aria-label="Save your recovery key">
+      <div class="h">Save your recovery key</div>
+      <div class="b">It's the only way back in if you lose every Mac. Kitling can't recover it for you.</div>
+      <div class="words" style="position:relative" aria-label="Recovery key, 12 words">
+        <span><b>1</b>orbit</span><span><b>2</b>maple</span><span><b>3</b>tunnel</span>
+        <span><b>4</b>quiet</span><span><b>5</b>fabric</span><span><b>6</b>ladder</span>
+        <span><b>7</b>pilot</span><span><b>8</b>harvest</span><span><b>9</b>ember</span>
+        <span><b>10</b>canvas</span><span><b>11</b>wisdom</span><span><b>12</b>salute</span>
+        <span class="pin" style="right:-9px;top:-9px">1</span>
+      </div>
+      <div><span class="btn ghost"><span data-i="printer"></span>Print</span></div>
+      <div class="f"><span class="sp">1 of 2</span><span class="btn">Cancel</span><span class="btn primary">Continue</span></div>
+    </div></div>
+  </div>
+  <div class="ann">
+    <ol class="notes">
+      <li><span class="co">1</span>Words can't be copied or captured: no Copy, no text selection, and the sheet is hidden from screenshots and screen sharing while open. Clipboard history and Universal Clipboard would spread it.</li>
+      <li><span class="co">2</span>Print opens the system print panel; Save as PDF is in it for people who keep a password manager.</li>
+      <li><span class="co">3</span>VoiceOver reads each word with its number. Esc cancels; nothing has been uploaded yet.</li>
+    </ol>
+  </div>
+</div>
+
+<div class="frame" id="y3">
+  <h3><span class="id">Y3</span>Check your recovery key</h3>
+  <div class="win">
+    <div class="side">
+      <div class="lights"><i></i><i></i><i></i></div>
+      <div class="items"><div class="nav"><span data-i="arrowL"></span>Back to Library</div><div class="lbl">Settings</div><div class="nav"><span data-i="gear"></span>General</div><div class="nav"><span data-i="network"></span>Harnesses</div><div class="nav"><span data-i="user"></span>Account</div><div class="nav on"><span data-i="sync"></span>Sync</div></div>
+    </div>
+    <div class="main"><div class="settings"><div class="col"><div class="ptitle">Sync</div><div class="gb"><div class="r"><div class="t"><span>Sync your Library across your Macs</span><span class="d">End-to-end encrypted.</span></div><span class="btn primary">Turn on sync</span></div></div></div></div></div>
+    <div class="scrim"><div class="dlg wide" role="dialog" aria-label="Check your recovery key">
+      <div class="h">Check your recovery key</div>
+      <div class="b">Type two of the words.</div>
+      <div style="display:grid;grid-template-columns:64px 1fr;gap:8px 10px;align-items:center">
+        <span class="b" style="color:var(--muted-fg)">Word 3</span><div class="input focus"><span>tun<span style="color:var(--muted-fg)">nel</span></span></div>
+        <span class="b" style="color:var(--muted-fg)">Word 9</span><div class="input"></div>
+      </div>
+      <div class="f"><span class="sp">2 of 2</span><span class="btn">Back</span><span class="btn primary dis">Turn on sync <span class="kbd">⌘↩</span></span></div>
+    </div></div>
+  </div>
+  <div class="ann">
+    <ol class="notes">
+      <li><span class="co">1</span>Each field completes from the 2,048-word list, so a typo shows at once and Tab accepts the word.</li>
+      <li><span class="co">2</span>Turn on sync stays disabled until both words match; then ⌘Return works. The sheet closes and Y4 shows the upload.</li>
+    </ol>
+    <div class="states-h">States</div>
+    <div class="states">
+      <div class="st"><span class="lbl">Wrong word</span><div class="input err">tunnels</div><span class="err-t">That's not word 3. Back shows the key again.</span></div>
+    </div>
+  </div>
+</div>
+
+<div class="frame" id="y4">
+  <h3><span class="id">Y4</span>Settings › Sync, on</h3>
+  <div class="win" style="height:640px">
+    <div class="side">
+      <div class="lights"><i></i><i></i><i></i><span class="navs"><span data-i="arrowL"></span><span data-i="arrowR" style="opacity:.4"></span></span></div>
+      <div class="items">
+        <div class="nav"><span data-i="arrowL"></span>Back to Library</div>
+        <div class="lbl">Settings</div>
+        <div class="nav"><span data-i="gear"></span>General</div><div class="nav"><span data-i="network"></span>Harnesses</div><div class="nav"><span data-i="terminal"></span>Agent access</div><div class="nav"><span data-i="globe"></span>Sources</div><div class="nav"><span data-i="palette"></span>Appearance</div><div class="nav"><span data-i="user"></span>Account</div><div class="nav on"><span data-i="sync"></span>Sync</div><div class="nav"><span data-i="info"></span>About</div>
+      </div>
+    </div>
+    <div class="main"><div class="settings" style="padding-top:36px"><div class="col" style="gap:16px">
+      <div class="ptitle">Sync</div>
+      <div class="gb" style="position:relative"><div class="r" role="status"><span class="ok" data-i="checkCircle"></span><div class="t"><span>Up to date</span></div><span class="lead">120 MB of 1 GB</span></div><span class="pin" style="right:-30px;top:13px">1</span></div>
+      <div class="grp"><div class="gt">Macs</div>
+        <div class="gb" style="position:relative">
+          <div class="r"><span class="mac" data-i="laptop"></span><div class="t"><span>Adam's MacBook Pro</span><span class="d">This Mac</span></div></div>
+          <div class="r"><span class="mac" data-i="monitor"></span><div class="t"><span>Studio</span><span class="d">Synced yesterday</span></div><span class="btn">Remove</span></div>
+          <span class="pin" style="right:-30px;top:60px">2</span>
+        </div>
+      </div>
+      <div class="grp"><div class="gt">Recovery key</div>
+        <div class="gb"><div class="r"><div class="t"><span>Made 12 Nov</span><span class="d">Opens your Library if you lose every Mac.</span></div><span class="btn">Make new key</span></div></div>
+      </div>
+      <div class="grp"><div class="gt">Stop syncing</div>
+        <div class="gb" style="position:relative">
+          <div class="r"><div class="t"><span>This Mac</span><span class="d">Your Library stays here.</span></div><span class="btn">Turn off sync</span></div>
+          <div class="r"><div class="t"><span>Server copy</span><span class="d">Your Macs keep their Libraries.</span></div><span class="btn destructive">Delete server copy</span></div>
+          <span class="pin" style="right:-30px;top:60px">3</span>
+        </div>
+      </div>
+    </div></div></div>
+  </div>
+  <div class="ann">
+    <ol class="notes">
+      <li><span class="co">1</span>One status row, the only status on the page. It is a status region for VoiceOver, and says it with an icon and words, never colour alone.</li>
+      <li><span class="co">2</span>Names follow each Mac's Sharing name in System Settings. Remove sits on the row it acts on; This Mac has none (Turn off sync is how it leaves).</li>
+      <li><span class="co">3</span>The same row-and-button pattern as General › Usage history. Only deleting data is red.</li>
+    </ol>
+    <div class="states-h">Status row</div>
+    <div class="states">
+      <div class="st"><span class="lbl">Sending</span><div class="r" style="padding:0"><span class="spinner"></span><div class="t">Sending 4 changes</div></div></div>
+      <div class="st"><span class="lbl">First upload</span><div class="r" style="padding:0"><span class="spinner"></span><div class="t">Uploading 340 of 1,200</div></div><div class="bar"><span style="width:28%"></span></div></div>
+      <div class="st"><span class="lbl">Offline</span><div class="r" style="padding:0"><span class="mac" data-i="pause"></span><div class="t">Offline · 4 changes waiting</div></div></div>
+      <div class="st"><span class="lbl">Missing a record</span><div class="r" style="padding:0"><span class="warn" data-i="alert"></span><div class="t">Waiting for changes from Studio</div></div></div>
+      <div class="st"><span class="lbl">Storage full</span><div class="r" style="padding:0"><span class="warn" data-i="alert"></span><div class="t">Sync paused: storage full</div><span class="btn">Free up space</span></div></div>
+      <div class="st"><span class="lbl">Signed out</span><div class="r" style="padding:0"><span class="warn" data-i="alert"></span><div class="t">Signed out</div><span class="btn primary">Sign in</span></div></div>
+      <div class="st"><span class="lbl">Copied Library</span><div class="r" style="padding:0"><span class="warn" data-i="alert"></span><div class="t"><span>Sync is off on this Mac</span><span class="d">This Library was copied from another Mac.</span></div><span class="btn primary">Add this Mac</span></div></div>
+      <div class="st"><span class="lbl">Added with the recovery key</span><div class="r" style="padding:0"><span class="warn" data-i="alert"></span><div class="t"><span>Studio joined with the recovery key</span><span class="d">Not you? Remove it.</span></div><span class="btn">Remove</span></div></div>
+      <div class="st"><span class="lbl">Deletion pending</span><div class="r" style="padding:0"><span class="bad" data-i="alert"></span><div class="t">Server copy deletes 2 Dec</div><span class="btn">Cancel</span></div></div>
+    </div>
+  </div>
+</div>
+
+<!-- =============================================================== ADD A MAC -->
+<h2 class="sec" id="add">Add a Mac</h2>
+<p class="sec-lede">The new Mac shows a code; you type it on a Mac you already use. Typing makes you look at the new Mac, so nobody approves by habit, and the code proves the service didn't swap a key.</p>
+
+<div class="frame" id="y6">
+  <h3><span class="id">Y6</span>New Mac: Setup, step 1</h3>
+  <div class="win">
+    <div class="main">
+      <div class="lights"><i></i><i></i><i></i></div>
+      <div class="setup" style="padding-top:0">
+        <div class="logo"><span class="fox"></span>Kitling</div>
+        <div class="steps"><i class="on"></i><i></i><i></i><span>1 of 3</span></div>
+        <h1>Which AI harnesses should share your Library?</h1>
+        <div class="sub">Each one gets the same skills, agents, and commands.</div>
+        <div class="body">
+          <div style="display:flex;flex-direction:column;gap:8px" aria-label="Harness choices, unchanged"><div class="skel"></div><div class="skel" style="width:80%"></div></div>
+          <div style="display:flex;gap:6px;align-items:center;color:var(--muted-fg)"><span data-i="info"></span>Change any time in <span style="color:var(--fg)">Settings → Harnesses.</span></div>
+          <div class="r" style="padding:0;gap:10px;position:relative"><span>Moving from another Mac?</span><span class="btn">Sync from another Mac</span><span class="btn">Import a Library file</span><span class="pin" style="left:-28px;top:4px">1</span></div>
+        </div>
+        <div class="foot"><span class="btn sp">Set up later</span><span class="btn primary lg">Continue <span class="kbd">⌘↩</span></span></div>
+      </div>
+    </div>
+  </div>
+  <div class="ann">
+    <ol class="notes">
+      <li><span class="co">1</span>Today's Setup screen with one added button beside Import a Library file. No new welcome screen to learn. Without sync on offer, the row is exactly today's.</li>
+      <li><span class="co">2</span>Sync from another Mac signs in through the browser, then shows Y7. After the download, Setup carries on here: harnesses stay a per-Mac choice.</li>
+    </ol>
+  </div>
+</div>
+
+<div class="frame" id="y7">
+  <h3><span class="id">Y7</span>New Mac: show the code</h3>
+  <div class="win">
+    <div class="main">
+      <div class="lights"><i></i><i></i><i></i></div>
+      <div class="setup" style="padding-top:0">
+        <div class="logo"><span class="fox"></span>Kitling</div>
+        <h1 style="margin-top:40px">Type this code on your other Mac</h1>
+        <div class="sub">Open Kitling on a Mac that already syncs. It will ask for this code.</div>
+        <div class="body" style="align-items:center;justify-content:center;gap:18px;padding-bottom:24px">
+          <div class="codebig" aria-label="Code: 4 1 7, 9 0 2" style="position:relative">417 902<span class="pin" style="right:-34px;top:6px">1</span></div>
+          <div class="r" style="padding:0;color:var(--muted-fg)"><span class="spinner"></span>Waiting for your other Mac</div>
+        </div>
+        <div class="foot"><span class="btn sp">Back</span><span class="btn" style="position:relative">Use recovery key instead<span class="pin" style="right:-10px;top:-12px">2</span></span></div>
+      </div>
+    </div>
+  </div>
+  <div class="ann">
+    <ol class="notes">
+      <li><span class="co">1</span>The code is the only thing to act on, so it is the largest thing on screen. VoiceOver reads it digit by digit.</li>
+      <li><span class="co">2</span>For when no other Mac is at hand (Y10).</li>
+    </ol>
+    <div class="states-h">States</div>
+    <div class="states">
+      <div class="st"><span class="lbl">After 10 minutes</span><div class="r" style="padding:0"><div class="t">This code expired</div><span class="btn primary">Get a new code</span></div></div>
+      <div class="st"><span class="lbl">Declined on the other Mac</span><div class="r" style="padding:0"><div class="t">Studio didn't add this Mac</div><span class="btn">Try again</span></div></div>
+      <div class="st"><span class="lbl">Added</span><span>Goes straight to Y11</span></div>
+    </div>
+  </div>
+</div>
+
+<div class="frame" id="y8">
+  <h3><span class="id">Y8</span>Other Mac: type the code</h3>
+  <div class="win">
+    <div class="side">
+      <div class="lights"><i></i><i></i><i></i></div>
+      <div class="items"><div class="nav on"><span data-i="grid"></span>All resources</div><div class="nav"><span data-i="message"></span>Prompts</div><div class="nav"><span data-i="folder"></span>Contexts</div><div class="nav"><span data-i="globe"></span>Discover</div><div class="rule"></div><div class="nav"><span data-i="chart"></span>Usage</div><div class="nav"><span data-i="flask"></span>Evals</div></div>
+      <div class="foot"><span data-i="gear"></span><span data-i="help"></span></div>
+    </div>
+    <div class="main" style="background:var(--list)"><div class="toolbar"><span data-i="plus"></span>Filters</div></div>
+    <div class="scrim"><div class="dlg" role="dialog" aria-label="Add a Mac">
+      <div class="h">Add a Mac to sync</div>
+      <div class="b">A Mac named “MacBook Air” asked just now. Type the code it shows.</div>
+      <div class="digits" style="margin:8px 0 2px;position:relative" aria-label="Code, 6 digits"><span>4</span><span>1</span><span>7</span><span class="gap"></span><span>9</span><span class="focus"></span><span></span><span class="pin" style="right:-4px;top:-10px">1</span></div>
+      <div class="f"><span class="sp"></span><span class="btn">Don't add</span><span class="btn primary dis">Add Mac <span class="kbd">⌘↩</span></span></div>
+    </div></div>
+  </div>
+  <div class="ann">
+    <ol class="notes">
+      <li><span class="co">1</span>The name comes from the new Mac and isn't trusted, so it is quoted and only the code decides. Add Mac enables at six digits; then Touch ID (Y9).</li>
+      <li><span class="co">2</span>Opens over whichever Kitling window is in front, or from the notification in Y9. Esc is Don't add.</li>
+    </ol>
+    <div class="states-h">States</div>
+    <div class="states">
+      <div class="st"><span class="lbl">Wrong code</span><span class="err-t">That code doesn't match. Check the other Mac.</span><span class="d" style="color:var(--muted-fg)">After 3 tries the request is cancelled.</span></div>
+      <div class="st"><span class="lbl">Account full (3 Macs)</span><span>Remove a Mac to add “MacBook Air”.</span><div class="r" style="padding:0"><span class="mac" data-i="monitor"></span><div class="t"><span>Old iMac</span><span class="d">Synced in May</span></div><span class="btn">Remove</span></div></div>
+    </div>
+  </div>
+</div>
+
+<div class="frame" id="y9">
+  <h3><span class="id">Y9</span>Other Mac: notification and Touch ID</h3>
+  <div class="desk">
+    <div class="menubar"><b></b><span style="font-weight:600"></span><span>Kitling</span><span>File</span><span>Edit</span><span>Window</span></div>
+    <div class="notif"><div class="appicon"><span class="fox"></span></div><div style="display:flex;flex-direction:column;min-width:0"><b>Kitling</b><span>“MacBook Air” wants to sync</span><span style="color:var(--muted-fg);font-size:12px">Click to type its code</span></div><span class="pin" style="left:-8px;top:-8px">1</span></div>
+    <div class="sysdlg">
+      <span class="fp" data-i="fingerprint" data-size="44"></span>
+      <b>Kitling</b>
+      <span style="font-size:12px">Kitling is trying to add a Mac to sync.</span>
+      <span style="font-size:12px;color:var(--muted-fg)">Touch ID or enter your password to allow this.</span>
+      <div class="bt"><span class="btn">Use Password</span><span class="btn">Cancel</span></div>
+      <span class="pin" style="right:-8px;top:-8px">2</span>
+    </div>
+  </div>
+  <div class="ann">
+    <ol class="notes">
+      <li><span class="co">1</span>The only sync notification, and only when Kitling isn't the front app. Synced changes never notify.</li>
+      <li><span class="co">2</span>The system's own prompt (LocalAuthentication); Kitling supplies only “add a Mac to sync”. The same check guards Remove, Make new key and Delete server copy.</li>
+    </ol>
+  </div>
+</div>
+
+<div class="frame" id="y10">
+  <h3><span class="id">Y10</span>New Mac: recovery key instead</h3>
+  <div class="win">
+    <div class="main">
+      <div class="lights"><i></i><i></i><i></i></div>
+      <div class="setup" style="padding-top:0">
+        <div class="logo"><span class="fox"></span>Kitling</div>
+        <h1 style="margin-top:40px">Enter your recovery key</h1>
+        <div class="sub">The 12 words you saved when you turned on sync.</div>
+        <div class="body" style="position:relative">
+          <div class="wfields">
+            <div class="input"><span class="n">1</span>orbit</div><div class="input"><span class="n">2</span>maple</div><div class="input"><span class="n">3</span>tunnel</div>
+            <div class="input"><span class="n">4</span>quiet</div><div class="input"><span class="n">5</span>fabric</div><div class="input"><span class="n">6</span>ladder</div>
+            <div class="input"><span class="n">7</span>pilot</div><div class="input focus"><span class="n">8</span><span>har<span style="color:var(--muted-fg)">vest</span></span></div><div class="input"><span class="n">9</span></div>
+            <div class="input"><span class="n">10</span></div><div class="input"><span class="n">11</span></div><div class="input"><span class="n">12</span></div>
+          </div>
+          <span class="pin" style="left:-28px;top:26px">1</span>
+        </div>
+        <div class="foot"><span class="btn sp">Back</span><span class="btn primary lg dis">Continue <span class="kbd">⌘↩</span></span></div>
+      </div>
+    </div>
+  </div>
+  <div class="ann">
+    <ol class="notes">
+      <li><span class="co">1</span>Pasting all 12 words fills every field. Space or Tab accepts a completed word and moves on.</li>
+      <li><span class="co">2</span>Continue asks for Touch ID, then every other Mac shows “joined with the recovery key” (Y4) so a stranger can't slip in quietly.</li>
+    </ol>
+    <div class="states-h">States</div>
+    <div class="states">
+      <div class="st"><span class="lbl">Wrong key</span><span class="err-t">This key doesn't open this account's Library.</span></div>
+      <div class="st"><span class="lbl">Account full</span><span>Asks to remove a Mac first, as in Y8.</span></div>
+    </div>
+  </div>
+</div>
+
+<div class="frame" id="y11">
+  <h3><span class="id">Y11</span>New Mac: getting your Library</h3>
+  <div class="win">
+    <div class="main">
+      <div class="lights"><i></i><i></i><i></i></div>
+      <div class="setup" style="padding-top:0">
+        <div class="logo"><span class="fox"></span>Kitling</div>
+        <h1 style="margin-top:40px">Getting your Library</h1>
+        <div class="sub">This Mac was added. Your skills arrive with their history.</div>
+        <div class="body" style="max-width:440px;gap:8px">
+          <div class="bar" role="progressbar" aria-valuenow="62" aria-valuemin="0" aria-valuemax="100"><span style="width:62%"></span></div>
+          <span style="color:var(--muted-fg)">48 MB of 120 MB</span>
+        </div>
+        <div class="foot"><span class="sp"></span><span class="btn primary lg dis">Continue <span class="kbd">⌘↩</span></span></div>
+      </div>
+    </div>
+  </div>
+  <div class="ann">
+    <ol class="notes">
+      <li><span class="co">1</span>Continue enables when the download finishes and returns to Setup (Y6): choose this Mac's harnesses, then its existing harness skills are adopted, as on any first start.</li>
+      <li><span class="co">2</span>Followed sources are fetched again at their pins in the background; they never hold up Continue.</li>
+    </ol>
+    <div class="states-h">States</div>
+    <div class="states">
+      <div class="st"><span class="lbl">Offline midway</span><span>Offline · resumes when you're back</span></div>
+    </div>
+  </div>
+</div>
+
+<!-- =============================================================== EVERYDAY -->
+<h2 class="sec" id="everyday">Everyday</h2>
+<p class="sec-lede">Sync stays out of sight. It surfaces only for a choice only you can make.</p>
+
+<div class="frame" id="y5">
+  <h3><span class="id">Y5</span>Sync needs you</h3>
+  <div class="win">
+    <div class="side">
+      <div class="lights"><i></i><i></i><i></i><span class="navs"><span data-i="panel"></span><span data-i="arrowL"></span><span data-i="arrowR" style="opacity:.4"></span><span data-i="pen"></span><span data-i="search"></span></span></div>
+      <div class="items"><div class="nav on"><span data-i="grid"></span>All resources</div><div class="nav"><span data-i="message"></span>Prompts</div><div class="nav"><span data-i="folder"></span>Contexts</div><div class="nav"><span data-i="globe"></span>Discover</div><div class="lbl">Projects</div><div class="nav"><span data-i="plus"></span>Add project</div><div class="rule"></div><div class="nav"><span data-i="chart"></span>Usage</div><div class="nav"><span data-i="flask"></span>Evals</div></div>
+      <div class="foot">
+        <span data-i="gear"></span><span data-i="help"></span>
+        <span style="position:relative;display:inline-flex"><span data-i="sync"></span><span class="dot"></span></span>
+        <span class="tip" style="left:22px;top:-26px">Sync paused: storage full</span>
+        <span class="pin" style="left:104px;top:10px">1</span>
+      </div>
+    </div>
+    <div class="main" style="background:var(--list)"><div class="toolbar"><span data-i="plus"></span>Filters<span style="margin-left:auto" data-i="search"></span>Recently used · 30 days</div>
+      <div class="li"><span data-i="cap"></span><div class="tx"><div class="nm">API Design</div><div class="ds">Review an HTTP or library API for consistency.</div></div></div>
+      <div class="li"><span data-i="cap"></span><div class="tx"><div class="nm">Code Review</div><div class="ds">Review a change for correctness and tests.</div></div></div>
+      <div class="li"><span data-i="cap"></span><div class="tx"><div class="nm">Commit Message</div><div class="ds">Write a focused commit message from a diff.</div></div></div>
+    </div>
+  </div>
+  <div class="ann">
+    <ol class="notes">
+      <li><span class="co">1</span>A sync mark beside Settings and Help, shown only while something needs you; its tooltip says what. Clicking opens Settings › Sync with the answer in the status row (Y4).</li>
+      <li><span class="co">2</span>It appears for: signed out, storage full, a copied Library, a Mac that joined with the recovery key, a pending deletion. Never for normal syncing, offline, or a conflict (conflicts are marked on the Resource, Y12).</li>
+    </ol>
+  </div>
+</div>
+
+<div class="frame" id="y12">
+  <h3><span class="id">Y12</span>Changed on two Macs</h3>
+  <div class="win">
+    <div class="side" style="width:160px">
+      <div class="lights"><i></i><i></i><i></i></div>
+      <div class="items"><div class="nav on"><span data-i="grid"></span>All resources</div><div class="nav"><span data-i="message"></span>Prompts</div><div class="nav"><span data-i="folder"></span>Contexts</div><div class="nav"><span data-i="globe"></span>Discover</div><div class="rule"></div><div class="nav"><span data-i="chart"></span>Usage</div><div class="nav"><span data-i="flask"></span>Evals</div></div>
+      <div class="foot"><span data-i="gear"></span><span data-i="help"></span></div>
+    </div>
+    <div class="listpane">
+      <div class="toolbar"><span data-i="plus"></span>Filters</div>
+      <div class="li"><span data-i="cap"></span><div class="tx"><div class="nm">Code Review</div><div class="ds">Review a change for correctness and tests.</div></div></div>
+      <div class="li sel" style="position:relative"><span data-i="cap"></span><div class="tx"><div class="nm">Release Notes<span class="mark">• Changed on two Macs</span></div><div class="ds">Summarize merged changes for customers.</div></div><span class="pin" style="left:-9px;top:10px">1</span></div>
+      <div class="li"><span data-i="cap"></span><div class="tx"><div class="nm">SQL Review</div><div class="ds">Check migrations and queries for safety.</div></div></div>
+      <div class="li"><span data-i="cap"></span><div class="tx"><div class="nm">Test Plan<span class="mark quiet">Too large to sync</span></div><div class="ds">Turn a feature into a prioritized test plan.</div></div></div>
+    </div>
+    <div class="main">
+      <div class="detail">
+        <div class="dhead"><span class="icobox" data-i="cap"></span><span class="name">Release Notes</span><span>Edit</span><span data-i="more"></span><span data-i="x"></span></div>
+        <div class="card" style="position:relative">
+          <div>Release Notes changed on this Mac and on Studio</div>
+          <div style="color:var(--muted-fg)">Both edited SKILL.md. Your harnesses get this Mac's version until you choose.</div>
+          <div class="row"><span class="btn">Keep this Mac's</span><span class="btn">Keep Studio's</span><a class="btn ghost" style="text-decoration:none">Compare</a></div>
+          <span class="pin" style="right:-8px;top:-8px">2</span>
+        </div>
+        <div class="meta"><span>Versions</span><a>6 versions · changed today</a></div>
+        <div class="prose"><div class="lbl">When agents use this</div>Summarize merged changes into customer-facing release notes.</div>
+      </div>
+    </div>
+  </div>
+  <div class="ann">
+    <ol class="notes">
+      <li><span class="co">1</span>The same row mark as “• Wants more tools”, in words, so it isn't colour alone. “Too large to sync” is plain muted text: nothing is wrong on this Mac.</li>
+      <li><span class="co">2</span>The existing decision card, as for tool approvals. Buttons name the Mac, not “this one / that one”. Compare opens Version history with the two side by side; the other version stays in history.</li>
+      <li><span class="co">3</span>Edits to different files merge silently and never reach this card. Deleted on one Mac: “Release Notes was deleted on Studio and changed here”, with Keep it and Delete it.</li>
+    </ol>
+  </div>
+</div>
+
+<div class="frame" id="y13">
+  <h3><span class="id">Y13</span>Confirmations</h3>
+  <div class="win" style="height:auto;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0">
+    <div style="position:relative;height:220px;background:var(--bg)"><div class="scrim" style="padding-top:26px"><div class="dlg" style="width:340px"><div class="h">Remove Studio from sync?</div><div class="b">Studio keeps what it has but gets no new changes.</div><div class="f"><span class="sp"></span><span class="btn">Cancel</span><span class="btn destructive">Remove</span></div></div></div></div>
+    <div style="position:relative;height:220px;background:var(--bg)"><div class="scrim" style="padding-top:26px"><div class="dlg" style="width:340px"><div class="h">Turn off sync on this Mac?</div><div class="b">Your Library stays here. Your other Macs keep syncing.</div><div class="f"><span class="sp"></span><span class="btn">Cancel</span><span class="btn primary">Turn off sync</span></div></div></div></div>
+    <div style="position:relative;height:220px;background:var(--bg)"><div class="scrim" style="padding-top:26px"><div class="dlg" style="width:340px"><div class="h">Delete the server copy?</div><div class="b">It's deleted on 2 Dec; you can cancel until then. Your Macs keep their Libraries.</div><div class="f"><span class="sp"></span><span class="btn">Cancel</span><span class="btn destructive">Delete server copy</span></div></div></div></div>
+    <div style="position:relative;height:220px;background:var(--bg)"><div class="scrim" style="padding-top:26px"><div class="dlg" style="width:340px"><div class="h">Make a new recovery key?</div><div class="b">Your current key stops working. You'll save the new one next.</div><div class="f"><span class="sp"></span><span class="btn">Cancel</span><span class="btn primary">Make new key</span></div></div></div></div>
+  </div>
+  <div class="ann">
+    <ol class="notes">
+      <li><span class="co">1</span>The app's own dialog, as “Delete Code Review everywhere?”: a question, one line of consequence, Cancel and the verb.</li>
+      <li><span class="co">2</span>Red only where data goes away. Turn off sync deletes nothing, so it isn't red.</li>
+      <li><span class="co">3</span>Esc is Cancel; Return never confirms a red button. Remove, Delete and Make new key then ask for Touch ID (Y9).</li>
+    </ol>
+  </div>
+</div>
+
+<!-- =============================================================== IDENTITY -->
+<h2 class="sec" id="shares">What a Mac shares</h2>
+<p class="sec-lede">A Mac is its sync key pair, not its hardware. The Macs list in Y4 shows only what's encrypted below.</p>
+<table class="info">
+  <tr><th>Field</th><th>Where it comes from</th><th>Who can read it</th></tr>
+  <tr><td>Sync id</td><td>A hash of the Mac's signing public key</td><td>Your Macs and the Kitling service</td></tr>
+  <tr><td>Public keys</td><td>Made on the Mac; the private halves never leave its Keychain</td><td>Your Macs and the Kitling service</td></tr>
+  <tr><td>Last synced</td><td>The service's clock</td><td>Your Macs and the Kitling service</td></tr>
+  <tr><td>Name, e.g. Adam's MacBook Pro</td><td>The Mac's Sharing name in System Settings</td><td>Your Macs only, encrypted</td></tr>
+  <tr><td>Kind: MacBook, iMac, Mac mini, Mac Studio or Mac Pro</td><td>The model identifier, turned into a kind on the Mac</td><td>Your Macs only, encrypted</td></tr>
+  <tr><td>Kitling version; when and how it was added</td><td>The app and the device list</td><td>Your Macs only, encrypted</td></tr>
+  <tr><td>Serial number, hardware UUID, network addresses, user name, home folder</td><td>Never read</td><td>No one</td></tr>
+</table>
+</div>
+
+<script>
+(function () {
+  var FOX = '<svg viewBox="0 0 256 256" aria-hidden="true" width="100%" height="100%"><g transform="translate(14 14) translate(-210 -202)"><path d="M245 359 C223 337 208 298 212 269 Q213 257 225 258 C250 260 274 271 292 282 Q308 274 327 271 C336 241 355 216 377 204 Q383 200 388 208 C407 236 420 277 410 306 Q419 317 431 322 C424 351 400 376 368 390 Q348 402 323 407 C288 406 257 397 238 382 Q235 380 239 375 Z" fill="#FF641F"/><path d="M229 280 Q250 286 268 303 Q257 320 250 341 C238 323 230 302 229 280 Z M361 271 Q367 246 381 229 C391 246 398 269 397 292 Q381 277 361 271 Z" fill="#FFF8ED"/><path d="M250 379 C263 368 265 345 281 334 C304 319 324 340 338 357 C350 354 351 334 358 319 C366 303 378 301 388 310 Q407 329 420 328 C411 350 391 372 364 385 Q341 399 322 399 C292 399 267 391 250 379 Z" fill="#FFF8ED"/><path d="M294 345 C301 341 312 347 317 356 C322 366 310 371 302 368 C294 366 290 352 294 345 Z M370 329 C372 320 381 317 387 323 C392 329 391 341 386 345 C378 352 366 345 370 329 Z" fill="#4B2515"/><path d="M341 358 Q350 353 357 355 Q363 357 359 363 Q355 369 351 369 Q344 366 339 363 Q337 360 341 358 Z" fill="#4B2515"/><path d="M351 367 Q353 378 344 377 Q340 377 338 375" fill="none" stroke="#4B2515" stroke-width="5" stroke-linecap="round"/></g></svg>';
+  var I = {
+    arrowL: '<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>',
+    arrowR: '<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>',
+    gear: '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>',
+    network: '<rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/><path d="M12 12V8"/>',
+    terminal: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="m7 11 2-2-2-2"/><path d="M11 13h4"/>',
+    globe: '<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>',
+    palette: '<circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.93 0 1.65-.75 1.65-1.69 0-.44-.18-.84-.44-1.13-.29-.29-.44-.65-.44-1.13a1.64 1.64 0 0 1 1.67-1.67h2c3.05 0 5.55-2.5 5.55-5.55C21.97 6.01 17.46 2 12 2z"/>',
+    user: '<circle cx="12" cy="8" r="5"/><path d="M20 21a8 8 0 0 0-16 0"/>',
+    info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
+    sync: '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>',
+    laptop: '<path d="M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m16 0H4m16 0 1.28 2.55a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L4 16"/>',
+    monitor: '<rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8M12 17v4"/>',
+    printer: '<path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M6 9V3h12v6"/><rect x="6" y="14" width="12" height="8" rx="1"/>',
+    checkCircle: '<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>',
+    alert: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+    pause: '<circle cx="12" cy="12" r="10"/><path d="M10 15V9M14 15V9"/>',
+    cap: '<path d="M21.42 10.92a1 1 0 0 0-.02-1.84L12.83 5.18a2 2 0 0 0-1.66 0L2.6 9.08a1 1 0 0 0 0 1.83l8.57 3.91a2 2 0 0 0 1.66 0z"/><path d="M22 10v6"/><path d="M6 12.5V16a6 3 0 0 0 12 0v-3.5"/>',
+    grid: '<rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/>',
+    message: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
+    folder: '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
+    chart: '<path d="M3 3v18h18"/><path d="M18 17V9M13 17V5M8 17v-3"/>',
+    flask: '<path d="M9 3h6M10 3v7.4a2 2 0 0 1-.6 1.4L4 18a2 2 0 0 0 1.4 3.4h13.2A2 2 0 0 0 20 18l-5.4-6.2a2 2 0 0 1-.6-1.4V3"/>',
+    help: '<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/>',
+    plus: '<path d="M5 12h14M12 5v14"/>',
+    x: '<path d="M18 6 6 18M6 6l12 12"/>',
+    more: '<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>',
+    search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+    panel: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/>',
+    pen: '<path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.4 2.6a2 2 0 1 1 3 3L12 15l-4 1 1-4Z"/>',
+    fingerprint: '<path d="M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4"/><path d="M14 13.12c0 2.38 0 6.38-1 8.88"/><path d="M17.29 21.02c.12-.6.43-2.3.5-3.02"/><path d="M2 12a10 10 0 0 1 18-6"/><path d="M2 16h.01"/><path d="M21.8 16c.2-2 .13-5.35 0-6"/><path d="M5 19.5C5.5 18 6 15 6 12a6 6 0 0 1 .34-2"/><path d="M8.65 22c.21-.66.45-1.32.57-2"/><path d="M9 6.8a6 6 0 0 1 9 5.2v2"/>'
+  };
+  document.querySelectorAll('[data-i]').forEach(function (el) {
+    var s = el.getAttribute('data-size') || 16;
+    el.classList.add('ic');
+    el.innerHTML = '<svg viewBox="0 0 24 24" width="' + s + '" height="' + s + '" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + I[el.getAttribute('data-i')] + '</svg>';
+  });
+  document.querySelectorAll('.fox').forEach(function (el) { el.innerHTML = FOX; if (!el.style.width) { el.style.width = '24px'; el.style.height = '24px'; } el.style.display = 'inline-block'; });
+
+  var root = document.documentElement, items = document.querySelectorAll('#themeSeg [data-t]');
+  function apply(t) {
+    if (t === 'auto') root.removeAttribute('data-theme'); else root.setAttribute('data-theme', t);
+    items.forEach(function (el) { var on = el.getAttribute('data-t') === t; el.classList.toggle('on', on); el.setAttribute('aria-checked', on ? 'true' : 'false'); el.tabIndex = on ? 0 : -1; });
+    try { localStorage.setItem('kitling-wire-theme', t); } catch (e) {}
+  }
+  var saved = 'auto'; try { saved = localStorage.getItem('kitling-wire-theme') || 'auto'; } catch (e) {}
+  apply(saved);
+  items.forEach(function (el, i) {
+    el.addEventListener('click', function () { apply(el.getAttribute('data-t')); });
+    el.addEventListener('keydown', function (e) {
+      var n = null;
+      if (e.key === 'ArrowRight' || e.key === 'ArrowDown') n = items[(i + 1) % items.length];
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') n = items[(i + items.length - 1) % items.length];
+      if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); apply(el.getAttribute('data-t')); }
+      if (n) { e.preventDefault(); apply(n.getAttribute('data-t')); n.focus(); }
+    });
+  });
+})();
+</script>
+</body>
+</html>

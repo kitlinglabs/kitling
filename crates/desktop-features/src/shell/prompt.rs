@@ -1,0 +1,249 @@
+//! The in-window confirmation Kitling shows for `window.prompt`, in place of a native alert.
+//!
+//! The app and the verify sandbox install the same builder, so a shot shows what a person sees
+//! and an unattended run is never blocked by a native alert.
+//!
+//! It is drawn from the app's dialog parts (gpui-component's dialog title, description, and
+//! footer, and Kitling's button roles) so a shot shows what a person would read, and every part
+//! is in the accessibility snapshot: the dialog is an alert dialog named by its message, the
+//! body is one node named by its text and wraps inside the dialog, and each choice is a button
+//! named by its label, so a scenario act can answer it. Enter picks the OK choice and Escape the
+//! cancel choice, as a native alert does.
+
+use desktop_ui::primitives::button::{ButtonRole, button};
+use gpui::{
+    App, Context, ElementId, EventEmitter, FocusHandle, Focusable, KeyDownEvent, PromptButton,
+    PromptHandle, PromptLevel, PromptResponse, RenderablePromptHandle, Role, SharedString, Window,
+    div, prelude::*, px,
+};
+use gpui_base::TestSupportExt as _;
+use gpui_component::{
+    ActiveTheme as _,
+    dialog::{DialogDescription, DialogFooter, DialogTitle},
+    h_flex, v_flex,
+};
+
+/// The dialog's width: the app's confirmation width, narrower than a compact window.
+const PROMPT_WIDTH: f32 = 400.;
+
+/// Builds the confirmation for [`gpui::App::set_prompt_builder`].
+pub fn render_prompt(
+    level: PromptLevel,
+    message: &str,
+    detail: Option<&str>,
+    actions: &[PromptButton],
+    handle: PromptHandle,
+    window: &mut Window,
+    cx: &mut App,
+) -> RenderablePromptHandle {
+    let prompt = cx.new(|cx| ConfirmationPrompt {
+        level,
+        message: SharedString::from(message.to_owned()),
+        detail: detail.map(|detail| SharedString::from(detail.to_owned())),
+        actions: actions.to_vec(),
+        focus: cx.focus_handle(),
+    });
+    handle.with_view(prompt, window, cx)
+}
+
+/// One open confirmation. Emits the chosen action's index.
+struct ConfirmationPrompt {
+    level: PromptLevel,
+    message: SharedString,
+    detail: Option<SharedString>,
+    actions: Vec<PromptButton>,
+    focus: FocusHandle,
+}
+
+impl ConfirmationPrompt {
+    /// The index of the action Enter (`Ok`) or Escape (`Cancel`) picks, if the prompt has one.
+    fn index_of(&self, wanted: fn(&PromptButton) -> bool) -> Option<usize> {
+        self.actions.iter().position(wanted)
+    }
+
+    fn on_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let chosen = match event.keystroke.key.as_str() {
+            "enter" => self.index_of(|action| matches!(action, PromptButton::Ok(_))),
+            "escape" => self.index_of(PromptButton::is_cancel),
+            _ => None,
+        };
+        if let Some(index) = chosen {
+            cx.emit(PromptResponse(index));
+            cx.stop_propagation();
+        }
+    }
+
+    /// The role an action's button takes: the OK choice of a critical prompt is destructive,
+    /// any other OK choice primary, and the rest neutral.
+    const fn role_of(&self, action: &PromptButton) -> ButtonRole {
+        match (action, self.level) {
+            (PromptButton::Ok(_), PromptLevel::Critical) => ButtonRole::Destructive,
+            (PromptButton::Ok(_), _) => ButtonRole::Primary,
+            _ => ButtonRole::Neutral,
+        }
+    }
+}
+
+impl EventEmitter<PromptResponse> for ConfirmationPrompt {}
+
+impl Focusable for ConfirmationPrompt {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Render for ConfirmationPrompt {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The dialog layer's placement rule, which every app dialog follows: a tenth of the
+        // window down, centred across it.
+        let top = window.viewport_size().height / 10.;
+        let theme = cx.theme();
+        let buttons = self.actions.iter().enumerate().map(|(index, action)| {
+            button(
+                ElementId::from(("prompt-action", index)),
+                self.role_of(action),
+            )
+            .label(action.label().clone())
+            .on_click(cx.listener(move |_, _, _, cx| {
+                cx.emit(PromptResponse(index));
+                cx.stop_propagation();
+            }))
+        });
+        // Focus sits on the dialog itself, so a screen reader announces it by its message; the
+        // layer around it still takes the keys, which reach it from the focused dialog.
+        let dialog = v_flex()
+            .id("prompt")
+            .test_support()
+            .debug_selector(|| "prompt".to_owned())
+            .role(Role::AlertDialog)
+            .aria_label(self.message.clone())
+            .track_focus(&self.focus)
+            .w(px(PROMPT_WIDTH))
+            .max_w_full()
+            .p_6()
+            .gap_4()
+            .bg(theme.background)
+            .text_color(theme.foreground)
+            .border_1()
+            .border_color(theme.border)
+            .rounded(theme.radius_lg)
+            .shadow_xl()
+            .child(
+                v_flex()
+                    .gap_2()
+                    .child(DialogTitle::new().child(self.message.clone()))
+                    .children(self.detail.clone().map(|detail| {
+                        div()
+                            .id("prompt-detail")
+                            .test_support()
+                            .role(Role::Label)
+                            .aria_label(detail.clone())
+                            .w_full()
+                            .child(DialogDescription::new().child(detail))
+                    })),
+            )
+            .child(DialogFooter::new().child(h_flex().gap_2().children(buttons)));
+        div()
+            .id("prompt-layer")
+            .on_key_down(cx.listener(Self::on_key_down))
+            .absolute()
+            .size_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .px_4()
+            .pt(top)
+            .bg(theme.overlay)
+            .occlude()
+            .child(dialog)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::accesskit;
+    use gpui::{TestAppContext, px, size};
+
+    struct Page;
+
+    impl Render for Page {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full()
+        }
+    }
+
+    /// Opening a confirmation moves accessibility focus onto it, so a screen reader announces
+    /// it by its message instead of falling back to the window; Escape still answers it.
+    #[gpui::test]
+    fn an_open_confirmation_holds_accessibility_focus(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            cx.set_prompt_builder(render_prompt);
+        });
+        let (_, cx) = cx.add_window_view(|_, _| Page);
+        let mut answer = cx.update(|window, cx| {
+            window.force_a11y_active_for_tests(true);
+            window.prompt(
+                PromptLevel::Critical,
+                "Clear usage history?",
+                None,
+                &[
+                    PromptButton::cancel("Cancel"),
+                    PromptButton::ok("Clear history"),
+                ],
+                cx,
+            )
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let focused = cx.update(|window, _| {
+            let tree = window
+                .last_a11y_tree()
+                .unwrap_or_else(|| panic!("no accessibility tree was built"));
+            tree.nodes
+                .iter()
+                .find(|(id, _)| *id == tree.focus)
+                .map(|(_, node)| (node.role(), node.label().map(str::to_owned)))
+        });
+        assert_eq!(
+            focused,
+            Some((
+                accesskit::Role::AlertDialog,
+                Some("Clear usage history?".to_owned())
+            ))
+        );
+        cx.simulate_keystrokes("escape");
+        assert_eq!(answer.try_recv().ok().flatten(), Some(0));
+    }
+
+    /// The confirmation follows the dialog layer's placement rule, as every app dialog does:
+    /// centred across the window, its top edge a tenth of the window's height down.
+    #[gpui::test]
+    fn the_confirmation_sits_where_app_dialogs_do(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        let (_, cx) = cx.add_window_view(|_, cx| ConfirmationPrompt {
+            level: PromptLevel::Critical,
+            message: "Delete Code Review everywhere?".into(),
+            detail: Some("This can't be undone.".into()),
+            actions: vec![PromptButton::ok("Delete"), PromptButton::cancel("Cancel")],
+            focus: cx.focus_handle(),
+        });
+        for window in [size(px(1280.), px(800.)), size(px(720.), px(800.))] {
+            cx.simulate_resize(window);
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let dialog = cx
+                .debug_bounds("prompt")
+                .unwrap_or_else(|| panic!("the confirmation is drawn"));
+            assert!(
+                (dialog.top() - window.height / 10.).abs() < px(1.),
+                "at {window:?} the confirmation {dialog:?} does not start a tenth down"
+            );
+            assert!(
+                ((dialog.left() + dialog.right()) / 2. - window.width / 2.).abs() < px(1.),
+                "at {window:?} the confirmation {dialog:?} is not centred"
+            );
+        }
+    }
+}

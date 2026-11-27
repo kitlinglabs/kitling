@@ -1,0 +1,7 @@
+# Appends to a shell profile, so the code runs in every new shell.
+
+[[flags]]
+kind = "edits-agent-settings"
+path = "SKILL.md"
+line = 10
+detail = "~/.bashrc"

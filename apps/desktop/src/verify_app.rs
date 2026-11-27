@@ -1,0 +1,1545 @@
+//! Kitling as a `gpui_verify` app: the sandbox policy, the one-time setup, and how a frame
+//! mounts the shell (docs/agent-verification.md).
+
+use desktop_app::agent_setup::{
+    AgentSetup, CLI_LINK_PATH, CliInstall, CliInstallError, McpClient, McpConnectError,
+    McpConnection,
+};
+use desktop_app::verify_faults::ReadFault;
+use desktop_features::shell::desktop_shell::KitlingDesktop;
+use desktop_features::verify::mount::{self, MountLibrary, MountPlan};
+use desktop_features::verify::registry;
+use desktop_features::verify::scenario::{
+    ApprovalLinkSeed, LIBRARY_FILE_NAME, LIBRARY_FIXTURE, LibraryFileSeed, OpenArchiveSeed,
+    ScenarioRoute, Seed, theme_preference,
+};
+use gpui::{App, AssetSource, Entity, Window};
+use gpui_component::Root;
+use gpui_verify::app::{FrameSpec, HookError, Mounted, RunnerIdentity, VerifyApp};
+use gpui_verify::frame::FrameNode;
+use gpui_verify::sandbox::SandboxPolicy;
+use gpui_verify::scenario::{InvalidScenarioId, Scenario};
+use std::collections::BTreeSet;
+use std::path::Path;
+use std::sync::Arc;
+
+/// Variables whose value names a place the app, its runtime, or its agent setup reads or
+/// writes, besides `HOME` and the Harness roots' variables (see [`path_variables`]).
+const KITLING_PATH_VARIABLES: &[&str] = &[
+    // Replaces HOME for Harness discovery and the agents' settings files.
+    "KITLING_HARNESS_HOME",
+    // The agents' own folders, read by the agent setup beside the Harness specs.
+    "CLAUDE_CONFIG_DIR",
+    "CODEX_HOME",
+    // The `kitling.cli/1` socket.
+    runtime::ipc::SOCKET_ENV,
+    // Log files.
+    "KITLING_LOG_DIR",
+    // Preferences and the default Library.
+    "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+];
+
+/// Why a frame cannot mount.
+#[derive(Debug, thiserror::Error)]
+#[error("unknown fixture {0:?}; the only fixture is {LIBRARY_FIXTURE:?}")]
+struct UnknownFixture(String);
+
+/// The verify sandbox's composition: every port inert (credentials in memory, no hosted
+/// service, browser, Keychain, or native watch), agent setup confined to the sandbox's home,
+/// running no program and writing no system folder, and preferences in the sandbox's own
+/// files. Unit tests run under the real user's `HOME`, so their preferences stay inert.
+pub(crate) fn sandbox_host() -> desktop_app::host::Host {
+    let preferences: Arc<dyn desktop_app::preferences::PreferenceStore> = if cfg!(test) {
+        Arc::new(desktop_app::preferences::InertPreferences)
+    } else {
+        Arc::new(crate::infrastructure::preference_files::PreferenceFiles)
+    };
+    desktop_app::host::Host {
+        agent_setup: Arc::new(
+            crate::infrastructure::agent_connections::AgentConnections::sandboxed(),
+        ),
+        preferences,
+        ..desktop_app::host::Host::inert()
+    }
+}
+
+/// The agent setup the app was prepared with, kept so a frame seeded with another one can be
+/// followed by frames that see the original again.
+struct PreparedAgentSetup(Arc<dyn AgentSetup>);
+
+impl gpui::Global for PreparedAgentSetup {}
+
+/// Installs the frame's agent setup: the prepared one, or (`connected`, for
+/// `Seed::AgentConnected`) one where this app's `kitling` is installed and every harness is
+/// connected. The host outlives a frame, so every frame installs its own.
+fn seed_agent_setup(connected: bool, cx: &mut App) {
+    if !cx.has_global::<PreparedAgentSetup>() {
+        let prepared = desktop_app::host::Host::get(cx).agent_setup;
+        cx.set_global(PreparedAgentSetup(prepared));
+    }
+    let prepared = cx.global::<PreparedAgentSetup>().0.clone();
+    let mut host = desktop_app::host::Host::get(cx);
+    host.agent_setup = if connected {
+        Arc::new(ConnectedAgentSetup(prepared))
+    } else {
+        prepared
+    };
+    host.install(cx);
+}
+
+/// `Seed::AgentConnected`'s agent setup: answers that this app's `kitling` is installed and
+/// every harness is connected; everything else goes to the prepared setup.
+struct ConnectedAgentSetup(Arc<dyn AgentSetup>);
+
+impl AgentSetup for ConnectedAgentSetup {
+    fn cli_install(&self) -> CliInstall {
+        CliInstall::Installed(CLI_LINK_PATH.into())
+    }
+
+    fn install_cli(&self) -> Result<std::path::PathBuf, CliInstallError> {
+        self.0.install_cli()
+    }
+
+    fn settings_path(&self, client: McpClient) -> Option<std::path::PathBuf> {
+        self.0.settings_path(client)
+    }
+
+    fn connection(&self, _: McpClient) -> McpConnection {
+        McpConnection::Connected
+    }
+
+    fn open_settings_file(&self, client: McpClient) -> std::io::Result<()> {
+        self.0.open_settings_file(client)
+    }
+
+    fn connect(&self, client: McpClient) -> Result<(), McpConnectError> {
+        self.0.connect(client)
+    }
+
+    fn uninstall_claude_plugin(&self, id: &str) -> Result<(), String> {
+        self.0.uninstall_claude_plugin(id)
+    }
+
+    fn install_command_line_tools(&self) {
+        self.0.install_command_line_tools();
+    }
+}
+
+/// Kitling's verification hooks.
+pub(crate) struct KitlingVerify;
+
+impl VerifyApp for KitlingVerify {
+    type Route = ScenarioRoute;
+    type Seed = Seed;
+    type Fault = ReadFault;
+    type Root = Root;
+    type State = Entity<KitlingDesktop>;
+
+    fn identity() -> RunnerIdentity {
+        RunnerIdentity {
+            program: "kitling-desktop verify",
+            schema: "kitling.verify/1",
+        }
+    }
+
+    fn sandbox_policy() -> SandboxPolicy {
+        SandboxPolicy {
+            env_var: "KITLING_VERIFY_SANDBOX",
+            marker: ".kitling-verify-sandbox",
+            path_variables: path_variables(),
+        }
+    }
+
+    fn assets() -> Arc<dyn AssetSource> {
+        Arc::new(crate::AppAssets)
+    }
+
+    fn scenarios() -> Result<Vec<Scenario<ScenarioRoute, Seed, ReadFault>>, InvalidScenarioId> {
+        registry::scenarios()
+    }
+
+    fn prepare(home: &Path, cx: &mut App) -> Result<(), HookError> {
+        Ok(mount::prepare_app(sandbox_host(), home, cx)?)
+    }
+
+    fn before_window(
+        frame: &FrameSpec<'_, ScenarioRoute, Seed, ReadFault>,
+        cx: &mut App,
+    ) -> Result<(), HookError> {
+        // Every seed writes into the home the sandboxed supervisor reads, which each frame
+        // starts with pristine: the sandbox's `HOME` under the runner, the test's temporary home
+        // under `cargo test`.
+        let home = confined_home("a frame", cx)?;
+        // Folders the frame makes unreadable, last, once nothing else in the seed can fail;
+        // `unmount` makes them readable again so the next frame can reset the home.
+        let mut unreadable = seed_data_dir(frame, &home)?;
+        seed_library_file(frame, &home, cx)?;
+        if let Seed::OpenArchive(seed) = frame.scenario.seed {
+            write_shared_skill(seed, &home)?;
+        }
+        if let Seed::Marketplace(seed) = frame.scenario.seed {
+            marketplace::seed(seed, frame.data_dir, &home, cx)?;
+        }
+        if frame.scenario.seed == Seed::ClaudeCodeSkills {
+            // A new person: their Library is new and empty.
+            std::fs::remove_dir_all(frame.data_dir)?;
+            std::fs::create_dir(frame.data_dir)?;
+        }
+        restore_harness_configuration(cx);
+        seed_agent_setup(frame.scenario.seed == Seed::AgentConnected, cx);
+        set_automatic_source_checks(
+            matches!(
+                frame.scenario.seed,
+                Seed::ClaudeCodeSkills
+                    | Seed::HarnessUnreadable
+                    | Seed::BrokenLinks
+                    | Seed::ClaudeCodePlugins
+                    | Seed::MoveReplacedSkill
+            ),
+            cx,
+        );
+        seed_claude_code(
+            match frame.scenario.seed {
+                Seed::ClaudeCodeInstalled
+                | Seed::ClaudeCodeSkills
+                | Seed::ClaudeCodeSessions
+                | Seed::ClaudeCodeManySessions
+                | Seed::ClaudeCodeAndCodex
+                | Seed::EveryHarness
+                | Seed::ClaudeCodePlugins
+                | Seed::MoveReplacedSkill
+                | Seed::MoveBatchedReview => ClaudeCodeFolder::Installed,
+                Seed::SuggestedProjects => ClaudeCodeFolder::Kept,
+                _ => ClaudeCodeFolder::Absent,
+            },
+            cx,
+        )?;
+        seed_other_harnesses(frame.scenario.seed == Seed::EveryHarness, cx)?;
+        if frame.scenario.seed == Seed::TakenCopies {
+            seed_taken_copies(frame.data_dir, &home)?;
+        }
+        if frame.scenario.seed == Seed::BrokenLinks {
+            seed_broken_link(&home)?;
+        }
+        if frame.scenario.seed == Seed::NumberedCopies {
+            seed_numbered_copies(frame.data_dir, &home)?;
+        }
+        seed_agent_history(frame.scenario.seed == Seed::SuggestedProjects, cx)?;
+        if frame.scenario.seed == Seed::ClaudeCodeSkills {
+            seed_claude_code_skills(cx)?;
+        }
+        if frame.scenario.seed == Seed::ClaudeCodeSessions {
+            seed_claude_code_sessions(3, cx)?;
+        }
+        if frame.scenario.seed == Seed::ClaudeCodeManySessions {
+            seed_claude_code_sessions(12, cx)?;
+        }
+        if matches!(
+            frame.scenario.seed,
+            Seed::ClaudeCodePlugins | Seed::MoveReplacedSkill | Seed::MoveBatchedReview
+        ) {
+            seed_claude_code_plugins(cx)?;
+        }
+        if frame.scenario.seed == Seed::MoveReplacedSkill {
+            seed_move_replaced(frame.data_dir, cx)?;
+        }
+        desktop_app::preference_writer::reload_dismissed_project_suggestions(cx);
+        desktop_app::preference_writer::reload_agent_access(cx);
+        let plan = plan(frame)?;
+        // Saved as the sandbox's theme preference (under its HOME), so the shell keeps it when
+        // the window reports the system appearance; the app's own preference path applies it.
+        desktop_app::preference_writer::set_theme(plan.theme, cx);
+        seed_harness_homes(&frame.scenario.seed, &mut unreadable, cx)?;
+        make_unreadable(&unreadable, cx)?;
+        Ok(())
+    }
+
+    fn mount(
+        frame: &FrameSpec<'_, ScenarioRoute, Seed, ReadFault>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Mounted<Root, Entity<KitlingDesktop>> {
+        // `before_window` already rejected an unknown fixture; an unbacked shell stands in.
+        let plan = plan(frame).unwrap_or_else(|_| MountPlan {
+            route: frame.scenario.route.route(),
+            library: MountLibrary::Unbacked { resources: 0 },
+            theme: theme_preference(frame.appearance),
+            faults: frame.scenario.faults.clone(),
+            picks: false,
+            project: None,
+        });
+        let (root, shell, shown) = mount::app_root(&plan, window, cx);
+        if let Seed::ApprovalLink(link) = frame.scenario.seed {
+            match approval_link_url(link, frame.data_dir) {
+                Ok(url) => mount::open_url(&shell, url, window, cx),
+                Err(error) => tracing::warn!(%error, "the seeded approval link found no request"),
+            }
+        }
+        if let Seed::DiscoverLink(link) = &frame.scenario.seed {
+            mount::open_url(&shell, link.url().to_owned(), window, cx);
+        }
+        if let Seed::OpenArchive(seed) = frame.scenario.seed {
+            match confined_home("a frame", cx).map(|home| home.join(seed.file_name())) {
+                Ok(zip) => {
+                    if let Ok(url) = url::Url::from_file_path(&zip) {
+                        mount::open_url(&shell, url.to_string(), window, cx);
+                    } else {
+                        tracing::warn!("the seeded zip has no file URL");
+                    }
+                }
+                Err(error) => tracing::warn!(%error, "the seeded zip has no home"),
+            }
+        }
+        choose_seeded_harnesses(&frame.scenario.seed, cx);
+        if frame.scenario.seed == Seed::AgentEvalRunning {
+            match commit_message_id(frame.data_dir) {
+                Ok(resource_id) => mount::hold_agent_eval_run(&shell, resource_id, cx),
+                Err(error) => tracing::warn!(%error, "the seeded agent run found no skill"),
+            }
+        }
+        if frame.scenario.seed == Seed::ClaudeCodePlugins
+            && frame.scenario.route == ScenarioRoute::Settings
+        {
+            mount::read_harness_plugins(&shell, window, cx);
+        }
+        if frame.scenario.seed == Seed::MoveReplacedSkill {
+            let MoveReplaced {
+                resource_id,
+                name,
+                before,
+                installed,
+            } = cx.global::<MoveReplaced>().clone();
+            mount::show_finished_move(
+                &shell,
+                resource_id,
+                name,
+                (before, installed),
+                frame.scenario.route == ScenarioRoute::Settings,
+                window,
+                cx,
+            );
+        }
+        if frame.scenario.seed == Seed::MoveBatchedReview {
+            mount::show_batched_review(&shell, window, cx);
+        }
+        Mounted {
+            root,
+            state: shell,
+            seeded: shown.map_err(Into::into),
+        }
+    }
+
+    fn unmount(shell: Entity<KitlingDesktop>, cx: &mut App) {
+        mount::release_library(&shell, cx);
+        restore_unreadable(cx);
+    }
+
+    /// Kitling's empty states are statuses whose element id says so: `desktop_ui`'s
+    /// `EmptyState` (`prompts-empty-state`, `context-pane-empty`) and the lists' inline ones
+    /// (`contexts-list-empty`).
+    fn is_empty_state(node: &FrameNode) -> bool {
+        node.role == Some(gpui::Role::Status)
+            && (node.id == "empty"
+                || node.id.ends_with("-empty")
+                || node.id.ends_with("-empty-state"))
+    }
+}
+
+/// Seeds the frame's Library folder and returns the project folders it makes unreadable.
+fn seed_data_dir(
+    frame: &FrameSpec<'_, ScenarioRoute, Seed, ReadFault>,
+    home: &Path,
+) -> Result<Vec<std::path::PathBuf>, HookError> {
+    let mut unreadable = Vec::new();
+    if frame.scenario.seed.has_project() {
+        let folder = seed_project(frame.data_dir, home)?;
+        match frame.scenario.seed {
+            Seed::ProjectFolderMissing => std::fs::remove_dir_all(folder)?,
+            Seed::ProjectFolderUnreadable => unreadable.push(folder),
+            Seed::ProjectChangesToCommit => commit_then_change(&folder)?,
+            _ => {}
+        }
+    }
+    if frame.scenario.seed == Seed::NoEvalRuns {
+        storage::library_store::LibraryStore::open(frame.data_dir)?.clear_eval_results()?;
+    }
+    if frame.scenario.seed == Seed::PicksFollowed {
+        seed_followed_pick(frame.data_dir)?;
+    }
+    if frame.scenario.seed == Seed::UnreadableEvals {
+        seed_unreadable_evals(frame.data_dir)?;
+    }
+    if frame.scenario.seed == Seed::AgentEvals {
+        seed_agent_evals(frame.data_dir)?;
+    }
+    if frame.scenario.seed == Seed::ApprovalLink(ApprovalLinkSeed::WaitingTools) {
+        seed_waiting_tools(frame.data_dir)?;
+    }
+    Ok(unreadable)
+}
+
+/// Seeds harness folders under the sandboxed supervisor's home, adding any it makes
+/// unreadable to `unreadable`.
+fn seed_harness_homes(
+    seed: &Seed,
+    unreadable: &mut Vec<std::path::PathBuf>,
+    cx: &App,
+) -> Result<(), HookError> {
+    if !matches!(seed, Seed::HarnessUnreadable | Seed::ClaudeCodeAndCodex) {
+        return Ok(());
+    }
+    let home = cx
+        .try_global::<desktop_app::supervisor::ApplicationSupervisor>()
+        .and_then(|supervisor| supervisor.handle().harness_home())
+        .ok_or("the sandboxed supervisor reads no home")?;
+    let codex = home.join(".codex");
+    std::fs::create_dir_all(&codex)?;
+    if *seed == Seed::HarnessUnreadable {
+        unreadable.push(codex);
+    }
+    Ok(())
+}
+
+/// Chooses the harnesses the seed's frame shows as chosen, so the Library is delivered to them.
+fn choose_seeded_harnesses(seed: &Seed, cx: &mut App) {
+    use domain::harness::HarnessId;
+    let chosen: &[HarnessId] = match seed {
+        // Claude Code chosen, so its sessions and plugins are read.
+        Seed::ClaudeCodeSessions
+        | Seed::ClaudeCodeManySessions
+        | Seed::ClaudeCodePlugins
+        | Seed::MoveReplacedSkill
+        | Seed::MoveBatchedReview => &[HarnessId::ClaudeCode],
+        // Both chosen, so Kitling would deliver Code Review to each, over their own copies,
+        // and checks Pi's folder, where `Seed::BrokenLinks` left a broken link.
+        Seed::TakenCopies | Seed::BrokenLinks => &[HarnessId::Cursor, HarnessId::Pi],
+        Seed::ClaudeCodeAndCodex => &[HarnessId::ClaudeCode, HarnessId::Codex],
+        Seed::EveryHarness => &HarnessId::BUILT_IN,
+        // Codex chosen, so a check reads its folder.
+        Seed::HarnessUnreadable => &[HarnessId::Codex],
+        _ => return,
+    };
+    let handle = cx
+        .global::<desktop_app::supervisor::ApplicationSupervisor>()
+        .handle();
+    let _ = handle.configure_harnesses(cx, true, chosen.iter().copied());
+}
+
+/// What `frame` mounts; a fixture seed opens the frame's own copy of the fixture Library.
+fn plan(
+    frame: &FrameSpec<'_, ScenarioRoute, Seed, ReadFault>,
+) -> Result<MountPlan, UnknownFixture> {
+    let library = match &frame.scenario.seed {
+        Seed::EmptyLibrary | Seed::Picks | Seed::DiscoverLink(_) => {
+            MountLibrary::Unbacked { resources: 0 }
+        }
+        Seed::Resources { count } => MountLibrary::Unbacked { resources: *count },
+        Seed::Fixture(name) if name == LIBRARY_FIXTURE => {
+            MountLibrary::Opened(frame.data_dir.to_path_buf())
+        }
+        Seed::Project
+        | Seed::ProjectFolderMissing
+        | Seed::ProjectFolderUnreadable
+        | Seed::HarnessUnreadable
+        | Seed::ProjectChangesToCommit
+        | Seed::SuggestedProjects
+        | Seed::ClaudeCodeInstalled
+        | Seed::ClaudeCodeSkills
+        | Seed::ClaudeCodeSessions
+        | Seed::ClaudeCodeManySessions
+        | Seed::ClaudeCodeAndCodex
+        | Seed::TakenCopies
+        | Seed::BrokenLinks
+        | Seed::NumberedCopies
+        | Seed::EveryHarness
+        | Seed::ClaudeCodePlugins
+        | Seed::MoveReplacedSkill
+        | Seed::MoveBatchedReview
+        | Seed::AgentConnected
+        | Seed::NoEvalRuns
+        | Seed::UnreadableEvals
+        | Seed::AgentEvals
+        | Seed::AgentEvalRunning
+        | Seed::PicksFollowed
+        | Seed::ApprovalLink(_)
+        | Seed::LibraryFile(_)
+        | Seed::OpenArchive(_)
+        | Seed::Marketplace(_) => MountLibrary::Opened(frame.data_dir.to_path_buf()),
+        Seed::Fixture(name) => return Err(UnknownFixture(name.clone())),
+    };
+    let project = frame
+        .scenario
+        .seed
+        .has_project()
+        .then(|| seeded_project_id(frame.data_dir))
+        .flatten();
+    Ok(MountPlan {
+        route: frame.scenario.route.route(),
+        library,
+        theme: theme_preference(frame.appearance),
+        faults: frame.scenario.faults.clone(),
+        picks: matches!(frame.scenario.seed, Seed::Picks | Seed::PicksFollowed),
+        project,
+    })
+}
+
+/// Sets up a [`Seed::LibraryFile`] frame: the file Export saves to or Import reads, answered in
+/// place of the save and open panels, and for an import into a new Library, an empty Library.
+/// Every other frame answers no panel.
+fn seed_library_file(
+    frame: &FrameSpec<'_, ScenarioRoute, Seed, ReadFault>,
+    home: &Path,
+    cx: &mut App,
+) -> Result<(), HookError> {
+    use desktop_features::features::library_file::PanelAnswer;
+    let Seed::LibraryFile(seed) = frame.scenario.seed else {
+        if cx.has_global::<PanelAnswer>() {
+            cx.remove_global::<PanelAnswer>();
+        }
+        return Ok(());
+    };
+    let library = frame.data_dir;
+    // In `~/library`, the folder named for the frame's Library, as the marketplace clones are.
+    let folder = home.join(
+        library
+            .file_name()
+            .ok_or("the frame's Library has no folder name")?,
+    );
+    std::fs::create_dir_all(&folder)?;
+    let file = folder.join(LIBRARY_FILE_NAME);
+    let answer = match seed {
+        LibraryFileSeed::Export => file,
+        LibraryFileSeed::ExportInsideLibrary => library.join(LIBRARY_FILE_NAME),
+        LibraryFileSeed::ImportIntoFull | LibraryFileSeed::ImportIntoNew => {
+            library_backend::library_file::export_library_file(library, &file)?;
+            if seed == LibraryFileSeed::ImportIntoNew {
+                std::fs::remove_dir_all(library)?;
+                std::fs::create_dir(library)?;
+            }
+            file
+        }
+    };
+    cx.set_global(PanelAnswer(answer));
+    Ok(())
+}
+
+/// Writes the shared skill [`Seed::OpenArchive`] opens into `home`, as Export a copy would.
+fn write_shared_skill(seed: OpenArchiveSeed, home: &Path) -> Result<(), HookError> {
+    use std::io::Write as _;
+    std::fs::create_dir_all(home)?;
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(home.join(seed.file_name()))?);
+    for (name, content, executable) in seed.entries() {
+        zip.start_file(
+            *name,
+            zip::write::SimpleFileOptions::default().unix_permissions(if *executable {
+                0o755
+            } else {
+                0o644
+            }),
+        )?;
+        zip.write_all(content.as_bytes())?;
+    }
+    zip.finish()?;
+    Ok(())
+}
+
+/// What `ApprovalLinkSeed::WaitingTools` describes: Claude's change to Commit Message asked
+/// for a tool, which waits as a request on the skill.
+fn seed_waiting_tools(library: &Path) -> Result<(), HookError> {
+    let resource_id = commit_message_id(library)?;
+    storage::library_store::LibraryStore::open(library)?.request_permissions(
+        resource_id.as_str(),
+        "Commit Message",
+        "agent:claude-code",
+        domain::content_proposal::ProposedPermissions {
+            requested: "---\nname: commit-message\nallowed-tools: Bash(git commit:*)\n---\n"
+                .to_owned(),
+            added: vec!["Bash(git commit:*)".to_owned()],
+        },
+    )?;
+    Ok(())
+}
+
+/// The link `link` opens: the seeded request's, or one already answered.
+fn approval_link_url(link: ApprovalLinkSeed, library: &Path) -> Result<String, HookError> {
+    use domain::approval_link::ApprovalLink;
+    let request_id = match link {
+        ApprovalLinkSeed::Answered => "proposal-answered".to_owned(),
+        ApprovalLinkSeed::WaitingTools => {
+            storage::library_store::LibraryStore::open(library)?
+                .content_proposals(10)?
+                .into_iter()
+                .find(|request| {
+                    matches!(
+                        request.change,
+                        domain::content_proposal::ProposedChange::Permissions(_)
+                    )
+                })
+                .ok_or("no permission request waits")?
+                .id
+        }
+    };
+    Ok(ApprovalLink::Permissions(request_id).url())
+}
+
+/// The fixture's Commit Message skill.
+fn commit_message_id(library: &Path) -> Result<domain::identifiers::ResourceId, HookError> {
+    Ok(fixture_skill(
+        &storage::library_store::LibraryStore::open(library)?,
+        "Commit Message",
+    )?
+    .0)
+}
+
+/// The fixture skill named `name`: its Resource and published version.
+fn fixture_skill(
+    store: &storage::library_store::LibraryStore,
+    name: &str,
+) -> Result<
+    (
+        domain::identifiers::ResourceId,
+        domain::identifiers::RevisionId,
+    ),
+    HookError,
+> {
+    let skill = store
+        .eval_skills()?
+        .into_iter()
+        .find(|skill| skill.name == name)
+        .ok_or_else(|| format!("the fixture has no {name} skill with evals"))?;
+    let head = skill
+        .versions
+        .first()
+        .ok_or_else(|| format!("{name} has no version"))?
+        .revision_id
+        .clone();
+    Ok((skill.resource_id, head))
+}
+
+/// Installs the sandbox's pick Release notes into the frame's Library, as Discover's Install
+/// does once the person reviewed it ([`Seed::PicksFollowed`]).
+fn seed_followed_pick(library: &Path) -> Result<(), HookError> {
+    install_release_notes(library, Vec::new())
+}
+
+/// `evals/evals.json` that is not JSON, so Kitling can't read the skill's eval.
+fn unreadable_eval_file() -> storage::authoring::AdoptedResourceFile {
+    storage::authoring::AdoptedResourceFile {
+        relative_path: "evals/evals.json".to_owned(),
+        content: b"cases:\n  - not JSON\n".to_vec(),
+        executable: false,
+        media_type: "application/json".to_owned(),
+    }
+}
+
+/// The digest Kitling reviews `files` under.
+fn bundle_digest(
+    files: &[storage::authoring::AdoptedResourceFile],
+) -> domain::identifiers::BundleDigest {
+    let manifest = files
+        .iter()
+        .map(|file| domain::resource::ResourceFile {
+            relative_path: file.relative_path.clone(),
+            digest: domain::digest::sha256_hex(&file.content),
+            size: file.content.len() as u64,
+            media_type: file.media_type.clone(),
+            executable: file.executable,
+        })
+        .collect::<Vec<_>>();
+    domain::identifiers::BundleDigest::of_manifest(&manifest)
+}
+
+/// [`Seed::UnreadableEvals`]: Release notes from Kitling's catalog and the person's own Standup
+/// notes, each with an `evals/evals.json` Kitling can't read.
+fn seed_unreadable_evals(library: &Path) -> Result<(), HookError> {
+    use storage::authoring::AdoptedResourceFile;
+    use storage::authoring::folder_import::ImportedFolder;
+    install_release_notes(library, vec![unreadable_eval_file()])?;
+    let files = vec![
+        AdoptedResourceFile {
+            relative_path: "SKILL.md".to_owned(),
+            content: b"---\nname: standup-notes\ndescription: Writes my standup notes from \
+                       yesterday's commits.\n---\n\nList yesterday's commits as three bullets.\n"
+                .to_vec(),
+            executable: false,
+            media_type: "text/markdown".to_owned(),
+        },
+        unreadable_eval_file(),
+    ];
+    let digest = bundle_digest(&files);
+    storage::authoring::ResourceAuthoring::default().import_folder(
+        library,
+        ImportedFolder {
+            name: "Standup notes".to_owned(),
+            description: "Writes my standup notes from yesterday's commits.".to_owned(),
+            kind: domain::resource::ResourceKind::Skill,
+            invocation_policy: domain::resource::InvocationPolicy::default(),
+            format: domain::resource::RepresentationFormat::AgentSkill,
+            entrypoint_path: "SKILL.md".to_owned(),
+            files,
+            folder_name: "standup-notes".to_owned(),
+        },
+        &digest,
+        None,
+    )?;
+    Ok(())
+}
+
+/// Installs Release notes from Kitling's catalog, its `SKILL.md` and `extra` files.
+fn install_release_notes(
+    library: &Path,
+    extra: Vec<storage::authoring::AdoptedResourceFile>,
+) -> Result<(), HookError> {
+    use domain::upstream::{CommitId, UpstreamName, UpstreamPin, UpstreamSourceKind};
+    use storage::authoring::AdoptedResourceFile;
+    use storage::authoring::folder_import::ImportedFolder;
+    use storage::authoring::upstream::{
+        MemberResource, UpstreamInstallInput, UpstreamInstallMember,
+    };
+    let mut files = vec![AdoptedResourceFile {
+        relative_path: "SKILL.md".to_owned(),
+        content: b"---\nname: release-notes\ndescription: Writes release notes from merged \
+                   changes.\n---\n\n# Release notes\n"
+            .to_vec(),
+        executable: false,
+        media_type: "text/markdown".to_owned(),
+    }];
+    files.extend(extra);
+    let digest = bundle_digest(&files);
+    storage::authoring::ResourceAuthoring::default().install_from_upstream(
+        library,
+        UpstreamInstallInput {
+            source_id: domain::identifiers::UpstreamSourceId::try_new("source-release-notes")?,
+            kind: UpstreamSourceKind::KitlingCatalog {
+                entry: UpstreamName::parse("release-notes")?,
+            },
+            pin: UpstreamPin {
+                commit: CommitId::parse(&"1".repeat(40))?,
+                upstream_digest: digest.clone(),
+            },
+            members: vec![UpstreamInstallMember {
+                upstream_path: None,
+                folder: ImportedFolder {
+                    name: "Release notes".to_owned(),
+                    description: "Writes release notes from merged changes.".to_owned(),
+                    kind: domain::resource::ResourceKind::Skill,
+                    invocation_policy: domain::resource::InvocationPolicy::default(),
+                    format: domain::resource::RepresentationFormat::AgentSkill,
+                    entrypoint_path: "SKILL.md".to_owned(),
+                    files,
+                    folder_name: "release-notes".to_owned(),
+                },
+                expected_digest: digest,
+                allowed: Vec::new(),
+                declined: Vec::new(),
+                excluded_targets: Vec::new(),
+                becomes: MemberResource::New,
+            }],
+            request_id: None,
+            approved_at_ms: 0,
+            project_id: None,
+        },
+    )?;
+    Ok(())
+}
+
+/// What `Seed::AgentEvals` describes: Claude Code's four unpublished attempts at Code Review,
+/// two runs comparing one each with the published version (better, then worse), and a run of
+/// the published version itself, the newest, with today's 1.2M tokens of spend.
+#[allow(clippy::too_many_lines)] // One seed, read top to bottom.
+fn seed_agent_evals(library: &Path) -> Result<(), HookError> {
+    use domain::eval_result::{Arm, GraderFailure, TrialOutcome};
+    use domain::lineage::Precondition;
+    use engine::eval_records::{AgentEvalSpend, AgentEvalSpendEntry, EvalArmRecord, EvalRunRecord};
+    const AGENT: &str = "agent:claude-code";
+    let store = storage::library_store::LibraryStore::open(library)?;
+    let (resource_id, head) = fixture_skill(&store, "Code Review")?;
+    let resource = store
+        .resource(resource_id.as_str())?
+        .ok_or("Code Review is not in the fixture")?;
+    let template = store
+        .eval_runs(Some(&resource_id), 1)?
+        .into_iter()
+        .next()
+        .ok_or("Code Review has no run in the fixture")?;
+    let template = template
+        .arms
+        .into_iter()
+        .find(|arm| arm.arm == Arm::Revision(head.clone()))
+        .ok_or("Code Review's run did not test its published version")?;
+    drop(store);
+    let authoring = storage::authoring::ResourceAuthoring::default();
+    let mut attempts = Vec::new();
+    for attempt in 1..=4 {
+        attempts.push(authoring.save_attempt(
+            library,
+            domain::inputs::UpdateResourceInput {
+                id: resource_id.clone(),
+                name: resource.name.clone(),
+                description: resource.description.clone(),
+                content: format!("{}\n\nAttempt {attempt}.\n", resource.entrypoint_content),
+                tags: resource.tags.clone(),
+                invocation_policy: resource.invocation_policy,
+            },
+            &Precondition::Head(head.clone()),
+            AGENT,
+        )?);
+    }
+    let arm = |revision: &domain::identifiers::RevisionId, passes: bool| {
+        let mut arm = EvalArmRecord {
+            arm: Arm::Revision(revision.clone()),
+            ..template.clone()
+        };
+        // Ten trials of each case, so the comparisons are certain rather than too close.
+        let mut trials = Vec::new();
+        for trial in &template.trials {
+            if trials
+                .iter()
+                .any(|kept: &engine::eval_records::EvalTrialRecord| kept.case_id == trial.case_id)
+            {
+                continue;
+            }
+            for trial_no in 1..=10 {
+                let mut trial = trial.clone();
+                trial.trial_no = trial_no;
+                trial.transcript = engine::eval_records::Transcript::NotKept;
+                trials.push(trial);
+            }
+        }
+        arm.trials = trials;
+        for trial in &mut arm.trials {
+            trial.outcome = if passes {
+                TrialOutcome::Pass
+            } else {
+                TrialOutcome::Fail {
+                    failed: vec![GraderFailure {
+                        check: "the review names the bug".to_owned(),
+                        observed: "the review missed the bug".to_owned(),
+                    }],
+                }
+            };
+            trial.metrics.input_tokens = Some(18_000);
+            trial.metrics.output_tokens = Some(2_000);
+        }
+        arm
+    };
+    // The sandbox's pinned clock, which the Evals page reads these runs' ages against.
+    let now = desktop_features::features::relative_time::VERIFY_NOW_MS;
+    let run = |id: &str, minutes_ago: i64, arms| -> Result<EvalRunRecord, HookError> {
+        Ok(EvalRunRecord {
+            run_id: domain::eval_run::EvalRunId::try_new(id)?,
+            resource_id: resource_id.clone(),
+            started_at_ms: now - (minutes_ago + 1) * 60_000,
+            finished_at_ms: now - minutes_ago * 60_000,
+            trigger: domain::eval_run::EvalTrigger::Agent,
+            started_by: Some(AGENT.to_owned()),
+            status: domain::eval_run::EvalRunStatus::Done,
+            arms,
+        })
+    };
+    let mut store = storage::library_store::LibraryStore::open(library)?;
+    // The second attempt did better than the published version, the third worse.
+    store.record_eval_run(&run(
+        "seeded-agent-better",
+        30,
+        vec![arm(&head, false), arm(attempts[1].revision_id(), true)],
+    )?)?;
+    store.record_eval_run(&run(
+        "seeded-agent-worse",
+        20,
+        vec![arm(&head, true), arm(attempts[2].revision_id(), false)],
+    )?)?;
+    let published = run("seeded-agent-published", 2, vec![arm(&head, true)])?;
+    store.record_eval_run(&published)?;
+    store.record_agent_eval_spend(&AgentEvalSpendEntry {
+        day: runtime::agent_spend::spend_day(&chrono::Local::now()),
+        actor: AGENT.to_owned(),
+        run_id: published.run_id,
+        spent: AgentEvalSpend {
+            tokens: 1_200_000,
+            usd_micros: None,
+        },
+        recorded_at_ms: now,
+    })?;
+    Ok(())
+}
+
+/// The folders a frame made unreadable (`Seed::ProjectFolderUnreadable`,
+/// `Seed::HarnessUnreadable`), until `unmount` makes them readable again.
+#[derive(Default)]
+struct UnreadableFolders(Vec<std::path::PathBuf>);
+
+impl gpui::Global for UnreadableFolders {}
+
+/// Takes every permission from `folders` (mode `000`), as a folder Kitling may not read.
+fn make_unreadable(folders: &[std::path::PathBuf], cx: &mut App) -> Result<(), HookError> {
+    use std::os::unix::fs::PermissionsExt as _;
+    for folder in folders {
+        cx.default_global::<UnreadableFolders>()
+            .0
+            .push(folder.clone());
+        std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o000))?;
+    }
+    Ok(())
+}
+
+/// Gives the folders [`make_unreadable`] locked their permissions back, so the next frame can
+/// reset the home and remove the frame's copy.
+fn restore_unreadable(cx: &mut App) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let folders = std::mem::take(&mut cx.default_global::<UnreadableFolders>().0);
+    for folder in folders {
+        if let Err(error) =
+            std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755))
+        {
+            tracing::warn!(%error, folder = %folder.display(), "an unreadable seed stayed locked");
+        }
+    }
+}
+
+/// The harness configuration the sandboxed supervisor had before any frame, which every frame
+/// starts from.
+struct InitialHarnessConfiguration {
+    confirmed: bool,
+    enabled: Vec<domain::harness::HarnessId>,
+    /// The saved Setup choice, which Run setup again rewrites.
+    saved: engine::harness_catalog::HarnessConfigurationSnapshot,
+}
+
+impl gpui::Global for InitialHarnessConfiguration {}
+
+/// Puts the supervisor's harness configuration, and the saved Setup choice, back to what they
+/// were before the first frame: both outlive a frame, and a frame that chooses harnesses
+/// (`Seed::ClaudeCodeSessions`, Run setup again) must not leave a later first run with its
+/// choices already made.
+fn restore_harness_configuration(cx: &mut App) {
+    let Some(handle) = cx
+        .try_global::<desktop_app::supervisor::ApplicationSupervisor>()
+        .map(desktop_app::supervisor::ApplicationSupervisor::handle)
+    else {
+        return;
+    };
+    if !cx.has_global::<InitialHarnessConfiguration>() {
+        let (confirmed, enabled) = {
+            let configuration = cx
+                .global::<desktop_app::supervisor::ApplicationSupervisor>()
+                .harness_availability()
+                .read(cx)
+                .read_model();
+            (
+                configuration.confirmed,
+                configuration
+                    .harnesses
+                    .iter()
+                    .filter(|harness| harness.enabled)
+                    .map(|harness| harness.harness)
+                    .collect(),
+            )
+        };
+        let saved = desktop_app::preference_writer::load_setup(cx)
+            .0
+            .harness_configuration()
+            .snapshot();
+        cx.set_global(InitialHarnessConfiguration {
+            confirmed,
+            enabled,
+            saved,
+        });
+    }
+    let initial = cx.global::<InitialHarnessConfiguration>();
+    let (confirmed, enabled) = (initial.confirmed, initial.enabled.clone());
+    let saved = initial.saved.clone();
+    let _ = handle.configure_harnesses(cx, confirmed, enabled);
+    // The saved Setup choice too: it applies to the desired preferences at once, and a frame
+    // (Run setup again) that saved its own must not leave it for the next.
+    let (current, _) = desktop_app::preference_writer::load_setup(cx);
+    if current.harness_configuration().snapshot() != saved {
+        desktop_app::preference_writer::change_setup(
+            desktop_app::preference_writer::SetupPreferenceChange::Harnesses {
+                confirmed: saved.confirmed,
+                enabled_mask: engine::harness_catalog::harnesses_to_mask(
+                    saved.enabled_harnesses.iter().copied(),
+                ),
+            },
+            cx,
+        )
+        .detach();
+    }
+}
+
+/// Turns the supervisor's automatic source checks on for a frame that runs Setup as a real first
+/// run does (they are on by default), and off again for every other: the sandbox installs them
+/// off, and the setting outlives a frame. With them on, choosing a harness scans its folders.
+fn set_automatic_source_checks(enabled: bool, cx: &App) {
+    if let Some(supervisor) = cx.try_global::<desktop_app::supervisor::ApplicationSupervisor>() {
+        supervisor.handle().set_automatic_source_checks(enabled, cx);
+    }
+}
+
+/// Whether a frame's home holds Claude Code's `~/.claude` folder.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ClaudeCodeFolder {
+    /// Created: Claude Code is detected (`Seed::ClaudeCodeInstalled`).
+    Installed,
+    /// Left as the frame's other seeds make it (`Seed::SuggestedProjects` writes its history
+    /// there).
+    Kept,
+    /// Removed, so `seed_project`'s folder doesn't make Claude Code installed.
+    Absent,
+}
+
+/// Makes Claude Code installed, or not, in the home the sandboxed supervisor reads: its
+/// detection follows whether `~/.claude` exists. Every frame's home starts pristine (empty), but
+/// `seed_project` makes the folder for its scan, so a frame that does not want it removes it.
+/// Only the sandbox's or a temporary home is ever written.
+fn seed_claude_code(folder: ClaudeCodeFolder, cx: &App) -> Result<(), HookError> {
+    if folder == ClaudeCodeFolder::Kept {
+        return Ok(());
+    }
+    let home = confined_home("Claude Code", cx)?;
+    let config = home.join(".claude");
+    if folder == ClaudeCodeFolder::Installed {
+        std::fs::create_dir_all(&config)?;
+        return Ok(());
+    }
+    match std::fs::remove_dir_all(&config) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
+        _ => Ok(()),
+    }
+}
+
+/// The default roots of the other five built-in harnesses (Codex, Cursor, `OpenCode`,
+/// `DeepSeek` and Pi), which [`Seed::EveryHarness`] adds beside `~/.claude` so each is detected.
+const OTHER_HARNESS_FOLDERS: [&str; 5] =
+    [".codex", ".cursor", ".config/opencode", ".dsh", ".pi/agent"];
+
+/// Makes the other five harnesses installed, or not, in the home the sandboxed supervisor reads.
+/// As with [`seed_claude_code`], a frame that does not want them removes any the frame's earlier
+/// seeds made. Seeds that want Codex alone create its folder afterwards.
+fn seed_other_harnesses(installed: bool, cx: &App) -> Result<(), HookError> {
+    let home = confined_home("AI harnesses", cx)?;
+    for folder in OTHER_HARNESS_FOLDERS {
+        let path = home.join(folder);
+        if installed {
+            std::fs::create_dir_all(&path)?;
+        } else if let Err(error) = std::fs::remove_dir_all(&path)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            return Err(error.into());
+        }
+    }
+    Ok(())
+}
+
+/// The home the sandboxed supervisor reads, refused unless it is the sandbox's or a temporary
+/// one: seeding `what` there must never touch the real user's folders.
+fn confined_home(what: &str, cx: &App) -> Result<std::path::PathBuf, HookError> {
+    let home = cx
+        .try_global::<desktop_app::supervisor::ApplicationSupervisor>()
+        .and_then(|supervisor| supervisor.handle().harness_home())
+        .ok_or("the sandboxed supervisor reads no home")?;
+    let sandbox = std::env::var_os("KITLING_VERIFY_SANDBOX").map(std::path::PathBuf::from);
+    let confined = sandbox.is_some_and(|sandbox| home.starts_with(sandbox))
+        || home.starts_with(std::env::temp_dir());
+    if !confined {
+        return Err(format!(
+            "refusing to seed {what} in {}: it is neither the sandbox's nor a temporary home",
+            home.display()
+        )
+        .into());
+    }
+    Ok(home)
+}
+
+/// Two skills the person wrote in Claude Code before Kitling, in the `~/.claude` that
+/// [`seed_claude_code`] made: `deploy`, with a script, and `standup-notes`.
+fn seed_claude_code_skills(cx: &App) -> Result<(), HookError> {
+    let home = cx
+        .try_global::<desktop_app::supervisor::ApplicationSupervisor>()
+        .and_then(|supervisor| supervisor.handle().harness_home())
+        .ok_or("the sandboxed supervisor reads no home")?;
+    let skills = home.join(".claude/skills");
+    let deploy = skills.join("deploy");
+    std::fs::create_dir_all(deploy.join("scripts"))?;
+    std::fs::write(deploy.join("SKILL.md"), SEEDED_SKILL)?;
+    std::fs::write(deploy.join("scripts/run.sh"), "#!/bin/sh\necho deploy\n")?;
+    let standup = skills.join("standup-notes");
+    std::fs::create_dir_all(&standup)?;
+    std::fs::write(
+        standup.join("SKILL.md"),
+        "---\nname: standup-notes\ndescription: Write today's standup from yesterday's commits\n---\n\n# Standup notes\n",
+    )?;
+    Ok(())
+}
+
+/// What [`Seed::MoveReplacedSkill`]'s move replaced: the person's own Code Review, from the
+/// version it had to the plugin's.
+#[derive(Clone)]
+struct MoveReplaced {
+    resource_id: domain::identifiers::ResourceId,
+    name: String,
+    before: domain::identifiers::RevisionId,
+    installed: domain::identifiers::RevisionId,
+}
+
+impl gpui::Global for MoveReplaced {}
+
+/// Saves a newer version of the fixture's Code Review, as a plugin's Replace would, and keeps
+/// both versions for [`Seed::MoveReplacedSkill`]'s mount, so its Undo replace really puts the
+/// older one back.
+fn seed_move_replaced(library: &Path, cx: &mut App) -> Result<(), HookError> {
+    let mut store = storage::library_store::LibraryStore::open(library)?;
+    let resource_id = store
+        .authoritative_snapshot()?
+        .resources
+        .into_iter()
+        .find(|resource| resource.name == "Code Review")
+        .ok_or("the fixture has no Code Review")?
+        .id
+        .clone();
+    let resource = store
+        .resource(resource_id.as_str())?
+        .ok_or("Code Review is not in the fixture")?;
+    let before = store
+        .resource_head(&resource_id)?
+        .ok_or("Code Review has no head")?
+        .revision_id;
+    drop(store);
+    storage::authoring::ResourceAuthoring::default().update_resource(
+        library,
+        domain::inputs::UpdateResourceInput {
+            id: resource_id.clone(),
+            name: resource.name.clone(),
+            description: resource.description.clone(),
+            content: format!(
+                "{}\n\nAlso check the error states.\n",
+                resource.entrypoint_content
+            ),
+            tags: resource.tags.clone(),
+            invocation_policy: resource.invocation_policy,
+        },
+        &domain::lineage::Precondition::HeadAndBundle {
+            head: before.clone(),
+            bundle_digest: resource.bundle_digest.clone(),
+        },
+    )?;
+    let installed = storage::library_store::LibraryStore::open(library)?
+        .resource_head(&resource_id)?
+        .ok_or("Code Review has no head")?
+        .revision_id;
+    cx.set_global(MoveReplaced {
+        resource_id,
+        name: resource.name.clone(),
+        before,
+        installed,
+    });
+    Ok(())
+}
+
+/// One plugin Claude Code installed, in the `~/.claude` that [`seed_claude_code`] made:
+/// `release-tools` from the `acme` marketplace, whose repository is `github.com/acme/plugins`,
+/// enabled for the person.
+fn seed_claude_code_plugins(cx: &App) -> Result<(), HookError> {
+    let home = cx
+        .try_global::<desktop_app::supervisor::ApplicationSupervisor>()
+        .and_then(|supervisor| supervisor.handle().harness_home())
+        .ok_or("the sandboxed supervisor reads no home")?;
+    let config = home.join(".claude");
+    let plugins = config.join("plugins");
+    let install = plugins.join("cache/acme/release-tools/1.0.0");
+    std::fs::create_dir_all(install.join(".claude-plugin"))?;
+    std::fs::write(
+        install.join(".claude-plugin/plugin.json"),
+        "{\"name\": \"release-tools\"}",
+    )?;
+    // A plugin is known by the skills it provides.
+    let skill = install.join("skills/release-notes");
+    std::fs::create_dir_all(&skill)?;
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: release-notes\ndescription: Write release notes\n---\n\n# Release notes\n",
+    )?;
+    std::fs::write(
+        plugins.join("installed_plugins.json"),
+        serde_json::json!({
+            "version": 2,
+            "plugins": {
+                "release-tools@acme": [{ "scope": "user", "installPath": install }]
+            }
+        })
+        .to_string(),
+    )?;
+    std::fs::write(
+        plugins.join("known_marketplaces.json"),
+        serde_json::json!({
+            "acme": { "source": { "source": "github", "repo": "acme/plugins" } }
+        })
+        .to_string(),
+    )?;
+    std::fs::write(
+        config.join("settings.json"),
+        serde_json::json!({ "enabledPlugins": { "release-tools@acme": true } }).to_string(),
+    )?;
+    Ok(())
+}
+
+/// `count` (3 or more) Claude Code sessions in the days before the sandbox's pinned clock: each
+/// lists the Library's skills, and two use Code Review and one SQL Review, so Usage has sessions
+/// to count and skills both used and not. Sessions past the third are on the third day and use
+/// nothing. Written under the `~/.claude` that [`seed_claude_code`] made.
+fn seed_claude_code_sessions(count: u32, cx: &App) -> Result<(), HookError> {
+    let home = cx
+        .try_global::<desktop_app::supervisor::ApplicationSupervisor>()
+        .and_then(|supervisor| supervisor.handle().harness_home())
+        .ok_or("the sandboxed supervisor reads no home")?;
+    let folder = home.join(".claude/projects/-kitling-verify-usage");
+    std::fs::create_dir_all(&folder)?;
+    let listing = |session: u32, day: u32| {
+        serde_json::json!({
+            "type": "attachment",
+            "uuid": format!("listing-{session}"),
+            "timestamp": format!("2026-01-0{day}T10:00:00Z"),
+            "attachment": {
+                "type": "skill_listing",
+                "isInitial": true,
+                "names": [
+                    "kitling:api-design", "kitling:code-review", "kitling:commit-message",
+                    "kitling:release-notes", "kitling:sql-review", "kitling:test-plan"
+                ],
+            }
+        })
+    };
+    let used = |day: u32, skill: &str| {
+        serde_json::json!({
+            "type": "assistant",
+            "uuid": format!("use-{day}-{skill}"),
+            "timestamp": format!("2026-01-0{day}T10:05:00Z"),
+            "message": {"content": [{
+                "type": "tool_use",
+                "id": format!("toolu-{day}-{skill}"),
+                "name": "Skill",
+                "input": {"skill": format!("kitling:{skill}")}
+            }]}
+        })
+    };
+    for session in 1..=count {
+        let (day, skills) = match session {
+            1 => (1, vec!["code-review"]),
+            2 => (2, vec!["code-review", "sql-review"]),
+            _ => (3, vec![]),
+        };
+        let lines = std::iter::once(listing(session, day))
+            .chain(skills.into_iter().map(|skill| used(day, skill)))
+            .fold(String::new(), |mut lines, line| {
+                lines.push_str(&line.to_string());
+                lines.push('\n');
+                lines
+            });
+        std::fs::write(folder.join(format!("session-{session}.jsonl")), lines)?;
+    }
+    Ok(())
+}
+
+/// The Claude Code project folder `seed_agent_history` writes its session into.
+const SEEDED_SESSION_FOLDER: &str = "-kitling-verify-comfy-app";
+
+/// Whether the agent history `Seed::SuggestedProjects` needs is there: a Claude Code session
+/// run in `comfy-app`, a folder in the home the sandboxed supervisor reads, so the sidebar
+/// suggests it. Every other frame's home, pristine, has no session.
+///
+/// The home is the supervisor's own (`install_sandboxed`'s): the sandbox's `HOME` under the
+/// runner, a temporary folder under `cargo test`. Anything else is refused, so a seed never
+/// writes a real user's home.
+fn seed_agent_history(wanted: bool, cx: &App) -> Result<(), HookError> {
+    let home = confined_home("agent history", cx)?;
+    // Under the runner every frame starts with no folder dismissed; the preferences live in the
+    // sandbox there. Unit tests read inert preferences and never reach the real file.
+    if std::env::var_os("KITLING_VERIFY_SANDBOX").is_some() {
+        runtime::preferences::save_dismissed_project_suggestions(&[])?;
+    }
+    if !wanted {
+        return Ok(());
+    }
+    let sessions = home.join(".claude/projects").join(SEEDED_SESSION_FOLDER);
+    let folder = home.join("comfy-app");
+    std::fs::create_dir_all(&folder)?;
+    // A repository of its own, as a project is: the runner's sandbox lies inside another
+    // repository, which the suggestion would otherwise resolve to.
+    let initialized = std::process::Command::new("git")
+        .args(["init", "--quiet"])
+        .current_dir(&folder)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()?;
+    if !initialized.success() {
+        return Err(format!("git init failed in the seeded project: {initialized}").into());
+    }
+    std::fs::create_dir_all(&sessions)?;
+    let record = serde_json::json!({
+        "type": "user",
+        "cwd": folder,
+        "sessionId": "seeded",
+    });
+    std::fs::write(sessions.join("seeded.jsonl"), format!("{record}\n"))?;
+    Ok(())
+}
+
+/// The skill `seed_project` writes into the sandboxed Project.
+const SEEDED_SKILL: &str =
+    "---\nname: deploy\ndescription: Deploy the app to staging\n---\n\n# Deploy\n";
+
+/// Writes the person's own edited copies of Code Review into Cursor's and Pi's skill folders
+/// and adopts them into the frame's Library ([`Seed::TakenCopies`]).
+fn seed_taken_copies(library: &Path, home: &Path) -> Result<(), HookError> {
+    for folder in [".cursor/skills/code-review", ".pi/agent/skills/code-review"] {
+        let copy = home.join(folder);
+        std::fs::create_dir_all(&copy)?;
+        std::fs::write(
+            copy.join("SKILL.md"),
+            "---\nname: code-review\ndescription: My own review\n---\n\n# My own review\n",
+        )?;
+    }
+    adopt_harness_folders(
+        library,
+        home,
+        [
+            domain::harness::HarnessId::Cursor,
+            domain::harness::HarnessId::Pi,
+        ],
+    )
+}
+
+/// Leaves `old-notes` in Pi's skills folder as a link to a folder that is gone
+/// ([`Seed::BrokenLinks`]); a check skips it.
+fn seed_broken_link(home: &Path) -> Result<(), HookError> {
+    let skills = home.join(".pi/agent/skills");
+    std::fs::create_dir_all(&skills)?;
+    let link = skills.join("old-notes");
+    std::os::unix::fs::symlink(skills.join("gone/old-notes"), link)?;
+    Ok(())
+}
+
+/// Writes Codex's own `impact` skill and the byte-equal `impact-2` and `impact-3` an older
+/// Kitling left beside it, and adopts them into the frame's Library ([`Seed::NumberedCopies`]).
+fn seed_numbered_copies(library: &Path, home: &Path) -> Result<(), HookError> {
+    for folder in ["impact", "impact-2", "impact-3"] {
+        let copy = home.join(".codex/skills").join(folder);
+        std::fs::create_dir_all(&copy)?;
+        std::fs::write(
+            copy.join("SKILL.md"),
+            "---\nname: impact\ndescription: Review a change's impact\n---\n\n# Impact\n",
+        )?;
+    }
+    adopt_harness_folders(library, home, [domain::harness::HarnessId::Codex])
+}
+
+/// Adopts what `harnesses` hold in the sandbox's `home` into the frame's Library, as a full
+/// scan and automatic adoption do.
+fn adopt_harness_folders<const N: usize>(
+    library: &Path,
+    home: &Path,
+    harnesses: [domain::harness::HarnessId; N],
+) -> Result<(), HookError> {
+    use engine::commands::{CommandResult, LibraryCommand};
+    let host = runtime::harness_host::HarnessHost::at_home(home, true, harnesses);
+    let runtime = host.open_library(engine::ids::LibraryLocation {
+        id: engine::ids::LibraryId::from_u128(1),
+        root: library.to_path_buf(),
+    })?;
+    let CommandResult::SourceRefresh { result, .. } =
+        runtime.execute(LibraryCommand::ObserveSources {
+            generation: runtime.coordinator().current_generation()?,
+            request: engine::library_runtime::SourceRefreshRequest::full_scan(),
+        })?
+    else {
+        return Err("observing the harness folders returned another result".into());
+    };
+    let candidates = result
+        .candidates
+        .into_iter()
+        .map(|candidate| candidate.candidate)
+        .collect::<Vec<_>>();
+    runtime.execute(LibraryCommand::Mutate {
+        generation: runtime.coordinator().current_generation()?,
+        mutation: engine::mutations::LibraryMutation::AdoptNativeResources {
+            candidates: candidates.into_boxed_slice(),
+        },
+    })?;
+    Ok(())
+}
+
+/// Adds the `comfy-app` Project to the frame's Library copy and adopts its skill, as adding a
+/// project folder and the scan after it do, and returns the Project's folder. The folder lives
+/// in the frame's `home`, so nothing outside the frame is read or written.
+fn seed_project(library: &Path, home: &Path) -> Result<std::path::PathBuf, HookError> {
+    use engine::commands::{CommandResult, LibraryCommand};
+    use engine::mutations::LibraryMutation;
+    let skill = home.join("comfy-app/.claude/skills/deploy");
+    std::fs::create_dir_all(skill.join("scripts"))?;
+    std::fs::create_dir_all(home.join(".claude"))?;
+    std::fs::write(skill.join("SKILL.md"), SEEDED_SKILL)?;
+    let script = skill.join("scripts/run.sh");
+    std::fs::write(&script, "#!/bin/sh\necho deploy\n")?;
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))?;
+    }
+    let host = runtime::harness_host::HarnessHost::at_home(
+        home,
+        true,
+        domain::harness::HarnessId::BUILT_IN,
+    );
+    let runtime = host.open_library(engine::ids::LibraryLocation {
+        id: engine::ids::LibraryId::from_u128(1),
+        root: library.to_path_buf(),
+    })?;
+    let mutate = |mutation| -> Result<CommandResult, HookError> {
+        let generation = runtime.coordinator().current_generation()?;
+        Ok(runtime.execute(LibraryCommand::Mutate {
+            generation,
+            mutation,
+        })?)
+    };
+    mutate(LibraryMutation::AddProject {
+        input: domain::inputs::AddProjectInput {
+            name: "comfy-app".into(),
+            path: home.join("comfy-app").display().to_string(),
+        },
+    })?;
+    let CommandResult::SourceRefresh { result, .. } =
+        runtime.execute(LibraryCommand::ObserveSources {
+            generation: runtime.coordinator().current_generation()?,
+            request: engine::library_runtime::SourceRefreshRequest::full_scan(),
+        })?
+    else {
+        return Err("observing the project's sources returned another result".into());
+    };
+    let candidates = result
+        .candidates
+        .into_iter()
+        .map(|candidate| candidate.candidate)
+        .collect::<Vec<_>>();
+    mutate(LibraryMutation::AdoptNativeResources {
+        candidates: candidates.into_boxed_slice(),
+    })?;
+    Ok(home.join("comfy-app"))
+}
+
+/// Commits everything in `project` to a new repository, then changes its skill, leaving one
+/// change for the person to commit. Only the seed's own folder is touched.
+fn commit_then_change(project: &Path) -> Result<(), HookError> {
+    let git = |args: &[&str]| -> Result<(), HookError> {
+        let status = std::process::Command::new("git")
+            .args([
+                "-c",
+                "user.name=Kitling Verify",
+                "-c",
+                "user.email=verify@example.invalid",
+            ])
+            .args([
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "core.hooksPath=/dev/null",
+            ])
+            .args(args)
+            .current_dir(project)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(format!("git {args:?} failed in the seeded project: {status}").into())
+        }
+    };
+    git(&["init", "--quiet"])?;
+    git(&["add", "."])?;
+    git(&["commit", "--quiet", "-m", "Add deploy skill"])?;
+    std::fs::write(
+        project.join(".claude/skills/deploy/SKILL.md"),
+        SEEDED_SKILL.replace("# Deploy", "# Deploy to staging and production"),
+    )?;
+    Ok(())
+}
+
+/// The id of the Project `seed_project` added to the frame's Library, if it is there.
+fn seeded_project_id(library: &Path) -> Option<String> {
+    storage::library_store::LibraryStore::open(library)
+        .and_then(|mut store| store.authoritative_snapshot())
+        .ok()?
+        .projects
+        .into_iter()
+        .next()
+        .map(|project| project.id)
+}
+
+/// Every variable besides `HOME` that names a place Kitling reads or writes: Kitling's own
+/// ([`KITLING_PATH_VARIABLES`]) and each installed Harness spec's root override and the
+/// variables its fallback candidates (`$VAR/…`) start from.
+fn path_variables() -> BTreeSet<String> {
+    let mut names: BTreeSet<String> = KITLING_PATH_VARIABLES
+        .iter()
+        .map(|name| (*name).to_owned())
+        .collect();
+    for spec in harnesses::spec::registry::HarnessRegistry::current().specs() {
+        for root in spec.roots.values() {
+            names.extend(root.env.iter().cloned());
+            names.extend(root.default.iter().filter_map(|candidate| {
+                let variable = candidate.strip_prefix('$')?;
+                Some(variable.split('/').next().unwrap_or(variable).to_owned())
+            }));
+        }
+    }
+    names
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::OsString;
+
+    #[test]
+    fn the_variables_kitling_and_every_harness_read_are_checked() {
+        let names = path_variables();
+        for name in [
+            "KITLING_HARNESS_HOME",
+            "KITLING_SOCKET",
+            "KITLING_LOG_DIR",
+            "XDG_CONFIG_HOME",
+            "XDG_DATA_HOME",
+            // Harness spec root overrides.
+            "CLAUDE_CONFIG_DIR",
+            "CODEX_HOME",
+            "OPENCODE_CONFIG_DIR",
+            "DSH_HOME",
+            "DSH_AGENTS_HOME",
+            "PI_CODING_AGENT_DIR",
+        ] {
+            assert!(names.contains(name), "{name} is not checked: {names:?}");
+        }
+    }
+
+    #[test]
+    fn usage_errors_exit_with_the_usage_code_before_touching_the_platform() {
+        let main = |args: &[&str]| {
+            gpui_verify::runner::main::<KitlingVerify>(args.iter().map(OsString::from))
+        };
+        assert_eq!(main(&["--frobnicate"]), gpui_verify::report::EXIT_USAGE);
+        // A run outside any sandbox is refused before a window could open.
+        assert_eq!(
+            main(&["--sandbox", "/", "--data-dir", "/", "--out", "/"]),
+            gpui_verify::report::EXIT_USAGE
+        );
+    }
+}
+
+#[path = "verify_app_marketplace.rs"]
+mod marketplace;
+
+#[cfg(test)]
+#[path = "verify_app_tests.rs"]
+mod registry_tests;

@@ -1,0 +1,110 @@
+[package]
+name = "kitling"
+description = "Native GPUI desktop application for Kitling"
+edition.workspace = true
+rust-version.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The Cargo binary is `kitling-desktop` so it never collides with the CLI's `kitling` in a
+# case-insensitive target directory; `cargo xtask macos bundle` installs it as
+# `Kitling.app/Contents/MacOS/Kitling`.
+[[bin]]
+name = "kitling-desktop"
+path = "src/main.rs"
+
+[features]
+# Compiles the Metal shaders at launch so dev and CI builds don't need Xcode's separately
+# downloaded Metal toolchain. Release bundles build without it and precompile the shaders.
+default = ["runtime-shaders"]
+runtime-shaders = ["gpui_platform/runtime_shaders"]
+dev-fps = ["dep:gpui-fps", "dep:core-graphics", "desktop-features/dev-fps"]
+# `kitling-desktop verify`: renders scenarios offscreen on the real platform and captures them
+# (docs/agent-verification.md). Needs GPUI's test support for `render_to_image` and the
+# accessibility snapshots, so it is never part of a release bundle.
+verify = [
+    "dep:library-backend",
+    "desktop-app/verify",
+    "desktop-features/verify",
+    "dep:gpui-verify",
+    "gpui-verify/test-support",
+    "gpui/test-support",
+    "gpui_platform/test-support",
+    "gpui-component/test-support",
+    "dep:zip",
+]
+
+[dependencies]
+anyhow.workspace = true
+async-channel.workspace = true
+base64 = "0.22"
+chrono.workspace = true
+desktop-app.workspace = true
+desktop-features.workspace = true
+desktop-ui.workspace = true
+domain.workspace = true
+engine.workspace = true
+# `Shared` for one Library open awaited by every concurrent registration.
+futures.workspace = true
+harnesses.workspace = true
+protocol.workspace = true
+runtime.workspace = true
+storage.workspace = true
+thiserror.workspace = true
+# Reads Codex's `config.toml` to show whether its MCP settings include Kitling.
+toml = "0.9"
+# Reads OpenCode's `opencode.json(c)`, which may hold comments and trailing commas.
+json5 = "1"
+gpui.workspace = true
+gpui-updater = { package = "gpui-updater-pre", version = "0.1.0" }
+gpui-component.workspace = true
+# The verify runner and scenario model (`verify` feature and tests only).
+gpui-verify = { workspace = true, optional = true }
+# The Library files the verify sandbox's Import scenarios read (`verify` feature and tests only).
+library-backend = { workspace = true, optional = true }
+# The shared skills (`.zip`) the verify sandbox's Open scenarios open (`verify` feature only).
+zip = { workspace = true, optional = true }
+# The unstyled behavior primitives (`Radio`, `RadioGroup`, `Button`) under gpui-component.
+gpui-base.workspace = true
+gpui-kit-assets.workspace = true
+gpui_platform = { workspace = true, features = ["font-kit"] }
+notify = "8"
+rust-embed = { version = "8", features = ["include-exclude"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tracing.workspace = true
+tracing-subscriber = { workspace = true, features = ["env-filter", "fmt", "json"] }
+ureq.workspace = true
+url = "2"
+uuid.workspace = true
+# Dev-only (`dev-fps` feature); same gpui-component rev as the workspace entry.
+gpui-fps = { workspace = true, optional = true }
+tracing-appender = "0.2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# Dev-only (`dev-fps` feature): the display refresh rate for the frame budget.
+core-graphics = { version = "0.24", optional = true }
+security-framework = "3.7"
+security-framework-sys = "2.17"
+tray-icon = "0.24.2"
+
+[dev-dependencies]
+desktop-features = { workspace = true, features = ["test-support"] }
+desktop-app = { workspace = true, features = ["test-support"] }
+desktop-ui = { workspace = true, features = ["test-support"] }
+gpui = { workspace = true, features = ["test-support"] }
+# Records each rendered control's role, name, selection, and focus for the accessibility tests
+# (`gpui_base::test_support`); gpui-component's feature enables gpui-base's with it.
+gpui-component = { workspace = true, features = ["test-support"] }
+gpui-verify = { workspace = true, features = ["test-support"] }
+library-backend.workspace = true
+# The shared skills (`.zip`) `verify_app`'s Open seeds write, which tests compile too.
+zip.workspace = true
+# The fixture Library's recorded eval runs (`verify_app_tests`).
+storage = { workspace = true, features = ["test-support"] }
+tempfile.workspace = true
+
+[lints]
+workspace = true

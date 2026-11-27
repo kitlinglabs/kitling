@@ -1,0 +1,386 @@
+{
+  "steps": [
+    {
+      "folders": [
+        ".claude",
+        ".codex",
+        ".config/opencode",
+        "projects/acme-web"
+      ],
+      "files": {
+        ".codex/agents/e2e-runner.toml": "name = \"e2e-runner\"\ndescription = \"Runs the end-to-end suite with Playwright and reports failures.\"\ndeveloper_instructions = \"\"\"\nRun `npx playwright test --reporter=line` and summarise each failure in one line.\n\"\"\"\n"
+      },
+      "adopt": true,
+      "requests": [
+        {
+          "op": "resource_create",
+          "kind": "skill",
+          "name": "API Design",
+          "description": "Designs REST and HTTP APIs: resource naming, versioning and errors.",
+          "content": "# API design\n\nUse nouns for resources.\n\n# API design\n\nVersion APIs in the path, such as /v1/orders.\n",
+          "tags": [
+            "api"
+          ]
+        },
+        {
+          "op": "resource_create",
+          "kind": "skill",
+          "name": "API Review",
+          "description": "Reviews an API change for breaking changes before it ships.",
+          "content": "# API review\n\nList every removed field and changed status code.\n",
+          "tags": [
+            "api",
+            "review"
+          ]
+        },
+        {
+          "op": "resource_create",
+          "kind": "skill",
+          "name": "API Docs",
+          "description": "Writes reference docs for an HTTP API from its OpenAPI file.",
+          "content": "# API docs\n\nOne page per endpoint, generated from openapi.yaml.\n",
+          "tags": [
+            "api",
+            "docs"
+          ]
+        },
+        {
+          "op": "resource_create",
+          "kind": "skill",
+          "name": "Docs Writer",
+          "description": "Writes developer documentation: guides, READMEs and how-tos.",
+          "content": "# Docs writer\n\nLead with the task the reader came to do.\n",
+          "tags": [
+            "docs"
+          ]
+        },
+        {
+          "op": "resource_create",
+          "kind": "skill",
+          "name": "Docs Reviewer",
+          "description": "Reviews documentation for accuracy and tone.",
+          "content": "# Docs reviewer\n\nCheck every command in the docs runs as written.\n",
+          "tags": [
+            "docs",
+            "review"
+          ]
+        },
+        {
+          "op": "resource_create",
+          "kind": "skill",
+          "name": "Release Notes",
+          "description": "Summarises what shipped this week from merged pull requests.",
+          "content": "# Release notes\n\nGroup merged pull requests by user-facing change.\n",
+          "tags": [
+            "release"
+          ]
+        },
+        {
+          "op": "resource_create",
+          "kind": "skill",
+          "name": "Changelog Writer",
+          "description": "Keeps CHANGELOG.md in Keep a Changelog form.",
+          "content": "# Changelog writer\n\nAdd entries under Unreleased.\n",
+          "tags": [
+            "release"
+          ]
+        },
+        {
+          "op": "resource_create",
+          "kind": "skill",
+          "name": "Code Review",
+          "description": "Reviews a diff for bugs, missing tests and unclear names.",
+          "content": "# Code review\n\nRead the whole diff before commenting.\n",
+          "tags": [
+            "review"
+          ]
+        },
+        {
+          "op": "resource_create",
+          "kind": "skill",
+          "name": "Commit Message",
+          "description": "Writes a conventional commit message for the staged changes.",
+          "content": "# Commit message\n\nType, scope, then a subject under 72 characters.\n",
+          "tags": [
+            "git"
+          ]
+        },
+        {
+          "op": "resource_create",
+          "kind": "skill",
+          "name": "SQL Migrations",
+          "description": "Writes reversible SQL migrations.",
+          "content": "# SQL migrations\n\nEvery migration has a down step.\n",
+          "tags": [
+            "database"
+          ]
+        },
+        {
+          "op": "resource_create",
+          "kind": "skill",
+          "name": "Playwright Tests",
+          "description": "Writes Playwright end-to-end tests for web apps.",
+          "content": "# Playwright tests\n\nPrefer role selectors over CSS selectors.\n",
+          "tags": [
+            "testing"
+          ]
+        },
+        {
+          "op": "resource_create",
+          "kind": "skill",
+          "name": "Security Audit",
+          "description": "Audits a change for injection, secrets and unsafe defaults.",
+          "content": "# Security audit\n\nFlag any secret committed to the repository.\n",
+          "tags": [
+            "security",
+            "review"
+          ]
+        },
+        {
+          "op": "resource_create",
+          "kind": "skill",
+          "name": "Performance Profiling",
+          "description": "Finds the slow path with a profiler before optimising.",
+          "content": "# Performance profiling\n\nMeasure first; change one thing at a time.\n",
+          "tags": [
+            "performance"
+          ]
+        },
+        {
+          "op": "resource_create",
+          "kind": "skill",
+          "name": "Onboarding Guide",
+          "description": "Walks a new engineer through the repository on their first day.",
+          "content": "# Onboarding guide\n\nStart with the README, then run the tests.\n",
+          "tags": [
+            "docs"
+          ]
+        },
+        {
+          "op": "resource_create",
+          "kind": "skill",
+          "name": "Incident Postmortem",
+          "description": "Writes a blameless postmortem from an incident timeline.",
+          "content": "# Incident postmortem\n\nTimeline, impact, causes, actions.\n",
+          "tags": [
+            "ops"
+          ]
+        },
+        {
+          "op": "resource_create",
+          "kind": "skill",
+          "name": "Internationalization",
+          "description": "Prepares UI strings for translation.",
+          "content": "# Internationalization\n\nNever concatenate translated strings.\n",
+          "tags": [
+            "frontend"
+          ]
+        },
+        {
+          "op": "resource_create",
+          "kind": "agent",
+          "name": "Code Review",
+          "description": "A reviewer subagent that reads the whole diff and reports findings.",
+          "content": "You review diffs. Report each finding with its file and line.\n",
+          "tags": []
+        },
+        {
+          "op": "resource_create",
+          "kind": "agent",
+          "name": "QA Bot",
+          "description": "Runs the Playwright suite after each change and files the failures.",
+          "content": "Run `npx playwright test` and file one issue per failing test.\n",
+          "tags": []
+        },
+        {
+          "op": "resource_create",
+          "kind": "agent",
+          "name": "Playwright Debugger",
+          "description": "Debugs flaky Playwright tests from their traces.",
+          "content": "Open the trace of the failing Playwright test and find the race.\n",
+          "tags": []
+        },
+        {
+          "op": "resource_create",
+          "kind": "agent",
+          "name": "Database Admin",
+          "description": "Plans schema changes and reviews SQL migrations.",
+          "content": "Check every migration has a down step and an index for new foreign keys.\n",
+          "tags": []
+        },
+        {
+          "op": "resource_create",
+          "kind": "agent",
+          "name": "Issue Triage",
+          "description": "Labels new issues and asks for missing reproduction steps.",
+          "content": "Label each new issue and ask for steps to reproduce when they are missing.\n",
+          "tags": []
+        },
+        {
+          "op": "resource_create",
+          "kind": "command",
+          "name": "Code Review",
+          "description": "Runs the code-review checklist on the staged diff.",
+          "content": "Run the code review checklist on `git diff --staged`.\n",
+          "tags": []
+        },
+        {
+          "op": "resource_create",
+          "kind": "command",
+          "name": "Deploy",
+          "description": "Deploys main to production.",
+          "content": "Set DEPLOY_REGION to the target region, then run `make deploy`.\n",
+          "tags": []
+        },
+        {
+          "op": "resource_create",
+          "kind": "command",
+          "name": "Deploy Preview",
+          "description": "Deploys the current branch to a preview environment.",
+          "content": "Set PREVIEW_REGION to the preview region, then run `make preview`. The URL is printed as PREVIEW_URL.\n",
+          "tags": []
+        },
+        {
+          "op": "resource_create",
+          "kind": "command",
+          "name": "Fix Lint",
+          "description": "Fixes lint errors in the changed files.",
+          "content": "Run the linter with --fix on the changed files only.\n",
+          "tags": []
+        },
+        {
+          "op": "resource_create",
+          "kind": "command",
+          "name": "Standup Summary",
+          "description": "Summarises yesterday's commits for standup.",
+          "content": "List yesterday's commits by author in three bullets or fewer.\n",
+          "tags": []
+        },
+        {
+          "op": "resource_create",
+          "kind": "instruction",
+          "name": "Repository Rules",
+          "description": "Rules every agent follows in this repository.",
+          "content": "# Repository rules\n\nNever push to main. Open a pull request.\n",
+          "tags": []
+        },
+        {
+          "op": "resource_create",
+          "kind": "instruction",
+          "name": "Style Guide",
+          "description": "How code is written here.",
+          "content": "# Style guide\n\nKeep functions under 40 lines. Name booleans as questions.\n",
+          "tags": []
+        },
+        {
+          "op": "resource_create",
+          "kind": "instruction",
+          "name": "Testing Policy",
+          "description": "How tests are written and when they count as slow.",
+          "content": "# Testing policy\n\nA test that runs longer than 30 seconds is slow and must be split.\nEvery bug fix starts with a failing test.\n",
+          "tags": []
+        },
+        {
+          "op": "prompt_create",
+          "name": "Bug Report Template",
+          "description": "A bug report with steps, expected and actual results.",
+          "content": "## Steps to reproduce\n\n## Expected\n\n## Actual\n"
+        },
+        {
+          "op": "prompt_create",
+          "name": "PR Description",
+          "description": "Writes a pull request description from the diff.",
+          "content": "Before writing, go through the PR Review Checklist prompt. Then summarise what changed and why, and how it was tested.\n"
+        },
+        {
+          "op": "prompt_create",
+          "name": "PR Review Checklist",
+          "description": "What to check before asking for review.",
+          "content": "- Tests pass\n- No debug output left\n- Docs updated\n"
+        },
+        {
+          "op": "prompt_create",
+          "name": "Weekly Update",
+          "description": "A short weekly status update for the team.",
+          "content": "What shipped, what is next, what is blocked.\n"
+        },
+        {
+          "op": "context_save",
+          "title": "Payments Service",
+          "description": "How the payments service runs and is deployed.",
+          "notes": [
+            {
+              "path": "overview.md",
+              "body": "# Payments service\n\nIt listens on port 4242 locally and on 443 in production.\nStripe webhooks arrive at /webhooks/stripe.\n"
+            }
+          ]
+        },
+        {
+          "op": "context_save",
+          "title": "Mobile App",
+          "description": "The React Native app and its local setup.",
+          "notes": [
+            {
+              "path": "setup.md",
+              "body": "# Mobile app\n\nThe Metro bundler listens on port 8081.\nThe app talks to the payments service through the API gateway.\n"
+            }
+          ]
+        },
+        {
+          "op": "project_add",
+          "name": "acme-web",
+          "path": "{home}/projects/acme-web"
+        }
+      ]
+    },
+    {
+      "uninstall": [
+        {
+          "kind": "agent",
+          "selector": "e2e-runner",
+          "harness": "claude-code"
+        },
+        {
+          "kind": "agent",
+          "selector": "e2e-runner",
+          "harness": "opencode"
+        },
+        {
+          "kind": "agent",
+          "selector": "qa-bot",
+          "harness": "opencode"
+        },
+        {
+          "kind": "agent",
+          "selector": "playwright-debugger",
+          "harness": "codex"
+        },
+        {
+          "kind": "agent",
+          "selector": "playwright-debugger",
+          "harness": "opencode"
+        },
+        {
+          "kind": "agent",
+          "selector": "database-admin",
+          "harness": "claude-code"
+        },
+        {
+          "kind": "agent",
+          "selector": "database-admin",
+          "harness": "opencode"
+        },
+        {
+          "kind": "skill",
+          "selector": "security-audit",
+          "harness": "codex"
+        },
+        {
+          "kind": "skill",
+          "selector": "docs-writer",
+          "harness": "opencode"
+        }
+      ]
+    }
+  ]
+}

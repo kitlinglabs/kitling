@@ -1,0 +1,563 @@
+//! `kitling eval <folder>`: runs a skill folder's cases in real harnesses and prints its score
+//! (docs/evals-plan.md, Teams: "Running evals for a team").
+//!
+//! It is the same engine as the app: the same suite reader, delivery, transports, grading,
+//! statistics and score. Progress goes to stderr, the answer to stdout. With `--baseline` it
+//! compares two versions and exits [`REGRESSION_EXIT_CODE`] when a case the baseline passed
+//! every time regressed, so a team's CI can decide what to do.
+
+use std::ffi::OsString;
+use std::fmt::Write as _;
+use std::num::NonZeroU32;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::time::Duration;
+
+use domain::eval_result::{Arm, CaseCounts, TrialOutcome};
+use domain::harness::HarnessId;
+use engine::eval_checks::{CheckResult, check_result};
+use engine::eval_overview::{EvalFailure, first_failures};
+use engine::eval_run::EvalRunReport;
+use engine::eval_scoring::{QualityCheck, Uplift};
+use engine::eval_statistics::{CaseChange, wilson};
+use engine::eval_summary::{CaseSummary, EvalSummary};
+use eval_runner::arm::{SkillUnderEval, from_folder, revision_facts};
+use eval_runner::probe::HarnessSetup;
+use eval_runner::runner::EvalProgress;
+use eval_runner::trial::ArmInput;
+use runtime::evals::{EvalEnvironment, EvalError, EvalRunOptions, EvalRunPlan};
+
+use crate::args::EvalArgs;
+use crate::eval_words;
+
+/// The exit code when a regression case regressed.
+pub const REGRESSION_EXIT_CODE: i32 = 9;
+
+pub fn lookup(name: &str) -> Option<OsString> {
+    std::env::var_os(name)
+}
+
+pub fn fail(message: impl std::fmt::Display) -> i32 {
+    eprintln!("kitling: {message}");
+    2
+}
+
+/// A flag Ctrl-C (SIGINT) and SIGTERM set, passed to a run as its `cancel`: the runner then
+/// kills each trial's process group, so no agent session keeps running after `kitling` stops.
+/// A second signal while the run winds down exits at once.
+pub fn interrupt_flag() -> Arc<AtomicBool> {
+    use signal_hook::consts::{SIGINT, SIGTERM};
+    let cancel = Arc::new(AtomicBool::new(false));
+    for signal in [SIGINT, SIGTERM] {
+        // The order matters: the first signal only sets the flag; the conditional shutdown
+        // registered first exits on a signal that arrives after the flag is already set.
+        let registered =
+            signal_hook::flag::register_conditional_shutdown(signal, 130, Arc::clone(&cancel))
+                .and_then(|_| signal_hook::flag::register(signal, Arc::clone(&cancel)));
+        if let Err(error) = registered {
+            eprintln!("kitling: Ctrl-C won't stop the trials cleanly: {error}");
+        }
+    }
+    cancel
+}
+
+/// Runs `kitling eval`; returns the exit code.
+pub fn run(arguments: &EvalArgs, json: bool) -> i32 {
+    let current = match from_folder(arguments.folder()) {
+        Ok(skill) => skill,
+        Err(error) => return fail(format!("{}: {error}", arguments.folder().display())),
+    };
+    if arguments.draft_tests {
+        return draft(arguments, &current);
+    }
+    let baseline: Option<SkillUnderEval> = match &arguments.baseline {
+        Some(folder) => match from_folder(folder) {
+            Ok(skill) => Some(skill),
+            Err(error) => return fail(format!("{}: {error}", folder.display())),
+        },
+        None => None,
+    };
+    let environment = EvalEnvironment::of_process();
+    let plan = match runtime::evals::plan_folder(
+        &current,
+        baseline.as_ref(),
+        arguments.uplift,
+        &options(arguments),
+        &environment,
+    ) {
+        Ok(plan) => plan,
+        Err(EvalError::NoHarness { skipped }) => {
+            print_skipped(&skipped);
+            return fail("no harness can run the tests");
+        }
+        Err(EvalError::NoTests) => {
+            return fail("the skill has no tests: add cases under evals/ (see docs/evals-plan.md)");
+        }
+        Err(error) => return fail(error),
+    };
+    print_skipped(&plan.skipped);
+    let request = &plan.request;
+    let selected = if request.cases.is_empty() {
+        request.suite.cases().len()
+    } else {
+        request.cases.len()
+    };
+    eprintln!(
+        "Running {selected} tests × {} tries × {} versions on {}. Uses your own harness logins.",
+        request.trials,
+        request.arms.len(),
+        request
+            .harnesses
+            .iter()
+            .map(|setup| format!(
+                "{} {}",
+                harnesses::spec::display_name(setup.harness),
+                setup.version
+            ))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    let cancel = interrupt_flag();
+    let outcome = runtime::evals::run(&plan, &environment, &cancel, &mut print_progress);
+    eprintln!("\r\x1b[2K");
+    let report = &outcome.report;
+    let summary = plan.summary(report);
+    if arguments.write_results {
+        match runtime::evals::write_results(arguments.folder(), &plan, report) {
+            Ok(written) => {
+                for path in written {
+                    eprintln!("Wrote {}", path.display());
+                }
+            }
+            Err(error) => return fail(format!("couldn't write the results: {error}")),
+        }
+    }
+    let subject = plan.subject().unwrap_or(&current.arm);
+    if json {
+        crate::output::stdout(&format!("{}\n", json_report(&summary, report, subject)));
+    } else {
+        crate::output::stdout(&text_report(
+            &summary,
+            report,
+            subject,
+            &plan,
+            baseline.is_some(),
+        ));
+    }
+    if check_result(&summary) == CheckResult::Regressed {
+        REGRESSION_EXIT_CODE
+    } else {
+        0
+    }
+}
+
+fn print_skipped(skipped: &[runtime::evals::SkippedHarness]) {
+    for skipped in skipped {
+        eprintln!(
+            "kitling: skipping {}: {}",
+            harnesses::spec::display_name(skipped.harness),
+            skipped.reason
+        );
+    }
+}
+
+/// Progress on stderr, one line rewritten in place.
+fn print_progress(progress: EvalProgress<'_>) {
+    match progress {
+        EvalProgress::TrialStarted {
+            number,
+            total,
+            case_id,
+            harness,
+        } => eprint!(
+            "\r\x1b[2KTry {number} of {total} · {} · {case_id}",
+            harnesses::spec::display_name(harness)
+        ),
+        EvalProgress::TrialFinished(record) => {
+            if let TrialOutcome::Infrastructure { reason } = &record.outcome {
+                eprintln!("\r\x1b[2K{}: {reason}", record.case_id);
+            }
+        }
+    }
+}
+
+/// The run's options from the arguments: Claude Code when no harness is named.
+fn options(arguments: &EvalArgs) -> EvalRunOptions {
+    EvalRunOptions {
+        harnesses: if arguments.harnesses.is_empty() {
+            vec![HarnessId::ClaudeCode]
+        } else {
+            arguments.harnesses.clone()
+        },
+        cases: arguments.cases.clone(),
+        trials: NonZeroU32::new(arguments.trials).unwrap_or(NonZeroU32::MIN),
+        timeout: Duration::from_secs(arguments.timeout),
+        budget_usd: arguments.budget_usd.clone(),
+    }
+}
+
+/// The first failure per (harness, case) in the current arm.
+fn current_failures(report: &EvalRunReport, current: &Arm) -> Vec<EvalFailure> {
+    first_failures(
+        report
+            .trials
+            .iter()
+            .filter(|trial| &trial.arm == current)
+            .map(|trial| (trial.harness, &trial.case_id, &trial.outcome)),
+    )
+}
+
+/// A failure in plain words: what each grader expected and saw, or why the try couldn't finish.
+fn failure_words(outcome: &TrialOutcome) -> String {
+    match outcome {
+        TrialOutcome::Fail { failed } => failed
+            .iter()
+            .map(|failure| format!("expected {}; {}", failure.check, failure.observed))
+            .collect::<Vec<_>>()
+            .join("; "),
+        TrialOutcome::Infrastructure { reason } => format!("couldn't finish: {reason}"),
+        TrialOutcome::Pass => String::new(),
+    }
+}
+
+#[expect(clippy::too_many_lines, reason = "the report, top to bottom")]
+fn text_report(
+    summary: &EvalSummary,
+    report: &EvalRunReport,
+    current: &ArmInput,
+    plan: &EvalRunPlan,
+    with_baseline: bool,
+) -> String {
+    let harnesses: &[HarnessSetup] = &plan.request.harnesses;
+    let mut out = String::new();
+    let name = match current {
+        ArmInput::Revision { resource, .. } => resource.slug.as_str().to_owned(),
+        ArmInput::NoSkill => String::new(),
+    };
+    let status = eval_words::status(summary.status(), "the baseline");
+    match (summary.score(), summary.rating().map(eval_words::rating)) {
+        (Some(score), Some(band)) => {
+            let _ = writeln!(out, "{name}: {score}, {band}. {status}.");
+        }
+        _ => {
+            let _ = writeln!(out, "{name}: no score. {status}.");
+        }
+    }
+    let mut parts = vec![format!("Quality {}%", summary.quality_pct)];
+    if let Some(scored) = summary.scored {
+        parts.push(format!("Impact {}%", scored.impact_pct));
+    }
+    if let Some(uplift) = summary.uplift {
+        parts.push(format!("Uplift {}", eval_words::uplift(uplift)));
+    }
+    parts.push(format!(
+        "Security: {}",
+        eval_words::security(summary.security)
+    ));
+    if with_baseline && let Some(before) = summary.baseline_score {
+        parts.push(format!("Baseline {before}"));
+    }
+    let _ = writeln!(out, "  {}", parts.join(" · "));
+    if with_baseline {
+        let changes = summary.change_counts();
+        let _ = writeln!(
+            out,
+            "  {} worse · {} better · {} same · {} too close to call",
+            changes.worse, changes.better, changes.same, changes.too_close
+        );
+    }
+    let failures = current_failures(report, &current.arm());
+    for setup in harnesses {
+        let model = report
+            .trials
+            .iter()
+            .find(|trial| trial.harness == setup.harness)
+            .map_or("default", |trial| trial.model.as_str());
+        let _ = writeln!(
+            out,
+            "\n  {} {} · {model}",
+            harnesses::spec::display_name(setup.harness),
+            setup.version
+        );
+        for case in summary
+            .cases
+            .iter()
+            .filter(|case| case.harness == setup.harness)
+        {
+            let mark = if case.counts.passed_every_time() {
+                "✓"
+            } else {
+                "✗"
+            };
+            let interval = wilson(case.counts.passes(), case.counts.tries())
+                .map(|interval| format!(" ({})", eval_words::interval(interval)))
+                .unwrap_or_default();
+            let mut line = format!(
+                "    {mark} {:<28} {}{interval}",
+                case.case_id.as_str(),
+                eval_words::counts(case.counts)
+            );
+            if case.counts.infrastructure() > 0 {
+                let _ = write!(line, ", {} couldn't finish", case.counts.infrastructure());
+            }
+            if let (Some(before), Some(word)) = (case.baseline, eval_words::change(case.change)) {
+                let _ = write!(
+                    line,
+                    "  was {} ({}), {word}",
+                    eval_words::counts(before),
+                    eval_words::pass_k(before)
+                );
+            }
+            let _ = writeln!(out, "{line}");
+            if !case.counts.passed_every_time()
+                && let Some(failure) = failures.iter().find(|failure| {
+                    failure.harness == case.harness && failure.case_id == case.case_id
+                })
+            {
+                let _ = writeln!(out, "        {}", failure_words(&failure.outcome));
+            }
+        }
+    }
+    if let Some(facts) = revision_facts(current) {
+        let failed: Vec<QualityCheck> = facts
+            .quality
+            .iter()
+            .filter(|result| !result.passed)
+            .map(|result| result.check)
+            .collect();
+        if !failed.is_empty() {
+            let _ = writeln!(out, "\n  Quality checks to fix:");
+            for check in failed {
+                let _ = writeln!(
+                    out,
+                    "    ✗ {}. {}",
+                    eval_words::check_label(check),
+                    eval_words::check_fix_hint(check)
+                );
+            }
+        }
+    }
+    if summary.uplift == Some(Uplift::NewAbility) {
+        let _ = writeln!(
+            out,
+            "\n  Nothing passed without the skill: it's a new ability."
+        );
+    }
+    out
+}
+
+fn case_json(case: &CaseSummary) -> serde_json::Value {
+    serde_json::json!({
+        "case": case.case_id.as_str(),
+        "harness": case.harness.wire_value(),
+        "passes": case.counts.passes(),
+        "tries": case.counts.tries(),
+        "infrastructure": case.counts.infrastructure(),
+        "baselinePasses": case.baseline.map(CaseCounts::passes),
+        "baselineTries": case.baseline.map(CaseCounts::tries),
+        // An uncompared case has always reported `null` here.
+        "change": (case.change != CaseChange::NoBaseline).then(|| case.change.wire_value()),
+    })
+}
+
+fn json_report(summary: &EvalSummary, report: &EvalRunReport, current: &ArmInput) -> String {
+    let cases: Vec<serde_json::Value> = summary.cases.iter().map(case_json).collect();
+    let failures: Vec<serde_json::Value> = current_failures(report, &current.arm())
+        .iter()
+        .map(|failure| {
+            serde_json::json!({
+                "harness": failure.harness.wire_value(),
+                "case": failure.case_id.as_str(),
+                "reason": failure_words(&failure.outcome),
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "score": summary.score(),
+        "band": summary.rating().map(eval_words::rating),
+        "status": eval_words::status(summary.status(), "the baseline"),
+        "qualityPct": summary.quality_pct,
+        "impactPct": summary.scored.map(|scored| scored.impact_pct),
+        "uplift": summary.uplift.map(eval_words::uplift),
+        "security": eval_words::security(summary.security),
+        "baselineScore": summary.baseline_score,
+        "cases": cases,
+        "failures": failures,
+    })
+    .to_string()
+}
+
+/// `--draft-tests`: drafts tests from the description and writes them beside any already there.
+fn draft(arguments: &EvalArgs, current: &SkillUnderEval) -> i32 {
+    let ArmInput::Revision {
+        resource, bundle, ..
+    } = &current.arm
+    else {
+        return fail("not a skill");
+    };
+    let helper = match eval_runner::helper::ClaudeHelper::probe(
+        eval_runner::judge::DEFAULT_JUDGE_MODEL,
+        &lookup,
+    ) {
+        Ok(helper) => helper,
+        Err(error) => return fail(format!("drafting needs Claude Code: {error}")),
+    };
+    eprintln!("Drafting tests from the description…");
+    let drafted = match eval_runner::draft::draft_tests(
+        &helper,
+        resource.slug.as_str(),
+        &resource.description,
+        &lookup,
+        &interrupt_flag(),
+    ) {
+        Ok(drafted) => drafted,
+        Err(error) => return fail(error),
+    };
+    let mut drafts: Vec<domain::eval_suite_reader::DraftCase> = Vec::new();
+    let draft = |prompt: &str, kind| domain::eval_suite_reader::DraftCase {
+        id: None,
+        prompt: prompt.to_owned(),
+        kind,
+    };
+    drafts.extend(
+        drafted
+            .should
+            .iter()
+            .map(|prompt| draft(prompt, domain::eval_suite_reader::DraftKind::ShouldLoad)),
+    );
+    drafts.extend(
+        drafted
+            .should_not
+            .iter()
+            .map(|prompt| draft(prompt, domain::eval_suite_reader::DraftKind::ShouldNotLoad)),
+    );
+    drafts.extend(drafted.tasks.iter().map(|task| {
+        draft(
+            &task.prompt,
+            domain::eval_suite_reader::DraftKind::Task {
+                passes_when: Some(task.passes_when.clone()),
+            },
+        )
+    }));
+    let original: Vec<domain::eval_suite_reader::SuiteFile<'_>> = bundle
+        .files()
+        .iter()
+        .map(|file| domain::eval_suite_reader::SuiteFile {
+            relative_path: &file.relative_path,
+            content: &file.content,
+        })
+        .collect();
+    let mut kept: Vec<domain::eval_suite_reader::DraftCase> = current
+        .suite
+        .iter()
+        .flat_map(domain::eval_suite::EvalSuite::cases)
+        .map(|case| domain::eval_suite_reader::DraftCase {
+            id: Some(case.id.clone()),
+            prompt: case.prompt.clone(),
+            kind: domain::eval_suite_reader::DraftKind::ShouldLoad,
+        })
+        .collect();
+    kept.extend(drafts);
+    let files = match domain::eval_suite_reader::suite_files(&original, &kept) {
+        Ok(files) => files,
+        Err(error) => return fail(error),
+    };
+    let mut written = 0;
+    for (path, content) in files {
+        let target = arguments.folder().join(&path);
+        if let Some(parent) = target.parent()
+            && std::fs::create_dir_all(parent).is_err()
+        {
+            return fail(format!("couldn't write {}", target.display()));
+        }
+        if std::fs::read(&target).ok().as_deref() != Some(content.as_slice()) {
+            if std::fs::write(&target, &content).is_err() {
+                return fail(format!("couldn't write {}", target.display()));
+            }
+            written += 1;
+        }
+    }
+    crate::output::stdout(&format!(
+        "Drafted {} should, {} shouldn't and {} task tests ({written} files). Read and edit them before you run them.\n",
+        drafted.should.len(),
+        drafted.should_not.len(),
+        drafted.tasks.len()
+    ));
+    0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::Parser as _;
+    use domain::eval_suite::CaseId;
+    use engine::eval_statistics::Confirmation;
+
+    fn parse(arguments: &[&str]) -> Result<EvalArgs, clap::Error> {
+        let cli =
+            crate::args::Cli::try_parse_from(["kitling", "eval", "skill"].iter().chain(arguments))?;
+        match cli.command {
+            crate::args::Verb::Eval(arguments) => Ok(arguments),
+            _ => panic!("parsed another command"),
+        }
+    }
+
+    #[test]
+    fn arguments_are_validated_when_parsed_never_clamped() {
+        let defaults = parse(&[]).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(
+            (defaults.trials, defaults.timeout),
+            (
+                domain::eval_suite::DEFAULT_TRIALS,
+                eval_runner::runner::DEFAULT_TRIAL_TIMEOUT.as_secs()
+            )
+        );
+        let parsed = parse(&[
+            "--harness",
+            "codex",
+            "--case",
+            "asks",
+            "--budget-usd",
+            "0.50",
+        ])
+        .unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(parsed.harnesses, [HarnessId::Codex]);
+        assert_eq!(parsed.budget_usd.as_deref(), Some("0.50"));
+        for refused in [
+            ["--trials", "0"],
+            ["--timeout", "0"],
+            ["--harness", "Not a harness!"],
+            ["--case", "../escape"],
+            ["--budget-usd", "five"],
+            ["--budget-usd", "1e3"],
+            ["--budget-usd", "1."],
+        ] {
+            assert_eq!(
+                parse(&refused).map_err(|error| error.kind()).err(),
+                Some(clap::error::ErrorKind::ValueValidation),
+                "{refused:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_case_reports_its_change_as_a_stable_word() {
+        let counts = CaseCounts::try_new(2, 3, 0).unwrap_or_else(|error| panic!("{error}"));
+        let case = CaseSummary {
+            case_id: CaseId::try_new("asks").unwrap_or_else(|error| panic!("{error}")),
+            harness: HarnessId::ClaudeCode,
+            counts,
+            baseline: Some(counts),
+            change: CaseChange::ChangedNotCertain {
+                confirmed: Confirmation::Pending,
+            },
+        };
+        assert_eq!(case_json(&case)["change"], "changed-not-certain");
+        let uncompared = CaseSummary {
+            baseline: None,
+            change: CaseChange::NoBaseline,
+            ..case
+        };
+        assert_eq!(case_json(&uncompared)["change"], serde_json::Value::Null);
+    }
+}

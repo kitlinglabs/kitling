@@ -1,0 +1,20 @@
+target/
+node_modules/
+/apps/*/out/
+/apps/*/release/
+/apps/*/coverage/
+playwright-report/
+test-results/
+*.log
+__pycache__/
+.DS_Store
+# Runtime output from launching with a relative "Application Support" path.
+/Support/
+# Generated brand packs and exports.
+/output/
+*.db-shm
+*.db-wal
+
+# The desktop library fixture is generated from library-source/ by `cargo xtask fixtures`.
+/apps/desktop/tests/fixtures/library/
+/apps/desktop/tests/fixtures/.library-build-*/

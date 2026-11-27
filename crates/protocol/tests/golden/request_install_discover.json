@@ -1,0 +1,10 @@
+{
+  "schema": "kitling.cli/1",
+  "op": "install_apply",
+  "kind": "skill",
+  "selector": "code-review",
+  "harness": "claude-code",
+  "scope": "project",
+  "project": "app",
+  "dry_run": false
+}

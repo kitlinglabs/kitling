@@ -1,0 +1,263 @@
+//! Verify scenarios for the Evals route (docs/agent-verification.md). The fixture Library
+//! records one run each for Code Review (every test passes), Commit Message (some fail) and SQL
+//! Review (no trial finished), so the list has a Needs you and a Scored group; Test Plan, Release
+//! Notes and API Design have neither an eval nor runs, so Add eval offers them.
+
+use crate::verify::scenario::{LIBRARY_FIXTURE, Scenario, ScenarioRoute, Seed};
+use desktop_app::verify_faults::{FaultAnswer, ReadFault};
+use gpui_verify::query::{Query, RoleName};
+use gpui_verify::scenario::{Act, Expectation, InvalidScenarioId};
+
+fn fixture() -> Seed {
+    Seed::Fixture(LIBRARY_FIXTURE.to_owned())
+}
+
+fn button(name: &str) -> Query {
+    Query::role(RoleName::Button).named(name)
+}
+
+fn native(role: gpui::Role, name: &str) -> Query {
+    Query::role(RoleName::Native(role)).named(name)
+}
+
+/// The fixture's Evals page with Test Plan's sheet open from the header's Add eval, drafted
+/// with the sandbox's cases (five, five and three).
+fn test_plan_sheet(id: &str) -> Result<Scenario, InvalidScenarioId> {
+    Ok(Scenario::new(ScenarioRoute::Evals, id, fixture())?
+        .act(Act::Click(button("Add eval")))
+        .act(Act::Click(button("Test Plan"))))
+}
+
+/// The sheet's scenarios: drafted (each tab), drafting, a failed draft, and the cases a saved
+/// eval opens with.
+fn sheet_scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
+    Ok(vec![
+        // Drafted: the cases that should load the skill, each with its remove button.
+        test_plan_sheet("sheet-drafted")?
+            .expect(Expectation::Present(native(
+                gpui::Role::Dialog,
+                "Eval for Test Plan",
+            )))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Tab).named("Should trigger · 5"),
+            ))
+            .expect(Expectation::Present(button("Remove case 5")))
+            .expect(Expectation::Present(button("Save 13 cases"))),
+        test_plan_sheet("sheet-shouldnt-trigger")?
+            .act(Act::Click(
+                Query::role(RoleName::Tab).named("Shouldn't trigger · 5"),
+            ))
+            .expect(Expectation::Present(native(
+                gpui::Role::TabPanel,
+                "Shouldn't trigger · 5",
+            ))),
+        // Tasks: each prompt over its one judged sentence.
+        test_plan_sheet("sheet-tasks")?
+            .act(Act::Click(Query::role(RoleName::Tab).named("Tasks · 3")))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Textbox).named("Task 3 passes when"),
+            ))
+            .expect(Expectation::Present(button("Add a task"))),
+        // While drafting: one live status, Cancel, and no Save.
+        test_plan_sheet("sheet-drafting")?
+            .fault(ReadFault::draft_eval(FaultAnswer::Hold))
+            .expect(Expectation::Present(native(
+                gpui::Role::Status,
+                "Drafting cases from the description…",
+            )))
+            .expect(Expectation::Present(button("Cancel")))
+            .expect(Expectation::Absent(button("Save 13 cases"))),
+        // A failed draft: why, Try again, and a case to write by hand.
+        test_plan_sheet("sheet-draft-failed")?
+            .fault(ReadFault::draft_eval(FaultAnswer::Fail))
+            .expect(Expectation::Present(native(
+                gpui::Role::Alert,
+                "Couldn't draft cases: failed (a verify fault). Write your own in the tabs below.",
+            )))
+            .expect(Expectation::Present(button("Try again")))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Textbox).named("Case 1"),
+            )),
+        // Saved, the skill has cases: Edit eval opens them as they are, with nothing to save yet.
+        test_plan_sheet("sheet-edit")?
+            .act(Act::Click(button("Save 13 cases")))
+            .act(Act::Click(button("Edit eval for Test Plan")))
+            .expect(Expectation::Present(native(
+                gpui::Role::Dialog,
+                "Eval for Test Plan",
+            )))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Tab).named("Should trigger · 5"),
+            ))
+            .expect(Expectation::Disabled(button("Save 13 cases"))),
+    ])
+}
+
+/// The Evals route's scenarios.
+#[expect(clippy::too_many_lines, reason = "one flat list of scenarios")]
+pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
+    Ok(vec![
+        // The list answers "Which skills need me?"; the first row is selected.
+        Scenario::new(ScenarioRoute::Evals, "overview", fixture())?
+            .expect(Expectation::Present(
+                Query::role(RoleName::Heading).named("Evals"),
+            ))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Native(gpui::Role::Group)).named("Needs you"),
+            ))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Native(gpui::Role::Group)).named("Scored"),
+            ))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Heading).named("SQL Review"),
+            ))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Native(gpui::Role::Group)).named("Why it couldn't finish"),
+            )),
+        // A tested skill shows its score, its breakdown and, opened, its tests.
+        Scenario::new(ScenarioRoute::Evals, "tested-skill", fixture())?
+            .act(Act::Click(
+                Query::role(RoleName::Native(gpui::Role::ListBoxOption))
+                    .named("Code Review, 94 Great, First run"),
+            ))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Heading).named("Code Review"),
+            ))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Native(gpui::Role::Group)).named("Quality"),
+            ))
+            .act(Act::Click(
+                Query::role(RoleName::Button).named("All cases"),
+            ))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Native(gpui::Role::Group))
+                    .named("reviews a diff, 3 of 3, 44–100% · passed every time"),
+            )),
+        // Where the harnesses disagree on a test, the grid lays them side by side.
+        Scenario::new(ScenarioRoute::Evals, "by-harness", fixture())?
+            .act(Act::Click(
+                Query::role(RoleName::Native(gpui::Role::ListBoxOption))
+                    .named("Commit Message, 79 Good, First run"),
+            ))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Native(gpui::Role::Group)).named("By harness"),
+            ))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Native(gpui::Role::Group)).named(
+                    "follows conventional commits: Claude Code: The skill didn't load. Codex: The skill didn't load.",
+                ),
+            )),
+        // See a try lays this version's try beside the baseline's, step by step.
+        Scenario::new(ScenarioRoute::Evals, "see-a-try", fixture())?
+            .act(Act::Click(
+                Query::role(RoleName::Native(gpui::Role::ListBoxOption))
+                    .named("Commit Message, 79 Good, First run"),
+            ))
+            .act(Act::Click(
+                Query::role(RoleName::Button).named("See a trial of follows conventional commits"),
+            ))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Native(gpui::Role::Dialog))
+                    .named("follows conventional commits · Claude Code"),
+            ))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Native(gpui::Role::Group)).named("This version (v1)"),
+            ))
+            // What the viewer covers is not drawn, so none of it stays in reach.
+            .expect(Expectation::Absent(
+                Query::role(RoleName::Button).named("How the score works"),
+            )),
+        // ↑ moves the selection to the row above.
+        Scenario::new(ScenarioRoute::Evals, "keyboard", fixture())?
+            .act(Act::Click(
+                Query::role(RoleName::Native(gpui::Role::ListBoxOption))
+                    .named("Commit Message, 79 Good, First run"),
+            ))
+            .act(Act::keys("up"))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Heading).named("Code Review"),
+            )),
+        // No skill has an eval: the page is the picker.
+        Scenario::new(ScenarioRoute::Evals, "picker", Seed::NoEvalRuns)?
+            .expect(Expectation::Present(
+                Query::role(RoleName::Heading).named("No skills have evals yet"),
+            ))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Textbox).named("Search skills"),
+            ))
+            .expect(Expectation::Present(button("Code Review"))),
+        // The search narrows the picker by name.
+        Scenario::new(ScenarioRoute::Evals, "picker-search", Seed::NoEvalRuns)?
+            .act(Act::Type {
+                target: Query::role(RoleName::Textbox).named("Search skills"),
+                text: "sql".to_owned(),
+            })
+            .expect(Expectation::Present(button("SQL Review")))
+            .expect(Expectation::Absent(button("Code Review"))),
+        // The list header's Add eval offers the skills whose version has no cases: those never
+        // run (Test Plan) and those listed whose current version has none (the fixture's Code
+        // Review ran an earlier one), which their own page offers Add eval for too.
+        Scenario::new(ScenarioRoute::Evals, "add-eval-picker", fixture())?
+            .act(Act::Click(button("Add eval")))
+            .expect(Expectation::Present(native(
+                gpui::Role::List,
+                "Skills without an eval",
+            )))
+            .expect(Expectation::Present(button("Test Plan")))
+            .expect(Expectation::Present(button("Code Review"))),
+        // A head an agent's run tested says who started it and what it spent, under where it
+        // ran.
+        Scenario::new(ScenarioRoute::Evals, "agent-run", Seed::AgentEvals)?
+            .act(Act::Click(
+                Query::role(RoleName::Native(gpui::Role::ListBoxOption))
+                    .named("Code Review, 94 Great, First run"),
+            ))
+            .expect(Expectation::Present(Query::name(
+                "Started by Claude · 600k tokens.",
+            ))),
+        // An agent's run in progress shows as the person's own does: running in the list, its
+        // trial, who started it, and Stop.
+        Scenario::new(ScenarioRoute::Evals, "agent-running", Seed::AgentEvalRunning)?
+            .act(Act::Click(
+                Query::role(RoleName::Native(gpui::Role::ListBoxOption))
+                    .named("Commit Message, 79 Good, First run"),
+            ))
+            .expect(Expectation::Present(button("Stop")))
+            .expect(Expectation::Present(Query::name("Started by Claude"))),
+        // The person can stop an agent's run.
+        Scenario::new(ScenarioRoute::Evals, "agent-running-stop", Seed::AgentEvalRunning)?
+            .act(Act::Click(
+                Query::role(RoleName::Native(gpui::Role::ListBoxOption))
+                    .named("Commit Message, 79 Good, First run"),
+            ))
+            .act(Act::Click(button("Stop")))
+            .expect(Expectation::Disabled(button("Stop"))),
+        // A skill from a source whose evals/ Kitling can't read: its source's own format, a
+        // quiet status, not Needs you.
+        Scenario::new(ScenarioRoute::Evals, "not-a-kitling-eval", Seed::UnreadableEvals)?
+            .act(Act::Click(
+                Query::role(RoleName::Native(gpui::Role::ListBoxOption))
+                    .named("Release notes, Not a Kitling eval"),
+            ))
+            .expect(Expectation::Present(Query::name(
+                "Its evals/ folder is its source's own format, so Kitling doesn't score it.",
+            ))),
+        // The person's own skill with an eval Kitling can't read: it needs them, and the page
+        // says so.
+        Scenario::new(ScenarioRoute::Evals, "unreadable-own-eval", Seed::UnreadableEvals)?
+            .act(Act::Click(
+                Query::role(RoleName::Native(gpui::Role::ListBoxOption))
+                    .named("Standup notes, Eval can't be read"),
+            ))
+            .expect(Expectation::Present(Query::name(
+                "Kitling can't read this skill's eval.",
+            ))),
+        // Without a Library the page offers the File menu's Choose Library as a button.
+        Scenario::new(ScenarioRoute::Evals, "no-library", Seed::EmptyLibrary)?.expect(
+            Expectation::Present(Query::role(RoleName::Button).named("Choose Library")),
+        ),
+    ]
+    .into_iter()
+    .chain(sheet_scenarios()?)
+    .collect())
+}

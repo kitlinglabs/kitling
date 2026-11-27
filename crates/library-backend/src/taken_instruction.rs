@@ -1,0 +1,584 @@
+//! Copies the user keeps where Kitling would deliver: a global instruction file taken by
+//! content Kitling did not write for an Instruction, and any other Resource's own copy in a
+//! harness folder (edited since it was adopted, beside Kitling's plugin, or one Kitling could
+//! not update).
+//!
+//! Nothing records a taken copy: the app's detail read derives it from the Target's plan (no
+//! receipt of this Instruction there, and a plain write would replace a file Kitling did not
+//! write for it; a copy the plan refuses to write over). Keep records a delivery exclusion, as
+//! a Target deselected at install. Replace and Use Kitling's version are planned here and
+//! applied as ordinary `Install`s, so the ledger and recovery see the same operation as any
+//! install.
+
+use super::{SqliteLibraryBackend, SqliteLibraryBackendError};
+use domain::{
+    identifiers::ResourceId,
+    installation::{HarnessTarget, InstallPlan},
+    lineage::Precondition,
+    resource::{NativeSourceRef, Resource, ResourceKind, Scope, SourceStatus},
+};
+use engine::{
+    applications::{MutationExecution, OperationResult},
+    ids::LibraryId,
+    mutations::{LibraryMutation, MutationOutcome},
+    operation::OperationContext,
+    read_models::{
+        InstructionOverride, ResourceDetail, TakenCopy, TakenCopyReason, TakenInstructionFile,
+    },
+    target_application::{TargetApplication, TargetApplicationError, TargetInstallPlan},
+};
+use std::path::Path;
+use storage::LibraryError;
+
+impl SqliteLibraryBackend {
+    /// The Targets of `detail` whose instruction file is taken: each user Target automatic
+    /// delivery would reach, without this Instruction's receipt, whose plan names a taken file.
+    /// Inspects the files on disk, so only the app's detail read asks.
+    pub(super) fn taken_instruction_files(
+        &self,
+        detail: &ResourceDetail,
+    ) -> Vec<TakenInstructionFile> {
+        if detail.resource.kind != ResourceKind::Instruction {
+            return Vec::new();
+        }
+        detail
+            .targets
+            .iter()
+            .filter(|target| {
+                target.scope == Scope::User
+                    && engine::target_application::automatic_target_is_eligible(detail, target)
+                    && !detail
+                        .installation_receipts
+                        .iter()
+                        .any(|receipt| receipt.target_id == target.id)
+            })
+            .filter_map(|target| {
+                let plan = self
+                    .plain_install_plan(
+                        &detail.resource.id,
+                        ResourceKind::Instruction,
+                        target,
+                        &detail.precondition(),
+                    )
+                    .ok()?;
+                let path = plan.instruction_file_taken(&detail.resource)?;
+                let file_name = Path::new(path).file_name()?.to_string_lossy().into_owned();
+                Some(TakenInstructionFile {
+                    target_id: target.id.to_string(),
+                    file_name,
+                })
+            })
+            .collect()
+    }
+
+    /// Keep: automatic delivery skips `target_id` for this Resource from now on.
+    pub(super) fn exclude_target(
+        &self,
+        resource_id: &ResourceId,
+        target_id: &str,
+    ) -> Result<MutationOutcome, SqliteLibraryBackendError> {
+        self.with_index_store(|store| {
+            store.exclude_delivery_targets(resource_id.as_str(), &[target_id.to_owned()])
+        })?;
+        Ok(MutationOutcome::Resource {
+            resource_id: resource_id.clone(),
+        })
+    }
+
+    /// Replace, planned now and applied as the one `Install` it is, so the ledger records the
+    /// exact plan recovery needs. The copies it replaced stop being delivered there, so two
+    /// Instructions never write the file in turn.
+    pub(super) fn replace_instruction_file(
+        &mut self,
+        library: &LibraryId,
+        resource_id: &ResourceId,
+        target_id: &str,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<MutationExecution>, SqliteLibraryBackendError> {
+        let (plan, replaced_copies) = self.replace_instruction_plan(resource_id, target_id)?;
+        let installed = self.execute_mutation(
+            library,
+            &LibraryMutation::Install {
+                plan: Box::new(plan),
+            },
+            operation,
+        )?;
+        if matches!(installed, OperationResult::Completed(_)) {
+            let target_ids = [target_id.to_owned()];
+            for other in &replaced_copies {
+                self.with_index_store(|store| {
+                    store.exclude_delivery_targets(other.as_str(), &target_ids)
+                })?;
+            }
+        }
+        Ok(installed)
+    }
+
+    /// Replace: the plan that writes this Instruction over the taken file at `target_id` (a
+    /// link to the owner's copy when automatic delivery would link there), and the other
+    /// Resources whose copy it replaces. Refused when the file is not taken, or when
+    /// the Library does not keep what is in it now: a Resource adopted from the file whose
+    /// content, now or in a recoverable revision, holds exactly these bytes, or another
+    /// Resource's delivered copy of them.
+    pub(super) fn replace_instruction_plan(
+        &self,
+        resource_id: &ResourceId,
+        target_id: &str,
+    ) -> Result<(InstallPlan, Vec<ResourceId>), SqliteLibraryBackendError> {
+        let refused = |reason: &str| {
+            SqliteLibraryBackendError::Index(LibraryError::Conflict(reason.to_owned()))
+        };
+        let mut snapshot = self.with_authoritative_index_store(|store| {
+            storage::library_store::LibraryStore::authoritative_snapshot(store)
+        })?;
+        self.apply_inventory(&mut snapshot);
+        let resource = snapshot
+            .resources
+            .iter()
+            .find(|resource| resource.id == *resource_id)
+            .ok_or_else(|| refused("the Instruction is no longer in the Library"))?;
+        let target = snapshot
+            .targets
+            .iter()
+            .find(|target| target.id.as_str() == target_id)
+            .filter(|target| target.scope == Scope::User)
+            .ok_or_else(|| refused("the AI harness is no longer available"))?;
+        let head = self
+            .with_index_store(|store| store.resource_head(resource_id))?
+            .ok_or_else(|| refused("the Instruction has no current version"))?;
+        let plan = self.plain_install_plan(
+            resource_id,
+            ResourceKind::Instruction,
+            target,
+            &Precondition::HeadAndBundle {
+                head: head.revision_id,
+                bundle_digest: resource.bundle_digest.clone(),
+            },
+        )?;
+        let taken = plan
+            .plan
+            .changes
+            .iter()
+            .find(|change| Some(change.path.as_str()) == plan.instruction_file_taken(resource))
+            .ok_or_else(|| refused("the instruction file is no longer taken"))?;
+        let path = Path::new(&taken.path);
+        let digest = taken
+            .before_digest
+            .as_deref()
+            .ok_or_else(|| refused("the instruction file is no longer taken"))?;
+        let copies = snapshot
+            .installation_receipts
+            .iter()
+            .filter(|receipt| {
+                receipt.resource_id != *resource_id
+                    && receipt.target_id == target.id
+                    && receipt.files.iter().any(|file| {
+                        file.digest == digest && same_path(Path::new(&file.absolute_path), path)
+                    })
+            })
+            .map(|receipt| receipt.resource_id.clone())
+            .collect::<Vec<_>>();
+        // The file was moved into a Resource whose content, now or in a recoverable revision,
+        // holds exactly these bytes.
+        let adopted = snapshot.resources.iter().any(|other| {
+            other.sources.iter().any(|source| {
+                same_path(Path::new(&source.logical_path), path)
+                    || same_path(Path::new(&source.real_path), path)
+            }) && (other.files.iter().any(|file| file.digest == digest)
+                || self
+                    .with_index_store(|store| store.revision_holds_file(&other.id, digest))
+                    .unwrap_or(false))
+        });
+        if copies.is_empty() && !adopted {
+            return Err(refused(
+                "the instruction file's content is not in the Library yet, so it is not replaced",
+            ));
+        }
+        // Where automatic delivery would link to the Codex copy, Replace links too, giving up
+        // exactly the file reviewed here.
+        let linked = self
+            .with_index_store(|store| {
+                store.delivery_resource_with_files(&crate::RULES, resource_id.as_str())
+            })?
+            .and_then(|delivery| {
+                let link = self.in_sync_owner_link(
+                    &snapshot,
+                    &delivery.resource,
+                    &delivery.bundle,
+                    target,
+                )?;
+                harnesses::linked_delivery::plan_linked_replacement(
+                    &delivery.resource,
+                    &delivery.bundle,
+                    target,
+                    &self.harness_environment,
+                    link,
+                    digest,
+                )
+                .ok()
+            });
+        Ok((linked.unwrap_or_else(|| plan.into_plan()), copies))
+    }
+
+    /// The Target's plan as a plain write, never a link: what automatic delivery checks for a
+    /// taken copy, and what Replace applies when no owner copy can be linked.
+    fn plain_install_plan(
+        &self,
+        resource_id: &ResourceId,
+        kind: ResourceKind,
+        target: &HarnessTarget,
+        precondition: &Precondition,
+    ) -> Result<TargetInstallPlan, SqliteLibraryBackendError> {
+        TargetApplication::new(
+            super::repository::TargetRepository::new(self, None),
+            self.harness_target_gateway.clone(),
+        )
+        .prepare_install_plan(
+            resource_id,
+            target.id.as_str(),
+            &target.install_root(kind).to_string_lossy(),
+            precondition,
+        )
+        .map_err(SqliteLibraryBackendError::Target)
+    }
+}
+
+fn same_path(left: &Path, right: &Path) -> bool {
+    left == right
+        || matches!(
+            (left.canonicalize(), right.canonicalize()),
+            (Ok(left), Ok(right)) if left == right
+        )
+}
+
+/// The user Targets this Instruction is delivered to whose Harness reads its override file
+/// instead.
+pub(super) fn instruction_overrides(detail: &ResourceDetail) -> Vec<InstructionOverride> {
+    if detail.resource.kind != ResourceKind::Instruction {
+        return Vec::new();
+    }
+    detail
+        .targets
+        .iter()
+        .filter(|target| {
+            target.scope == Scope::User
+                && engine::target_application::automatic_target_is_eligible(detail, target)
+        })
+        .filter_map(|target| {
+            let file_name = harnesses::spec::spec(target.harness).instruction_user_override()?;
+            // Codex skips an override with nothing but whitespace in it.
+            let content = std::fs::read(
+                target
+                    .install_root(ResourceKind::Instruction)
+                    .join(file_name),
+            )
+            .ok()?;
+            content
+                .iter()
+                .any(|byte| !byte.is_ascii_whitespace())
+                .then(|| InstructionOverride {
+                    target_id: target.id.to_string(),
+                    file_name: file_name.to_owned(),
+                })
+        })
+        .collect()
+}
+
+impl SqliteLibraryBackend {
+    /// The user's own copies of `detail`'s Resource where automatic delivery would write: a
+    /// copy beside Kitling's plugin, a copy the Target's plan refuses to write over (changed
+    /// since it was adopted, or files Kitling holds no receipt for), and a Target whose plan
+    /// failed. Targets that write one folder share one entry. Inspects the files on disk, so
+    /// only the app's detail read asks.
+    pub(super) fn taken_copies(&self, detail: &ResourceDetail) -> Vec<TakenCopy> {
+        if detail.resource.kind == ResourceKind::Instruction {
+            return Vec::new();
+        }
+        let mut copies = Vec::<TakenCopy>::new();
+        for target in detail
+            .targets
+            .iter()
+            .filter(|target| target.scope == Scope::User)
+        {
+            let Some((path, reason)) = self.taken_copy(detail, target) else {
+                continue;
+            };
+            if let Some(copy) = copies
+                .iter_mut()
+                .find(|copy| same_path(Path::new(&copy.path), Path::new(&path)))
+            {
+                copy.target_ids.push(target.id.to_string());
+            } else {
+                copies.push(TakenCopy {
+                    target_ids: vec![target.id.to_string()],
+                    path,
+                    reason,
+                });
+            }
+        }
+        copies
+    }
+
+    /// The user's own copy at `target` and why it is theirs, or `None` when Kitling delivers
+    /// there (or nothing would).
+    fn taken_copy(
+        &self,
+        detail: &ResourceDetail,
+        target: &HarnessTarget,
+    ) -> Option<(String, TakenCopyReason)> {
+        let copy_path = || {
+            self.copy_source(&detail.resource, target).map_or_else(
+                || {
+                    target
+                        .install_root(detail.resource.kind)
+                        .display()
+                        .to_string()
+                },
+                |source| source.logical_path.clone(),
+            )
+        };
+        let target_id = target.id.as_str();
+        if detail.own_copy_targets.iter().any(|own| own == target_id) {
+            let kept = detail.excluded_target_ids.iter().any(|id| id == target_id);
+            return (target.available && !kept).then(|| (copy_path(), TakenCopyReason::OwnEdits));
+        }
+        if !engine::target_application::automatic_target_is_eligible(detail, target) {
+            return None;
+        }
+        match self.plain_install_plan(
+            &detail.resource.id,
+            detail.resource.kind,
+            target,
+            &detail.precondition(),
+        ) {
+            Ok(plan) => plan
+                .replaces_unverified_files()
+                .then(|| (copy_path(), TakenCopyReason::OwnEdits)),
+            Err(SqliteLibraryBackendError::Target(TargetApplicationError::Stale { .. })) => None,
+            Err(error) if changed_copy(&error).is_some() => {
+                Some((copy_path(), TakenCopyReason::OwnEdits))
+            }
+            Err(error) => Some((
+                copy_path(),
+                TakenCopyReason::CouldntUpdate(error.to_string()),
+            )),
+        }
+    }
+
+    /// The live copy `resource` was adopted from in `target`'s harness folder, outside
+    /// Kitling's plugin.
+    fn copy_source<'a>(
+        &self,
+        resource: &'a Resource,
+        target: &HarnessTarget,
+    ) -> Option<&'a NativeSourceRef> {
+        let spec = harnesses::spec::spec(target.harness);
+        resource.sources.iter().find(|source| {
+            source.harness == target.harness
+                && source.scope == Scope::User
+                && source.status != SourceStatus::Missing
+                && !spec.is_in_plugin(&self.harness_environment, Path::new(&source.logical_path))
+        })
+    }
+
+    /// Use Kitling's version at each of `target_ids`: every taken copy there is kept as a
+    /// version unless the Library already holds its bytes (the head stays the head), becomes
+    /// Kitling's to update (a copy beside Kitling's plugin moves into the plugin), and gets the
+    /// Library's version through the `Install`s planned for its Targets.
+    pub(super) fn take_over_copies(
+        &mut self,
+        library: &LibraryId,
+        resource_id: &ResourceId,
+        target_ids: &[String],
+        operation: &OperationContext,
+    ) -> Result<OperationResult<MutationExecution>, SqliteLibraryBackendError> {
+        let OperationResult::Completed(detail) =
+            engine::applications::LibraryBackend::read_resource(
+                self,
+                library,
+                resource_id,
+                true,
+                operation,
+            )?
+        else {
+            return Ok(OperationResult::Cancelled);
+        };
+        let copies = detail
+            .taken_copies
+            .iter()
+            .filter(|copy| copy.target_ids.iter().any(|id| target_ids.contains(id)))
+            .collect::<Vec<_>>();
+        if copies.is_empty() {
+            return Err(refused("the copy is no longer the user's own"));
+        }
+        let mut last = None;
+        for copy in copies {
+            let sources = detail
+                .resource
+                .sources
+                .iter()
+                .filter(|source| {
+                    source.status != SourceStatus::Missing
+                        && (same_path(Path::new(&source.logical_path), Path::new(&copy.path))
+                            || same_path(Path::new(&source.real_path), Path::new(&copy.path)))
+                })
+                .cloned()
+                .collect::<Vec<_>>();
+            if let Some(source) = sources.first() {
+                let copy_digest =
+                    self.keep_copy_as_version(library, resource_id, source, operation)?;
+                // Beside Kitling's plugin (a folder Claude Code and Cursor may both read): the
+                // copy leaves its folder as one availability group, and the plugin's copy and
+                // each other Harness's own, installed below, take its place.
+                let beside_plugin = sources.iter().find(|source| {
+                    let spec = harnesses::spec::spec(source.harness);
+                    spec.installs_into_plugin(Scope::User, detail.resource.kind)
+                        && !spec.is_in_plugin(
+                            &self.harness_environment,
+                            Path::new(&source.logical_path),
+                        )
+                });
+                if let Some(source) = beside_plugin {
+                    let plan = self
+                        .native_copy_removal(resource_id, &source.id)?
+                        .ok_or_else(|| refused("the copy changed while it was taken over"))?;
+                    last = Some(self.execute_mutation(
+                        library,
+                        &LibraryMutation::RemoveAvailability {
+                            plan: Box::new(plan),
+                        },
+                        &operation.ledger_step(),
+                    )?);
+                } else {
+                    let bundle_digest = self.current_resource(resource_id)?.bundle_digest.clone();
+                    let source_ids = sources
+                        .iter()
+                        .map(|source| source.id.clone())
+                        .collect::<Vec<_>>();
+                    storage::authoring::LibraryWriteSession::acquire(&self.data_root)?
+                        .record_source_take_over(
+                            resource_id.as_str(),
+                            bundle_digest.as_str(),
+                            &source_ids,
+                            &copy_digest,
+                        )?;
+                }
+            }
+            for target in detail
+                .targets
+                .iter()
+                .filter(|target| copy.target_ids.contains(&target.id.to_string()))
+            {
+                if let Some(installed) =
+                    self.install_current(library, resource_id, target, operation)?
+                {
+                    last = Some(installed);
+                }
+            }
+        }
+        last.ok_or_else(|| refused("the copy already holds Kitling's version"))
+    }
+
+    /// Saves the files of `source`'s copy as a version of `resource_id` unless the Library
+    /// already holds them, leaving the head as it was; returns the copy's bundle digest.
+    fn keep_copy_as_version(
+        &mut self,
+        library: &LibraryId,
+        resource_id: &ResourceId,
+        source: &NativeSourceRef,
+        operation: &OperationContext,
+    ) -> Result<String, SqliteLibraryBackendError> {
+        let copy = super::upstream::skill_folder(Path::new(&source.real_path))
+            .map(harnesses::folder_import::read_folder)
+            .and_then(Result::ok)
+            .ok_or_else(|| refused("the copy could not be read"))?;
+        let copy_digest = copy.digest.to_string();
+        let resource = self.current_resource(resource_id)?;
+        if resource.bundle_digest == copy_digest
+            || self.recoverable_digests(&resource).contains(&copy_digest)
+        {
+            return Ok(copy_digest);
+        }
+        let head = self
+            .with_index_store(|store| store.resource_head(resource_id))?
+            .ok_or_else(|| refused("the Resource has no current version"))?;
+        storage::authoring::ResourceAuthoring::default().record_copy_revision(
+            &self.data_root,
+            resource_id.as_str(),
+            resource.bundle_digest.as_str(),
+            source,
+            super::folder_install::imported_folder(&copy).files,
+        )?;
+        let recorded = self
+            .with_index_store(|store| store.resource_head(resource_id))?
+            .ok_or_else(|| refused("the Resource has no current version"))?;
+        self.execute_mutation(
+            library,
+            &LibraryMutation::RestoreRevision {
+                resource_id: resource_id.clone(),
+                revision_id: head.revision_id,
+                expected_head_revision_id: recorded.revision_id,
+            },
+            &operation.ledger_step(),
+        )?;
+        Ok(copy_digest)
+    }
+
+    /// Installs the Library's current version at `target` when its plan changes anything;
+    /// `None` when the Target already holds it.
+    fn install_current(
+        &mut self,
+        library: &LibraryId,
+        resource_id: &ResourceId,
+        target: &HarnessTarget,
+        operation: &OperationContext,
+    ) -> Result<Option<OperationResult<MutationExecution>>, SqliteLibraryBackendError> {
+        let resource = self.current_resource(resource_id)?;
+        let head = self
+            .with_index_store(|store| store.resource_head(resource_id))?
+            .ok_or_else(|| refused("the Resource has no current version"))?;
+        let plan = self.plain_install_plan(
+            resource_id,
+            resource.kind,
+            target,
+            &Precondition::HeadAndBundle {
+                head: head.revision_id,
+                bundle_digest: resource.bundle_digest.clone(),
+            },
+        )?;
+        if !plan.needs_automatic_delivery(&resource) {
+            return Ok(None);
+        }
+        Ok(Some(self.execute_mutation(
+            library,
+            &LibraryMutation::Install {
+                plan: Box::new(plan.into_plan()),
+            },
+            &operation.ledger_step(),
+        )?))
+    }
+
+    fn current_resource(
+        &self,
+        resource_id: &ResourceId,
+    ) -> Result<Resource, SqliteLibraryBackendError> {
+        self.with_index_store(|store| store.resource_metadata(resource_id.as_str()))?
+            .ok_or_else(|| refused("the Resource is no longer in the Library"))
+    }
+}
+
+fn refused(reason: &str) -> SqliteLibraryBackendError {
+    SqliteLibraryBackendError::Index(LibraryError::Conflict(reason.to_owned()))
+}
+
+/// The copy a plan refused to write over because it changed since Kitling adopted it.
+fn changed_copy(error: &SqliteLibraryBackendError) -> Option<&Path> {
+    let SqliteLibraryBackendError::Target(TargetApplicationError::HarnessAdapter(source)) = error
+    else {
+        return None;
+    };
+    match source.downcast_ref::<harnesses::error::HarnessError>()? {
+        harnesses::error::HarnessError::SourceChanged(path) => Some(path),
+        _ => None,
+    }
+}

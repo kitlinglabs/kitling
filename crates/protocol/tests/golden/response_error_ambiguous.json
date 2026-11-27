@@ -1,0 +1,12 @@
+{
+  "schema": "kitling.cli/1",
+  "ok": false,
+  "data": {
+    "candidates": [
+      { "id": "res-0001", "kind": "skill", "name": "Lint", "slug": "lint", "etag": "rev-0001" },
+      { "id": "res-0002", "kind": "skill", "name": "LINT", "slug": "lint-2", "etag": "rev-0002" }
+    ]
+  },
+  "etag": null,
+  "error": { "code": "ambiguous", "message": "\"LINT\" matches several Resources; select one by id" }
+}

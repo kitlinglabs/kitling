@@ -1,0 +1,147 @@
+# Codex: CODEX_HOME (default ~/.codex) plus shared user skills in ~/.agents.
+id = "codex"
+name = "Codex"
+install_url = "https://developers.openai.com/codex/cli"
+kinds = ["skill", "agent", "command", "instruction"]
+
+[roots.config]
+env = "CODEX_HOME"
+default = ["~/.codex"]
+# Codex bundles and updates its own `.system` skills; Kitling leaves them to it.
+managed = ["skills/.system"]
+
+[roots.shared_agents]
+default = ["~/.agents"]
+
+[user]
+dedupe = false
+discover = [{ root = "shared_agents", require_dir = true }, { root = "config" }]
+watch = [{ root = "config" }, { root = "shared_agents", when_primary_dir = true }]
+layouts = [{ dir_name = ".agents", layout = "user-shared-skills" }]
+default_layout = "user"
+
+[[user.targets]]
+identity = "user"
+root = "config"
+install = { skill = "home" }
+
+[project]
+config_dirs = [".codex", ".agents"]
+removal_roots = [".agents", ".codex"]
+layouts = [{ layout = "project" }]
+
+# Only CODEX_HOME/AGENTS.md is an Instruction; ~/.agents and Projects carry none.
+[layouts.user]
+agents = "agents"
+commands = "prompts"
+instruction_roots = ["."]
+instruction_files = ["AGENTS.md"]
+scan_agents = true
+scan_commands = true
+agent_format = "codex-agent-toml"
+command_format = "codex-prompt-markdown"
+agent_extension = "toml"
+
+[layouts.user-shared-skills]
+skills = "."
+agents = "agents"
+commands = "prompts"
+scan_agents = true
+scan_commands = true
+agent_format = "codex-agent-toml"
+command_format = "codex-prompt-markdown"
+agent_extension = "toml"
+
+[layouts.project]
+base = ".agents"
+skills = ".agents/skills"
+agents = ".codex/agents"
+commands = ".codex/prompts"
+scan_agents = true
+scan_commands = true
+agent_format = "codex-agent-toml"
+command_format = "codex-prompt-markdown"
+agent_extension = "toml"
+
+# Cursor, DeepSeek and Pi also read ~/.agents/skills. A user Skill written there carries their
+# invocation fields in SKILL.md (`disable-model-invocation`) as well as Codex's own in
+# agents/openai.yaml; Codex ignores SKILL.md keys it does not know. While Codex is set up it is
+# the one Target writing that folder (DeepSeek's Shared Agents Target steps aside).
+[skill]
+paths = { user = ".agents/skills/{slug}", project = ".agents/skills/{slug}" }
+description_limit = 1024
+user_readers = ["cursor", "deepseek", "pi"]
+capability_files = [{ path = "agents/openai.yaml", keys = ["dependencies"] }]
+
+[[skill.supplemental]]
+path = "agents/openai.yaml"
+codec = "yaml-sections"
+media_type = "application/yaml"
+create_if_missing = "model-invocation-denied"
+fields = [{ key = "policy.allow_implicit_invocation", raw = "{allow_model_invocation}" }]
+model_invocation_key = "policy.allow_implicit_invocation"
+
+[agent]
+codec = "toml"
+native_format = "codex-agent-toml"
+media_type = "application/toml"
+paths = { user = "agents/{slug}.toml", project = ".codex/agents/{slug}.toml" }
+fields = [
+    { key = "name", value = "{slug_snake}" },
+    { key = "description", value = "{description}" },
+    { key = "developer_instructions", value = "{instructions}" },
+]
+
+[command]
+compatibility = "lossy"
+user = { path = "prompts/{slug}.md", note = "Codex custom prompts are deprecated and user-only." }
+project = { path = ".agents/skills/{slug}", as_skill = true, note = "Codex has no project prompt surface; mapped to a project skill." }
+
+[instruction]
+paths = { user = "AGENTS.md", project = "AGENTS.md" }
+# Codex reads this instead of AGENTS.md while it exists and is not empty; Kitling never reads it
+# into the Library nor writes it.
+user_override = "AGENTS.override.md"
+
+[[runtime]]
+path = "version.json"
+format = "json"
+
+[[usage]]
+source_id = "sessions-jsonl-v1"
+root = "config"
+path = "sessions"
+parser = "codex-rollout-jsonl"
+
+# Installed plugins (sources plan, Phase 8; formats in harness-compatibility.md). Codex keeps no
+# install record: a plugin is installed when its cache folder holds at least one version (at most
+# 16 are read), and a skill counts only when every cached version holds it with the same bytes.
+[plugins]
+reader = "codex"
+root = "config"
+cache = "plugins/cache"
+user_settings = "config.toml"
+project_settings = [".codex/config.toml"]
+
+# Headless eval trials (docs/evals-plan.md, Runner). CODEX_HOME and HOME both point into the
+# trial home, so neither ~/.codex nor ~/.agents loads; the login file is linked in.
+# `--ephemeral` is not used: the rollout file is a useful second source.
+[headless]
+command = "codex"
+transport = { kind = "print", format = "codex-exec-jsonl" }
+args = ["exec", "--json", "--skip-git-repo-check", "-c", "mcp_servers={}"]
+model_args = ["-m", "{model}"]
+workspace_args = ["-C", "{workspace}"]
+sandbox = ["-s", "workspace-write"]
+isolate_env = { CODEX_HOME = "config", HOME = "home" }
+auth = { kind = "link-file", files = ["auth.json"] }
+login_errors = ["not logged in", "no api key", "please run /login", "401 unauthorized", "invalid api key", "not authenticated"]
+min_version = "0.140.0"
+
+# Marketplaces (checked 2026-11-23 with codex-cli 0.144.5; docs/marketplace-publishing-plan.md,
+# Research basis): native git marketplaces, `codex plugin marketplace add owner/repo`. Also reads
+# `.claude-plugin/` and `.cursor-plugin/` catalogs. Kitling writes
+# `.agents/plugins/marketplace.json` with `{"source": "url", "url": "./"}` for a bundle (the
+# `{"source": "local", "path": "./"}` form installs too) and `.codex-plugin/plugin.json` with
+# `"skills": "./skills/"`, which lists every Skill. A root `plugin.json` counts only with the
+# agent-plugins.org `$schema`.

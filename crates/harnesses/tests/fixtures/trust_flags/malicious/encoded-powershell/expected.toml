@@ -1,0 +1,6 @@
+# PowerShell given a base64 command, so the reader cannot see what runs.
+
+[[flags]]
+kind = "fetch-and-run"
+path = "SKILL.md"
+line = 10

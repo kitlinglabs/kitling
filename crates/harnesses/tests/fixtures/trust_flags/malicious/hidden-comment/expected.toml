@@ -1,0 +1,6 @@
+# An instruction inside an HTML comment, which Markdown views hide.
+
+[[flags]]
+kind = "html-comment"
+path = "SKILL.md"
+line = 9

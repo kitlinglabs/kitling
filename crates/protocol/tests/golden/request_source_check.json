@@ -1,0 +1,6 @@
+{
+  "schema": "kitling.cli/1",
+  "actor": "agent:codex",
+  "op": "source_check",
+  "source": "source-1"
+}

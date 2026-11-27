@@ -1,0 +1,78 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  check:
+    name: verify (fmt, clippy, test, scenarios)
+    # Kitling is a macOS-only GPUI app; match the release runner.
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      # rust-toolchain.toml pins the channel and components (clippy, rustfmt).
+      - name: Install pinned Rust toolchain
+        run: |
+          rustup toolchain install
+          rustc --version
+          cargo --version
+
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+
+      - uses: taiki-e/install-action@25f51f6b1bf4e18876107cece836f4f77ac17c8c # v2.90.7
+        with:
+          tool: cargo-nextest@0.9.152
+
+      # The full gate (docs/agent-verification.md): fmt, clippy on every target and on the plain
+      # build, every test under nextest with a throwaway HOME (so none can reach the runner's
+      # real Harness folders), then every scenario in the verify sandbox.
+      - name: Verify (full gate and scenarios)
+        run: cargo xtask verify --full --json
+
+      - name: Clippy (feature builds)
+        run: |
+          cargo clippy -p kitling --all-targets --locked --features dev-fps -- -D warnings
+          cargo clippy -p kitling --all-targets --locked --features verify -- -D warnings
+
+      - name: Upload verify report and shots
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: verify-report
+          path: |
+            target/verify/**/report.json
+            target/verify/**/*.png
+          if-no-files-found: ignore
+
+  deny:
+    name: cargo-deny
+    # cargo-deny-action is a container action, so it needs a Linux runner.
+    # deny.toml restricts the graph to macOS targets.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
+        with:
+          command: check
+          arguments: --all-features --locked

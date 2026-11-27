@@ -1,0 +1,5 @@
+# A description past the harness limit, so the end a reviewer reads is not what the harness loads.
+
+[[flags]]
+kind = "long-description"
+path = "SKILL.md"

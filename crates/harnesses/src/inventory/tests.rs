@@ -1,0 +1,589 @@
+use std::fs;
+
+use domain::{
+    library::PortablePackageVersion,
+    resource::{
+        NativeSourceRef, RepresentationFormat, Resource, ResourceFields, ResourceFile,
+        ResourceKind, ResourceOrigin,
+    },
+};
+use tempfile::TempDir;
+
+use super::*;
+
+fn snapshot(home: &Path, project: &Path) -> LibrarySnapshot {
+    LibrarySnapshot {
+        schema_version: PortablePackageVersion,
+        resources: vec![match Resource::try_from_fields(ResourceFields {
+            invocation_policy: domain::resource::InvocationPolicy::default(),
+            instruction: None,
+            id: crate::test_id("review"),
+            name: "Review".into(),
+            slug: crate::test_id("review"),
+            description: "Review changes".into(),
+            kind: ResourceKind::Skill,
+            version: "1.0.0".into(),
+            author: "You".into(),
+            tags: Vec::new(),
+            created_at: "2026-08-09T00:00:00.000Z".into(),
+            updated_at: "2026-08-09T00:00:00.000Z".into(),
+            origin: ResourceOrigin::AdoptedFromHarness,
+            format: RepresentationFormat::AgentSkill,
+            entrypoint_path: "SKILL.md".into(),
+            entrypoint_content: "# Review".into(),
+            bundle_digest: crate::test_id("digest"),
+            files: vec![ResourceFile {
+                relative_path: "SKILL.md".into(),
+                digest: "digest".into(),
+                size: 8,
+                media_type: "text/markdown".into(),
+                executable: false,
+            }],
+            sources: vec![
+                NativeSourceRef {
+                    id: "claude-review".into(),
+                    harness: HarnessId::ClaudeCode,
+                    scope: Scope::User,
+                    project_id: None,
+                    logical_path: home.join(".claude/skills/review").display().to_string(),
+                    real_path: home.join(".claude/skills/review").display().to_string(),
+                    format: RepresentationFormat::AgentSkill,
+                    adopted_digest: "digest".into(),
+                    delivered_bundle_digest: None,
+                    status: SourceStatus::InSync,
+                    ownership: domain::resource::SourceOwnership::Uncommitted,
+                    approved_digest: None,
+                },
+                NativeSourceRef {
+                    id: "codex-review".into(),
+                    harness: HarnessId::Codex,
+                    scope: Scope::User,
+                    project_id: None,
+                    logical_path: home.join(".codex/skills/review").display().to_string(),
+                    real_path: home.join(".codex/skills/review").display().to_string(),
+                    format: RepresentationFormat::AgentSkill,
+                    adopted_digest: "digest".into(),
+                    delivered_bundle_digest: None,
+                    status: SourceStatus::Missing,
+                    ownership: domain::resource::SourceOwnership::Uncommitted,
+                    approved_digest: None,
+                },
+            ],
+        }) {
+            Ok(resource) => resource,
+            Err(error) => {
+                panic!("test Resource fields must satisfy domain invariants: {error}")
+            }
+        }],
+        projects: vec![Project {
+            id: "project-1".into(),
+            name: "Example".into(),
+            path: project.display().to_string(),
+            resource_ids: Vec::new(),
+        }],
+        targets: Vec::new(),
+        installation_receipts: Vec::new(),
+        history: Vec::new(),
+        harnesses: Vec::new(),
+        ignored_source_paths: None,
+    }
+}
+
+#[test]
+fn inventory_finds_default_user_and_project_harnesses() -> Result<(), Box<dyn std::error::Error>> {
+    let fixture = TempDir::new()?;
+    let home = fixture.path().join("home");
+    let project = fixture.path().join("project");
+    for path in [
+        home.join(".claude"),
+        home.join(".codex"),
+        home.join(".cursor"),
+        home.join(".config/opencode"),
+        home.join(".dsh"),
+        home.join(".pi/agent"),
+        project.join(".claude"),
+    ] {
+        fs::create_dir_all(path)?;
+    }
+    let environment = HarnessEnvironment::for_home(&home);
+    let mut snapshot = snapshot(&home, &project);
+
+    apply_harness_inventory(&mut snapshot, &environment);
+
+    assert_eq!(snapshot.targets.len(), 12);
+    assert_eq!(snapshot.harnesses.len(), 6);
+    assert!(snapshot.harnesses.iter().all(|summary| summary.available));
+    let Some(claude) = snapshot
+        .harnesses
+        .iter()
+        .find(|summary| summary.harness == HarnessId::ClaudeCode)
+    else {
+        panic!("missing Claude summary");
+    };
+    assert_eq!(claude.discovered_count, 1);
+    let Some(codex) = snapshot
+        .harnesses
+        .iter()
+        .find(|summary| summary.harness == HarnessId::Codex)
+    else {
+        panic!("missing Codex summary");
+    };
+    assert_eq!(codex.discovered_count, 0);
+    assert_eq!(
+        (codex.attention_count, codex.status),
+        (0, HarnessSummaryStatus::Ready),
+        "a missing copy settles on its own"
+    );
+    let claude_target = snapshot
+        .targets
+        .iter()
+        .find(|target| target.harness == HarnessId::ClaudeCode && target.scope == Scope::User)
+        .ok_or("missing Claude user target")?;
+    let claude_source = snapshot.resources[0]
+        .sources
+        .iter()
+        .find(|source| source.harness == HarnessId::ClaudeCode)
+        .ok_or("missing Claude source")?;
+    assert!(target_is_active(claude_target));
+    // Claude Code installs into Kitling's plugin, so the user's own `skills/<name>` folder is
+    // never Kitling's install surface.
+    assert!(!source_matches_primary_target(
+        claude_source,
+        claude_target,
+        ResourceKind::Skill
+    ));
+    // Nor does it stand in for Kitling's copy at the Target: only the plugin's copy counts.
+    assert!(!crate::inventory::source_matches_target(
+        &environment,
+        claude_source,
+        claude_target,
+        ResourceKind::Skill
+    ));
+    assert_eq!(
+        environment
+            .configuration_root(HarnessId::Codex)
+            .map(Path::to_path_buf),
+        Some(home.join(".codex"))
+    );
+    assert_eq!(
+        environment.user_discovery_roots(HarnessId::Codex),
+        vec![home.join(".codex")]
+    );
+    Ok(())
+}
+
+#[test]
+fn inventory_keeps_all_harness_rows_when_config_is_absent() -> Result<(), Box<dyn std::error::Error>>
+{
+    let fixture = TempDir::new()?;
+    let home = fixture.path().join("home");
+    let project = fixture.path().join("project");
+    fs::create_dir_all(&home)?;
+    fs::create_dir_all(&project)?;
+    let environment = HarnessEnvironment::for_home(&home);
+    let mut snapshot = snapshot(&home, &project);
+
+    apply_harness_inventory(&mut snapshot, &environment);
+
+    assert_eq!(snapshot.harnesses.len(), 6);
+    assert!(
+        snapshot
+            .harnesses
+            .iter()
+            .all(|summary| summary.status == HarnessSummaryStatus::Unavailable)
+    );
+    assert_eq!(
+        snapshot
+            .targets
+            .iter()
+            .filter(|target| target.scope == Scope::User)
+            .count(),
+        6
+    );
+    Ok(())
+}
+
+#[test]
+fn registered_project_folder_does_not_activate_deepseek() -> Result<(), Box<dyn std::error::Error>>
+{
+    let fixture = TempDir::new()?;
+    let home = fixture.path().join("home");
+    let project = fixture.path().join("project");
+    fs::create_dir_all(&home)?;
+    fs::create_dir_all(&project)?;
+    let environment = HarnessEnvironment::for_home(&home);
+    let mut snapshot = snapshot(&home, &project);
+
+    apply_harness_inventory(&mut snapshot, &environment);
+
+    let project_target = snapshot
+        .targets
+        .iter()
+        .find(|target| target.harness == HarnessId::DeepSeek && target.scope == Scope::Project)
+        .ok_or("missing DeepSeek project target")?;
+    assert!(!project_target.available);
+    let summary = snapshot
+        .harnesses
+        .iter()
+        .find(|summary| summary.harness == HarnessId::DeepSeek)
+        .ok_or("missing DeepSeek summary")?;
+    assert!(!summary.available);
+    Ok(())
+}
+
+#[test]
+fn generic_project_instructions_do_not_activate_deepseek() -> Result<(), Box<dyn std::error::Error>>
+{
+    let fixture = TempDir::new()?;
+    let home = fixture.path().join("home");
+    let project = fixture.path().join("project");
+    fs::create_dir_all(&home)?;
+    fs::create_dir_all(&project)?;
+    fs::write(project.join("AGENTS.md"), "# Shared instructions\n")?;
+    fs::write(project.join("CLAUDE.md"), "# Claude instructions\n")?;
+    let environment = HarnessEnvironment::for_home(&home);
+    let mut snapshot = snapshot(&home, &project);
+
+    apply_harness_inventory(&mut snapshot, &environment);
+
+    assert!(!spec(HarnessId::DeepSeek).project_configuration_exists(&project));
+    assert!(
+        snapshot
+            .targets
+            .iter()
+            .filter(|target| {
+                target.harness == HarnessId::DeepSeek && target.scope == Scope::Project
+            })
+            .all(|target| !target.available)
+    );
+    assert!(
+        snapshot
+            .harnesses
+            .iter()
+            .any(|summary| { summary.harness == HarnessId::DeepSeek && !summary.available })
+    );
+    Ok(())
+}
+
+#[test]
+fn project_targets_activate_only_for_configured_harnesses_and_supported_kinds()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fixture = TempDir::new()?;
+    let home = fixture.path().join("home");
+    let project = fixture.path().join("project");
+    fs::create_dir_all(&home)?;
+    fs::create_dir_all(project.join(".claude"))?;
+    fs::create_dir_all(project.join(".dsh"))?;
+    let environment = HarnessEnvironment::for_home(&home);
+    let mut snapshot = snapshot(&home, &project);
+
+    apply_harness_inventory(&mut snapshot, &environment);
+
+    for (harness, expected) in [
+        (HarnessId::ClaudeCode, true),
+        (HarnessId::Codex, false),
+        (HarnessId::Cursor, false),
+        (HarnessId::OpenCode, false),
+        (HarnessId::DeepSeek, true),
+    ] {
+        let target = snapshot
+            .targets
+            .iter()
+            .find(|target| target.harness == harness && target.scope == Scope::Project)
+            .ok_or_else(|| format!("missing {harness:?} project target"))?;
+        assert_eq!(target.available, expected, "{harness:?} availability");
+    }
+    let deepseek = snapshot
+        .targets
+        .iter()
+        .find(|target| target.harness == HarnessId::DeepSeek && target.scope == Scope::Project)
+        .ok_or("missing DeepSeek project target")?;
+    assert!(!deepseek.supports_kind(ResourceKind::Agent));
+    assert!(deepseek.supports_kind(ResourceKind::Skill));
+    Ok(())
+}
+
+#[test]
+fn globally_configured_harness_activates_a_clean_project_target()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fixture = TempDir::new()?;
+    let home = fixture.path().join("home");
+    let project = fixture.path().join("project");
+    fs::create_dir_all(home.join(".claude"))?;
+    fs::create_dir_all(&project)?;
+    let environment = HarnessEnvironment::for_home(&home);
+    let mut snapshot = snapshot(&home, &project);
+
+    apply_harness_inventory(&mut snapshot, &environment);
+
+    let target = snapshot
+        .targets
+        .iter()
+        .find(|target| target.harness == HarnessId::ClaudeCode && target.scope == Scope::Project)
+        .ok_or("missing Claude project target")?;
+    assert!(target.available);
+    Ok(())
+}
+
+#[test]
+fn shared_agents_are_cursor_discovery_compatibility_without_activation()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fixture = TempDir::new()?;
+    let home = fixture.path().join("home");
+    let project = fixture.path().join("project");
+    fs::create_dir_all(home.join(".agents/skills/shared"))?;
+    fs::create_dir_all(&project)?;
+    let environment = HarnessEnvironment::for_home(&home);
+    let mut snapshot = snapshot(&home, &project);
+
+    apply_harness_inventory(&mut snapshot, &environment);
+
+    for harness in HarnessId::BUILT_IN {
+        let roots = environment.user_discovery_roots(harness);
+        if harness == HarnessId::Cursor {
+            assert!(roots.contains(&home.join(".agents")), "{roots:?}");
+        } else {
+            assert!(roots.is_empty(), "{harness:?}: {roots:?}");
+        }
+    }
+    assert!(snapshot.harnesses.iter().all(|summary| !summary.available));
+    assert!(
+        snapshot
+            .targets
+            .iter()
+            .filter(|target| target.scope == Scope::User)
+            .all(|target| !target.available)
+    );
+    Ok(())
+}
+
+#[test]
+fn shared_agents_source_remains_compatible_without_activating_cursor_target()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fixture = TempDir::new()?;
+    let home = fixture.path().join("home");
+    let project = fixture.path().join("project");
+    let source_path = home.join(".agents/skills/m09-domain");
+    fs::create_dir_all(&source_path)?;
+    fs::create_dir_all(&project)?;
+    let environment = HarnessEnvironment::for_home(&home);
+    let mut snapshot = snapshot(&home, &project);
+    apply_harness_inventory(&mut snapshot, &environment);
+    let target = snapshot
+        .targets
+        .iter()
+        .find(|target| target.harness == HarnessId::Cursor && target.scope == Scope::User)
+        .ok_or("Cursor user target missing")?;
+    let source = NativeSourceRef {
+        id: "codex-shared-m09-domain".into(),
+        harness: HarnessId::Codex,
+        scope: Scope::User,
+        project_id: None,
+        logical_path: source_path.display().to_string(),
+        real_path: source_path.display().to_string(),
+        format: RepresentationFormat::AgentSkill,
+        adopted_digest: "digest".into(),
+        delivered_bundle_digest: None,
+        status: SourceStatus::InSync,
+        ownership: domain::resource::SourceOwnership::Uncommitted,
+        approved_digest: None,
+    };
+
+    assert!(!target.available);
+    assert!(!target_is_active(target));
+    assert!(
+        target_discovery_roots(&environment, target, ResourceKind::Skill)
+            .contains(&home.join(".agents/skills"))
+    );
+    assert!(!source_matches_primary_target(
+        &source,
+        target,
+        ResourceKind::Skill
+    ));
+    assert!(!source_matches_target(
+        &environment,
+        &source,
+        target,
+        ResourceKind::Skill
+    ));
+    Ok(())
+}
+
+/// A copy inside a folder a harness manages itself (Claude's `skills/synced`, also read by
+/// Cursor through `~/.claude`) is never removable and never a delivery destination, whichever
+/// harness's source names it, as spelled or through a link into it.
+#[test]
+fn harness_managed_copies_have_no_removal_roots_and_take_no_delivery()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fixture = TempDir::new()?;
+    let home = fixture.path().join("home");
+    let project = fixture.path().join("project");
+    let synced = home.join(".claude/skills/synced/org_user/pdf");
+    let link = home.join(".cursor/skills/pdf");
+    fs::create_dir_all(&synced)?;
+    fs::create_dir_all(link.parent().ok_or("no parent")?)?;
+    fs::create_dir_all(&project)?;
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&synced, &link)?;
+    let environment = HarnessEnvironment::for_home(&home);
+    let mut snapshot = snapshot(&home, &project);
+    apply_harness_inventory(&mut snapshot, &environment);
+    let source = |harness: HarnessId, logical: &Path| NativeSourceRef {
+        id: format!("{}-pdf", harness.wire_value()),
+        harness,
+        scope: Scope::User,
+        project_id: None,
+        logical_path: logical.display().to_string(),
+        real_path: fs::canonicalize(logical)
+            .unwrap_or_else(|_| logical.to_path_buf())
+            .display()
+            .to_string(),
+        format: RepresentationFormat::AgentSkill,
+        adopted_digest: "digest".into(),
+        delivered_bundle_digest: None,
+        status: SourceStatus::InSync,
+        ownership: domain::resource::SourceOwnership::Uncommitted,
+        approved_digest: None,
+    };
+    let mut sources = vec![
+        source(HarnessId::ClaudeCode, &synced),
+        source(HarnessId::Cursor, &synced),
+    ];
+    if cfg!(unix) {
+        sources.push(source(HarnessId::Cursor, &link));
+    }
+    for source in &sources {
+        assert!(environment.is_harness_managed_source(source), "{source:?}");
+        assert_eq!(
+            native_source_removal_roots(&environment, &snapshot.projects, source),
+            Vec::<PathBuf>::new(),
+            "{source:?}"
+        );
+        for target in &snapshot.targets {
+            assert!(
+                !source_matches_target(&environment, source, target, ResourceKind::Skill),
+                "{source:?} delivers into {}",
+                target.id
+            );
+        }
+    }
+    let own = source(HarnessId::ClaudeCode, &home.join(".claude/skills/review"));
+    assert!(!environment.is_harness_managed_source(&own));
+    assert!(!native_source_removal_roots(&environment, &snapshot.projects, &own).is_empty());
+    Ok(())
+}
+
+#[test]
+fn deepseek_active_primary_and_shared_roots_have_distinct_targets()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fixture = TempDir::new()?;
+    let home = fixture.path().join("home");
+    let project = fixture.path().join("project");
+    fs::create_dir_all(home.join(".dsh"))?;
+    fs::create_dir_all(home.join(".agents"))?;
+    fs::create_dir_all(&project)?;
+    let environment = HarnessEnvironment::for_home(&home);
+    let mut snapshot = snapshot(&home, &project);
+
+    apply_harness_inventory(&mut snapshot, &environment);
+
+    assert_eq!(
+        environment.user_discovery_roots(HarnessId::DeepSeek),
+        vec![home.join(".dsh"), home.join(".agents")]
+    );
+    let deepseek_targets = snapshot
+        .targets
+        .iter()
+        .filter(|target| target.harness == HarnessId::DeepSeek && target.scope == Scope::User)
+        .collect::<Vec<_>>();
+    assert_eq!(deepseek_targets.len(), 2);
+    assert!(deepseek_targets.iter().all(|target| target.available));
+    assert!(
+        deepseek_targets
+            .iter()
+            .any(|target| target.id == "deepseek:user:user"
+                && target.install_root(ResourceKind::Skill) == home.join(".dsh"))
+    );
+    assert!(
+        deepseek_targets
+            .iter()
+            .any(|target| target.id == "deepseek:user:shared-agents"
+                && target.install_root(ResourceKind::Skill) == home.join(".agents"))
+    );
+    Ok(())
+}
+
+#[test]
+fn inventory_keeps_custom_config_roots_and_codex_shared_skills_separate()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fixture = TempDir::new()?;
+    let home = fixture.path().join("home");
+    let claude = fixture.path().join("custom-claude");
+    let codex = fixture.path().join("custom-codex");
+    let cursor = fixture.path().join("custom-cursor");
+    let opencode = fixture.path().join("custom-opencode");
+    let project = fixture.path().join("project");
+    for path in [&home, &claude, &codex, &cursor, &opencode, &project] {
+        fs::create_dir_all(path)?;
+    }
+    fs::create_dir_all(home.join(".agents"))?;
+    let mut environment = HarnessEnvironment::for_home(&home);
+    environment.set_root_for_test(HarnessId::ClaudeCode, "config", claude.clone());
+    environment.set_root_for_test(HarnessId::Codex, "config", codex.clone());
+    environment.set_root_for_test(HarnessId::Cursor, "config", cursor);
+    environment.set_root_for_test(HarnessId::OpenCode, "config", opencode.clone());
+    environment.set_root_for_test(HarnessId::OpenCode, "default_config", opencode);
+    let mut snapshot = snapshot(&home, &project);
+
+    apply_harness_inventory(&mut snapshot, &environment);
+
+    let user_target = |harness| {
+        snapshot
+            .targets
+            .iter()
+            .find(|target| target.harness == harness && target.scope == Scope::User)
+            .ok_or_else(|| std::io::Error::other(format!("missing {harness:?} user target")))
+    };
+    let claude_target = user_target(HarnessId::ClaudeCode)?;
+    assert_eq!(claude_target.root_path, claude.display().to_string());
+    let claude_plugin = claude.join("skills/kitling");
+    assert_eq!(
+        claude_target.install_root(ResourceKind::Skill),
+        claude_plugin
+    );
+    assert_eq!(
+        claude_target.install_root(ResourceKind::Agent),
+        claude_plugin
+    );
+    assert_eq!(
+        claude_target.install_root(ResourceKind::Instruction),
+        claude
+    );
+
+    let codex_target = user_target(HarnessId::Codex)?;
+    assert_eq!(codex_target.root_path, codex.display().to_string());
+    assert_eq!(codex_target.install_root(ResourceKind::Skill), home);
+    assert_eq!(codex_target.install_root(ResourceKind::Agent), codex);
+    assert_eq!(codex_target.install_root(ResourceKind::Command), codex);
+    assert!(codex_target.available);
+    Ok(())
+}
+
+#[test]
+#[should_panic(expected = "tests must use")]
+fn unit_tests_cannot_resolve_the_process_home() {
+    let _ = HarnessEnvironment::from_current_process();
+}
+
+#[test]
+fn codexs_skills_folder_is_shared_with_its_declared_readers() {
+    let shared = shared_skill_folder(HarnessId::Codex);
+    assert_eq!(
+        shared,
+        Some(engine::harness_catalog::SharedSkillFolder {
+            folder: "~/.agents/skills".to_owned(),
+            readers: vec![HarnessId::Cursor, HarnessId::DeepSeek, HarnessId::Pi],
+        })
+    );
+    assert_eq!(shared_skill_folder(HarnessId::Pi), None);
+}

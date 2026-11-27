@@ -1,0 +1,313 @@
+//! The semantic executor: every registered scenario under `TestAppContext` (no Metal), light
+//! theme at regular width, with the same acts, expectations, and frame rules as the runner.
+//!
+//! The runner opens the sandbox's copy of the generated `apps/desktop/tests/fixtures/library`;
+//! that folder is not committed, so this executor authors an equivalent Library from the same
+//! sources (`library-source/fixture.json`) through the app's authoring path. Names, kinds,
+//! descriptions, and tags match; ids and timestamps differ, and no scenario depends on them.
+
+use crate::verify_app::KitlingVerify;
+use desktop_features::verify::mount;
+use desktop_features::verify::registry;
+use desktop_features::verify::scenario::{LIBRARY_FIXTURE, Scenario, ScenarioRoute, Seed};
+use gpui::TestAppContext;
+use gpui_verify::pristine::Pristine;
+use gpui_verify::query::{Query, RoleName};
+use gpui_verify::report::Failure;
+use gpui_verify::scenario::{Act, Expectation};
+use serde::Deserialize;
+use std::path::{Path, PathBuf};
+
+#[derive(Deserialize)]
+struct FixtureManifest {
+    resources: Vec<FixtureResource>,
+    #[serde(default, rename = "evalRuns")]
+    eval_runs: Vec<storage::library_store::evals::FixtureEvalRun>,
+}
+
+#[derive(Deserialize)]
+struct FixtureResource {
+    kind: domain::resource::ResourceKind,
+    name: String,
+    description: String,
+    tags: Vec<String>,
+    content: PathBuf,
+}
+
+/// Authors the fixture Library's Resources into `library` from the checked-in sources.
+fn author_fixture_library(library: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/library-source");
+    let manifest: FixtureManifest =
+        serde_json::from_slice(&std::fs::read(source.join("fixture.json"))?)?;
+    let authoring = storage::authoring::ResourceAuthoring::default();
+    for resource in &manifest.resources {
+        authoring.create_resource(
+            library,
+            domain::inputs::CreateResourceInput {
+                name: resource.name.clone(),
+                description: resource.description.clone(),
+                kind: resource.kind,
+                content: std::fs::read_to_string(source.join(&resource.content))?,
+                tags: resource.tags.clone(),
+                invocation_policy: domain::resource::InvocationPolicy::default(),
+            },
+        )?;
+    }
+    let mut store = storage::library_store::LibraryStore::open(library)?;
+    for (index, run) in manifest.eval_runs.iter().enumerate() {
+        store.record_fixture_eval_run(index, run)?;
+    }
+    Ok(())
+}
+
+/// Mounts `scenario` on a pristine home and its own copy of the fixture Library and returns
+/// every failure, as the runner reports them.
+fn run_scenario(
+    scenario: &Scenario,
+    pristine: &Pristine,
+    cx: &TestAppContext,
+) -> Result<Vec<Failure>, gpui_verify::app::HookError> {
+    gpui_verify::semantic::run_scenario::<KitlingVerify>(scenario, pristine, cx)
+}
+
+/// A temporary home the app is prepared with and the fixture Library authored beside it; each
+/// scenario starts from both as they were before the first, as the runner's sandbox does.
+struct Bench {
+    _root: tempfile::TempDir,
+    pristine: Pristine,
+}
+
+fn bench(cx: &TestAppContext) -> Bench {
+    let root = tempfile::tempdir().unwrap_or_else(|error| panic!("temporary folder: {error}"));
+    let home = root.path().join("home");
+    let library = root.path().join("library");
+    for folder in [&home, &library] {
+        std::fs::create_dir(folder)
+            .unwrap_or_else(|error| panic!("creating {}: {error}", folder.display()));
+    }
+    author_fixture_library(&library)
+        .unwrap_or_else(|error| panic!("authoring the fixture Library failed: {error}"));
+    let pristine = Pristine::capture(root.path(), &home, &library)
+        .unwrap_or_else(|error| panic!("snapshotting the home failed: {error}"));
+    cx.update(|cx| mount::prepare_app(desktop_app::host::Host::inert(), &home, cx))
+        .unwrap_or_else(|error| panic!("preparing the app failed: {error}"));
+    Bench {
+        _root: root,
+        pristine,
+    }
+}
+
+/// Runs every registered scenario on `route` that runs at regular width (the width the semantic
+/// run lays out at) and fails listing each one's failures.
+fn route_scenarios_meet_their_expectations(route: ScenarioRoute, cx: &TestAppContext) {
+    let bench = bench(cx);
+    let scenarios: Vec<Scenario> = registry::scenarios()
+        .unwrap_or_else(|error| panic!("{error}"))
+        .into_iter()
+        .filter(|scenario| {
+            scenario.route == route && scenario.runs_at(gpui_verify::scenario::WidthClass::Regular)
+        })
+        .collect();
+    assert!(!scenarios.is_empty(), "{route:?} has no scenario");
+
+    let mut report = Vec::new();
+    for scenario in &scenarios {
+        match run_scenario(scenario, &bench.pristine, cx) {
+            Ok(failures) if failures.is_empty() => {}
+            Ok(failures) => {
+                report.push(format!("{} (light, regular):", scenario.id));
+                report.extend(failures.iter().map(|failure| {
+                    format!("  {}\n    actual: {}", failure.expectation, failure.actual)
+                }));
+            }
+            Err(error) => report.push(format!("{}: could not run: {error}", scenario.id)),
+        }
+    }
+    assert!(
+        report.is_empty(),
+        "{} of {} scenarios failed:\n{}",
+        report.iter().filter(|line| !line.starts_with(' ')).count(),
+        scenarios.len(),
+        report.join("\n")
+    );
+}
+
+/// One test per route, so the test runner runs the routes' scenarios in parallel.
+macro_rules! route_scenario_tests {
+    (without scenarios: $($bare:ident)|*; $($name:ident: $route:ident;)*) => {
+        $(
+            #[gpui::test]
+            fn $name(cx: &TestAppContext) {
+                route_scenarios_meet_their_expectations(ScenarioRoute::$route, cx);
+            }
+        )*
+
+        /// Every scenario's route has a test above: the match is exhaustive, so a new route does
+        /// not compile until it is listed, and a listed route without a test fails here once it
+        /// gets a scenario.
+        #[test]
+        fn every_route_has_a_scenario_test() {
+            for scenario in registry::scenarios().unwrap_or_else(|error| panic!("{error}")) {
+                match scenario.route {
+                    $(ScenarioRoute::$route)|* => {}
+                    $(ScenarioRoute::$bare => {
+                        panic!("{} has no route test; add one", scenario.id)
+                    })*
+                }
+            }
+        }
+    };
+}
+
+route_scenario_tests! {
+    without scenarios: ;
+    resources_scenarios_meet_their_expectations: Resources;
+    prompts_scenarios_meet_their_expectations: Prompts;
+    contexts_scenarios_meet_their_expectations: Contexts;
+    discover_scenarios_meet_their_expectations: Discover;
+    usage_scenarios_meet_their_expectations: Usage;
+    evals_scenarios_meet_their_expectations: Evals;
+    settings_scenarios_meet_their_expectations: Settings;
+    setup_scenarios_meet_their_expectations: Setup;
+}
+
+#[test]
+fn the_registry_is_valid() {
+    let scenarios = registry::scenarios().unwrap_or_else(|error| panic!("{error}"));
+    gpui_verify::scenario::validate_registry(&scenarios).unwrap_or_else(|error| panic!("{error}"));
+}
+
+fn fixture_scenario(state: &str) -> Scenario {
+    Scenario::new(
+        ScenarioRoute::Resources,
+        state,
+        Seed::Fixture(LIBRARY_FIXTURE.to_owned()),
+    )
+    .unwrap_or_else(|error| panic!("{error}"))
+}
+
+fn row(name: &str) -> Query {
+    Query::role(RoleName::Listitem).named(name)
+}
+
+/// Clicks Code Review's row, then More actions, then Delete: "Delete Code Review everywhere?"
+/// opens.
+fn ask_to_delete_code_review(scenario: Scenario) -> Scenario {
+    scenario
+        .act(Act::Click(row("Code Review, Skill in the Library")))
+        .act(Act::Click(
+            Query::role(RoleName::Button).named("More actions"),
+        ))
+        .act(Act::Click(Query::role(RoleName::Menuitem).named("Delete")))
+}
+
+/// Asserts that `scenario`'s acts and expectations pass. The frame rules are left to the
+/// per-route scenario tests ([`route_scenarios_meet_their_expectations`]): a notification's
+/// close button is unnamed (gpui-component), and these scenarios end with one.
+fn assert_passes(scenario: &Scenario, pristine: &Pristine, cx: &TestAppContext) {
+    let failures: Vec<Failure> = run_scenario(scenario, pristine, cx)
+        .unwrap_or_else(|error| panic!("{error}"))
+        .into_iter()
+        .filter(|failure| !failure.expectation.starts_with("rule:"))
+        .collect();
+    assert!(
+        failures.is_empty(),
+        "{}:\n{}",
+        scenario.id,
+        failures
+            .iter()
+            .map(|failure| format!("  {}\n    actual: {}", failure.expectation, failure.actual))
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+}
+
+/// The Delete sheet is answered by a scenario act: Cancel keeps the Resource, and Delete skill
+/// removes it from the Library.
+#[gpui::test]
+fn a_scenario_answers_the_delete_confirmation(cx: &TestAppContext) {
+    let bench = bench(cx);
+    let cancel = ask_to_delete_code_review(fixture_scenario("delete-cancel"))
+        .act(Act::Click(Query::role(RoleName::Button).named("Cancel")))
+        .expect(Expectation::Present(row(
+            "Code Review, Skill in the Library",
+        )))
+        .expect(Expectation::Count {
+            query: Query::role(RoleName::Listitem),
+            count: 11,
+        });
+    assert_passes(&cancel, &bench.pristine, cx);
+
+    let delete = ask_to_delete_code_review(fixture_scenario("delete-confirm"))
+        .act(Act::Click(
+            Query::role(RoleName::Button).named("Delete skill"),
+        ))
+        .expect(Expectation::Absent(row(
+            "Code Review, Skill in the Library",
+        )))
+        .expect(Expectation::Count {
+            query: Query::role(RoleName::Listitem),
+            count: 10,
+        });
+    assert_passes(&delete, &bench.pristine, cx);
+}
+
+/// Every scenario starts from the pristine fixture Library: what one scenario changes (here a
+/// new Resource) never reaches the next.
+#[gpui::test]
+fn scenarios_never_see_each_others_changes(cx: &TestAppContext) {
+    let bench = bench(cx);
+    let create = fixture_scenario("create")
+        .act(Act::Click(
+            Query::role(RoleName::Button).named("New resource"),
+        ))
+        .act(Act::Type {
+            target: Query::role(RoleName::Textbox).named("Name"),
+            text: "Leak Probe".to_owned(),
+        })
+        .act(Act::Type {
+            target: Query::role(RoleName::Textbox).named("Description"),
+            text: "Probe skill.".to_owned(),
+        })
+        .act(Act::Click(
+            Query::role(RoleName::Button).named("Create skill"),
+        ))
+        .expect(Expectation::Present(row(
+            "Leak Probe, Skill in the Library",
+        )));
+    assert_passes(&create, &bench.pristine, cx);
+
+    let untouched = fixture_scenario("untouched")
+        .expect(Expectation::Absent(row("Leak Probe, Skill in the Library")))
+        .expect(Expectation::Count {
+            query: Query::role(RoleName::Listitem),
+            count: 11,
+        });
+    assert_passes(&untouched, &bench.pristine, cx);
+}
+
+/// Every scenario starts from the pristine home, where its seeds go and the app reads, as under
+/// the runner: Codex's numbered copies, seeded for one scenario, show with their `~` path there
+/// and never reach the next, whose project seed scans every harness folder in the home.
+#[gpui::test]
+fn scenarios_never_see_each_others_home(cx: &TestAppContext) {
+    const REVIEW: &str = "Copies Kitling made by mistake";
+    let bench = bench(cx);
+    let numbered = Scenario::new(ScenarioRoute::Resources, "numbered", Seed::NumberedCopies)
+        .unwrap_or_else(|error| panic!("{error}"))
+        .act(Act::WaitMs(3_000))
+        .expect(Expectation::Present(Query::name(REVIEW)))
+        .expect(Expectation::Present(Query::name(
+            "impact — ~/.codex/skills/impact-2",
+        )));
+    assert_passes(&numbered, &bench.pristine, cx);
+
+    let project = Scenario::new(ScenarioRoute::Resources, "project", Seed::Project)
+        .unwrap_or_else(|error| panic!("{error}"))
+        .act(Act::WaitMs(3_000))
+        .expect(Expectation::Absent(Query::name(REVIEW)))
+        .expect(Expectation::Present(
+            Query::role(RoleName::Heading).named("comfy-app"),
+        ));
+    assert_passes(&project, &bench.pristine, cx);
+}

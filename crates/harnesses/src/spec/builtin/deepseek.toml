@@ -1,0 +1,94 @@
+# DeepSeek: DSH_HOME (default ~/.dsh) plus a shared DSH_AGENTS_HOME (default ~/.agents).
+# No safe, documented inert version descriptor exists, so `runtime` is intentionally empty.
+id = "deepseek"
+name = "DeepSeek"
+install_url = "https://github.com/deepseek-ai/deepseek-harness"
+kinds = ["skill", "command", "instruction"]
+
+[roots.config]
+env = "DSH_HOME"
+default = ["~/.dsh"]
+
+[roots.shared_agents]
+env = "DSH_AGENTS_HOME"
+default = ["~/.agents"]
+
+[user]
+discover = [{ root = "config" }, { root = "shared_agents", require_dir = true }]
+watch = [{ root = "config" }, { root = "shared_agents", when_primary_dir = true }]
+layouts = [{ root = "shared_agents", layout = "user-shared" }]
+default_layout = "user"
+
+[[user.targets]]
+identity = "user"
+root = "config"
+
+# Writes ~/.agents/skills only while Codex is not set up: Codex's user Target installs Skills
+# there too, and two active Targets never write one folder, so this Target steps aside (it is
+# unavailable) and DeepSeek reads Codex's copies, rendered with its fields (codex.toml
+# `user_readers`).
+[[user.targets]]
+identity = "shared-agents"
+label_suffix = "Shared Agents"
+root = "shared_agents"
+kinds = ["skill", "command"]
+require_dir = true
+require_primary_dir = true
+
+[project]
+config_dirs = [".dsh"]
+removal_roots = [".dsh", ".agents"]
+layouts = [{ layout = "project", require_dir = ".dsh", otherwise = "project-unconfigured" }]
+
+# Only the global AGENTS.md is an Instruction; Projects carry none.
+[layouts.user]
+instruction_roots = ["."]
+instruction_files = ["AGENTS.md"]
+direct_child_skills = true
+skip_system_skills = true
+
+[layouts.user-shared]
+direct_child_skills = true
+skip_system_skills = true
+
+[layouts.project]
+base = ".dsh"
+skills = ".dsh/skills"
+additional_skills = [".agents/skills"]
+direct_child_skills = true
+skip_system_skills = true
+
+[layouts.project-unconfigured]
+base = ".dsh"
+skills = ".dsh/skills"
+direct_child_skills = true
+skip_system_skills = true
+
+[skill]
+paths = { user = "skills/{slug}", project = ".dsh/skills/{slug}" }
+
+[command]
+compatibility = "mapped"
+user = { path = "skills/{slug}", as_skill = true, note = "Mapped to a user-invocable DeepSeek Skill." }
+project = { path = ".dsh/skills/{slug}", as_skill = true, note = "Mapped to a user-invocable DeepSeek Skill." }
+
+[instruction]
+paths = { user = "AGENTS.md", project = "AGENTS.md" }
+configurable_path = true
+
+[invocation.model]
+key = "disable-model-invocation"
+denied = "true"
+
+[invocation.user]
+key = "user-invocable"
+allow = "true"
+deny = "false"
+
+[invocation.command_skill_user]
+key = "user-invocable"
+inherit = "true"
+
+# Marketplaces (docs/marketplace-publishing-plan.md, Research basis, 2026-11-23): no git
+# marketplace (plugin indexes over HTTPS are experimental). A published Skill reaches DeepSeek
+# through Kitling.

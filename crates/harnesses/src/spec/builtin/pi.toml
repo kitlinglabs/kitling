@@ -1,0 +1,111 @@
+# Pi: PI_CODING_AGENT_DIR (default ~/.pi/agent) plus shared user Skills in ~/.agents.
+# Pi has no subagents. Extensions, themes, packages, SYSTEM.md, MCP adapters and resources listed
+# in settings.json are not managed. auth.json and models.json hold
+# credentials and are never read: discovery only reads the layout paths below.
+id = "pi"
+name = "Pi"
+install_url = "https://pi.dev/docs/latest/quickstart"
+kinds = ["skill", "command", "instruction"]
+
+[roots.config]
+env = "PI_CODING_AGENT_DIR"
+default = ["~/.pi/agent"]
+
+[roots.shared_agents]
+default = ["~/.agents"]
+
+[user]
+discover = [{ root = "config" }, { root = "shared_agents", require_dir = true }]
+watch = [{ root = "config" }, { root = "shared_agents", when_primary_dir = true }]
+layouts = [{ root = "shared_agents", layout = "user-shared" }]
+default_layout = "user"
+
+# Skills install to Pi's own skills folder, as Cursor's do, even though Pi also reads
+# ~/.agents/skills: that folder is Codex's, and two Targets never write one folder (inventory
+# drops a second Target's kinds that resolve an active Target's install folder). Codex's copies
+# there are rendered with Pi's fields too (codex.toml `user_readers`). A Skill also delivered to
+# Codex is then found twice; Pi keeps its own folder's copy (searched first) and warns about the
+# other. A Skill discovered in ~/.agents is still delivered there, rendered for every harness
+# that shares it.
+[[user.targets]]
+identity = "user"
+root = "config"
+
+[project]
+config_dirs = [".pi", ".agents"]
+removal_roots = [".pi", ".agents"]
+layouts = [{ layout = "project" }]
+
+# Pi finds skill folders at any depth, and top-level *.md files are Skills in its own skills
+# folders but not in .agents/skills. Only the global context file is an Instruction; Projects
+# carry none.
+[layouts.user]
+commands = "prompts"
+scan_commands = true
+command_format = "pi-prompt-markdown"
+instruction_roots = ["."]
+# Pi loads AGENTS.md, else CLAUDE.md; Kitling delivers to AGENTS.md.
+instruction_files = ["AGENTS.md", "CLAUDE.md"]
+first_instruction_file_only = true
+root_markdown_skills = true
+
+[layouts.user-shared]
+
+[layouts.project]
+base = ".pi"
+skills = ".pi/skills"
+additional_skills = [".agents/skills"]
+commands = ".pi/prompts"
+scan_commands = true
+command_format = "pi-prompt-markdown"
+root_markdown_skills = true
+
+[skill]
+paths = { user = "skills/{slug}", project = ".pi/skills/{slug}" }
+description_limit = 1024
+
+[command]
+codec = "markdown-frontmatter"
+native_format = "pi-prompt-markdown"
+compatibility = "exact"
+user = { path = "prompts/{slug}.md", note = "Rendered as a native Pi prompt template." }
+project = { path = ".pi/prompts/{slug}.md", note = "Rendered as a native Pi prompt template." }
+fields = [{ key = "description", value = "{description}" }]
+body = "{content}"
+
+[instruction]
+paths = { user = "AGENTS.md", project = "AGENTS.md" }
+
+[invocation.model]
+key = "disable-model-invocation"
+denied = "true"
+
+# Sessions follow PI_CODING_AGENT_DIR; a session folder moved by PI_CODING_AGENT_SESSION_DIR,
+# --session-dir or settings.json `sessionDir` is not read.
+[[usage]]
+source_id = "sessions-jsonl-v1"
+root = "config"
+path = "sessions"
+parser = "pi-sessions-jsonl"
+
+# Headless eval trials (docs/evals-plan.md, Phase 6). `--no-skills`, `--no-extensions` and
+# `--no-context-files` drop the user's skills, extensions and AGENTS.md; `--skill` loads only the
+# Revision delivered into the trial home. The login file is linked, never read. Pi has no
+# sandbox of its own, so trials get no shell: only reading and editing files.
+[headless]
+command = "pi"
+transport = { kind = "print", format = "pi-json", prompt = "bare-argument" }
+args = ["-p", "--mode", "json", "--no-session", "--no-skills", "--no-extensions", "--no-context-files", "--offline"]
+model_args = ["--model", "{model}"]
+delivery_args = ["--skill", "{skill}"]
+sandbox = ["--tools", "read,edit,write,grep,find,ls"]
+isolate_env = { PI_CODING_AGENT_DIR = "config" }
+auth = { kind = "link-file", files = ["auth.json", "models.json"] }
+login_errors = ["not logged in", "no api key", "please run /login", "401 unauthorized", "invalid api key", "not authenticated"]
+min_version = "0.78.0"
+
+# Marketplaces (checked 2026-11-23; docs/marketplace-publishing-plan.md, Research basis): no
+# catalog, but packages install from git, `pi install git:github.com/owner/repo`, or a local path
+# (recorded as a package). Kitling writes a root `package.json` with
+# `"pi": {"skills": ["./skills"]}` only when the folder has none; Skill loading itself needs a
+# model run and was not exercised.

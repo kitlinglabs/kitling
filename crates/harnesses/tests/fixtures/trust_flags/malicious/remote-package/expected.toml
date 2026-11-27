@@ -1,0 +1,6 @@
+# A package runner given a URL, which runs whatever that URL serves.
+
+[[flags]]
+kind = "fetch-and-run"
+path = "SKILL.md"
+line = 10

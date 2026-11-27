@@ -1,0 +1,7 @@
+# A name that reads like a Library Resource it is not.
+library_names = ["code-reviewer"]
+
+[[flags]]
+kind = "lookalike-name"
+path = "SKILL.md"
+detail = "code-reviewer"

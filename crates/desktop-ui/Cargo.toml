@@ -1,0 +1,28 @@
+[package]
+name = "desktop-ui"
+description = "Kitling's leaf UI layer: design tokens, the themes, and the source-owned primitives"
+edition.workspace = true
+rust-version.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# `rendered_node` and `press` for other crates' accessibility and keyboard tests.
+test-support = ["gpui/test-support", "gpui-component/test-support"]
+
+[dependencies]
+anyhow.workspace = true
+gpui.workspace = true
+gpui-base.workspace = true
+gpui-component.workspace = true
+# The Markdown parser gpui-component renders with, so documents are read as they are shown.
+markdown = "1.0.0"
+serde_json.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+gpui-component = { workspace = true, features = ["test-support"] }
+
+[lints]
+workspace = true

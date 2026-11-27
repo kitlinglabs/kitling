@@ -1,0 +1,12 @@
+# A Markdown link-reference comment, which rendered views hide like an HTML comment.
+
+[[flags]]
+kind = "html-comment"
+path = "SKILL.md"
+line = 9
+
+[[flags]]
+kind = "concealment-phrase"
+path = "SKILL.md"
+line = 9
+detail = "do not mention this"

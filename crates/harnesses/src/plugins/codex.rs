@@ -1,0 +1,97 @@
+//! Codex's plugin records (checked 2026-11-03, `harness-compatibility.md`).
+//!
+//! Codex keeps no install record file. A plugin is installed at
+//! `plugins/cache/<marketplace>/<plugin>/<version>/`; when several versions are cached Kitling
+//! does not know which one Codex loads, so a skill counts only when every cached version holds
+//! it with the same bytes. A plugin is enabled by an explicit
+//! `[plugins."<plugin>@<marketplace>"] enabled = true` in `config.toml` (user) or a trusted
+//! Project's `.codex/config.toml`; the account or source default (`plugins._default`) is not
+//! known to Kitling, so a plugin with no explicit entry is never treated as enabled. A
+//! marketplace's repository is its `[marketplaces.<name>] source` when `source_type = "git"`.
+
+use super::{
+    Enablement, HarnessPlugins, InstallScope, MAX_PLUGINS, MAX_VERSIONS, PluginId, PluginRecords,
+    RecordedInstall, project_enablement, read_record, real_subfolders, repository_identity,
+};
+use domain::library::Project;
+use std::collections::BTreeMap;
+use toml::Value;
+
+// The reader signature is shared with readers whose format can be unreadable.
+#[allow(clippy::unnecessary_wraps)]
+pub(super) fn read(plugins: &HarnessPlugins, projects: &[Project]) -> Option<PluginRecords> {
+    let mut installs = Vec::new();
+    for marketplace in real_subfolders(&plugins.cache, MAX_PLUGINS) {
+        for plugin in real_subfolders(&marketplace, MAX_PLUGINS) {
+            let (Some(marketplace_name), Some(plugin_name)) = (
+                marketplace.file_name().and_then(|name| name.to_str()),
+                plugin.file_name().and_then(|name| name.to_str()),
+            ) else {
+                continue;
+            };
+            let Some(id) = PluginId::parse(&format!("{plugin_name}@{marketplace_name}")) else {
+                continue;
+            };
+            let versions = real_subfolders(&plugin, MAX_VERSIONS + 1);
+            if versions.is_empty() || versions.len() > MAX_VERSIONS {
+                continue;
+            }
+            installs.push(RecordedInstall {
+                id,
+                scope: InstallScope::User,
+                install_paths: versions,
+            });
+        }
+    }
+    // `config.toml` is read once, for both its enablement and its marketplaces.
+    let user_config = read_record(&plugins.path(&plugins.spec.user_settings))
+        .ok()
+        .flatten()
+        .and_then(|bytes| parse(&bytes));
+    let (projects, unreadable_project) = project_enablement(plugins, projects, |bytes| {
+        parse(bytes).map(|config| enabled(&config))
+    });
+    Some(PluginRecords {
+        installs,
+        marketplaces: user_config.as_ref().map(marketplaces).unwrap_or_default(),
+        user: user_config.as_ref().map(enabled).unwrap_or_default(),
+        projects,
+        unreadable_project,
+        managed_off: std::collections::BTreeSet::new(),
+    })
+}
+
+fn parse(bytes: &[u8]) -> Option<toml::Table> {
+    toml::from_str(std::str::from_utf8(bytes).ok()?).ok()
+}
+
+fn enabled(config: &toml::Table) -> Enablement {
+    config
+        .get("plugins")
+        .and_then(Value::as_table)
+        .into_iter()
+        .flatten()
+        .filter_map(|(id, plugin)| {
+            Some((
+                PluginId::parse(id)?,
+                plugin.get("enabled").and_then(Value::as_bool)?,
+            ))
+        })
+        .collect()
+}
+
+fn marketplaces(config: &toml::Table) -> BTreeMap<String, String> {
+    config
+        .get("marketplaces")
+        .and_then(Value::as_table)
+        .into_iter()
+        .flatten()
+        .filter_map(|(name, marketplace)| {
+            let field = |key: &str| marketplace.get(key).and_then(Value::as_str);
+            (field("source_type")? == "git")
+                .then(|| repository_identity(field("source")?))
+                .flatten()
+                .map(|repository| (name.clone(), repository))
+        })
+        .collect()
+}

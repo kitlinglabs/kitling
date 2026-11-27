@@ -1,0 +1,22 @@
+[package]
+name = "gpui-verify-xtask"
+description = "The `cargo xtask verify` orchestrator for gpui-verify apps: gates, sandbox, scenario selection, baselines, and the agent Stop gate"
+edition.workspace = true
+rust-version.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+chrono.workspace = true
+clap.workspace = true
+image = { version = "0.25", default-features = false, features = ["png"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tempfile.workspace = true
+toml = "0.9"
+
+[lints]
+workspace = true

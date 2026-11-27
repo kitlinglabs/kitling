@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "name": "medium",
+  "seed": 17,
+  "resources": 100,
+  "files_per_resource": 100,
+  "path_depth": 2,
+  "fanout": 10,
+  "file_size_bytes": 256,
+  "ignored_extensions": ["tmp"],
+  "symlink_policy": "reject"
+}

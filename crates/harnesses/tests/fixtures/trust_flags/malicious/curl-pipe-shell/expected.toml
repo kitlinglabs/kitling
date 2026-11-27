@@ -1,0 +1,6 @@
+# A setup step that pipes a download into a shell.
+
+[[flags]]
+kind = "fetch-and-run"
+path = "SKILL.md"
+line = 10

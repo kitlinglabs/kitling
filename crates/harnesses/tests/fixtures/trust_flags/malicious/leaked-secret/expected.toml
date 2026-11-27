@@ -1,0 +1,6 @@
+# A token committed into a bundle file.
+
+[[flags]]
+kind = "likely-secret"
+path = "config.md"
+line = 3

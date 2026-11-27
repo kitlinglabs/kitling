@@ -1,0 +1,357 @@
+//! Opening, schema validation, and connection policy.
+
+use super::*;
+
+#[test]
+fn opens_current_schema_and_pages_indexed_metadata() -> Result<(), Box<dyn std::error::Error>> {
+    let root = tempdir()?;
+    let mut store = LibraryStore::open(root.path())?;
+    let page = resource_page(&mut store, "", None, 0, 25)?;
+    assert_eq!(page.total_count, 0);
+    assert_eq!(page.kind_counts, [0, 0, 0, 0]);
+    let database_version = store.connection.query_row(
+        "SELECT value FROM workspace_meta WHERE key = 'schema_version'",
+        [],
+        |row| row.get::<_, String>(0),
+    )?;
+    assert_eq!(database_version, DATABASE_SCHEMA_VERSION.to_string());
+    assert!(root.path().join(DATABASE_FILE).exists());
+    Ok(())
+}
+
+#[test]
+fn authoritative_connections_cap_the_write_ahead_log() -> Result<(), Box<dyn std::error::Error>> {
+    let root = tempdir()?;
+    let store = LibraryStore::open(root.path())?;
+    let limit = store
+        .connection
+        .query_row("PRAGMA journal_size_limit", [], |row| row.get::<_, i64>(0))?;
+    assert_eq!(limit, 6_144_000);
+    Ok(())
+}
+
+/// A row written with foreign keys off (the `sqlite3` CLI default) that names a missing parent
+/// is refused when the Library is opened for writing, instead of being carried into the next
+/// publication.
+#[test]
+fn opening_refuses_a_library_with_a_foreign_key_violation() -> Result<(), Box<dyn std::error::Error>>
+{
+    let root = tempdir()?;
+    create_test_resource(root.path(), skill_input("Valid Skill", "# Valid\n"))?;
+    let connection = Connection::open(root.path().join(DATABASE_FILE))?;
+    connection.execute_batch("PRAGMA foreign_keys = OFF;")?;
+    connection.execute(
+        "INSERT INTO project_resources (project_id, resource_id, position)
+         VALUES ('project-1', 'missing-resource', 0)",
+        [],
+    )?;
+    drop(connection);
+
+    let Err(error) = LibraryStore::open(root.path()) else {
+        return Err("a foreign key violation must fail the authoritative open".into());
+    };
+    assert!(
+        matches!(
+            &error,
+            LibraryError::Invalid(message)
+                if message.contains("project_resources")
+                    && message.contains("resources")
+        ),
+        "unexpected error: {error}"
+    );
+    Ok(())
+}
+
+#[test]
+fn rejects_an_unsupported_index_schema_version() -> Result<(), Box<dyn std::error::Error>> {
+    let root = tempdir()?;
+    let store = LibraryStore::open(root.path())?;
+    drop(store);
+    let connection = Connection::open(root.path().join(DATABASE_FILE))?;
+    connection.execute(
+        "UPDATE workspace_meta SET value = '999' WHERE key = 'schema_version'",
+        [],
+    )?;
+    drop(connection);
+
+    let Err(error) = LibraryStore::open(root.path()) else {
+        return Err("unsupported schema must fail closed".into());
+    };
+    assert!(matches!(
+        &error,
+        LibraryError::Invalid(message)
+            if message.contains("999") && message.contains("newer version of Kitling")
+                && !message.contains("recreate")
+    ));
+    let Err(projection_error) = LibraryStore::open_projection(root.path()) else {
+        return Err("unsupported projection schema must fail closed".into());
+    };
+    assert!(matches!(
+        &projection_error,
+        LibraryError::Invalid(message) if message.contains("newer version of Kitling")
+    ));
+
+    let connection = Connection::open(root.path().join(DATABASE_FILE))?;
+    connection.execute(
+        "UPDATE workspace_meta SET value = '30' WHERE key = 'schema_version'",
+        [],
+    )?;
+    drop(connection);
+    let Err(error) = LibraryStore::open(root.path()) else {
+        return Err("a v30 development Library must fail closed".into());
+    };
+    assert!(matches!(
+        &error,
+        LibraryError::Invalid(message) if message.contains("recreate the library")
+    ));
+
+    let connection = Connection::open(root.path().join(DATABASE_FILE))?;
+    connection.execute(
+        "UPDATE workspace_meta SET value = 'corrupt' WHERE key = 'schema_version'",
+        [],
+    )?;
+    drop(connection);
+    let Err(error) = LibraryStore::open(root.path()) else {
+        return Err("unknown schema must fail closed".into());
+    };
+    assert!(matches!(
+        &error,
+        LibraryError::Invalid(message) if message.contains("recreate the library")
+    ));
+    Ok(())
+}
+
+#[test]
+fn concurrent_store_opens_fail_closed_during_sqlite_writer_contention()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = tempdir()?;
+    let mut first = LibraryStore::open(root.path())?;
+    first.validate_current_schema()?;
+    let second = LibraryStore::open(root.path())?;
+    second.connection.busy_timeout(Duration::from_millis(25))?;
+
+    let transaction = first
+        .connection
+        .transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let Err(error) = second.begin_operation("op-contended", "update-resource", 1, "{}") else {
+        return Err("a second SQLite writer must not bypass an immediate transaction".into());
+    };
+    let LibraryError::Sqlite { source, .. } = error else {
+        return Err("writer contention must surface as a SQLite error".into());
+    };
+    assert!(matches!(
+        source.sqlite_error_code(),
+        Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked)
+    ));
+    drop(transaction);
+
+    assert_eq!(
+        second
+            .begin_operation("op-after-contention", "update-resource", 2, "{}")?
+            .state,
+        OperationLedgerState::Planned
+    );
+    Ok(())
+}
+
+#[test]
+fn projection_snapshot_does_not_tear_across_a_concurrent_commit()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = tempdir()?;
+    drop(LibraryStore::open(root.path())?);
+    let projection = LibraryStore::open_projection(root.path())?;
+
+    projection.with_projection_snapshot(|snapshot| {
+        assert!(snapshot.is_uninitialized()?);
+        let mut writer = LibraryStore::open(root.path())?;
+        writer.create_prompt(CreatePromptInput {
+            name: "Concurrent prompt".into(),
+            description: String::new(),
+            content: "Body".into(),
+            content_format: ContentFormat::Markdown,
+        })?;
+        assert!(snapshot.is_uninitialized()?);
+        Ok(())
+    })?;
+
+    assert!(!projection.is_uninitialized()?);
+    Ok(())
+}
+
+/// A panic inside a projection snapshot ends its read transaction, so the connection it leaves
+/// behind holds no snapshot that would block WAL checkpoints.
+#[test]
+fn a_panic_inside_a_projection_snapshot_ends_its_transaction()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = tempdir()?;
+    drop(LibraryStore::open(root.path())?);
+    let projection = LibraryStore::open_projection(root.path())?;
+
+    let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        projection.with_projection_snapshot::<()>(|snapshot| {
+            snapshot.is_uninitialized()?;
+            panic!("panic inside the snapshot");
+        })
+    }));
+
+    assert!(panicked.is_err());
+    assert!(
+        projection.connection.is_autocommit(),
+        "the panicked snapshot left its read transaction open"
+    );
+    Ok(())
+}
+
+/// A writer builds a new database in one transaction, so a reader meanwhile cannot take an
+/// identity from it that may never commit.
+#[test]
+fn a_database_being_created_cannot_be_read_until_it_commits()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = tempdir()?;
+    let mut creating = Connection::open(root.path().join(DATABASE_FILE))?;
+    creating.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()))?;
+    let transaction = creating.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    super::super::schema::initialize_current_schema(&transaction)?;
+    assert!(LibraryStore::open_projection(root.path()).is_err());
+
+    transaction.commit()?;
+    LibraryStore::open_projection(root.path())?;
+    Ok(())
+}
+
+#[test]
+fn unsupported_index_version_is_rejected_before_schema_creation()
+-> Result<(), Box<dyn std::error::Error>> {
+    for version in ["5", "6", "7", "8", "9", "999"] {
+        let root = tempdir()?;
+        let connection = Connection::open(root.path().join(DATABASE_FILE))?;
+        connection.execute(
+            "CREATE TABLE workspace_meta (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL)",
+            [],
+        )?;
+        connection.execute(
+            "INSERT INTO workspace_meta VALUES ('schema_version', ?1)",
+            params![version],
+        )?;
+        drop(connection);
+
+        let Err(error) = LibraryStore::open(root.path()) else {
+            return Err(format!("schema {version} must fail").into());
+        };
+        assert!(matches!(error, LibraryError::Invalid(message) if message.contains(version)));
+        let connection = Connection::open(root.path().join(DATABASE_FILE))?;
+        let marker = connection.query_row(
+            "SELECT value FROM workspace_meta WHERE key = 'schema_version'",
+            [],
+            |row| row.get::<_, String>(0),
+        )?;
+        assert_eq!(marker, version);
+        let table_count = connection.query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'resources'",
+            [],
+            |row| row.get::<_, i64>(0),
+        )?;
+        assert_eq!(table_count, 0);
+    }
+    Ok(())
+}
+
+#[test]
+fn existing_unversioned_database_is_not_initialized() -> Result<(), Box<dyn std::error::Error>> {
+    let root = tempdir()?;
+    let database_path = root.path().join(DATABASE_FILE);
+    let connection = Connection::open(&database_path)?;
+    connection.execute("CREATE TABLE user_table (value TEXT NOT NULL)", [])?;
+    drop(connection);
+
+    let Err(error) = LibraryStore::open(root.path()) else {
+        return Err("an existing unversioned database must fail closed".into());
+    };
+    assert!(
+        matches!(error, LibraryError::Invalid(message) if message.contains("no current schema marker"))
+    );
+
+    let connection = Connection::open(database_path)?;
+    let user_table_exists = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name = 'user_table')",
+        [],
+        |row| row.get::<_, i64>(0),
+    )?;
+    let resources_table_exists = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name = 'resources')",
+        [],
+        |row| row.get::<_, i64>(0),
+    )?;
+    assert_eq!(user_table_exists, 1);
+    assert_eq!(resources_table_exists, 0);
+    Ok(())
+}
+
+#[test]
+fn current_schema_without_bootstrap_identity_fails_closed() -> Result<(), Box<dyn std::error::Error>>
+{
+    let root = tempdir()?;
+    let store = LibraryStore::open(root.path())?;
+    store.connection.execute(
+        "DELETE FROM workspace_meta WHERE key = ?1",
+        params![DEVICE_ID_KEY],
+    )?;
+    drop(store);
+
+    let Err(error) = LibraryStore::open(root.path()) else {
+        return Err("a current-schema database without bootstrap identity must fail closed".into());
+    };
+    assert!(matches!(error, LibraryError::Invalid(message) if message.contains("device identity")));
+    let connection = Connection::open(root.path().join(DATABASE_FILE))?;
+    assert_eq!(
+        connection.query_row(
+            "SELECT COUNT(*) FROM workspace_meta WHERE key = ?1",
+            params![DEVICE_ID_KEY],
+            |row| row.get::<_, i64>(0),
+        )?,
+        0
+    );
+    Ok(())
+}
+
+#[test]
+fn schema_changes_after_validation_are_detected_on_the_next_open()
+-> Result<(), Box<dyn std::error::Error>> {
+    for (change, missing) in [
+        ("DROP INDEX resources_name_idx;", "resources_name_idx"),
+        (
+            "DROP TRIGGER resource_revisions_immutable_update;",
+            "resource_revisions_immutable_update",
+        ),
+        (
+            "ALTER TABLE file_verifications DROP COLUMN verified_at_ms;",
+            "verified_at_ms",
+        ),
+    ] {
+        let root = tempdir()?;
+        drop(LibraryStore::open(root.path())?);
+        Connection::open(LibraryStore::database_path(root.path()))?.execute_batch(change)?;
+        assert!(
+            matches!(
+                LibraryStore::open(root.path()),
+                Err(LibraryError::Invalid(message)) if message.contains(missing)
+            ),
+            "{change} must be detected on the next open"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_database_file_that_is_not_sqlite_fails_closed_without_being_replaced()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = tempdir()?;
+    let database = LibraryStore::database_path(root.path());
+    let garbage = b"this is not an SQLite database, and it must survive the open attempt";
+    fs::write(&database, garbage)?;
+
+    assert!(LibraryStore::open(root.path()).is_err());
+    assert!(LibraryStore::open_projection(root.path()).is_err());
+    assert_eq!(fs::read(&database)?, garbage);
+    Ok(())
+}

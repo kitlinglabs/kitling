@@ -1,0 +1,233 @@
+//! Whether a harness can run trials here: it has a `[headless]` spec, its command is installed,
+//! and its version is at least the spec's `min_version`.
+
+use std::path::PathBuf;
+use std::process::Command;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::time::Duration;
+
+use domain::harness::HarnessId;
+use harnesses::command_path::find_command;
+use harnesses::spec::HeadlessSpec;
+use harnesses::spec::display_name;
+use harnesses::trial::{Env, Next};
+
+use super::process::{self, Stdin};
+
+/// How long a harness may take to print its version.
+const VERSION_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// A harness ready to run trials.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct HarnessSetup {
+    pub harness: HarnessId,
+    pub spec: &'static HeadlessSpec,
+    /// The command found.
+    pub command: PathBuf,
+    /// The version it reported, such as `2.1.330`.
+    pub version: String,
+    /// The user's own configuration root, where a `link-file` login is linked from.
+    pub user_configuration: Option<PathBuf>,
+}
+
+/// Why a harness can't run trials.
+#[derive(Clone, Debug, thiserror::Error)]
+pub enum ProbeError {
+    #[error("{} has no headless mode Kitling runs yet", display_name(*.harness))]
+    NoHeadlessMode { harness: HarnessId },
+    #[error("the {command} command isn't installed")]
+    NotInstalled { harness: HarnessId, command: String },
+    #[error("{} {found} is older than {minimum}, the oldest version checked", display_name(*.harness))]
+    TooOld {
+        harness: HarnessId,
+        found: String,
+        minimum: String,
+    },
+    #[error("{}'s version couldn't be read: {source}", display_name(*.harness))]
+    VersionCommand {
+        harness: HarnessId,
+        #[source]
+        source: Arc<std::io::Error>,
+    },
+    #[error("{} didn't report a version", display_name(*.harness))]
+    VersionUnreadable { harness: HarnessId },
+}
+
+/// Probes `harness` with the app's environment (`env`).
+///
+/// # Errors
+///
+/// Returns why the harness can't run trials.
+pub fn probe(harness: HarnessId, env: Env<'_>) -> Result<HarnessSetup, ProbeError> {
+    probe_within(harness, env, VERSION_TIMEOUT)
+}
+
+fn probe_within(
+    harness: HarnessId,
+    env: Env<'_>,
+    version_timeout: Duration,
+) -> Result<HarnessSetup, ProbeError> {
+    let spec = harnesses::spec::registry::HarnessRegistry::current()
+        .spec(harness)
+        .and_then(|spec| spec.headless.as_ref())
+        .ok_or(ProbeError::NoHeadlessMode { harness })?;
+    let home = env("HOME").map(PathBuf::from);
+    let command =
+        find_command(&spec.command, env("PATH").as_deref(), home.as_deref()).ok_or_else(|| {
+            ProbeError::NotInstalled {
+                harness,
+                command: spec.command.clone(),
+            }
+        })?;
+    let mut version_command = Command::new(&command);
+    version_command.args(&spec.version_args).env_clear().envs(
+        ["PATH", "HOME"]
+            .iter()
+            .filter_map(|key| env(key).map(|value| (*key, value))),
+    );
+    let mut stdout = String::new();
+    let finished = process::run(
+        &mut version_command,
+        Stdin::Null,
+        version_timeout,
+        &AtomicBool::new(false),
+        |line| {
+            stdout.push_str(line);
+            stdout.push('\n');
+            Next::Continue
+        },
+    )
+    .map_err(|source| ProbeError::VersionCommand {
+        harness,
+        source: Arc::new(source),
+    })?;
+    // Some harnesses (Pi) print their version to stderr.
+    let version = parse_version(&format!("{stdout}\n{}", finished.stderr))
+        .ok_or(ProbeError::VersionUnreadable { harness })?;
+    if let Some(minimum) = &spec.min_version
+        && version_key(&version) < version_key(minimum)
+    {
+        return Err(ProbeError::TooOld {
+            harness,
+            found: version,
+            minimum: minimum.clone(),
+        });
+    }
+    Ok(HarnessSetup {
+        harness,
+        spec,
+        command,
+        version,
+        user_configuration: harnesses::trial::delivery::user_configuration_root(harness, env),
+    })
+}
+
+/// The first `major.minor.patch` in a version banner.
+#[must_use]
+fn parse_version(text: &str) -> Option<String> {
+    text.split(|character: char| !(character.is_ascii_digit() || character == '.'))
+        .find(|token| token.split('.').filter(|part| !part.is_empty()).count() >= 3)
+        .map(|token| token.trim_matches('.').to_owned())
+}
+
+fn version_key(version: &str) -> Vec<u64> {
+    version
+        .split('.')
+        .map(|part| part.parse().unwrap_or(0))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn versions_are_read_from_banners_and_compared_numerically() {
+        assert_eq!(
+            parse_version("2.1.330 (Claude Code)\n").as_deref(),
+            Some("2.1.330")
+        );
+        assert_eq!(
+            parse_version("codex-cli 0.144.5").as_deref(),
+            Some("0.144.5")
+        );
+        assert_eq!(parse_version("no version"), None);
+        assert!(version_key("0.144.5") > version_key("0.140.0"));
+        assert!(version_key("2.1.330") > version_key("2.1.300"));
+        assert!(version_key("2.1.99") < version_key("2.1.300"));
+    }
+
+    fn fake_codex(folder: &std::path::Path, body: &str) -> std::io::Result<()> {
+        use std::os::unix::fs::PermissionsExt as _;
+        let path = folder.join("codex");
+        std::fs::write(&path, format!("#!/bin/sh\n{body}\n"))?;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
+    }
+
+    #[test]
+    fn a_probe_reads_the_version_and_the_users_folder_from_the_given_environment()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let bin = tempfile::tempdir()?;
+        let home = tempfile::tempdir()?;
+        fake_codex(bin.path(), "echo 'codex-cli 0.144.5'")?;
+        let env = |name: &str| -> Option<std::ffi::OsString> {
+            match name {
+                "PATH" => Some(bin.path().as_os_str().to_owned()),
+                "HOME" => Some(home.path().as_os_str().to_owned()),
+                "CODEX_HOME" => Some("/custom/codex".into()),
+                _ => None,
+            }
+        };
+        let setup = probe(HarnessId::Codex, &env)?;
+        assert_eq!(
+            (
+                setup.version.as_str(),
+                setup.command,
+                setup.user_configuration
+            ),
+            (
+                "0.144.5",
+                bin.path().join("codex"),
+                Some(PathBuf::from("/custom/codex"))
+            )
+        );
+
+        fake_codex(bin.path(), "echo 'codex-cli 0.1.0'")?;
+        assert!(matches!(
+            probe(HarnessId::Codex, &env),
+            Err(ProbeError::TooOld {
+                harness: HarnessId::Codex,
+                ..
+            })
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn a_version_command_that_hangs_is_stopped() -> Result<(), Box<dyn std::error::Error>> {
+        let bin = tempfile::tempdir()?;
+        let home = tempfile::tempdir()?;
+        fake_codex(bin.path(), "exec sleep 30")?;
+        let env = |name: &str| -> Option<std::ffi::OsString> {
+            match name {
+                "PATH" => Some(bin.path().as_os_str().to_owned()),
+                "HOME" => Some(home.path().as_os_str().to_owned()),
+                _ => None,
+            }
+        };
+        let started = std::time::Instant::now();
+        let result = probe_within(HarnessId::Codex, &env, Duration::from_millis(200));
+        assert!(
+            matches!(
+                result,
+                Err(ProbeError::VersionUnreadable {
+                    harness: HarnessId::Codex
+                })
+            ),
+            "{result:?}"
+        );
+        assert!(started.elapsed() < Duration::from_secs(10));
+        Ok(())
+    }
+}

@@ -1,0 +1,602 @@
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use domain::{
+    harness::HarnessId,
+    installation::HarnessTarget,
+    resource::{Compatibility, InvocationSetting, Resource, ResourceKind},
+    skill_frontmatter::{
+        frontmatter_field_present, set_frontmatter_field, split_skill_frontmatter, yaml_scalar,
+    },
+};
+use engine::canonical_bundle::CanonicalBundle;
+
+use crate::error::{HarnessError, Result};
+use crate::spec::spec;
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TargetArtifactFile {
+    pub relative_path: String,
+    pub target_relative_path: String,
+    pub content: Vec<u8>,
+    pub executable: bool,
+    pub media_type: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TargetArtifact {
+    pub root_path: String,
+    pub artifact_relative_path: String,
+    /// Target-relative path of the file containing the primary instructions.
+    ///
+    /// This is emitted by the Harness spec because a resource's canonical entrypoint path is not
+    /// necessarily the path of the generated native file (for example, an agent TOML or a
+    /// command mapped to a skill directory).
+    pub primary_relative_path: String,
+    pub directory: bool,
+    pub compatibility: Compatibility,
+    pub note: String,
+    pub files: Vec<TargetArtifactFile>,
+}
+
+/// A Skill's `SKILL.md` as delivery writes it, before any harness's invocation fields.
+///
+/// The entrypoint, with the `name` (slug) and `description` frontmatter added when missing.
+/// The invocation fields never change `name` or `description`, so this is what every harness
+/// lists.
+#[must_use]
+pub fn skill_document(resource: &Resource) -> String {
+    framed_skill_document(resource, true)
+}
+
+/// Frames an entrypoint as a `SKILL.md`. `heading` adds a `# <name>` title to an entrypoint
+/// without frontmatter unless it already opens with that title, so the file holds it once; an
+/// empty entrypoint becomes just the title. A Command converted to a Skill keeps its body
+/// exactly as written.
+fn framed_skill_document(resource: &Resource, heading: bool) -> String {
+    if let Some((mut header, body)) = split_skill_frontmatter(&resource.entrypoint_content) {
+        let has_name = frontmatter_field_present(&header, "name:");
+        let has_description = frontmatter_field_present(&header, "description:");
+        if !has_name {
+            header.push(format!("name: {}", yaml_scalar(&resource.slug)));
+        }
+        if !has_description {
+            header.push(format!(
+                "description: {}",
+                yaml_scalar(&resource.description)
+            ));
+        }
+        if has_name && has_description {
+            return resource.entrypoint_content.clone();
+        }
+        return format!("---\n{}\n---\n\n{}\n", header.join("\n"), body.trim());
+    }
+    let header = format!(
+        "---\nname: {}\ndescription: {}\n---\n\n",
+        yaml_scalar(&resource.slug),
+        yaml_scalar(&resource.description),
+    );
+    let body = resource.entrypoint_content.trim();
+    if !heading || opens_with_title(body, &resource.name) {
+        format!("{header}{body}\n")
+    } else if body.is_empty() {
+        format!("{header}# {}\n", resource.name)
+    } else {
+        format!("{header}# {}\n\n{body}\n", resource.name)
+    }
+}
+
+/// Whether `body`'s first line is the `# <name>` title.
+fn opens_with_title(body: &str, name: &str) -> bool {
+    body.lines()
+        .next()
+        .and_then(|line| line.strip_prefix("# "))
+        .is_some_and(|title| title.trim() == name.trim())
+}
+
+fn policy_document(resource: &Resource, harness: HarnessId, document: String) -> String {
+    let fields = spec(harness).invocation_policy_fields(resource.invocation_policy);
+    if fields.is_empty() {
+        return document;
+    }
+    let (mut header, body) =
+        split_skill_frontmatter(&document).unwrap_or_else(|| (Vec::new(), document.clone()));
+    for field in fields {
+        set_frontmatter_field(&mut header, field.name, field.value);
+    }
+    if header.is_empty() {
+        return document;
+    }
+    format!("---\n{}\n---\n\n{}\n", header.join("\n"), body.trim())
+}
+
+fn command_as_skill_document(resource: &Resource, harness: HarnessId) -> String {
+    let mut document = framed_skill_document(resource, false);
+    let default_fields = spec(harness).command_skill_default_fields(resource.invocation_policy);
+    if !default_fields.is_empty()
+        && let Some((mut header, body)) = split_skill_frontmatter(&document)
+    {
+        for field in default_fields {
+            set_frontmatter_field(&mut header, field.name, field.value);
+        }
+        document = format!("---\n{}\n---\n\n{}\n", header.join("\n"), body.trim());
+    }
+    policy_document(resource, harness, document)
+}
+
+fn render_instruction(resource: &Resource, target: &HarnessTarget) -> Result<TargetArtifact> {
+    let adapter = spec(target.harness);
+    let artifact_relative_path =
+        adapter.instruction_path(target.scope, &resource.slug, resource.instruction.as_ref());
+    let filename = basename(&artifact_relative_path)?;
+    Ok(TargetArtifact {
+        root_path: target
+            .install_root(resource.kind)
+            .to_string_lossy()
+            .into_owned(),
+        artifact_relative_path,
+        primary_relative_path: filename.clone(),
+        directory: false,
+        compatibility: Compatibility::Exact,
+        note: "Rendered as a standalone instruction file; existing files are never merged."
+            .to_owned(),
+        files: vec![TargetArtifactFile {
+            relative_path: filename.clone(),
+            target_relative_path: filename,
+            content: resource.entrypoint_content.as_bytes().to_vec(),
+            executable: false,
+            media_type: "text/markdown".to_owned(),
+        }],
+    })
+}
+
+fn replace_entrypoint(
+    resource: &Resource,
+    bundle: &CanonicalBundle,
+    content: &str,
+) -> Vec<TargetArtifactFile> {
+    bundle
+        .files()
+        .iter()
+        .map(|file| {
+            if file.relative_path == resource.entrypoint_path {
+                TargetArtifactFile {
+                    relative_path: file.relative_path.clone(),
+                    target_relative_path: file.relative_path.clone(),
+                    content: content.as_bytes().to_vec(),
+                    executable: file.executable,
+                    media_type: "text/markdown".to_owned(),
+                }
+            } else {
+                TargetArtifactFile {
+                    relative_path: file.relative_path.clone(),
+                    target_relative_path: file.relative_path.clone(),
+                    content: file.content.clone(),
+                    executable: file.executable,
+                    media_type: file.media_type.clone(),
+                }
+            }
+        })
+        .collect()
+}
+
+fn basename(path: &str) -> Result<String> {
+    Path::new(path)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .map(ToOwned::to_owned)
+        .ok_or_else(|| HarnessError::UnsafeRelativePath(path.to_owned()))
+}
+
+/// Compose spec-owned skill controls once for all consumers of a physical bundle.
+pub(crate) fn render_shared_skill(
+    resource: &Resource,
+    bundle: &CanonicalBundle,
+    target: &HarnessTarget,
+    harnesses: &[HarnessId],
+    shared_path: &str,
+) -> Result<TargetArtifact> {
+    render_skill_for_harnesses(resource, bundle, target, harnesses).map_err(|error| match error {
+        HarnessError::IncompatibleSharedSource {
+            harness,
+            conflicting_harness,
+            relative_path,
+            ..
+        } => HarnessError::IncompatibleSharedSource {
+            path: shared_path.to_owned(),
+            harness,
+            conflicting_harness,
+            relative_path,
+        },
+        other => other,
+    })
+}
+
+fn render_skill(
+    resource: &Resource,
+    bundle: &CanonicalBundle,
+    target: &HarnessTarget,
+) -> Result<TargetArtifact> {
+    render_skill_for_harnesses(resource, bundle, target, &[target.harness])
+}
+
+/// Every Harness's invocation fields for `resource`, refusing two that set one key differently.
+/// Harnesses from `sharing` on only read the folder and add only the fields the policy sets.
+fn invocation_fields(
+    resource: &Resource,
+    harnesses: &[HarnessId],
+    sharing: usize,
+    artifact_relative_path: &str,
+) -> Result<BTreeMap<&'static str, (HarnessId, Option<&'static str>)>> {
+    let mut fields = BTreeMap::new();
+    for (index, &harness) in harnesses.iter().enumerate() {
+        for field in spec(harness).invocation_policy_fields(resource.invocation_policy) {
+            if index >= sharing && field.value.is_none() {
+                continue;
+            }
+            if let Some(&(owner, value)) = fields.get(field.name)
+                && value != field.value
+            {
+                return Err(HarnessError::IncompatibleSharedSource {
+                    path: artifact_relative_path.to_owned(),
+                    harness: owner,
+                    conflicting_harness: harness,
+                    relative_path: resource.entrypoint_path.clone(),
+                });
+            }
+            fields.insert(field.name, (harness, field.value));
+        }
+    }
+    Ok(fields)
+}
+
+fn render_skill_for_harnesses(
+    resource: &Resource,
+    bundle: &CanonicalBundle,
+    target: &HarnessTarget,
+    harnesses: &[HarnessId],
+) -> Result<TargetArtifact> {
+    let artifact_relative_path = spec(target.harness).skill_path(target.scope, &resource.slug);
+    // Harnesses that read the Target's folder without writing it (spec `user_readers`) add the
+    // fields the policy sets for them, so each reads the same policy from the same bytes. They
+    // remove nothing: a Skill that sets nothing for them renders exactly as for the writer.
+    let sharing = harnesses.len();
+    let mut harnesses = harnesses.to_vec();
+    for reader in spec(target.harness).skill_folder_readers(target.scope) {
+        if !harnesses.contains(&reader) {
+            harnesses.push(reader);
+        }
+    }
+    let harnesses = harnesses.as_slice();
+    let fields = invocation_fields(resource, harnesses, sharing, &artifact_relative_path)?;
+    let mut document = skill_document(resource);
+    if !fields.is_empty() {
+        let (mut header, body) =
+            split_skill_frontmatter(&document).unwrap_or_else(|| (Vec::new(), document.clone()));
+        for (name, (_, value)) in fields {
+            set_frontmatter_field(&mut header, name, value);
+        }
+        document = format!("---\n{}\n---\n\n{}\n", header.join("\n"), body.trim());
+    }
+    let mut files = replace_entrypoint(resource, bundle, &document);
+    // A skill's eval cases travel with it but are never delivered (docs/evals-plan.md).
+    files.retain(|file| !domain::eval_suite::is_eval_path(&file.relative_path));
+    let mut supplemental_files = BTreeMap::new();
+    for &harness in harnesses {
+        let adapter = spec(harness);
+        for supplemental in adapter.supplemental_skill_files(resource) {
+            let canonical = files
+                .iter()
+                .find(|file| file.relative_path == supplemental.relative_path);
+            let content = if let Some(file) = canonical {
+                adapter.merge_supplemental_skill_file(
+                    resource,
+                    supplemental.relative_path,
+                    &file.content,
+                    supplemental.content,
+                )
+            } else if supplemental.create_if_missing {
+                supplemental.content
+            } else {
+                continue;
+            };
+            let file = TargetArtifactFile {
+                relative_path: supplemental.relative_path.to_owned(),
+                target_relative_path: supplemental.relative_path.to_owned(),
+                content,
+                executable: canonical.is_some_and(|file| file.executable),
+                media_type: supplemental.media_type.to_owned(),
+            };
+            if let Some((owner, previous)) = supplemental_files.get(supplemental.relative_path)
+                && previous != &file
+            {
+                return Err(HarnessError::IncompatibleSharedSource {
+                    path: artifact_relative_path,
+                    harness: *owner,
+                    conflicting_harness: harness,
+                    relative_path: file.relative_path,
+                });
+            }
+            supplemental_files.insert(supplemental.relative_path, (harness, file));
+        }
+    }
+    for (_, (_, supplemental)) in supplemental_files {
+        if let Some(file) = files
+            .iter_mut()
+            .find(|file| file.relative_path == supplemental.relative_path)
+        {
+            *file = supplemental;
+        } else {
+            files.push(supplemental);
+        }
+    }
+    let primary_relative_path = files
+        .iter()
+        .find(|file| file.relative_path == resource.entrypoint_path)
+        .map(|file| file.target_relative_path.clone())
+        .ok_or(HarnessError::RenderedResourceChanged)?;
+    Ok(TargetArtifact {
+        root_path: target
+            .install_root(resource.kind)
+            .to_string_lossy()
+            .into_owned(),
+        artifact_relative_path,
+        primary_relative_path,
+        directory: true,
+        compatibility: if resource.invocation_policy.user == InvocationSetting::Inherit {
+            Compatibility::Exact
+        } else {
+            Compatibility::Lossy
+        },
+        note: "Uses the shared Agent Skills bundle format.".to_owned(),
+        files,
+    })
+}
+
+fn render_agent(resource: &Resource, target: &HarnessTarget) -> Result<TargetArtifact> {
+    let harness = target.harness;
+    let adapter = spec(harness);
+    let artifact_relative_path = adapter.agent_path(target.scope, &resource.slug);
+    let exact_native_format = adapter.is_native_agent_format(resource.format);
+    let document =
+        adapter
+            .agent_document(resource)
+            .ok_or_else(|| HarnessError::UnsupportedResourceKind {
+                harness: crate::spec::display_name(harness).to_owned(),
+                kind: format!("{:?}", resource.kind),
+            })?;
+    Ok(TargetArtifact {
+        root_path: target
+            .install_root(resource.kind)
+            .to_string_lossy()
+            .into_owned(),
+        artifact_relative_path: artifact_relative_path.clone(),
+        primary_relative_path: basename(&artifact_relative_path)?,
+        directory: false,
+        compatibility: adapter.agent_compatibility(exact_native_format),
+        note: adapter.agent_note(exact_native_format).to_owned(),
+        files: vec![TargetArtifactFile {
+            relative_path: basename(&artifact_relative_path)?,
+            target_relative_path: basename(&artifact_relative_path)?,
+            content: document.content.into_bytes(),
+            executable: false,
+            media_type: document.media_type,
+        }],
+    })
+}
+
+/// The install-root-relative path of the native command file this Command was discovered from
+/// in the target's own Harness and scope.
+///
+/// That file is the Command's copy in the Harness: delivery keeps it where it is, in its native
+/// format, rather than writing a second representation (Claude Code would otherwise get a
+/// `skills/<slug>` beside its `commands/<slug>.md`, and the command twice).
+fn native_command_source_path(resource: &Resource, target: &HarnessTarget) -> Option<String> {
+    let native_format = spec(target.harness).native_command_format()?;
+    let root = target.install_root(resource.kind);
+    let canonical_root = root.canonicalize().ok();
+    resource
+        .sources
+        .iter()
+        .filter(|source| {
+            source.format == native_format
+                && crate::spec::policy::source_matches_primary_target(source, target, resource.kind)
+        })
+        .find_map(|source| {
+            let logical = Path::new(&source.logical_path);
+            let relative = logical.strip_prefix(&root).ok().or_else(|| {
+                canonical_root
+                    .as_deref()
+                    .and_then(|root| Path::new(&source.real_path).strip_prefix(root).ok())
+            })?;
+            crate::filesystem::confinement::safe_relative(relative.to_str()?)
+                .ok()
+                .and_then(|relative| relative.to_str().map(ToOwned::to_owned))
+        })
+}
+
+/// Sets the policy's frontmatter fields in a native command file and changes nothing else:
+/// other header lines, their order, blank lines, line endings and the body stay byte for byte.
+/// Only the parts of the policy the file does not already express (as discovery reads it) are
+/// written, so an unchanged Command comes back identical to its file.
+fn native_command_document(resource: &Resource, harness: HarnessId) -> String {
+    let adapter = spec(harness);
+    let document = adapter.command_document(resource);
+    let expressed = crate::discovery::candidate_metadata::metadata_for(
+        resource.kind,
+        resource.format,
+        harness,
+        &[],
+        document.as_bytes(),
+    )
+    .invocation_policy;
+    if expressed == resource.invocation_policy {
+        return document;
+    }
+    let current = adapter.invocation_policy_fields(expressed);
+    let fields: Vec<_> = adapter
+        .invocation_policy_fields(resource.invocation_policy)
+        .into_iter()
+        .filter(|field| !current.contains(field))
+        .collect();
+    // The header is read where discovery reads it: after a BOM, whitespace and leading HTML
+    // comments, which are kept as they are.
+    let header_start = document.len()
+        - crate::discovery::candidate_metadata::after_leading_comments(&document).len();
+    let (prefix, rest) = document.split_at(header_start);
+    // `rest` opens with the `---` line; the closing one follows the header's lines.
+    let Some((open, close)) = crate::discovery::candidate_metadata::split_frontmatter(rest)
+        .filter(|frontmatter| frontmatter.body.is_some())
+        .map(|frontmatter| (0, 1 + frontmatter.header.split_inclusive('\n').count()))
+    else {
+        let added: Vec<String> = fields
+            .iter()
+            .filter_map(|field| Some(format!("{}: {}", field.name, field.value?)))
+            .collect();
+        if added.is_empty() {
+            return document;
+        }
+        return format!("---\n{}\n---\n\n{document}", added.join("\n"));
+    };
+    let mut lines: Vec<String> = rest.split_inclusive('\n').map(ToOwned::to_owned).collect();
+    let newline = if lines[open].ends_with("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let mut close = close;
+    for field in fields {
+        let prefix = format!("{}:", field.name);
+        let existing =
+            (open + 1..close).find(|&index| lines[index].trim_start().starts_with(&prefix));
+        match (existing, field.value) {
+            (Some(index), Some(value)) => {
+                let line = lines[index].trim_end_matches(['\r', '\n']);
+                if line.trim_start()[prefix.len()..].trim() != value {
+                    let ending = &lines[index][line.len()..];
+                    lines[index] = format!("{}: {value}{ending}", field.name);
+                }
+            }
+            (Some(index), None) => {
+                lines.remove(index);
+                close -= 1;
+            }
+            (None, Some(value)) => {
+                lines.insert(close, format!("{}: {value}{newline}", field.name));
+                close += 1;
+            }
+            (None, None) => {}
+        }
+    }
+    format!("{prefix}{}", lines.concat())
+}
+
+/// Renders a Command at the native command file it was discovered from. The resource is in the
+/// Harness's own command format, so its entrypoint is written as it is, with only the
+/// invocation policy's fields set.
+fn render_native_command(
+    resource: &Resource,
+    target: &HarnessTarget,
+    artifact_relative_path: String,
+) -> Result<TargetArtifact> {
+    let filename = basename(&artifact_relative_path)?;
+    Ok(TargetArtifact {
+        root_path: target
+            .install_root(resource.kind)
+            .to_string_lossy()
+            .into_owned(),
+        artifact_relative_path,
+        primary_relative_path: filename.clone(),
+        directory: false,
+        compatibility: Compatibility::Exact,
+        note: "Kept as the native command it was discovered from.".to_owned(),
+        files: vec![TargetArtifactFile {
+            relative_path: filename.clone(),
+            target_relative_path: filename,
+            content: native_command_document(resource, target.harness).into_bytes(),
+            executable: false,
+            media_type: "text/markdown".to_owned(),
+        }],
+    })
+}
+
+/// The harness-only files Kitling writes beside a skill (Codex's `agents/openai.yaml`), each
+/// with the bytes Kitling generates for `resource` when the file is not already there.
+#[must_use]
+pub fn generated_supplemental_skill_files(resource: &Resource) -> Vec<(String, Vec<u8>)> {
+    crate::spec::registry::HarnessRegistry::current()
+        .specs()
+        .flat_map(|spec| spec.supplemental_skill_files(resource))
+        .map(|file| (file.relative_path.to_owned(), file.content))
+        .collect()
+}
+
+/// Renders one Resource for one Target.
+///
+/// # Errors
+///
+/// Returns an error if a generated single-file artifact has no safe UTF-8 basename.
+pub fn render(
+    resource: &Resource,
+    bundle: &CanonicalBundle,
+    target: &HarnessTarget,
+) -> Result<TargetArtifact> {
+    let harness = target.harness;
+    let adapter = spec(harness);
+    if !adapter.supports_kind(resource.kind) {
+        return Err(HarnessError::UnsupportedResourceKind {
+            harness: crate::spec::display_name(harness).to_owned(),
+            kind: format!("{:?}", resource.kind),
+        });
+    }
+    if resource.kind == ResourceKind::Skill {
+        return render_skill(resource, bundle, target);
+    }
+
+    if resource.kind == ResourceKind::Agent {
+        return render_agent(resource, target);
+    }
+
+    if resource.kind == ResourceKind::Instruction {
+        return render_instruction(resource, target);
+    }
+
+    let (artifact_relative_path, mapped_to_skill) =
+        adapter.command_path(target.scope, &resource.slug);
+    if let Some(source_path) = native_command_source_path(resource, target)
+        && source_path != artifact_relative_path
+    {
+        return render_native_command(resource, target, source_path);
+    }
+    let content = if mapped_to_skill {
+        command_as_skill_document(resource, harness)
+    } else {
+        policy_document(resource, harness, adapter.command_document(resource))
+    };
+    let filename = if mapped_to_skill {
+        "SKILL.md".to_owned()
+    } else {
+        basename(&artifact_relative_path)?
+    };
+    Ok(TargetArtifact {
+        root_path: target
+            .install_root(resource.kind)
+            .to_string_lossy()
+            .into_owned(),
+        artifact_relative_path,
+        primary_relative_path: filename.clone(),
+        directory: mapped_to_skill,
+        compatibility: adapter.command_compatibility(),
+        note: adapter.command_note(target.scope).to_owned(),
+        files: vec![TargetArtifactFile {
+            relative_path: filename.clone(),
+            target_relative_path: filename,
+            content: content.into_bytes(),
+            executable: false,
+            media_type: "text/markdown".to_owned(),
+        }],
+    })
+}
+
+#[cfg(test)]
+mod tests;

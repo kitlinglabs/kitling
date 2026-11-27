@@ -1,0 +1,3 @@
+# Config
+
+GITHUB_TOKEN=ghp_Q7v2LmX9aR4tKp8sW1nE6yJc3HdZ0uBf5GoT

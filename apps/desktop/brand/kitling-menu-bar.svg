@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="204 196 236 216" width="236" height="216" role="img" aria-labelledby="title desc">
+<title id="title">Kitling menu bar icon</title>
+<desc id="desc">Template glyph of the Kitling fox head: black silhouette with the face mask cut out. Render with rsvg-convert -h 36 kitling-menu-bar.svg -o ../assets/brand/kitling-menu-bar.png</desc>
+<defs><mask id="m"><rect x="0" y="0" width="1000" height="1000" fill="#fff"/>
+<path d="M229 280 Q250 286 268 303 Q257 320 250 341 C238 323 230 302 229 280 Z M361 271 Q367 246 381 229 C391 246 398 269 397 292 Q381 277 361 271 Z" fill="#000"/>
+<path d="M250 379 C263 368 265 345 281 334 C304 319 324 340 338 357 C350 354 351 334 358 319 C366 303 378 301 388 310 Q407 329 420 328 C411 350 391 372 364 385 Q341 399 322 399 C292 399 267 391 250 379 Z" fill="#000"/>
+</mask></defs>
+<path mask="url(#m)" d="M245 359 C223 337 208 298 212 269 Q213 257 225 258 C250 260 274 271 292 282 Q308 274 327 271 C336 241 355 216 377 204 Q383 200 388 208 C407 236 420 277 410 306 Q419 317 431 322 C424 351 400 376 368 390 Q348 402 323 407 C288 406 257 397 238 382 Q235 380 239 375 Z" fill="#000"/>
+<path d="M294 345 C301 341 312 347 317 356 C322 366 310 371 302 368 C294 366 290 352 294 345 Z M370 329 C372 320 381 317 387 323 C392 329 391 341 386 345 C378 352 366 345 370 329 Z M341 358 Q350 353 357 355 Q363 357 359 363 Q355 369 351 369 Q344 366 339 363 Q337 360 341 358 Z" fill="#000"/>
+</svg>

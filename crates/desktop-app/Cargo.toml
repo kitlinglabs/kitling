@@ -1,0 +1,42 @@
+[package]
+name = "desktop-app"
+description = "Kitling desktop's application layer: sessions, the supervisor, and the ports adapters implement"
+edition.workspace = true
+rust-version.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# The test helpers and test-only hooks other crates' tests use. Like `cfg(test)` here, it
+# keeps every test off the real machine (no CLI socket, no real Harness home).
+test-support = ["gpui/test-support"]
+# `kitling-desktop verify`: the sandboxed supervisor and offline catalog.
+verify = []
+
+[dependencies]
+async-channel.workspace = true
+chrono.workspace = true
+domain.workspace = true
+engine.workspace = true
+futures.workspace = true
+gpui.workspace = true
+gpui-updater = { package = "gpui-updater-pre", version = "0.1.0" }
+runtime.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+protocol.workspace = true
+harnesses.workspace = true
+library-backend.workspace = true
+storage.workspace = true
+gpui = { workspace = true, features = ["test-support"] }
+tempfile.workspace = true
+tracing-subscriber = { workspace = true, features = ["fmt"] }
+
+[lints]
+workspace = true

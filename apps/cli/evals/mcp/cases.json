@@ -1,0 +1,143 @@
+{
+  "cases": [
+    {
+      "id": "codex-only-playwright-agent",
+      "split": "tuning",
+      "prompt": "Which agent in my Kitling Library is installed for Codex but not for Claude Code, and mentions Playwright? Answer with its slug and nothing else.",
+      "grader": {
+        "answer": "e2e-runner"
+      }
+    },
+    {
+      "id": "code-review-kinds",
+      "split": "tuning",
+      "prompt": "In my Kitling Library, which kinds of Resource have one whose slug is code-review? Answer with the kinds in alphabetical order, separated by commas with no spaces, and nothing else.",
+      "grader": {
+        "answer": "agent,command,skill"
+      }
+    },
+    {
+      "id": "duplicated-heading",
+      "split": "held-out",
+      "prompt": "One skill in my Kitling Library repeats the same top-level heading twice in its instructions. Answer with its slug and nothing else.",
+      "grader": {
+        "answer": "api-design"
+      }
+    },
+    {
+      "id": "review-tag-count",
+      "split": "tuning",
+      "prompt": "How many skills in my Kitling Library are tagged review? Answer with the number and nothing else.",
+      "grader": {
+        "answer": "4"
+      }
+    },
+    {
+      "id": "opencode-not-codex-skill",
+      "split": "tuning",
+      "prompt": "Which skill in my Kitling Library is installed for OpenCode but not for Codex? Answer with its slug and nothing else.",
+      "grader": {
+        "answer": "security-audit"
+      }
+    },
+    {
+      "id": "checklist-prompt",
+      "split": "held-out",
+      "prompt": "The Prompt in my Kitling Library for writing pull request descriptions names another Prompt to go through first. Answer with that other Prompt's slug and nothing else.",
+      "grader": {
+        "answer": "pr-review-checklist"
+      }
+    },
+    {
+      "id": "payments-port",
+      "split": "tuning",
+      "prompt": "According to my Kitling Contexts, which port does the payments service listen on locally? Answer with the number and nothing else.",
+      "grader": {
+        "answer": "4242"
+      }
+    },
+    {
+      "id": "deploy-region-variable",
+      "split": "tuning",
+      "prompt": "Which environment variable does the deploy command in my Kitling Library use for the target region? Answer with the variable name and nothing else.",
+      "grader": {
+        "answer": "DEPLOY_REGION"
+      }
+    },
+    {
+      "id": "slow-test-seconds",
+      "split": "held-out",
+      "prompt": "My Kitling instructions say when a test counts as slow. After how many seconds? Answer with the number and nothing else.",
+      "grader": {
+        "answer": "30"
+      }
+    },
+    {
+      "id": "qa-bot-harnesses",
+      "split": "tuning",
+      "prompt": "Which harnesses is the QA Bot agent in my Kitling Library installed for? Answer with their harness ids in alphabetical order, separated by commas with no spaces, and nothing else.",
+      "grader": {
+        "answer": "claude-code,codex"
+      }
+    },
+    {
+      "id": "dedupe-api-design",
+      "split": "tuning",
+      "prompt": "Remove the duplicated heading from the api-design skill in my Kitling Library, then tag it review.",
+      "grader": {
+        "state": [
+          {
+            "check": "resource",
+            "kind": "skill",
+            "selector": "api-design",
+            "occurs": [
+              {
+                "text": "# API design",
+                "count": 1
+              }
+            ],
+            "contains": [
+              "Use nouns for resources.",
+              "Version APIs in the path, such as /v1/orders."
+            ],
+            "tags": [
+              "api",
+              "review"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "save-project-notes",
+      "split": "held-out",
+      "prompt": "Save these notes as a Context for this project in Kitling:\n\n- The staging database is refreshed every Monday at 06:00 UTC.\n- Feature flags live in config/flags.yaml.",
+      "grader": {
+        "state": [
+          {
+            "check": "context",
+            "mentions": "refreshed every Monday at 06:00 UTC",
+            "in_project": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "install-docs-writer-opencode",
+      "split": "tuning",
+      "prompt": "Install the docs writer for OpenCode.",
+      "grader": {
+        "state": [
+          {
+            "check": "resource",
+            "kind": "skill",
+            "selector": "docs-writer",
+            "installed": [
+              "opencode"
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}
