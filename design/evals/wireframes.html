@@ -1,0 +1,868 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kitling · Evals wireframes</title>
+<style>
+/* Tokens: crates/desktop-ui/src/theme.json (Kitling Light / Kitling Dark), role for role. Same as design/sync/wireframes.html. */
+:root {
+  color-scheme: light;
+  --bg: #FAF9F8; --fg: #161514; --border: #1615141A; --sidebar: #F5F4F2; --sidebar-accent: #16151414;
+  --group: #FFFFFF; --popover: #FFFFFF; --list: #FFFFFF; --muted-bg: #EEEDEB; --muted-fg: #5F5B58;
+  --btn: #FFFFFF; --btn-hover: #F4F3F1; --primary: #C2410C; --primary-fg: #FFFFFF;
+  --accent-bg: #F26B1D1A; --brand: #FF641F; --link: #C2410C; --ring: #C2410C;
+  --info: #2C7077; --success: #2A7550; --warning: #9A5D09; --danger: #B83343;
+  --input-border: #1615142B; --overlay: #1615141F; --window-border: #1615142B; --row-border: #16151414;
+  --switch: #CCC9C6; --skeleton: #E7E5E3; --seg: #EEEDEB;
+  --shadow: 0 12px 32px #16151424, 0 1px 3px #1615141A;
+  --page: #EFEDEA;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  color-scheme: dark;
+  --bg: #131211; --fg: #F4F3F2; --border: #F4F3F214; --sidebar: #1D1C1B; --sidebar-accent: #F4F3F21A;
+  --group: #242322; --popover: #242322; --list: #161514; --muted-bg: #2B2A28; --muted-fg: #A39F9B;
+  --btn: #242322; --btn-hover: #2B2A28; --primary: #F26A21; --primary-fg: #1A0B03;
+  --accent-bg: #F26A211F; --brand: #FF641F; --link: #FF9A62; --ring: #FF9A62;
+  --info: #5CA7A5; --success: #55B985; --warning: #D99A3B; --danger: #E76673;
+  --input-border: #F4F3F226; --overlay: #00000070; --window-border: #F4F3F226; --row-border: #F4F3F212;
+  --switch: #44423F; --skeleton: #353331; --seg: #1F1E1C;
+  --shadow: 0 12px 32px #00000080, 0 1px 3px #00000066;
+  --page: #0B0A0A;
+} }
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #131211; --fg: #F4F3F2; --border: #F4F3F214; --sidebar: #1D1C1B; --sidebar-accent: #F4F3F21A;
+  --group: #242322; --popover: #242322; --list: #161514; --muted-bg: #2B2A28; --muted-fg: #A39F9B;
+  --btn: #242322; --btn-hover: #2B2A28; --primary: #F26A21; --primary-fg: #1A0B03;
+  --accent-bg: #F26A211F; --brand: #FF641F; --link: #FF9A62; --ring: #FF9A62;
+  --info: #5CA7A5; --success: #55B985; --warning: #D99A3B; --danger: #E76673;
+  --input-border: #F4F3F226; --overlay: #00000070; --window-border: #F4F3F226; --row-border: #F4F3F212;
+  --switch: #44423F; --skeleton: #353331; --seg: #1F1E1C;
+  --shadow: 0 12px 32px #00000080, 0 1px 3px #00000066;
+  --page: #0B0A0A;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--page); color: var(--fg); font: 13px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif; -webkit-font-smoothing: antialiased; }
+p { margin: 0; }
+a { color: var(--link); }
+code { font: 12px ui-monospace, "SF Mono", Menlo, monospace; }
+
+/* ---------- document chrome (not product UI) ---------- */
+.topbar { position: sticky; top: 0; z-index: 20; background: color-mix(in srgb, var(--page) 88%, transparent); backdrop-filter: blur(12px); border-bottom: 1px solid var(--border); }
+.topbar .in { max-width: 1320px; margin: 0 auto; padding: 10px 24px; display: flex; gap: 16px; align-items: center; }
+.topbar .brand { display: flex; gap: 8px; align-items: center; font-weight: 600; margin-right: auto; }
+.topbar nav { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; }
+.topbar nav a { color: var(--muted-fg); text-decoration: none; }
+.topbar nav a:hover { color: var(--fg); }
+.seg { display: inline-flex; background: var(--seg); border-radius: 8px; padding: 2px; gap: 2px; font-size: 12px; }
+.seg span { padding: 2px 10px; border-radius: 6px; color: var(--muted-fg); cursor: pointer; }
+.seg .on { background: var(--group); color: var(--fg); box-shadow: 0 1px 2px #0000001a; }
+.doc { max-width: 1320px; margin: 0 auto; padding: 48px 24px 120px; }
+.hero h1 { font-size: 34px; line-height: 1.15; letter-spacing: -.02em; margin: 0 0 10px; font-weight: 700; }
+.hero p { color: var(--muted-fg); font-size: 15px; max-width: 760px; }
+.principles { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-top: 28px; }
+.pr { background: var(--bg); border: 1px solid var(--border); border-radius: 14px; padding: 16px 18px; }
+.pr b { display: block; margin-bottom: 4px; font-size: 14px; }
+.pr span { color: var(--muted-fg); }
+.flows { margin-top: 28px; background: var(--bg); border: 1px solid var(--border); border-radius: 14px; padding: 6px 18px; }
+.flow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 12px 0; border-top: 1px solid var(--row-border); }
+.flow:first-child { border-top: 0; }
+.flow .fl { width: 160px; font-weight: 600; flex: none; }
+.chip { display: inline-flex; gap: 6px; align-items: center; border: 1px solid var(--border); background: var(--group); border-radius: 999px; padding: 2px 10px 2px 4px; text-decoration: none; color: var(--fg); font-size: 12px; white-space: nowrap; }
+.chip i { font-style: normal; background: var(--muted-bg); color: var(--muted-fg); border-radius: 999px; padding: 0 6px; font-size: 11px; font-weight: 600; }
+.chip.alt { border-style: dashed; }
+.arrow { color: var(--muted-fg); }
+h2.sec { font-size: 22px; letter-spacing: -.01em; margin: 72px 0 6px; font-weight: 700; }
+.sec-lede { color: var(--muted-fg); max-width: 780px; margin-bottom: 24px; }
+.frame { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 28px; align-items: start; margin-top: 36px; }
+@media (max-width: 1120px) { .frame { grid-template-columns: 1fr; } }
+.frame h3 { grid-column: 1 / -1; margin: 0 0 -16px; font-size: 14px; font-weight: 600; display: flex; gap: 8px; align-items: center; }
+.frame h3 .id { font-size: 11px; font-weight: 700; color: var(--muted-fg); background: var(--muted-bg); border-radius: 6px; padding: 1px 7px; }
+.ann { display: flex; flex-direction: column; gap: 12px; }
+.notes { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; font-size: 12.5px; color: var(--muted-fg); }
+.notes li { position: relative; padding-left: 28px; }
+.co { position: absolute; left: 0; top: 1px; display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--info); color: #fff; font-size: 10px; font-weight: 700; }
+.states-h { font-size: 11px; font-weight: 600; color: var(--muted-fg); letter-spacing: .02em; margin-top: 4px; }
+.states { display: flex; flex-direction: column; gap: 8px; }
+.st { background: var(--group); border: 1px dashed var(--input-border); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; }
+.st .lbl { font-size: 10.5px; font-weight: 600; color: var(--muted-fg); }
+.st .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.pin { position: absolute; z-index: 9; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--info); color: #fff; font-size: 10px; font-weight: 700; box-shadow: 0 0 0 3px color-mix(in srgb, var(--info) 25%, transparent); }
+table.info { border-collapse: collapse; width: 100%; background: var(--bg); border-radius: 14px; overflow: hidden; border: 1px solid var(--border); }
+table.info th, table.info td { text-align: left; vertical-align: top; padding: 10px 14px; border-bottom: 1px solid var(--row-border); }
+table.info th { color: var(--muted-fg); font-weight: 600; font-size: 12px; background: var(--group); }
+table.info tr:last-child td { border-bottom: 0; }
+
+/* ---------- product UI: window ---------- */
+.win { position: relative; background: var(--bg); border: 1px solid var(--window-border); border-radius: 12px; overflow: hidden; box-shadow: var(--shadow); height: 600px; display: flex; }
+.win.tall { height: 700px; }
+.lights { display: flex; gap: 8px; align-items: center; height: 40px; padding: 0 14px; flex: none; }
+.lights i { width: 12px; height: 12px; border-radius: 50%; background: #FF5F57; display: inline-block; }
+.lights i:nth-child(2) { background: #FEBC2E; } .lights i:nth-child(3) { background: #28C840; }
+.lights .navs { margin-left: auto; display: flex; gap: 10px; color: var(--muted-fg); }
+.side { flex: none; width: 190px; background: var(--sidebar); border-right: 1px solid var(--border); display: flex; flex-direction: column; position: relative; z-index: 2; }
+.side .items { padding: 4px 8px; display: flex; flex-direction: column; gap: 1px; flex: 1; }
+.nav { height: 30px; display: flex; align-items: center; gap: 9px; padding: 0 8px; border-radius: 7px; white-space: nowrap; font-size: 13.5px; position: relative; }
+.nav.on { background: var(--sidebar-accent); }
+.nav .trail { margin-left: auto; color: var(--muted-fg); }
+.side .lbl { font-size: 11.5px; color: var(--muted-fg); padding: 6px 8px 2px; }
+.side .rule { height: 1px; background: var(--border); margin: 6px 8px; }
+.side .foot { display: flex; gap: 14px; align-items: center; padding: 12px 16px; color: var(--fg); }
+.main { flex: 1; min-width: 0; display: flex; position: relative; }
+.ic { display: inline-flex; flex: none; }
+.ic svg { display: block; }
+
+/* list pane (Evals list, as evals-overview) */
+.lp { width: 260px; flex: none; border-right: 1px solid var(--border); display: flex; flex-direction: column; background: var(--bg); }
+.lp .hd { height: 48px; display: flex; align-items: center; gap: 8px; padding: 0 12px 0 16px; border-bottom: 1px solid var(--border); font-weight: 600; flex: none; }
+.lp .hd .btn { margin-left: auto; }
+.lp .gl { font-size: 12px; color: var(--muted-fg); padding: 12px 16px 4px; }
+.er { display: flex; align-items: center; gap: 10px; padding: 7px 12px 7px 16px; position: relative; }
+.er .tx { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.er .nm { font-size: 13.5px; }
+.er .sl { font-size: 12px; color: var(--muted-fg); display: flex; gap: 5px; align-items: center; white-space: nowrap; overflow: hidden; }
+.er.cur { background: var(--accent-bg); box-shadow: inset 3px 0 0 var(--brand); }
+.tile { width: 40px; height: 34px; border-radius: 7px; display: grid; place-items: center; font-weight: 700; font-size: 14px; color: var(--success); background: color-mix(in srgb, var(--success) 9%, var(--bg)); border: 1px solid color-mix(in srgb, var(--success) 35%, transparent); flex: none; }
+
+/* inspector */
+.ins { flex: 1; min-width: 0; display: flex; flex-direction: column; position: relative; }
+.ins .tb { height: 48px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 16px 0 20px; border-bottom: 1px solid var(--border); }
+.ins .tb .name { font-weight: 600; font-size: 14px; margin-right: auto; }
+.ins .bd { flex: 1; min-height: 0; overflow: hidden; padding: 18px 20px; display: flex; flex-direction: column; gap: 14px; }
+.ins .ft { flex: none; border-top: 1px solid var(--border); display: flex; align-items: center; gap: 16px; padding: 9px 20px; color: var(--fg); }
+.ins .ft .k { color: var(--muted-fg); }
+.head { display: flex; gap: 16px; align-items: center; }
+.bigtile { width: 78px; height: 78px; border-radius: 10px; display: flex; flex-direction: column; align-items: center; justify-content: center; color: var(--success); background: color-mix(in srgb, var(--success) 9%, var(--bg)); border: 1px solid color-mix(in srgb, var(--success) 35%, transparent); flex: none; }
+.bigtile b { font-size: 26px; line-height: 1; }
+.bigtile span { font-size: 12px; color: var(--muted-fg); margin-top: 4px; }
+.head .s { display: flex; flex-direction: column; gap: 2px; }
+.head .s .k { font-size: 12px; color: var(--muted-fg); }
+.head .s .h { font-size: 15px; }
+.kv { display: grid; grid-template-columns: 120px 1fr; }
+.kv > * { padding: 9px 0; border-top: 1px solid var(--row-border); }
+.kv .k { color: var(--muted-fg); }
+.kv .v { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.kv .v .m { color: var(--muted-fg); }
+.strip { background: var(--group); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 7px; position: relative; }
+.strip .l { display: flex; gap: 8px; align-items: center; }
+.strip .l .sp { margin-left: auto; }
+.m { color: var(--muted-fg); }
+.dim { opacity: .45; }
+.sh { font-weight: 600; font-size: 13.5px; }
+.fail { display: flex; gap: 8px; align-items: baseline; }
+.fail .q { flex: 1; min-width: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.ok { color: var(--success); } .warn { color: var(--warning); } .bad { color: var(--danger); }
+
+/* page (no evals yet) */
+.page { flex: 1; overflow: hidden; padding: 44px 32px 24px; position: relative; }
+.page .col { max-width: 520px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; position: relative; }
+.ptitle { font-size: 22px; font-weight: 700; letter-spacing: -.01em; }
+.psub { color: var(--muted-fg); font-size: 13.5px; margin-top: -8px; }
+.grp { display: flex; flex-direction: column; gap: 6px; }
+.gt { font-size: 12.5px; font-weight: 600; color: var(--muted-fg); padding: 0 4px; }
+.gb { background: var(--group); border-radius: 10px; padding: 0 14px; border: 1px solid var(--border); }
+.r { display: flex; align-items: center; gap: 12px; padding: 11px 0; min-width: 0; position: relative; }
+.gb > .r + .r { border-top: 1px solid var(--row-border); }
+.r .t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.r .d { color: var(--muted-fg); font-size: 12.5px; }
+.r .chev { color: var(--muted-fg); }
+.pfoot { display: flex; justify-content: flex-end; gap: 8px; }
+
+/* controls */
+.btn { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 11px; border-radius: 7px; border: 1px solid var(--input-border); background: var(--btn); color: var(--fg); font: inherit; font-size: 13px; white-space: nowrap; flex: none; }
+.btn.primary { background: var(--primary); border-color: transparent; color: var(--primary-fg); }
+.btn.ghost { border-color: transparent; background: transparent; color: var(--link); padding: 0 4px; }
+.btn.sm { height: 22px; font-size: 12px; padding: 0 8px; }
+.input { height: 28px; border: 1px solid var(--input-border); border-radius: 7px; background: var(--list); padding: 0 9px; display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--muted-fg); }
+.ta { border: 1px solid var(--input-border); border-radius: 7px; background: var(--list); padding: 5px 9px; line-height: 1.45; flex: 1; min-width: 0; }
+.ta.err, .sel.err { border-color: var(--danger); }
+.err-t { color: var(--danger); font-size: 12px; display: flex; gap: 6px; align-items: center; }
+.sel { height: 26px; border: 1px solid var(--input-border); border-radius: 7px; background: var(--btn); padding: 0 8px 0 10px; display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; flex: none; }
+.sel.ph { color: var(--muted-fg); }
+.cb { width: 15px; height: 15px; border-radius: 4px; border: 1px solid var(--input-border); background: var(--list); display: inline-grid; place-items: center; flex: none; }
+.cb.on { background: var(--primary); border-color: transparent; color: var(--primary-fg); }
+.rd { width: 15px; height: 15px; border-radius: 50%; border: 1px solid var(--input-border); background: var(--list); display: inline-block; flex: none; }
+.rd.on { border: 5px solid var(--primary); }
+.spinner { width: 13px; height: 13px; border-radius: 50%; border: 2px solid var(--muted-fg); border-right-color: transparent; display: inline-block; flex: none; }
+@media (prefers-reduced-motion: no-preference) { .spinner { animation: spin .9s linear infinite; } }
+@keyframes spin { to { transform: rotate(360deg); } }
+.bar { height: 4px; border-radius: 999px; background: var(--muted-bg); overflow: hidden; }
+.bar span { display: block; height: 100%; background: var(--brand); border-radius: 999px; }
+.tip { position: absolute; background: var(--popover); border: 1px solid var(--window-border); border-radius: 7px; padding: 3px 8px; font-size: 12px; box-shadow: var(--shadow); white-space: nowrap; z-index: 8; }
+
+/* sheet, popover, menu */
+.scrim { position: absolute; inset: 0; background: var(--overlay); z-index: 5; display: flex; justify-content: center; align-items: flex-start; padding-top: 44px; }
+.sheet { background: var(--popover); border: 1px solid var(--window-border); border-radius: 14px; box-shadow: var(--shadow); width: 660px; max-width: calc(100% - 32px); padding: 20px 24px 16px; display: flex; flex-direction: column; gap: 12px; position: relative; }
+.sheet .h { font-size: 15px; font-weight: 700; }
+.sheet .b { color: var(--muted-fg); margin-top: -6px; }
+.sheet .f { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; align-items: center; border-top: 1px solid var(--border); padding-top: 12px; margin-top: 2px; }
+.sheet .f .sp { flex: 1 0 auto; color: var(--muted-fg); display: flex; gap: 8px; align-items: center; }
+.sheet .scroll { display: flex; flex-direction: column; gap: 8px; max-height: 360px; overflow: hidden; position: relative; }
+.sheet .scroll:after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 36px; background: linear-gradient(transparent, var(--popover)); }
+.cs { font-weight: 600; font-size: 12.5px; margin-top: 6px; display: flex; gap: 6px; }
+.cs .m { font-weight: 400; }
+.case { display: flex; gap: 8px; align-items: flex-start; }
+.case .rm { color: var(--muted-fg); margin-top: 6px; }
+.task { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid var(--border); border-radius: 9px; }
+.task .pw { display: flex; gap: 8px; align-items: flex-start; }
+.task .pw .k { color: var(--muted-fg); font-size: 12px; width: 76px; margin-top: 6px; flex: none; }
+.pop { position: absolute; z-index: 6; background: var(--popover); border: 1px solid var(--window-border); border-radius: 12px; box-shadow: var(--shadow); padding: 14px 16px; width: 440px; display: flex; flex-direction: column; gap: 10px; }
+.pop .h { font-weight: 700; font-size: 14px; }
+.form { display: grid; grid-template-columns: 78px 1fr; gap: 9px 12px; align-items: center; }
+.form .k { color: var(--muted-fg); align-self: start; padding-top: 3px; }
+.opts { display: flex; flex-direction: column; gap: 6px; }
+.opt { display: flex; gap: 8px; align-items: center; white-space: nowrap; }
+.opt .m { font-size: 12px; }
+.est { border-top: 1px solid var(--border); padding-top: 10px; display: flex; flex-direction: column; gap: 2px; }
+.est b { font-weight: 600; font-size: 13.5px; }
+.pop .f { display: flex; justify-content: flex-end; gap: 8px; }
+.menu { position: absolute; z-index: 7; background: var(--popover); border: 1px solid var(--window-border); border-radius: 9px; box-shadow: var(--shadow); padding: 4px; width: 210px; display: flex; flex-direction: column; font-size: 13px; }
+.menu .mi { padding: 4px 10px; border-radius: 6px; display: flex; gap: 8px; align-items: center; }
+.menu .mi.on { background: var(--accent-bg); }
+.menu .mh { font-size: 11px; color: var(--muted-fg); padding: 6px 10px 2px; }
+.menu .rule { height: 1px; background: var(--border); margin: 4px 6px; }
+
+/* Library (for E13) */
+.libl { width: 280px; flex: none; background: var(--list); border-right: 1px solid var(--border); display: flex; flex-direction: column; }
+.libl .tbar { height: 40px; border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 8px; padding: 0 14px; color: var(--muted-fg); }
+.li { display: flex; gap: 10px; padding: 9px 14px; align-items: flex-start; position: relative; }
+.li .tx { min-width: 0; flex: 1; }
+.li .nm { font-weight: 600; }
+.li .ds { color: var(--muted-fg); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.li.cur { background: var(--accent-bg); box-shadow: inset 3px 0 0 var(--brand); }
+.card { background: var(--muted-bg); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; position: relative; }
+.card .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.skel { height: 12px; border-radius: 6px; background: var(--skeleton); }
+
+/* desktop + system notification (E7) */
+.notif { position: absolute; top: 12px; right: 12px; width: 330px; background: color-mix(in srgb, var(--popover) 90%, transparent); backdrop-filter: blur(24px); border: 1px solid var(--window-border); border-radius: 16px; box-shadow: var(--shadow); padding: 11px 12px; display: flex; gap: 10px; z-index: 8; }
+.appicon { width: 34px; height: 34px; border-radius: 8px; background: #FFF8ED; display: grid; place-items: center; flex: none; border: 1px solid #0000000f; }
+.appicon svg { width: 26px; height: 26px; }
+</style>
+</head>
+<body>
+
+<div class="topbar"><div class="in">
+  <div class="brand"><span class="fox" style="width:20px;height:20px"></span>Evals</div>
+  <nav><a href="#start">First eval</a><a href="#run">Running</a><a href="#results">Results</a><a href="#automatic">Automatic runs</a><a href="#settings">Settings</a><a href="#durations">Durations</a></nav>
+  <div class="seg" role="radiogroup" aria-label="Appearance" id="themeSeg">
+    <span data-t="auto" class="on" role="radio" tabindex="0">Auto</span><span data-t="light" role="radio" tabindex="-1">Light</span><span data-t="dark" role="radio" tabindex="-1">Dark</span>
+  </div>
+</div></div>
+
+<div class="doc">
+<div class="hero">
+  <h1>Evals you can afford to run</h1>
+  <p>Wireframes for <code>docs/evals-plan.md</code>, section “Next: faster, cheaper runs people can trust”. Built on the Evals page as it ships today (list, inspector, Add eval sheet) with tokens from <code>theme.json</code>. Times are the plan's estimates for a 13-case eval on one agent. Numbered dots are design notes, not UI.</p>
+</div>
+
+<div class="principles">
+  <div class="pr"><b>You choose what it runs on</b><span>Nothing is drafted or run until you pick the AI harnesses and a model for each.</span></div>
+  <div class="pr"><b>Know the cost first</b><span>Every run starts from a popover that says how many trials, how long and how many tokens.</span></div>
+  <div class="pr"><b>Minutes, not hours</b><span>A quick check gives a first result in about 10 minutes. Nothing that already ran runs again.</span></div>
+  <div class="pr"><b>Work is never lost</b><span>Runs happen in the background. Stopping, quitting or a usage limit keeps every finished trial.</span></div>
+</div>
+
+<div class="flows">
+  <div class="flow"><span class="fl">First eval</span><a class="chip" href="#e1"><i>E1</i>Set up evals</a><span class="arrow">→</span><a class="chip" href="#e2"><i>E2</i>Pick a skill</a><span class="arrow">→</span><a class="chip" href="#e3"><i>E3</i>Drafting</a><span class="arrow">→</span><a class="chip" href="#e4"><i>E4</i>Review cases</a><span class="arrow">→</span><a class="chip" href="#e6"><i>E6</i>Running</a><span class="arrow">→</span><a class="chip" href="#e9"><i>E9</i>Quick check result</a></div>
+  <div class="flow"><span class="fl">Run again</span><a class="chip" href="#e5"><i>E5</i>Run popover</a><span class="arrow">→</span><a class="chip" href="#e6"><i>E6</i>Running</a><span class="arrow">→</span><a class="chip" href="#e10"><i>E10</i>Result</a><span class="arrow">·</span><a class="chip alt" href="#e7"><i>E7</i>Paused or stopped</a><a class="chip alt" href="#e8"><i>E8</i>Elsewhere in the app</a></div>
+  <div class="flow"><span class="fl">Automatic runs</span><a class="chip" href="#e11"><i>E11</i>Switching one on</a><span class="arrow">→</span><a class="chip" href="#e12"><i>E12</i>Update waits for its check</a></div>
+  <div class="flow"><span class="fl">Settings</span><a class="chip" href="#e13"><i>E13</i>Settings › Evals</a></div>
+</div>
+
+<!-- =============================================================== FIRST EVAL -->
+<h2 class="sec" id="start">First eval</h2>
+<p class="sec-lede">The first visit to Evals asks what evals run on, then offers a skill to start with. Drafting and reviewing happen in the Add eval sheet; Save and run quick check is the default way out.</p>
+
+<div class="frame" id="e1">
+  <h3><span class="id">E1</span>Set up evals</h3>
+  <div class="win">
+    <div class="side" data-side="evals"></div>
+    <div class="main"><div class="page"><div class="col">
+      <div class="ptitle">Set up evals</div>
+      <p class="psub">Evals run your skills in an AI harness, on your own login and plan. Choose what they run on.</p>
+      <div class="grp"><div class="gt">AI harnesses</div>
+        <div class="gb" style="position:relative">
+          <div class="r"><span class="cb on"><span data-i="check" data-size="11"></span></span><span data-i="claude"></span><div class="t"><span>Claude Code</span><span class="d">2.1.330</span></div><span class="sel ph">Choose a model<span data-i="chevD" data-size="13"></span></span></div>
+          <div class="r"><span class="cb"></span><span data-i="codex"></span><div class="t"><span>Codex</span><span class="d">0.98</span></div></div>
+          <span class="pin" style="right:-30px;top:14px">1</span>
+          <span class="pin" style="right:-30px;top:62px">2</span>
+        </div>
+      </div>
+      <div class="grp"><div class="gt">Drafting and judging</div>
+        <div class="gb" style="position:relative"><div class="r"><div class="t"><span>Claude Code · haiku</span><span class="d">Writes draft cases and checks task results.</span></div><span class="btn">Change</span></div><span class="pin" style="right:-30px;top:16px">3</span></div>
+      </div>
+      <div class="pfoot" style="position:relative"><span class="btn primary">Save and continue</span><span class="pin" style="right:-30px;top:4px">4</span></div>
+    </div></div></div>
+  </div>
+  <div class="ann">
+    <ol class="notes">
+      <li><span class="co">1</span>Which harness is ticked: the one Usage shows in use most; with no usage data, the only one installed, or none when there are several. Its model has no default: the person picks it. The menu lists the harness's aliases, models seen in Usage, and Other model ID. Copy says “AI harness” (glossary), never “agent” or “tool”.</li>
+      <li><span class="co">2</span>An unticked harness shows no model menu: nothing on the row can act until it's ticked.</li>
+      <li><span class="co">3</span>Haiku is the decided default for drafting and judging. Change offers the same menu.</li>
+      <li><span class="co">4</span>Never disabled. Pressed with a model missing, the error appears under that harness's menu. Every way into evals (Add eval in the Library, an automatic run, an agent over MCP) lands here first; from Add eval it continues to that skill's sheet.</li>
+    </ol>
+    <div class="states-h">States</div>
+    <div class="states">
+      <div class="st"><span class="lbl">Model menu</span><div class="menu" style="position:static;box-shadow:none;width:auto">
+        <div class="mi">sonnet</div><div class="mi">opus</div><div class="mi">haiku</div>
+        <div class="rule"></div><div class="mh">From your recent sessions</div><div class="mi m">Models Usage saw this harness use</div>
+        <div class="rule"></div><div class="mi">Other model ID…</div>
+      </div></div>
+      <div class="st"><span class="lbl">Model missing</span><div class="row"><span class="sel ph err">Choose a model<span data-i="chevD" data-size="13"></span></span></div><span class="err-t"><span data-i="alert" data-size="13"></span>Choose a model for Claude Code.</span></div>
+      <div class="st"><span class="lbl">No harness can run evals</span><span>No AI harness that can run evals is installed. Evals run in Claude Code or Codex.</span><div class="row"><span class="btn">Check again</span></div></div>
+      <div class="st"><span class="lbl">No Claude Code</span><span>Drafting and judging need Claude Code. You can still write cases yourself.</span></div>
+    </div>
+  </div>
+</div>
+
+<div class="frame" id="e2">
+  <h3><span class="id">E2</span>Pick a skill</h3>
+  <div class="win">
+    <div class="side" data-side="evals"></div>
+    <div class="main"><div class="page"><div class="col">
+      <div class="ptitle">No skills have evals yet</div>
+      <p class="psub" style="position:relative">Pick a skill. Kitling drafts its cases, you check them, and a quick check gives a first result in about 10 minutes.<span class="pin" style="right:-30px;top:2px">1</span></p>
+      <div class="input"><span data-i="search" data-size="14"></span>Search skills</div>
+      <div class="grp"><div class="gt">Suggested</div>
+        <div class="gb" style="position:relative">
+          <div class="r"><div class="t"><span>commit-message</span><span class="d">Used 41 times this week · Doesn't say when to use it</span></div><span class="chev" data-i="chevR"></span></div>
+          <div class="r"><div class="t"><span>code-review</span><span class="d">Used 27 times this week</span></div><span class="chev" data-i="chevR"></span></div>
+          <div class="r"><div class="t"><span>sql-review</span><span class="d">Used 9 times this week · No worked example</span></div><span class="chev" data-i="chevR"></span></div>
+          <span class="pin" style="right:-30px;top:14px">2</span>
+        </div>
+      </div>
+      <div class="grp"><div class="gt">All skills</div>
+        <div class="gb">
+          <div class="r"><div class="t"><span>agents-sdk</span><span class="d">Used 3 times this week</span></div><span class="chev" data-i="chevR"></span></div>
+          <div class="r"><div class="t"><span>api-design</span><span class="d">Not used this month</span></div><span class="chev" data-i="chevR"></span></div>
+        </div>
+      </div>
+    </div></div></div>
+  </div>
+  <div class="ann">
+    <ol class="notes">
+      <li><span class="co">1</span>Sets the expectation once: what happens and how long a first result takes. The time comes from the estimate (see Durations), so it changes with the chosen harness and model.</li>
+      <li><span class="co">2</span>Up to 3 suggestions: the most used skills that fail a Quality check, else the most used. One reason per row, in the Quality check's own words.</li>
+      <li><span class="co">3</span>The list scrolls inside the page; the header Add eval popover shows the same rows.</li>
+    </ol>
+  </div>
+</div>
+
+<div class="frame" id="e3">
+  <h3><span class="id">E3</span>Drafting</h3>
+  <div class="win">
+    <div class="side" data-side="evals"></div>
+    <div class="main"><div class="page"><div class="col"><div class="ptitle">No skills have evals yet</div></div></div>
+      <div class="scrim"><div class="sheet" role="dialog" aria-label="Eval for commit-message">
+        <div class="h">Eval for commit-message</div>
+        <div style="display:flex;gap:8px;align-items:center;position:relative" role="status"><span class="spinner"></span>Drafting cases from SKILL.md · 0:24<span class="pin" style="right:-12px;top:2px">1</span></div>
+        <div class="m" style="margin-top:-6px">Usually under a minute, on Claude Code · haiku.</div>
+        <div style="position:relative"><span class="btn"><span data-i="pen" data-size="14"></span>Write your own cases</span><span class="pin" style="left:178px;top:4px">2</span></div>
+        <div class="f"><span class="sp"></span><span class="btn">Cancel</span></div>
+      </div></div>
+    </div>
+  </div>
+  <div class="ann">
+    <ol class="notes">
+      <li><span class="co">1</span>The elapsed time appears after 5 seconds. It says what's read (the whole SKILL.md, not only the description) and runs on the drafting model from E1.</li>
+      <li><span class="co">2</span>Writing your own opens the case list now; drafted cases join it when they arrive. Waiting is never the only thing to do.</li>
+      <li><span class="co">3</span>The scrim covers the whole page, so no rows show around the sheet. Opening the sheet selects its skill.</li>
+    </ol>
+    <div class="states-h">States</div>
+    <div class="states">
+      <div class="st"><span class="lbl">Draft failed</span><span>Couldn't draft cases: Claude Code didn't answer within 3 minutes.</span><div class="row"><span class="btn">Try again</span><span class="btn">Write your own cases</span></div></div>
+      <div class="st"><span class="lbl">Taking longer than usual (after 1 min)</span><div class="row"><span class="spinner"></span>Drafting cases from SKILL.md · 1:12</div><span class="m">Taking longer than usual.</span></div>
+    </div>
+  </div>
+</div>
+
+<div class="frame" id="e4">
+  <h3><span class="id">E4</span>Review cases</h3>
+  <div class="win tall">
+    <div class="side" data-side="evals"></div>
+    <div class="main"><div class="page"><div class="col"><div class="ptitle">No skills have evals yet</div></div></div>
+      <div class="scrim" style="padding-top:28px"><div class="sheet" role="dialog" aria-label="Eval for commit-message">
+        <div class="h">Eval for commit-message</div>
+        <div class="b">Drafted from SKILL.md. Edit or remove any before saving.</div>
+        <div class="scroll" style="max-height:470px">
+          <div class="cs" style="position:relative">Should load the skill <span class="m">5</span><span class="pin" style="left:150px;top:0">1</span></div>
+          <div class="case"><div class="ta">Write a commit message for my staged changes. I renamed the config loader and fixed the retry bug in fetch.ts.</div><span class="rm" data-i="minus"></span></div>
+          <div class="case"><div class="ta">Can you turn this diff into a conventional commit?</div><span class="rm" data-i="minus"></span></div>
+          <div class="cs">Shouldn't load it <span class="m">5</span></div>
+          <div class="case"><div class="ta">Explain what this git log shows about last week's releases.</div><span class="rm" data-i="minus"></span></div>
+          <div class="case"><div class="ta">How do I undo my last commit without losing the changes?</div><span class="rm" data-i="minus"></span></div>
+          <div class="cs" style="position:relative">Tasks <span class="m">3</span><span class="pin" style="left:70px;top:0">2</span></div>
+          <div class="task">
+            <div class="case"><div class="ta">Write the commit message for the change in changes.patch.</div><span class="rm" data-i="minus"></span></div>
+            <div class="pw"><span class="k">Passes when</span><div class="ta">The message has a type prefix and a summary under 72 characters.</div></div>
+            <div class="pw"><span class="k">Files</span><span class="m" style="margin-top:5px">changes.patch</span></div>
+          </div>
+          <div class="task">
+            <div class="case"><div class="ta">Write a commit message for the staged rename in this repo.</div><span class="rm" data-i="minus"></span></div>
+            <div class="pw"><span class="k">Passes when</span><div class="ta err"></div></div>
+            <span class="err-t" style="margin-left:84px"><span data-i="alert" data-size="13"></span>Say what a good result does.</span>
+          </div>
+        </div>
+        <div class="f" style="position:relative">
+          <span class="sp">13 trials · about 10 min · Claude Code, sonnet<span class="btn ghost">Change</span></span>
+          <span class="btn">Cancel</span><span class="btn">Save</span><span class="btn primary">Save and run quick check</span>
+          <span class="pin" style="left:-30px;top:14px">3</span>
+        </div>
+      </div></div>
+    </div>
+  </div>
+  <div class="ann">
+    <ol class="notes">
+      <li><span class="co">1</span>One scrolling list instead of three tabs, so all 13 cases are seen before saving. Fields grow to fit; nothing is cut off. Section names are the grader: no separate “Grader:” line.</li>
+      <li><span class="co">2</span>Tasks show the files they start from. An empty “Passes when” is an error at Save, not a task that passes on any reply.</li>
+      <li><span class="co">3</span>What the quick check will cost, beside the button that starts it. Change sets this eval's harnesses and models (written to <code>evals/config.toml</code>); it starts from the E1 choices.</li>
+    </ol>
+  </div>
+</div>
+
+<!-- =============================================================== RUNNING -->
+<h2 class="sec" id="run">Running</h2>
+<p class="sec-lede">Run eval and ⌘R open a popover; nothing starts until its button is pressed. A run is a background job: the page stays usable, other pages show it in the sidebar, and every finished trial is kept.</p>
+
+<div class="frame" id="e5">
+  <h3><span class="id">E5</span>Run popover</h3>
+  <div class="win tall">
+    <div class="side" data-side="evals"></div>
+    <div class="main">
+      <div class="lp" data-list="v3"></div>
+      <div class="ins">
+        <div class="tb"><span class="name">commit-message</span><span class="btn">Edit eval</span><span class="btn">Open in Library</span><span class="btn primary"><span data-i="flask" data-size="14"></span>Run eval</span></div>
+        <div class="bd dim">
+          <div class="head"><div class="bigtile"><b>84</b><span>Good</span></div><div class="s"><span class="k">v2 · 3 days ago</span><span class="h">Triggers 9 of 10, task 2 of 3.</span></div></div>
+        </div>
+        <div class="pop" style="right:16px;top:44px;width:520px" role="dialog" aria-label="Run eval on v3">
+          <div class="h">Run eval on v3</div>
+          <div class="form">
+            <span class="k">Trials</span><div class="opts"><div class="opt"><span class="rd on"></span>Quick check<span class="m">1 per case</span></div><div class="opt"><span class="rd"></span>Standard<span class="m">2 to 3 per case</span></div></div>
+            <span class="k">Cases</span><div class="opts"><div class="opt"><span class="rd on"></span>All 13</div><div class="opt"><span class="rd"></span>2 that failed</div><div class="opt"><span class="rd"></span>4 changed since v2</div></div>
+            <span class="k">Run in</span><div class="opts" style="position:relative">
+              <div class="opt"><span class="cb on"><span data-i="check" data-size="11"></span></span><span data-i="claude"></span>Claude Code<span class="sel" style="margin-left:auto">sonnet<span class="m">· the eval's model</span><span data-i="chevD" data-size="13"></span></span></div>
+              <div class="opt"><span class="cb"></span><span data-i="codex"></span>Codex</div>
+              <span class="pin" style="right:-26px;top:3px">2</span>
+            </div>
+            <span class="k">Compare</span><div class="opt" style="position:relative">v2<span class="m">· results reused</span><span class="pin" style="right:-26px;top:0">3</span></div>
+          </div>
+          <div class="est" style="position:relative"><b>About 10 min · about 120k tokens</b><span class="m">If Claude Code hits its usage limit, the run pauses until it resets.</span><span class="pin" style="right:-26px;top:10px">4</span></div>
+          <div class="f"><span class="btn">Cancel</span><span class="btn primary">Run 13 trials</span></div>
+          <span class="pin" style="left:-28px;top:12px">1</span>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="ann">
+    <ol class="notes">
+      <li><span class="co">1</span>A popover, never a modal, anchored to Run eval. Options that don't apply are hidden: “2 that failed” and “4 changed since v2” only when there are any.</li>
+      <li><span class="co">2</span>Harnesses and models start from the eval's own. Choosing another model runs once on it; the result is labelled and compared only with runs on that model. An unticked harness shows no model menu.</li>
+      <li><span class="co">3</span>Compare appears only when two versions deliver different files; reused results cost nothing and say so.</li>
+      <li><span class="co">4</span>The estimate recomputes as soon as anything above changes. The button names what it starts: never just “Run”.</li>
+    </ol>
+    <div class="states-h">States</div>
+    <div class="states">
+      <div class="st"><span class="lbl">Nothing to run</span><span>Up to date: every case ran on v3 in Claude Code 2.1.330.</span><div class="row"><span class="btn">Run again · 13 trials</span><span class="btn primary">Done</span></div></div>
+      <div class="st"><span class="lbl">Another run is going</span><b style="font-weight:600">About 10 min · about 120k tokens</b><span class="m">Starts after api-design, in about 6 min.</span><div class="row"><span class="btn">Cancel</span><span class="btn primary">Queue 13 trials</span></div></div>
+      <div class="st"><span class="lbl">Another model for this run</span><div class="row"><span class="sel">opus<span data-i="chevD" data-size="13"></span></span></div><span class="m">Runs once on opus. Compared only with runs on opus. No trials on opus yet: estimated from sonnet.</span></div>
+      <div class="st"><span class="lbl">Judge model changed</span><span class="m">The 3 tasks run again: the judging model changed since the last run.</span></div>
+      <div class="st"><span class="lbl">Model refused at start-up</span><span class="err-t"><span data-i="alert" data-size="13"></span>Claude Code doesn't know the model “sonet”.</span><div class="row"><span class="btn">Change model</span></div></div>
+      <div class="st"><span class="lbl">Over 30 minutes</span><b style="font-weight:600">About 50 min · about 900k tokens</b><span class="m">Standard in Claude Code and Codex. A quick check takes about 10 min.</span></div>
+    </div>
+  </div>
+</div>
+
+<div class="frame" id="e6">
+  <h3><span class="id">E6</span>Running</h3>
+  <div class="win">
+    <div class="side" data-side="evals"></div>
+    <div class="main">
+      <div class="lp" data-list="running"></div>
+      <div class="ins">
+        <div class="tb"><span class="name">commit-message</span><span class="btn">Open in Library</span><span class="btn"><span data-i="stop" data-size="14"></span>Stop run</span></div>
+        <div class="bd">
+          <div class="strip" role="status">
+            <div class="l"><span class="spinner"></span>Quick check · 7 of 13 trials<span class="m sp">about 4 min left</span></div>
+            <div class="bar"><span style="width:54%"></span></div>
+            <div class="l"><span class="ok" data-i="check" data-size="14"></span>5 passed<span class="bad" data-i="x" data-size="14"></span>1 failed<span class="m">· 46k tokens so far</span></div>
+            <span class="pin" style="right:-9px;top:-9px">1</span>
+          </div>
+          <div class="fail" style="position:relative"><span class="bad" data-i="x" data-size="14"></span><span class="q">“Can you turn this diff into a conventional commit?” didn't load the skill</span><span class="btn ghost">See trial</span><span class="pin" style="left:-28px;top:0">2</span></div>
+          <div class="dim" style="display:flex;flex-direction:column;gap:12px;position:relative">
+            <div class="m" style="font-size:12px">Last result · v2, 3 days ago</div>
+            <div class="head"><div class="bigtile"><b>84</b><span>Good</span></div><div class="s"><span class="h">Triggers 9 of 10, task 2 of 3.</span></div></div>
+            <span class="pin" style="right:-9px;top:0">3</span>
+          </div>
+        </div>
+        <div class="ft"><span class="k">Automatic runs</span><span class="opt"><span class="cb"></span>After each save</span><span class="opt"><span class="cb"></span>Before updates apply</span></div>
+      </div>
+    </div>
+  </div>
+  <div class="ann">
+    <ol class="notes">
+      <li><span class="co">1</span>One status region: the trial count lives only here (the list row says “Running · 4 min left”). Time left comes from this skill's earlier trials; tokens count up. Screen readers hear the start, a pause and the end, never each trial.</li>
+      <li><span class="co">2</span>Each failure is listed when it lands, with its trial, so you can read why before the run ends.</li>
+      <li><span class="co">3</span>The previous result stays, dimmed and labelled, until this run replaces it.</li>
+      <li><span class="co">4</span>Stop run keeps every finished trial (E7). There's no “Stopping after this trial”: the current trial stops at once.</li>
+    </ol>
+    <div class="states-h">States</div>
+    <div class="states">
+      <div class="st"><span class="lbl">Past 1.5 × the estimate</span><div class="row"><span class="spinner"></span>Quick check · 11 of 13 trials</div><span class="m">Taking longer than usual.</span></div>
+      <div class="st"><span class="lbl">Confirming (standard runs)</span><div class="row"><span class="spinner"></span>Confirming 2 changed cases · 3 of 6 trials</div><span class="m">One count across the run; it never restarts at 1.</span></div>
+      <div class="st"><span class="lbl">Several harnesses</span><div class="row"><span class="spinner"></span>Standard · 31 of 66 trials</div><span class="m">Claude Code 18 of 33 · Codex 13 of 33</span></div>
+    </div>
+  </div>
+</div>
+
+<div class="frame" id="e7">
+  <h3><span class="id">E7</span>Paused or stopped</h3>
+  <div class="win">
+    <div class="side" data-side="evals"></div>
+    <div class="main">
+      <div class="lp" data-list="paused"></div>
+      <div class="ins">
+        <div class="tb"><span class="name">commit-message</span><span class="btn">Open in Library</span><span class="btn"><span data-i="stop" data-size="14"></span>Stop run</span></div>
+        <div class="bd">
+          <div class="strip" role="status"><div class="l"><span class="warn" data-i="pause"></span>Paused at 7 of 13 trials: Claude Code usage limit. Resumes at 15:00.</div><span class="pin" style="right:-9px;top:-9px">1</span></div>
+          <div class="kv"><span class="k">So far</span><span class="v">Triggers 5 of 6<span class="m">· task 1 of 1</span></span></div>
+        </div>
+        <div class="ft"><span class="k">Automatic runs</span><span class="opt"><span class="cb"></span>After each save</span><span class="opt"><span class="cb"></span>Before updates apply</span></div>
+      </div>
+    </div>
+  </div>
+  <div class="ann">
+    <ol class="notes">
+      <li><span class="co">1</span>A usage or rate limit pauses the run until the reset the harness reports (else 15 minutes) instead of failing trials. The list row says “Paused · resumes 15:00”.</li>
+      <li><span class="co">2</span>No score until the run finishes: partial counts say “so far”.</li>
+    </ol>
+    <div class="states-h">States</div>
+    <div class="states">
+      <div class="st"><span class="lbl">Stopped, quit, or the Mac slept</span><div class="row"><span>Stopped at 7 of 13 trials.</span></div><div class="row"><span class="btn primary">Finish run · 6 trials</span></div><span class="m">Quitting asks nothing: finished trials are already saved. The next launch shows this state. Finish run opens the E5 popover set to the 6 missing trials.</span></div>
+      <div class="st"><span class="lbl">Harness signed out</span><span>Paused at 7 of 13 trials: Claude Code is signed out.</span><div class="row"><span class="btn">Stop run</span></div><span class="m">Resumes on its own once Claude Code is signed in again.</span></div>
+    </div>
+  </div>
+</div>
+
+<div class="frame" id="e8">
+  <h3><span class="id">E8</span>Elsewhere in the app</h3>
+  <div class="win">
+    <div class="side" data-side="library-running"></div>
+    <div class="main">
+      <div class="libl"><div class="tbar"><span data-i="plus" data-size="14"></span>Filters</div>
+        <div class="li"><div class="tx"><div class="nm">api-design</div><div class="ds">Review an HTTP or library API for consistency.</div></div></div>
+        <div class="li cur"><div class="tx"><div class="nm">code-review</div><div class="ds">Review a change for correctness and tests.</div></div></div>
+        <div class="li"><div class="tx"><div class="nm">commit-message</div><div class="ds">Write a focused commit message from a diff.</div></div></div>
+      </div>
+      <div class="ins"><div class="tb"><span class="name">code-review</span><span class="btn">Edit</span></div>
+        <div class="bd"><div class="skel" style="width:70%"></div><div class="skel" style="width:52%"></div><div class="skel" style="width:61%"></div></div>
+      </div>
+      <div class="notif"><div class="appicon"><span class="fox" style="width:26px;height:26px"></span></div><div style="display:flex;flex-direction:column;font-size:12.5px"><b>commit-message: triggers 9 of 10, task 2 of 3</b><span class="m">Quick check on v3. Took 9 min.</span></div></div>
+    </div>
+  </div>
+  <div class="ann">
+    <ol class="notes">
+      <li><span class="co">1</span>Off the Evals page, the sidebar item shows a spinner and the time left. Its accessible name is “Evals, a run is going, about 4 minutes left”. On the Evals page the strip shows it instead.</li>
+      <li><span class="co">2</span>One notification per run, only when Kitling isn't frontmost. It leads with the result, never “Run finished”. Clicking it selects the skill.</li>
+    </ol>
+  </div>
+</div>
+
+<!-- =============================================================== RESULTS -->
+<h2 class="sec" id="results">Results</h2>
+<p class="sec-lede">A result says what it measured, on which harness and model, how sure it is, and what it cost. The score is Triggers and Task, half each, with both shown under it; Quality is advice, not part of the score.</p>
+
+<div class="frame" id="e9">
+  <h3><span class="id">E9</span>Quick check result</h3>
+  <div class="win">
+    <div class="side" data-side="evals"></div>
+    <div class="main">
+      <div class="lp" data-list="quick"></div>
+      <div class="ins">
+        <div class="tb"><span class="name">commit-message</span><span class="btn">Edit eval</span><span class="btn">Open in Library</span><span class="btn primary"><span data-i="flask" data-size="14"></span>Run eval</span></div>
+        <div class="bd">
+          <div style="display:flex;flex-direction:column;gap:4px;position:relative">
+            <span class="m" style="font-size:12px">Quick check · v3 · Claude Code, sonnet</span>
+            <span style="font-size:15px">Triggers 9 of 10, task 2 of 3.</span>
+            <span class="m">One trial per case, so this can change.</span>
+            <span class="pin" style="right:-9px;top:0">1</span>
+          </div>
+          <div style="position:relative"><span class="btn">Run standard · about 35 min</span><span class="pin" style="left:206px;top:4px">2</span></div>
+          <div class="sh">What failed</div>
+          <div class="fail"><span class="bad" data-i="x" data-size="14"></span><span class="q">“Can you turn this diff into a conventional commit?” didn't load the skill</span><span class="btn ghost">See trial</span></div>
+          <div class="fail"><span class="bad" data-i="x" data-size="14"></span><span class="q">Task “commit message for changes.patch”: summary was 81 characters</span><span class="btn ghost">See trial</span></div>
+          <div class="m" style="position:relative">Took 9 min · 130k tokens<span class="pin" style="left:178px;top:0">3</span></div>
+        </div>
+        <div class="ft"><span class="k">Automatic runs</span><span class="opt"><span class="cb"></span>After each save</span><span class="opt"><span class="cb"></span>Before updates apply</span></div>
+      </div>
+    </div>
+  </div>
+  <div class="ann">
+    <ol class="notes">
+      <li><span class="co">1</span>Labelled as a quick check with the harness and model it ran on. No score tile: one trial per case can't carry one.</li>
+      <li><span class="co">2</span>The next step names its cost. The quick check's trials are reused, so standard costs less than from scratch.</li>
+      <li><span class="co">3</span>What it took replaces “Run finished.”; the result already says it finished.</li>
+    </ol>
+  </div>
+</div>
+
+<div class="frame" id="e10">
+  <h3><span class="id">E10</span>Standard result</h3>
+  <div class="win">
+    <div class="side" data-side="evals"></div>
+    <div class="main">
+      <div class="lp" data-list="standard"></div>
+      <div class="ins">
+        <div class="tb"><span class="name">commit-message</span><span class="btn">Edit eval</span><span class="btn">Open in Library</span><span class="btn primary"><span data-i="flask" data-size="14"></span>Run eval</span></div>
+        <div class="bd">
+          <div class="head" style="position:relative"><div class="bigtile"><b>89</b><span>Good</span></div><div class="s"><span class="k">v3 · Claude Code, sonnet</span><span class="h">Same as v2.</span></div><span class="pin" style="right:-9px;top:0">1</span></div>
+          <div class="kv" style="position:relative">
+            <span class="k">Triggers</span><span class="v">27 of 30 right<span class="m">· loaded once when it shouldn't</span></span>
+            <span class="k">Task</span><span class="v">8 of 9 trials<span class="m">· 2.4× with the skill</span></span>
+            <span class="k">Quality</span><span class="v">8 of 10 checks<span class="btn ghost">See checks</span></span>
+            <span class="k">Security</span><span class="v">No flags</span>
+            <span class="pin" style="left:-28px;top:8px">2</span>
+          </div>
+          <div class="sh">What failed</div>
+          <div class="fail"><span class="bad" data-i="x" data-size="14"></span><span class="q">“Can you turn this diff into a conventional commit?” loaded it in 1 of 3</span><span class="btn ghost">See trials</span></div>
+          <div class="m">Took 24 min · 410k tokens</div>
+        </div>
+        <div class="ft"><span class="k">Automatic runs</span><span class="opt"><span class="cb"></span>After each save</span><span class="opt"><span class="cb"></span>Before updates apply</span></div>
+      </div>
+    </div>
+  </div>
+  <div class="ann">
+    <ol class="notes">
+      <li><span class="co">1</span>One verdict for the comparison, decided per measure across all cases (Triggers together, Task together). One flaky case no longer makes the whole result “Too close to call”.</li>
+      <li><span class="co">2</span>The tile is Triggers and Task, half each: 27 of 30 (90%) and 8 of 9 (89%) make 89. Both sit under it, with uplift beside Task. Quality is advice with its checks one click away, not part of the score. Status uses words and glyphs, never colour alone.</li>
+    </ol>
+    <div class="states-h">States</div>
+    <div class="states">
+      <div class="st"><span class="lbl">Stale</span><span>Ran on Claude Code 2.1.329, now 2.1.331.</span><div class="row"><span class="btn">Run again · about 10 min</span></div></div>
+      <div class="st"><span class="lbl">Run on another model</span><span class="m">On opus · v3 · not compared with sonnet runs</span></div>
+      <div class="st"><span class="lbl">Worse</span><span><b style="font-weight:600">Worse than v2.</b> Triggers 21 of 30, down from 28.</span><div class="row"><span class="btn">Go back to v2</span><span class="btn">Keep v3</span></div></div>
+      <div class="st"><span class="lbl">Trials that never finished</span><span class="m">2 trials timed out and count as failed.</span></div>
+    </div>
+  </div>
+</div>
+
+<!-- =============================================================== AUTOMATIC -->
+<h2 class="sec" id="automatic">Automatic runs</h2>
+<p class="sec-lede">Runs Kitling starts on its own spend the same plan, so switching one on says what each run costs, and a running check never interrupts unless something got worse.</p>
+
+<div class="frame" id="e11">
+  <h3><span class="id">E11</span>Switching one on</h3>
+  <div class="win">
+    <div class="side" data-side="evals"></div>
+    <div class="main">
+      <div class="lp" data-list="checking"></div>
+      <div class="ins">
+        <div class="tb"><span class="name">commit-message</span><span class="btn">Edit eval</span><span class="btn">Open in Library</span><span class="btn primary"><span data-i="flask" data-size="14"></span>Run eval</span></div>
+        <div class="bd dim"><div class="head"><div class="bigtile"><b>89</b><span>Good</span></div><div class="s"><span class="k">v3 · Claude Code, sonnet</span><span class="h">Same as v2.</span></div></div></div>
+        <div class="ft" style="position:relative"><span class="k">Automatic runs</span><span class="opt"><span class="cb on"><span data-i="check" data-size="11"></span></span>After each save</span><span class="opt"><span class="cb"></span>Before updates apply</span><span class="pin" style="right:12px;top:10px">2</span></div>
+        <div class="pop" style="left:20px;bottom:46px;width:400px" role="dialog" aria-label="Run after each save">
+          <div class="h">Run after each save</div>
+          <span>Runs the cases v3 passed every time, as a quick check in Claude Code, sonnet.</span>
+          <div class="est"><b>About 3 min and 40k tokens each time</b></div>
+          <div class="f"><span class="btn">Cancel</span><span class="btn primary">Turn on</span></div>
+          <span class="pin" style="right:-9px;top:-9px">1</span>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="ann">
+    <ol class="notes">
+      <li><span class="co">1</span>Ticking asks once, with what each run does and costs. Before updates apply says the same for an incoming update.</li>
+      <li><span class="co">2</span>“Automatic runs” replaces the footer's “Checks”, which collided with Quality checks.</li>
+      <li><span class="co">3</span>While a check runs, the list row says “Checking v4 · 2 min left”. Only a regression notifies.</li>
+    </ol>
+  </div>
+</div>
+
+<div class="frame" id="e12">
+  <h3><span class="id">E12</span>Update waits for its check</h3>
+  <div class="win">
+    <div class="side" data-side="library"></div>
+    <div class="main">
+      <div class="libl"><div class="tbar"><span data-i="plus" data-size="14"></span>Filters</div>
+        <div class="li"><div class="tx"><div class="nm">api-design</div><div class="ds">Review an HTTP or library API for consistency.</div></div></div>
+        <div class="li cur" style="position:relative"><div class="tx"><div class="nm">release-notes</div><div class="ds" style="display:flex;gap:5px;align-items:center"><span class="spinner" style="width:10px;height:10px"></span>Update waits: checking · about 4 min</div></div><span class="pin" style="left:-9px;top:10px">1</span></div>
+        <div class="li"><div class="tx"><div class="nm">sql-review</div><div class="ds">Check migrations and queries for safety.</div></div></div>
+      </div>
+      <div class="ins"><div class="tb"><span class="name">release-notes</span><span class="btn">Edit</span></div>
+        <div class="bd">
+          <div class="card"><div>Update to v6 waits for its check</div><div class="m">Running the 8 cases v5 passed every time, in Claude Code, sonnet. About 4 min left.</div><span class="pin" style="right:-9px;top:-9px">2</span></div>
+          <div class="skel" style="width:60%"></div><div class="skel" style="width:46%"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="ann">
+    <ol class="notes">
+      <li><span class="co">1</span>The Library row says why the update hasn't applied and for how long. A pass applies it as any update would, with no notice.</li>
+      <li><span class="co">2</span>The check runs your current eval's cases on the update, not the update's own; its own cases are shown separately after.</li>
+    </ol>
+    <div class="states-h">States</div>
+    <div class="states">
+      <div class="st"><span class="lbl">Regressed (notifies)</span><span><b style="font-weight:600">v6 fails 2 cases v5 passed.</b> The update didn't apply.</span><div class="row"><span class="btn">See cases</span><span class="btn">Use the update anyway</span></div></div>
+      <div class="st"><span class="lbl">Paused by a limit</span><span class="m">Update waits: check paused until 15:00 (Claude Code usage limit).</span></div>
+      <div class="st"><span class="lbl">Couldn't finish</span><span class="m">Update waits: 3 trials timed out. A trial that never finishes counts as failed, so the update doesn't apply on its own.</span><div class="row"><span class="btn">Run check again</span><span class="btn">Use the update anyway</span></div></div>
+    </div>
+  </div>
+</div>
+
+<!-- =============================================================== SETTINGS -->
+<h2 class="sec" id="settings">Settings › Evals</h2>
+<p class="sec-lede">The E1 choices, changeable later. Changing them never changes an existing eval; each eval keeps its own models.</p>
+
+<div class="frame" id="e13">
+  <h3><span class="id">E13</span>Settings › Evals</h3>
+  <div class="win tall">
+    <div class="side" data-side="settings"></div>
+    <div class="main"><div class="page" style="padding-top:36px"><div class="col">
+      <div class="ptitle">Evals</div>
+      <div class="grp"><div class="gt">New evals run on</div>
+        <div class="gb" style="position:relative">
+          <div class="r"><span class="cb on"><span data-i="check" data-size="11"></span></span><span data-i="claude"></span><div class="t"><span>Claude Code</span><span class="d">2.1.330</span></div><span class="sel">sonnet<span data-i="chevD" data-size="13"></span></span></div>
+          <div class="r"><span class="cb"></span><span data-i="codex"></span><div class="t"><span>Codex</span><span class="d">0.98</span></div></div>
+          <span class="pin" style="right:-30px;top:14px">1</span>
+        </div>
+      </div>
+      <div class="grp"><div class="gt">Drafting and judging</div>
+        <div class="gb"><div class="r"><div class="t"><span>Claude Code</span></div><span class="sel">haiku<span data-i="chevD" data-size="13"></span></span></div></div>
+      </div>
+      <div class="grp"><div class="gt">Runs</div>
+        <div class="gb" style="position:relative">
+          <div class="r"><div class="t"><span>Trials at once, per harness</span><span class="d">More is faster and reaches usage limits sooner.</span></div><span class="sel">1<span data-i="chevD" data-size="13"></span></span></div>
+          <div class="r"><div class="t"><span>Token budget per run</span><span class="d">A run pauses when it reaches it.</span></div><div class="input" style="width:120px;color:var(--fg)">500k</div></div>
+          <span class="pin" style="right:-30px;top:14px">2</span>
+        </div>
+      </div>
+    </div></div></div>
+  </div>
+  <div class="ann">
+    <ol class="notes">
+      <li><span class="co">1</span>The same rows as E1. The group title says what it affects: new evals only. An existing eval changes from its sheet (E4) or once from the popover (E5).</li>
+      <li><span class="co">2</span>Trials at once (1 to 4) and the budget feed every estimate. A run that reaches the budget pauses like a usage limit and keeps its trials.</li>
+    </ol>
+  </div>
+</div>
+
+<!-- =============================================================== DURATIONS -->
+<h2 class="sec" id="durations">How long, and how it's shown</h2>
+<p class="sec-lede">Assumed until measured: should-load trial 15 s, shouldn't-load 20 s after early stop, task 2 min, judge 15 s; one trial at a time in one harness. Estimates come from this skill's earlier trials once there are 10.</p>
+<table class="info">
+  <tr><th>Run, 13 cases</th><th>Trials</th><th>Time</th><th>Shown as</th></tr>
+  <tr><td>Every case already ran</td><td>0</td><td>none</td><td>Up to date (E5 state)</td></tr>
+  <tr><td>One edited case</td><td>1 to 3</td><td>under 1 min</td><td>Progress in place, no notification</td></tr>
+  <tr><td>Quick check</td><td>13</td><td>about 10 min</td><td>Background run (E6), notification when not frontmost (E8)</td></tr>
+  <tr><td>Standard, first time</td><td>about 33, plus 8 without the skill</td><td>about 45 min</td><td>Background run; the popover leads with the time (over 30 min)</td></tr>
+  <tr><td>Standard after an edit</td><td>about 33; the baseline is reused</td><td>about 25 min</td><td>Background run</td></tr>
+  <tr><td>Drafting cases</td><td>1 drafting call</td><td>under 1 min</td><td>Elapsed time after 5 s (E3)</td></tr>
+</table>
+</div>
+
+<script>
+(function () {
+  var FOX = '<svg viewBox="0 0 256 256" aria-hidden="true" width="100%" height="100%"><g transform="translate(14 14) translate(-210 -202)"><path d="M245 359 C223 337 208 298 212 269 Q213 257 225 258 C250 260 274 271 292 282 Q308 274 327 271 C336 241 355 216 377 204 Q383 200 388 208 C407 236 420 277 410 306 Q419 317 431 322 C424 351 400 376 368 390 Q348 402 323 407 C288 406 257 397 238 382 Q235 380 239 375 Z" fill="#FF641F"/><path d="M229 280 Q250 286 268 303 Q257 320 250 341 C238 323 230 302 229 280 Z M361 271 Q367 246 381 229 C391 246 398 269 397 292 Q381 277 361 271 Z" fill="#FFF8ED"/><path d="M250 379 C263 368 265 345 281 334 C304 319 324 340 338 357 C350 354 351 334 358 319 C366 303 378 301 388 310 Q407 329 420 328 C411 350 391 372 364 385 Q341 399 322 399 C292 399 267 391 250 379 Z" fill="#FFF8ED"/><path d="M294 345 C301 341 312 347 317 356 C322 366 310 371 302 368 C294 366 290 352 294 345 Z M370 329 C372 320 381 317 387 323 C392 329 391 341 386 345 C378 352 366 345 370 329 Z" fill="#4B2515"/><path d="M341 358 Q350 353 357 355 Q363 357 359 363 Q355 369 351 369 Q344 366 339 363 Q337 360 341 358 Z" fill="#4B2515"/><path d="M351 367 Q353 378 344 377 Q340 377 338 375" fill="none" stroke="#4B2515" stroke-width="5" stroke-linecap="round"/></g></svg>';
+  var I = {
+    arrowL: '<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>',
+    arrowR: '<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>',
+    gear: '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>',
+    network: '<rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/><path d="M12 12V8"/>',
+    terminal: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="m7 11 2-2-2-2"/><path d="M11 13h4"/>',
+    globe: '<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>',
+    user: '<circle cx="12" cy="8" r="5"/><path d="M20 21a8 8 0 0 0-16 0"/>',
+    info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
+    grid: '<rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/>',
+    message: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
+    folder: '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
+    chart: '<path d="M3 3v18h18"/><path d="M18 17V9M13 17V5M8 17v-3"/>',
+    flask: '<path d="M9 3h6M10 3v7.4a2 2 0 0 1-.6 1.4L4 18a2 2 0 0 0 1.4 3.4h13.2A2 2 0 0 0 20 18l-5.4-6.2a2 2 0 0 1-.6-1.4V3"/>',
+    help: '<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/>',
+    plus: '<path d="M5 12h14M12 5v14"/>',
+    minus: '<path d="M5 12h14"/>',
+    x: '<path d="M18 6 6 18M6 6l12 12"/>',
+    check: '<path d="M20 6 9 17l-5-5"/>',
+    chevD: '<path d="m6 9 6 6 6-6"/>',
+    chevR: '<path d="m9 18 6-6-6-6"/>',
+    search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+    panel: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/>',
+    pen: '<path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.4 2.6a2 2 0 1 1 3 3L12 15l-4 1 1-4Z"/>',
+    alert: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+    pause: '<circle cx="12" cy="12" r="10"/><path d="M10 15V9M14 15V9"/>',
+    stop: '<circle cx="12" cy="12" r="10"/><rect x="9" y="9" width="6" height="6" rx="1"/>',
+    claude: '<path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4" stroke="#D97757"/>',
+    codex: '<circle cx="12" cy="12" r="8.5"/><path d="M8.5 10.5 11 12l-2.5 1.5M12.5 14.5h3"/>'
+  };
+  var SIDE = {
+    evals: { on: 'evals' },
+    'library-running': { on: 'all', running: true },
+    library: { on: 'all' },
+    settings: { settings: true }
+  };
+  function nav(icon, label, on, trail) { return '<div class="nav' + (on ? ' on' : '') + '"><span data-i="' + icon + '"></span>' + label + (trail || '') + '</div>'; }
+  document.querySelectorAll('[data-side]').forEach(function (el) {
+    var s = SIDE[el.getAttribute('data-side')];
+    var h = '<div class="lights"><i></i><i></i><i></i><span class="navs"><span data-i="panel"></span><span data-i="search"></span></span></div><div class="items">';
+    if (s.settings) {
+      h += nav('arrowL', 'Back to Library') + '<div class="lbl">Settings</div>' + nav('gear', 'General') + nav('network', 'Harnesses') + nav('terminal', 'Agent access') + nav('globe', 'Sources') + nav('flask', 'Evals', true) + nav('user', 'Account') + nav('info', 'About');
+    } else {
+      var trail = s.running ? '<span class="trail" style="display:flex;gap:6px;align-items:center;font-size:12px"><span class="spinner" style="width:11px;height:11px"></span>4 min</span>' : '';
+      h += nav('grid', 'All resources', s.on === 'all') + nav('message', 'Prompts') + nav('folder', 'Contexts') + nav('globe', 'Discover') + '<div class="lbl">Projects</div>' + nav('plus', 'Add project') + '<div class="rule"></div>' + nav('chart', 'Usage') + nav('flask', 'Evals', s.on === 'evals', trail);
+      if (s.running) h += '<div style="position:relative"><span class="tip" style="left:8px;top:2px">Evals, a run is going, about 4 minutes left</span><span class="pin" style="left:262px;top:6px">1</span></div>';
+    }
+    h += '</div><div class="foot"><span data-i="gear"></span><span data-i="help"></span></div>';
+    el.innerHTML = h;
+  });
+  var LISTS = {
+    v3: [['Scored', [['commit-message', 'Good · v3 not run yet', '84', true], ['code-review', 'Great · Same as v1', '94']]]],
+    running: [['Scored', [['commit-message', '<span class="spinner" style="width:10px;height:10px"></span>Running · 4 min left', '84', true], ['code-review', 'Great · Same as v1', '94']]]],
+    paused: [['Scored', [['commit-message', '<span class="warn" data-i="pause" data-size="12"></span>Paused · resumes 15:00', '84', true], ['code-review', 'Great · Same as v1', '94']]]],
+    quick: [['Quick checks', [['commit-message', 'Triggers 9 of 10 · task 2 of 3', '', true]]], ['Scored', [['code-review', 'Great · Same as v1', '94']]]],
+    standard: [['Scored', [['commit-message', 'Good · Same as v2', '89', true], ['code-review', 'Great · Same as v1', '94']]]],
+    checking: [['Scored', [['commit-message', '<span class="spinner" style="width:10px;height:10px"></span>Checking v4 · 2 min left', '89', true], ['code-review', 'Great · Same as v1', '94']]]]
+  };
+  document.querySelectorAll('[data-list]').forEach(function (el) {
+    var h = '<div class="hd">Evals<span class="btn sm"><span data-i="plus" data-size="13"></span>Add eval</span></div>';
+    LISTS[el.getAttribute('data-list')].forEach(function (g) {
+      h += '<div class="gl">' + g[0] + ' · ' + g[1].length + '</div>';
+      g[1].forEach(function (r) {
+        h += '<div class="er' + (r[3] ? ' cur' : '') + '"><div class="tx"><span class="nm">' + r[0] + '</span><span class="sl">' + r[1] + '</span></div>' + (r[2] ? '<span class="tile">' + r[2] + '</span>' : '') + '</div>';
+      });
+    });
+    el.innerHTML = h;
+  });
+  document.querySelectorAll('[data-i]').forEach(function (el) {
+    var s = el.getAttribute('data-size') || 16;
+    el.classList.add('ic');
+    el.innerHTML = '<svg viewBox="0 0 24 24" width="' + s + '" height="' + s + '" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + I[el.getAttribute('data-i')] + '</svg>';
+  });
+  document.querySelectorAll('.fox').forEach(function (el) { el.innerHTML = FOX; el.style.display = 'inline-block'; });
+
+  var root = document.documentElement, items = document.querySelectorAll('#themeSeg [data-t]');
+  function apply(t) {
+    if (t === 'auto') root.removeAttribute('data-theme'); else root.setAttribute('data-theme', t);
+    items.forEach(function (el) { var on = el.getAttribute('data-t') === t; el.classList.toggle('on', on); el.setAttribute('aria-checked', on ? 'true' : 'false'); el.tabIndex = on ? 0 : -1; });
+    try { localStorage.setItem('kitling-wire-theme', t); } catch (e) {}
+  }
+  var saved = 'auto'; try { saved = localStorage.getItem('kitling-wire-theme') || 'auto'; } catch (e) {}
+  apply(saved);
+  items.forEach(function (el, i) {
+    el.addEventListener('click', function () { apply(el.getAttribute('data-t')); });
+    el.addEventListener('keydown', function (e) {
+      var n = null;
+      if (e.key === 'ArrowRight' || e.key === 'ArrowDown') n = items[(i + 1) % items.length];
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') n = items[(i + items.length - 1) % items.length];
+      if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); apply(el.getAttribute('data-t')); }
+      if (n) { e.preventDefault(); apply(n.getAttribute('data-t')); n.focus(); }
+    });
+  });
+})();
+</script>
+</body>
+</html>

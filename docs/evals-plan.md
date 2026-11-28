@@ -34,6 +34,10 @@ the finish notification, checks on save and before an update (Phase 5), Pi and A
 (Phase 6), judges (Phase 7), committed `Repository` results in the app (Phase 8), and the
 `vision.md` sentence, which is the product decision named under Open questions.
 
+Next: [Faster, cheaper runs people can trust](#next-faster-cheaper-runs-people-can-trust-proposed-2026-11-28)
+(proposed 2026-11-28) plans the engine and the desktop changes together, because how long a run
+takes decides how Kitling talks about it.
+
 ## Decisions
 
 - **An eval informs one person's decision about one Revision.** It never ranks skills, never
@@ -743,6 +747,341 @@ cases**, the ones the previous Revision passed every time, so they're cheaper th
     "Low risk", never "Safe".
   - Harness marks always sit beside the harness name (DESIGN.md, Harness marks).
   - The accent is used only for what to act on.
+
+## Next: faster, cheaper runs people can trust (proposed 2026-11-28)
+
+Proposed, not built. Where this section and an earlier one disagree, this one is the plan, and
+the earlier one describes what is built until this lands. Code references are as of 2026-11-28.
+Wireframes: [design/evals/wireframes.html](../design/evals/wireframes.html) (screens E1–E13); the
+mockups below name the screen each one became.
+
+### Why
+
+Take a first eval of 13 drafted cases (5 should load, 5 shouldn't, 3 tasks) with Claude Code and
+Codex installed. Run plans 174 trials and 54 judge calls, and up to 464 trials and 144 judge
+calls once confirm trials are added. The page says "78 trials". Trials run one at a time, so
+that's hours (estimate: 15 s to 2 min per trial). The causes, largest first:
+
+- **The previous version runs again every time,** even when its delivered files are the head's
+  (an eval-only save; `evals/` is never delivered). Stored results are never reused, though
+  `EvalArmRecord` (`engine/src/evals/records.rs`) holds enough to key them.
+- **Two identical versions differ by chance,** which triggers confirm trials: 5 per arm, on every
+  harness, the no-skill arm included (`eval-runner/src/runner.rs`, `engine/src/evals/run.rs`).
+- **Every case runs in both harnesses, one after the other** (`EVAL_HARNESSES`,
+  `EVAL_CONCURRENCY = 1`).
+- **Shouldn't-load trials run the whole turn in Claude Code:** its turn-end event comes only with
+  the final result (`engine/src/evals/ending.rs`, `harnesses/src/trial/events.rs`).
+- **The judge runs on trials that already failed** (`eval-runner/src/trial.rs`).
+
+The results mislead too:
+
+- A task passes only when the skill loaded, except in the no-skill arm
+  (`engine/src/evals/trial.rs:278-283`), so uplift is biased low.
+- A timeout or crash leaves the pass rate instead of failing it, so an update that hangs can
+  pass its before-update check (`engine/src/evals/checks.rs` `follow_up`).
+- An update is checked against its own `evals/` (`runtime/src/evals.rs`).
+- The judge never sees the prompt, and its "unknown" verdicts leave the pass rate.
+- Interval overlap at 3 to 8 trials detects only a collapse: 8 of 8 down to 3 of 8 is "too close
+  to call", and one flaky case makes the whole verdict "Too close to call".
+
+### Engine: cost
+
+1. **Reuse results by content.** A trial's result depends only on the arm's delivered files
+   (`evals/` excluded), the case's own digest, the harness and its version, and the model.
+   Planning looks up the newest stored result for each (arm, case, harness) cell under that key
+   and runs only the missing cells. The no-skill arm is reused across Revisions.
+2. **Compare only versions that differ.** When the head delivers the same files as the previous
+   Revision, there's no baseline arm, no comparison and no confirm trials.
+3. **Only the chosen harnesses:** a run uses the AI harnesses in the eval's models (set in Set up
+   evals), and Set up evals suggests one. Others are a choice in the Run popover and in each
+   automatic check.
+4. **Judge last:** a judge runs only when every other grader passed. Its model is a Settings
+   choice, Haiku by default (decided 2026-11-28), and never follows the trials' model.
+5. **A token budget per run** from Settings, passed to harnesses that take one (`budget_args`).
+   Trials that stop early record their tokens too.
+
+### Engine: time
+
+1. **Stop trigger trials once decided:** a turn cap and a 60 s timeout for trigger cases. A
+   trigger trial that ends without loading counts as "didn't load". Measure first, as Phase 0's
+   early-stop question asks.
+2. **One worker per harness, in parallel:** separate vendors, separate rate limits. Up to 4 per
+   harness stays the Settings choice in [Runtime](#runtime).
+3. **Interleave** case, then arm, then harness, so partial results compare like with like.
+4. **Record each trial when it ends.** A stopped, crashed or quit run keeps its finished trials,
+   and the next run reuses them.
+5. **A usage or rate limit pauses the run** until the reset time the harness gives (else 15 min)
+   instead of filling it with infrastructure failures.
+
+### Engine: results
+
+1. **The same grading in every arm.** "Skill loaded" never decides a task; it's shown beside it
+   ("loaded in 2 of 3"). Drafted and imported tasks no longer get that grader.
+2. **A trial that started and didn't finish fails.** Only setup, login, cancel and limits stay
+   infrastructure. Judge "unknown" verdicts are shown as a count.
+3. **A before-update check runs the head's regression cases** on the incoming Revision. The
+   update's own cases are shown separately.
+4. **The judge sees the prompt,** a summary of commands and file changes, and which files were
+   fixtures. Trial output is fenced as untrusted.
+5. **Decide per measure, paired by case.** Head and baseline are compared over all trigger cases
+   together and all task cases together, with an exact test on the paired difference. Per-case
+   changes explain the verdict; they no longer decide it.
+6. **The score is Triggers and Task, half each (decided 2026-11-28).** `round(0.5 × Triggers +
+   0.5 × Task)`, each a pass rate. The tile stays for scanning the list, and the page shows both
+   numbers under it, with uplift beside Task. Quality leaves the score and is shown as advice with
+   its checks. An eval with only one kind of case scores on that kind and says so. Once built,
+   this replaces `0.7 × Impact + 0.3 × Quality` in [Scoring](#scoring).
+7. **Adaptive trials, fixed in advance:** a quick check is 1 trial per case of the head only, with
+   no baseline and no no-skill arm. Standard is 2 trials, plus a third where the two disagree.
+   Confirm trials run only where the measure's decision can still flip. A first eval starts with
+   a quick check (decided 2026-11-28): the review sheet's main button is **Save and run quick
+   check**, with **Save** beside it.
+8. **Drafting reads SKILL.md and the invocation policy,** gives tasks fixtures and file graders,
+   refuses an empty "Passes when", and drops duplicates and should-load prompts that name the
+   skill.
+
+### What the person chooses (decided 2026-11-28)
+
+Nothing is drafted or run until the person has chosen the AI harnesses and a model for each. Every
+run spends their own plan, and a result means something only for the model it ran on.
+
+- **Set up evals, once.** The first visit to Evals starts with Set up evals (mockup below), and so
+  does every other way in: Add eval in the Library, switching on an automatic check, an agent
+  asking over MCP. It holds:
+  - **AI harnesses:** every detected harness that can run headless, with its version. Which one
+    is ticked (decided 2026-11-28): the one Usage shows in use most; with no usage data, the only
+    one installed, or none when there are several, so the person picks. Pi, Cursor and OpenCode
+    join with Phase 6. Copy says "AI harness" (glossary), never "agent".
+  - **A model for each ticked harness,** with no default. The menu lists the harness's known
+    aliases (from its spec), the models seen in Usage, and **Other model ID…**.
+  - **Drafting and judging:** Claude Code with Haiku (decided 2026-11-28), with **Change**.
+  - Settings › Evals holds the same choices afterwards, plus trials at once per harness (1 to 4)
+    and a token budget per run. Changing them there never changes an existing eval.
+- **Every eval names its models.** Saving an eval writes the setup's choices into
+  `evals/config.toml` (`[models]`, decision 4 in [Teams](#teams-decided-now-built-later)). The
+  review sheet shows them beside the estimate, and its **Change** changes this eval only, as a
+  new version. The app never saves an eval without a model. An imported eval that has no model for
+  a harness runs on the setup's model, and its next save writes that in.
+- **Kitling records the model a trial actually ran on,** because an alias such as sonnet moves to
+  newer models. Claude Code reports it when it starts. Codex reports none, and `runner.rs` records
+  "default" today, so Kitling reads Codex's configured model instead. When the recorded model
+  changes, earlier results are stale.
+- **This run only:** the Run popover's model menu runs one time on another model ("Try on opus").
+  The result is labelled with the model and compared only with results on that model (Ground
+  rules: never compare across models without saying so).
+- **A model the harness refuses** fails at the start-up check, before any trial runs, with **Change
+  model** beside the error.
+- **The judge's model** is part of a judged result's key, so changing it reruns the judged cases.
+  The popover says so before the run.
+- **Agents over MCP and the CLI:** an MCP request to draft or run before setup is refused with "Set
+  up evals in Kitling first". `kitling eval` runs on its `--harness` and `--model` flags or the
+  eval's models, and refuses to run with neither (today it uses every detected harness).
+- **The estimate follows every choice:** time and tokens per harness and model come from earlier
+  trials. A model with none yet says "No trials on opus yet: estimated from sonnet".
+
+### How long runs take
+
+The UI follows from the duration. These are estimates until Kitling has measured trials
+(assumed: should-load 15 s, shouldn't-load 20 s after early stop, task 2 min, judge 15 s, one
+harness). For the 13-case eval:
+
+| Run | Trials | Time | Treated as |
+|---|---|---|---|
+| Every cell already ran | 0 | none | No run: "Up to date" |
+| One edited case | 1 to 3 | under 1 min | Progress in place |
+| Quick check | 13 | about 10 min | Background run |
+| Standard, first time | about 33, plus 8 without the skill | about 45 min | Background run |
+| Standard after an edit | about 33 for the head; baseline reused | about 25 min | Background run |
+| Standard in both harnesses | twice the trials | about the same, one worker each | Chosen in the popover |
+
+- **Under 10 s:** the button shows it's busy.
+- **10 s to 2 min:** progress shows in place and the page stays usable.
+- **Over 2 min:** a background run. Leaving the page, quitting or sleeping the Mac loses no
+  finished trial, and a notification says when it ends (Kitling not frontmost).
+- **Over 30 min:** never the default. The popover leads with the time.
+
+### Estimating time and tokens
+
+- From this skill's stored trial durations and tokens per harness and case kind
+  (`TrialMetrics`), else the Library's averages, else the defaults above.
+- A rounded range until 10 trials are measured ("about 10–15 min"), then one figure.
+- Recomputed as trials end. Past 1.5 times the estimate the strip says "Taking longer than
+  usual" once, instead of showing a wrong time left.
+- Tokens as a count, never money: most people pay through a plan. What a limit does is said
+  where the run starts.
+
+### Desktop: every state of a run
+
+Each mockup was checked against the `ui-ux-review` skill, then drawn and checked again in light
+and dark in the wireframes: one fact in one place, a verb and an object on every button, status
+in words and a glyph (never colour alone), and nothing that can't act shown as if it could.
+
+**Set up evals (E1; before anything is drafted or run):**
+
+```
+Set up evals
+Evals run your skills in an AI harness, on your own login and plan. Choose what they run on.
+
+AI harnesses   ☑ Claude Code 2.1.330    [Choose a model ▾]
+               ☐ Codex 0.98
+Drafting and judging    Claude Code · haiku                         [Change]
+                                                         [Save and continue]
+```
+
+- **A ticked harness with no model:** Save and continue shows "Choose a model for Claude Code"
+  under its menu. The button stays enabled, so the reason is always visible. An unticked harness
+  shows no model menu.
+- **No harness that can run evals:** "No AI harness that can run evals is installed. Evals run in
+  Claude Code or Codex." with **Check again**.
+- **No Claude Code:** the Drafting and judging line reads "Drafting and judging need Claude Code.
+  You can still write cases yourself."
+- **Entered from Add eval in the Library:** Save and continue opens that skill's sheet.
+
+**No skill has an eval (E2, the page):**
+
+```
+No skills have evals yet
+Pick a skill. Kitling drafts its cases, you check them, and a quick check gives a first
+result in about 10 minutes.
+[Search skills]
+Suggested
+  commit-message   Used 41 times this week · Doesn't say when to use it      ›
+All skills
+  agents-sdk       Used 3 times this week                                    ›
+```
+
+Suggested holds up to 3 skills: the most used ones that fail a Quality check, else the most used.
+
+**Drafting (E3, the sheet; the selection moves to its skill):**
+
+```
+Eval for commit-message
+⠋ Drafting cases from SKILL.md · 0:24
+Usually under a minute, on your Claude Code login.
+[Write your own cases]
+                                                            [Cancel]
+```
+
+The elapsed time appears after 5 s. Cases written meanwhile stay when the draft arrives.
+
+**Reviewing (E4, one scrolling list; fields grow to fit):**
+
+```
+Should load the skill (5)
+  Write a commit message for my staged changes in this repo…                −
+Shouldn't load it (5)
+  Explain what this git log shows                                           −
+Tasks (3)
+  Write the commit message for the diff in changes.patch                    −
+  Passes when: [The message has a type prefix and a summary under 72 chars]
+──────────────────────────────────────────────────────────────────────────
+13 trials · about 10 min · Claude Code, sonnet                         [Change]
+                                    [Cancel] [Save] [Save and run quick check]
+```
+
+**Run popover (E5; Run eval and ⌘R open it; it never starts a run alone):**
+
+```
+Run eval on v3
+Trials      ● Quick check · 1 per case   ○ Standard · 2 to 3 per case
+Cases       ● All 13   ○ 2 that failed   ○ 4 changed since v2
+Run in      ☑ Claude Code   [sonnet · the eval's model ▾]
+            ☐ Codex         (ticking it shows its model menu)
+Compare     v2 · results reused
+──────────────────────────────────────────
+About 10 min · about 120k tokens
+If Claude Code hits its usage limit, the run pauses until it resets.
+                                              [Cancel] [Run 13 trials]
+```
+
+- "2 that failed" and "4 changed since v2" show only when there are any.
+- Compare shows only when two versions deliver different files.
+- The button names the number of trials it will start, never just "Run".
+- Picking a model other than the eval's runs this one time on it. The result is labelled "On opus"
+  and compared only with results on opus.
+- The estimate changes as soon as a harness or model changes.
+- With nothing to run, the popover says "Up to date: every case ran on v3 in Claude Code
+  2.1.330", with **Done** as the default and **Run again · 13 trials** beside it.
+
+**Running (E6 on the skill page, E8 elsewhere in the app):**
+
+```
+commit-message                                                 [Stop run]
+⠋ Quick check · 7 of 13 trials · about 4 min left
+  ✓ 5 passed   ✗ 1 failed   · 46k tokens so far
+  ✗ "Write a commit message for…" didn't load the skill         [See trial]
+Last result · v2, 2 days ago                                    (dimmed)
+```
+
+- The list row says "Running · 4 min left". The trial count is only in the strip.
+- On other pages the sidebar item shows a spinner. Its accessible name is "Evals, a run is
+  going, about 4 minutes left".
+- A failure is listed when it lands, so you can open its trial before the run ends.
+- Screen readers hear the start, a pause and the end, never each trial.
+
+**Paused by a limit (E7):**
+
+```
+⏸ Paused at 7 of 13 trials: Claude Code usage limit. Resumes at 15:00.
+                                                               [Stop run]
+```
+
+**Stopped, quit or interrupted (E7 state):**
+
+```
+Stopped at 7 of 13 trials.                                [Finish run · 6 trials]
+Triggers 5 of 6 so far · Task 1 of 1 so far
+```
+
+Quitting asks nothing: finished trials are already saved. The next launch shows this state.
+There's no score until the run finishes.
+
+**Finished (E9 quick check, E10 standard):**
+
+- The notice under the result says what it took: "Took 9 min · 130k tokens". "Run finished." is
+  gone: the result already says it.
+- A quick check is labelled as one: "Quick check: triggers 9 of 10, task 2 of 3. One trial per
+  case, so this can change." with **Run standard · about 35 min** (the quick check's trials are
+  reused).
+- When Kitling isn't frontmost, one notification: "commit-message: triggers 9 of 10, task 2 of
+  3".
+
+**Stale (E10 state):** "Ran on Claude Code 2.1.329, now 2.1.331." with **Run again · about 10 min**.
+
+**Another run is going (E5 state):** Run stays available. The popover's button reads **Queue 13 trials**,
+with "Starts after api-design, in about 6 min". This replaces the disabled Run with no reason.
+
+**Automatic runs** (E11, E12; today's footer label "Checks" becomes "Automatic runs", so it no
+longer collides with Quality checks):
+
+- Switching one on says what it costs each time: "Run after each save · regression cases, quick
+  check, Claude Code · about 3 min and 40k tokens each time".
+- While a check on save runs, the row says "Checking v6 · 2 min left". Nothing else interrupts.
+- While a before-update check runs, the Library and Evals rows say "Update waits: checking ·
+  about 4 min". A limit pause says why it waits.
+- Only a regression notifies. A pass applies the update as an update would.
+
+### Order of work
+
+Each step ships its UI with its engine change, and adds verify scenarios for the states it
+creates.
+
+1. **Setup and honest numbers.** Set up evals before anything is drafted or run, and the MCP
+   and CLI refusals; an estimate that counts the probed harnesses, the no-skill arm, judges and "up
+   to N confirm trials"; "Took 9 min · 130k tokens"; each trial recorded when it ends, with the
+   stopped state and Finish run. Scenarios: `evals/setup`, `evals/setup-no-harness`,
+   `evals/stopped`, `evals/finished-took`.
+2. **Cost cuts and choices.** Reuse by content and the Up to date state; no baseline when the
+   files match; one harness by default; judge last; trigger early stop. The Run popover lands
+   here with harness, model and depth as choices, the sheet's Change for the eval's models, and
+   Settings › Evals for the same setup choices, workers and budget. Scenarios:
+   `evals/run-popover`, `evals/up-to-date`, `evals/settings`.
+3. **Time to a first result.** Quick check and Save and run quick check; trials as they land;
+   time left from history; one worker per harness; pause on limits; queueing. Scenarios:
+   `evals/running`, `evals/paused`, `evals/queued`, `evals/finished-quick`.
+4. **Results to trust.** The engine results list above, the review sheet as one list, the
+   picker's Suggested group, and the drafting changes. Scenarios: `evals/sheet-review`,
+   `evals/picker-suggested`, `evals/check-running`.
 
 ## Phase 0: spike (one trigger case per harness)
 
