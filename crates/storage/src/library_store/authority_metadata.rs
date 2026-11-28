@@ -1,8 +1,8 @@
 //! The SQL metadata index derived from authority: summaries, status counts, and resource rows.
 
 use super::{
-    MAX_RESOURCE_PAYLOAD_BYTES, PortablePaths, sqlite_error, sqlite_integer, usize_from_i64,
-    usize_from_i64_sql,
+    AwaitedDelivery, LibraryAttention, MAX_RESOURCE_PAYLOAD_BYTES, PortablePaths, sqlite_error,
+    sqlite_integer, usize_from_i64, usize_from_i64_sql,
 };
 use crate::{LibraryError, LibraryMetadataSummary, LibraryResourceSummary};
 use domain::{
@@ -91,17 +91,12 @@ pub(super) fn revision_summary_from_resource(
     }
 }
 
+/// Every installation not marked `not-installed`, and every one not in sync: the counts the
+/// typed snapshot's metadata records, which a publication checks its rows against.
 pub(super) fn authority_status_counts(
     connection: &Connection,
 ) -> Result<(usize, usize), LibraryError> {
-    let installed = connection
-        .query_row(
-            "SELECT COUNT(*) FROM installations WHERE status != 'not-installed'",
-            [],
-            |row| row.get::<_, i64>(0),
-        )
-        .map_err(|source| sqlite_error("count authoritative installations", source))?;
-    let attention = connection
+    let not_in_sync = connection
         .query_row(
             "SELECT COUNT(*) FROM installations WHERE status != 'in-sync'",
             [],
@@ -109,45 +104,114 @@ pub(super) fn authority_status_counts(
         )
         .map_err(|source| sqlite_error("count authoritative attention rows", source))?;
     Ok((
-        usize_from_i64(installed, "authoritative installation count")?,
-        usize_from_i64(attention, "authoritative attention count")?,
+        installed_target_count(connection)?,
+        usize_from_i64(not_in_sync, "authoritative attention count")?,
     ))
 }
 
-/// The ids of Resources needing attention: one of their installations is not in sync. A
-/// native copy that is gone settles on its own, so it is not one. The attention names and the
-/// Resources "Needs attention" filter both use this one definition.
-pub(super) const NEEDING_ATTENTION: &str =
-    "SELECT resource_id FROM installations WHERE status != 'in-sync'";
-
-/// The Resources an installation needing attention belongs to: the names of the first
-/// `limit` by name, and how many there are.
-pub(super) fn attention_resources(
-    connection: &Connection,
-    limit: usize,
-) -> Result<(Vec<String>, usize), LibraryError> {
-    let total = connection
+pub(super) fn installed_target_count(connection: &Connection) -> Result<usize, LibraryError> {
+    let installed = connection
         .query_row(
-            &format!("SELECT COUNT(*) FROM resources WHERE id IN ({NEEDING_ATTENTION})"),
+            "SELECT COUNT(*) FROM installations WHERE status != 'not-installed'",
             [],
+            |row| row.get::<_, i64>(0),
+        )
+        .map_err(|source| sqlite_error("count authoritative installations", source))?;
+    usize_from_i64(installed, "authoritative installation count")
+}
+
+/// The value the parameter of [`needing_attention`] binds for `awaited`: the ids of the Resources
+/// it covers as a JSON array, or NULL when it covers every Resource.
+pub(super) fn awaited_delivery_value(
+    awaited: &AwaitedDelivery,
+) -> Result<Option<String>, LibraryError> {
+    match awaited {
+        AwaitedDelivery::Nothing => Ok(Some("[]".to_owned())),
+        AwaitedDelivery::Resources(resource_ids) => serde_json::to_string(&**resource_ids)
+            .map(Some)
+            .map_err(|source| {
+                LibraryError::Invalid(format!("could not encode the awaited delivery: {source}"))
+            }),
+        AwaitedDelivery::Everything => Ok(None),
+    }
+}
+
+/// Whether the installation row `installation` is an `Outdated` copy an awaited delivery is about
+/// to update; `awaited` names the parameter binding [`awaited_delivery_value`].
+fn awaits_delivery(installation: &str, awaited: &str) -> String {
+    format!(
+        "({installation}.status = 'outdated'
+          AND ({awaited} IS NULL
+               OR {installation}.resource_id IN (SELECT value FROM json_each({awaited}))))"
+    )
+}
+
+/// The ids of Resources needing attention: one of their installations is not in sync, and is not
+/// an `Outdated` copy an automatic delivery that is queued or running will update. A native copy
+/// that is gone settles on its own, so it is not one. The attention names and the Resources
+/// "Needs attention" filter both use this one definition; `awaited` names the parameter binding
+/// [`awaited_delivery_value`].
+pub(super) fn needing_attention(awaited: &str) -> String {
+    format!(
+        "SELECT installation.resource_id FROM installations AS installation
+         WHERE installation.status != 'in-sync' AND NOT {}",
+        awaits_delivery("installation", awaited)
+    )
+}
+
+/// What needs attention among the installations, `awaited`'s `Outdated` copies left out: the
+/// records (interrupted changes are not counted here), the names of the first `limit` Resources
+/// by name, how many Resources there are, and how many copies `awaited` left out.
+pub(super) fn installation_attention(
+    connection: &Connection,
+    awaited: &AwaitedDelivery,
+    limit: usize,
+) -> Result<LibraryAttention, LibraryError> {
+    let awaited = awaited_delivery_value(awaited)?;
+    let (not_in_sync, awaiting) = connection
+        .query_row(
+            &format!(
+                "SELECT COUNT(*), COALESCE(SUM({}), 0)
+                 FROM installations AS installation WHERE installation.status != 'in-sync'",
+                awaits_delivery("installation", "?1")
+            ),
+            params![awaited],
+            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+        )
+        .map_err(|source| sqlite_error("count installations needing attention", source))?;
+    let resource_count = connection
+        .query_row(
+            &format!(
+                "SELECT COUNT(*) FROM resources WHERE id IN ({})",
+                needing_attention("?1")
+            ),
+            params![awaited],
             |row| row.get::<_, i64>(0),
         )
         .map_err(|source| sqlite_error("count resources needing attention", source))?;
     let mut statement = connection
         .prepare_cached(&format!(
-            "SELECT name FROM resources WHERE id IN ({NEEDING_ATTENTION})
-             ORDER BY name COLLATE NOCASE ASC, id ASC LIMIT ?1"
+            "SELECT name FROM resources WHERE id IN ({})
+             ORDER BY name COLLATE NOCASE ASC, id ASC LIMIT ?2",
+            needing_attention("?1")
         ))
         .map_err(|source| sqlite_error("prepare resources needing attention", source))?;
     let names = statement
-        .query_map([i64::try_from(limit).unwrap_or(i64::MAX)], |row| row.get(0))
+        .query_map(
+            params![awaited, i64::try_from(limit).unwrap_or(i64::MAX)],
+            |row| row.get(0),
+        )
         .map_err(|source| sqlite_error("query resources needing attention", source))?
         .collect::<Result<Vec<String>, _>>()
         .map_err(|source| sqlite_error("decode a resource needing attention", source))?;
-    Ok((
+    let awaiting_delivery_count = usize_from_i64(awaiting, "count of copies awaiting delivery")?;
+    Ok(LibraryAttention {
+        count: usize_from_i64(not_in_sync, "count of installations needing attention")?
+            .saturating_sub(awaiting_delivery_count),
         names,
-        usize_from_i64(total, "count of resources needing attention")?,
-    ))
+        resource_count: usize_from_i64(resource_count, "count of resources needing attention")?,
+        awaiting_delivery_count,
+    })
 }
 
 pub(super) fn replace_resource_metadata(

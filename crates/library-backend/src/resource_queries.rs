@@ -59,6 +59,7 @@ pub(crate) fn compact_read_model(
         attention_count: indexed_model.attention_count,
         attention_names: indexed_model.attention_names,
         attention_resource_count: indexed_model.attention_resource_count,
+        awaiting_delivery_count: indexed_model.awaiting_delivery_count,
         installed_target_count: indexed_model.installed_target_count,
         projects: with_changes_to_commit(indexed_model.projects),
         global_instructions: indexed_model.global_instructions,

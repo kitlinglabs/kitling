@@ -218,7 +218,10 @@ fn context_first_library_keeps_resource_reads_and_reopen_available()
 -> Result<(), Box<dyn std::error::Error>> {
     let (root, mut store, collection) = context_collection_fixture()?;
     assert!(!store.is_uninitialized()?);
-    assert_eq!(store.read_model()?.resource_count, 0);
+    assert_eq!(
+        store.read_model(&AwaitedDelivery::Nothing)?.resource_count,
+        0
+    );
     assert!(store.authoritative_snapshot()?.resources.is_empty());
     assert!(
         store
@@ -236,7 +239,12 @@ fn context_first_library_keeps_resource_reads_and_reopen_available()
     )?;
     drop(store);
     let mut reopened = LibraryStore::open(root.path())?;
-    assert_eq!(reopened.read_model()?.resource_count, 0);
+    assert_eq!(
+        reopened
+            .read_model(&AwaitedDelivery::Nothing)?
+            .resource_count,
+        0
+    );
     assert_eq!(reopened.read_context_document(&document.id)?, document);
     reopened.validate_current_schema()?;
     Ok(())
@@ -391,7 +399,10 @@ fn prompt_first_library_keeps_resource_reads_available() -> Result<(), Box<dyn s
         content_format: ContentFormat::Markdown,
     })?;
     assert!(!store.is_uninitialized()?);
-    assert_eq!(store.read_model()?.resource_count, 0);
+    assert_eq!(
+        store.read_model(&AwaitedDelivery::Nothing)?.resource_count,
+        0
+    );
     assert!(store.authoritative_snapshot()?.resources.is_empty());
     drop(store);
     let mut store = LibraryStore::open(root.path())?;

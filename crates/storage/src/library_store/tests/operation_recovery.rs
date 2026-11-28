@@ -52,7 +52,7 @@ fn recovery_is_idempotent_for_every_open_commit_phase() -> Result<(), Box<dyn st
     assert!(recovered.iter().all(|operation| {
         operation.state == OperationLedgerState::RecoveryRequired && operation.error.is_some()
     }));
-    let model = reopened.read_model()?;
+    let model = reopened.read_model(&AwaitedDelivery::Nothing)?;
     assert_eq!(model.attention_count, phases.len());
     let mut recovery_ids = model
         .recovery_operations
@@ -91,7 +91,7 @@ fn recovery_is_idempotent_for_every_open_commit_phase() -> Result<(), Box<dyn st
         )?;
         assert_eq!(resolved.state, OperationLedgerState::Failed);
     }
-    let model = reopened.read_model()?;
+    let model = reopened.read_model(&AwaitedDelivery::Nothing)?;
     assert_eq!(model.attention_count, 0);
     assert!(model.recovery_operations.is_empty());
     assert!(reopened.recover_operations()?.is_empty());
@@ -214,7 +214,9 @@ fn the_read_model_lists_running_operations_with_their_actor()
     ] {
         store.update_operation("op-done", state, None)?;
     }
-    let running = store.read_model()?.running_operations;
+    let running = store
+        .read_model(&AwaitedDelivery::Nothing)?
+        .running_operations;
     assert_eq!(running.len(), 1, "{running:?}");
     assert_eq!(
         (running[0].kind.as_str(), running[0].actor.as_str()),

@@ -2,7 +2,7 @@
 
 use super::LibraryError;
 use domain::{
-    identifiers::{ResourceSlug, RevisionId},
+    identifiers::{ResourceId, ResourceSlug, RevisionId},
     library::Project,
     lineage::portable_source_path,
     resource::{NativeSourceRef, Scope},
@@ -480,6 +480,34 @@ pub struct ActivityObserverFileScan {
     pub last_scanned_at_ms: i64,
 }
 
+/// The Resources an automatic Harness delivery is queued or running for.
+///
+/// Their `Outdated` copies are about to be brought to the new version, so they do not need the
+/// person's attention until that delivery has finished; one still not in sync then does.
+#[derive(Clone, Debug, Default, Eq, Hash, PartialEq)]
+pub enum AwaitedDelivery {
+    /// No automatic delivery is queued or running, or automatic work is paused.
+    #[default]
+    Nothing,
+    /// Deliveries cover these Resources, sorted and each once.
+    Resources(std::sync::Arc<[ResourceId]>),
+    /// A delivery covers every Resource: a whole-Library pass or one for a Harness.
+    Everything,
+}
+
+/// What needs the person's attention, as the status counts it.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct LibraryAttention {
+    /// Installation records needing attention plus interrupted changes waiting for review.
+    pub count: usize,
+    /// The names of the first [`MAX_ATTENTION_NAMES`] Resources needing attention, by name.
+    pub names: Vec<String>,
+    /// How many Resources need attention (a Resource with several such records counts once).
+    pub resource_count: usize,
+    /// `Outdated` copies left out of `count` because an [`AwaitedDelivery`] covers them.
+    pub awaiting_delivery_count: usize,
+}
+
 /// Compact persisted counts used by the engine status read model.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LibraryReadModel {
@@ -493,6 +521,9 @@ pub struct LibraryReadModel {
     pub attention_names: Vec<String>,
     /// How many Resources need attention (a Resource with several such records counts once).
     pub attention_resource_count: usize,
+    /// `Outdated` copies left out of `attention_count` because an [`AwaitedDelivery`] covers
+    /// them.
+    pub awaiting_delivery_count: usize,
     /// Bounded registered project catalogue with current local-folder availability.
     pub projects: Vec<ProjectSummary>,
     /// Global user instructions shown above the paginated resource list.

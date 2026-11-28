@@ -169,7 +169,10 @@ fn indexed_project_scope_filters_sources_and_receipts_with_consistent_counts()
     });
     store.publish_authoritative_snapshot(&snapshot, "project-scope-query")?;
 
-    let user_page = store.indexed_resource_page(&ResourcePageRequest::new(0, 25, "", None))?;
+    let user_page = store.indexed_resource_page(
+        &ResourcePageRequest::new(0, 25, "", None),
+        &AwaitedDelivery::Nothing,
+    )?;
     assert_eq!(user_page.total_count, 2);
     let mut user_level_names = user_page
         .entries
@@ -183,6 +186,7 @@ fn indexed_project_scope_filters_sources_and_receipts_with_consistent_counts()
         .map(|offset| {
             store.indexed_resource_page(
                 &ResourcePageRequest::new(offset, 1, "", None).for_project("project-a"),
+                &AwaitedDelivery::Nothing,
             )
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -216,6 +220,7 @@ fn indexed_project_scope_filters_sources_and_receipts_with_consistent_counts()
 
     let other_project_page = store.indexed_resource_page(
         &ResourcePageRequest::new(0, 25, "", None).for_project("project-b"),
+        &AwaitedDelivery::Nothing,
     )?;
     assert_eq!(other_project_page.total_count, 3);
     assert_eq!(other_project_page.kind_counts, [2, 0, 1, 0]);
@@ -245,6 +250,7 @@ fn indexed_project_scope_filters_sources_and_receipts_with_consistent_counts()
     let only_project_page = store.indexed_resource_page(
         &ResourcePageRequest::new(0, 25, "", None)
             .with_scope(engine::queries::ResourceScope::project_only("project-a")),
+        &AwaitedDelivery::Nothing,
     )?;
     assert_eq!(only_project_page.total_count, 3);
     assert_eq!(only_project_page.kind_counts, [2, 1, 0, 0]);
@@ -258,14 +264,17 @@ fn indexed_project_scope_filters_sources_and_receipts_with_consistent_counts()
         only_project_names,
         ["Project A receipt", "Project A source", "Project member"]
     );
-    let only_missing_project =
-        store.indexed_resource_page(&ResourcePageRequest::new(0, 25, "", None).with_scope(
+    let only_missing_project = store.indexed_resource_page(
+        &ResourcePageRequest::new(0, 25, "", None).with_scope(
             engine::queries::ResourceScope::project_only("missing-project"),
-        ))?;
+        ),
+        &AwaitedDelivery::Nothing,
+    )?;
     assert_eq!(only_missing_project.total_count, 0);
 
     let ghost_project_page = store.indexed_resource_page(
         &ResourcePageRequest::new(0, 25, "", None).for_project("missing-project"),
+        &AwaitedDelivery::Nothing,
     )?;
     assert_eq!(ghost_project_page.total_count, 0);
     assert_eq!(ghost_project_page.kind_counts, [0, 0, 0, 0]);
@@ -468,11 +477,14 @@ fn harness_pages_include_only_resources_present_in_that_harness()
         let request = ResourcePageRequest::new(0, 1, "", Some(ResourceKind::Skill))
             .with_kind_operator(engine::queries::ResourceFilterOperator::IsNot)
             .with_sort(sort);
-        let first = store.indexed_resource_page(&request)?;
-        let second = store.indexed_resource_page(&ResourcePageRequest {
-            offset: 1,
-            ..request
-        })?;
+        let first = store.indexed_resource_page(&request, &AwaitedDelivery::Nothing)?;
+        let second = store.indexed_resource_page(
+            &ResourcePageRequest {
+                offset: 1,
+                ..request
+            },
+            &AwaitedDelivery::Nothing,
+        )?;
         assert_eq!(first.total_count, 2);
         assert_eq!(first.kind_counts, [1, 1, 1, 0]);
         assert_eq!(first.entries[0].id, missing_resource.id);
@@ -482,6 +494,7 @@ fn harness_pages_include_only_resources_present_in_that_harness()
         &ResourcePageRequest::new(0, 25, "", None)
             .for_harness(HarnessId::ClaudeCode)
             .with_harness_operator(engine::queries::ResourceFilterOperator::IsNot),
+        &AwaitedDelivery::Nothing,
     )?;
     assert_eq!(not_claude.total_count, 2);
     assert_eq!(not_claude.kind_counts, [0, 1, 1, 0]);
@@ -496,6 +509,7 @@ fn harness_pages_include_only_resources_present_in_that_harness()
             .with_kind_operator(engine::queries::ResourceFilterOperator::IsNot)
             .for_harness(HarnessId::Codex)
             .with_harness_operator(engine::queries::ResourceFilterOperator::IsNot),
+        &AwaitedDelivery::Nothing,
     )?;
     assert_eq!(excluded_with_search.total_count, 1);
     assert_eq!(excluded_with_search.entries[0].id, missing_resource.id);
@@ -578,7 +592,47 @@ fn the_needs_attention_page_lists_only_resources_needing_attention()
         approved_digest: None,
     });
     missing.replace_sources(missing_sources)?;
-    let target = HarnessTarget {
+    let target = codex_user_target();
+    let installation =
+        |resource: &Resource, status: InstallationStatus| receipt(resource, &target, status);
+    let mut snapshot = empty_library_snapshot();
+    snapshot.installation_receipts = vec![
+        installation(&in_sync, InstallationStatus::InSync),
+        installation(&modified, InstallationStatus::Modified),
+    ];
+    snapshot.resources = vec![in_sync, modified, missing, untouched];
+    snapshot.targets = vec![target.clone()];
+    let mut store = LibraryStore::open(root.path())?;
+    store.publish_authoritative_snapshot(&snapshot, "test-attention-pages")?;
+
+    let page = store.indexed_resource_page(
+        &ResourcePageRequest::new(0, 25, "", None).with_needs_attention(true),
+        &AwaitedDelivery::Nothing,
+    )?;
+    let names = page
+        .entries
+        .iter()
+        .map(|entry| entry.name.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(names, ["Modified"]);
+    assert_eq!(page.total_count, 1);
+    assert_eq!(page.kind_counts.iter().sum::<usize>(), 1);
+    assert_eq!(
+        store
+            .indexed_resource_page(
+                &ResourcePageRequest::new(0, 25, "in sync", None).with_needs_attention(true),
+                &AwaitedDelivery::Nothing,
+            )?
+            .total_count,
+        0,
+        "the attention filter combines with search"
+    );
+    assert_eq!(resource_page(&mut store, "", None, 0, 25)?.total_count, 4);
+    Ok(())
+}
+
+fn codex_user_target() -> HarnessTarget {
+    HarnessTarget {
         id: crate::test_support::test_id("codex-user"),
         harness: HarnessId::Codex,
         scope: domain::resource::Scope::User,
@@ -587,8 +641,16 @@ fn the_needs_attention_page_lists_only_resources_needing_attention()
         install_roots: domain::installation::ResourceInstallRoots::default(),
         project_id: None,
         available: true,
-    };
-    let installation = |resource: &Resource, status: InstallationStatus| InstallationReceipt {
+    }
+}
+
+/// Kitling's copy of `resource` at `target`, as `status` says it is.
+fn receipt(
+    resource: &Resource,
+    target: &HarnessTarget,
+    status: InstallationStatus,
+) -> InstallationReceipt {
+    InstallationReceipt {
         id: crate::test_support::test_id(resource.id.as_str()),
         resource_id: resource.id.clone(),
         target_id: target.id.clone(),
@@ -603,38 +665,110 @@ fn the_needs_attention_page_lists_only_resources_needing_attention()
         status,
         shared_skill_harnesses: Vec::new(),
         linked_alias: None,
-    };
+    }
+}
+
+/// An `Outdated` copy an automatic delivery is queued or running for needs no attention until
+/// that delivery has finished. The status counts and the Needs attention list leave out the same
+/// copies, in every page order; a copy in another state always counts.
+#[test]
+fn an_outdated_copy_awaiting_delivery_needs_no_attention() -> Result<(), Box<dyn std::error::Error>>
+{
+    let root = tempdir()?;
+    let outdated = create_test_resource(root.path(), skill_input("Outdated", "# Outdated"))?;
+    let other = create_test_resource(root.path(), skill_input("Other outdated", "# Other"))?;
+    let modified = create_test_resource(root.path(), skill_input("Modified", "# Modified"))?;
+    let in_sync = create_test_resource(root.path(), skill_input("In sync", "# In sync"))?;
+    let target = codex_user_target();
     let mut snapshot = empty_library_snapshot();
     snapshot.installation_receipts = vec![
-        installation(&in_sync, InstallationStatus::InSync),
-        installation(&modified, InstallationStatus::Modified),
+        receipt(&outdated, &target, InstallationStatus::Outdated),
+        receipt(&other, &target, InstallationStatus::Outdated),
+        receipt(&modified, &target, InstallationStatus::Modified),
+        receipt(&in_sync, &target, InstallationStatus::InSync),
     ];
-    snapshot.resources = vec![in_sync, modified, missing, untouched];
-    snapshot.targets = vec![target.clone()];
+    let awaiting_outdated =
+        AwaitedDelivery::Resources(vec![outdated.id.clone(), modified.id.clone()].into());
+    snapshot.resources = vec![outdated, other, modified, in_sync];
+    snapshot.targets = vec![target];
     let mut store = LibraryStore::open(root.path())?;
-    store.publish_authoritative_snapshot(&snapshot, "test-attention-pages")?;
+    store.publish_authoritative_snapshot(&snapshot, "test-awaited-delivery")?;
 
-    let page = store.indexed_resource_page(
-        &ResourcePageRequest::new(0, 25, "", None).with_needs_attention(true),
-    )?;
-    let names = page
-        .entries
-        .iter()
-        .map(|entry| entry.name.as_str())
-        .collect::<Vec<_>>();
-    assert_eq!(names, ["Modified"]);
-    assert_eq!(page.total_count, 1);
-    assert_eq!(page.kind_counts.iter().sum::<usize>(), 1);
+    let mut needing_attention = |awaited: &AwaitedDelivery, request: ResourcePageRequest| {
+        let page = store.indexed_resource_page(&request.with_needs_attention(true), awaited)?;
+        assert_eq!(page.total_count, page.entries.len());
+        assert_eq!(page.kind_counts.iter().sum::<usize>(), page.total_count);
+        Ok::<_, LibraryError>(
+            page.entries
+                .into_iter()
+                .map(|entry| entry.name)
+                .collect::<Vec<_>>(),
+        )
+    };
+    let by_name = || ResourcePageRequest::new(0, 25, "", None);
+    let by_use = || by_name().with_sort(ResourceSort::LastObservedNewest);
+    let searched = || ResourcePageRequest::new(0, 25, "outdated", None);
+    for (awaited, listed, searched_listed) in [
+        (
+            AwaitedDelivery::Nothing,
+            vec!["Modified", "Other outdated", "Outdated"],
+            vec!["Outdated", "Other outdated"],
+        ),
+        (
+            awaiting_outdated.clone(),
+            vec!["Modified", "Other outdated"],
+            vec!["Other outdated"],
+        ),
+        (AwaitedDelivery::Everything, vec!["Modified"], vec![]),
+    ] {
+        assert_eq!(
+            needing_attention(&awaited, by_name())?,
+            listed,
+            "{awaited:?}"
+        );
+        assert_eq!(
+            needing_attention(&awaited, by_use())?,
+            listed,
+            "{awaited:?}"
+        );
+        assert_eq!(
+            needing_attention(&awaited, searched())?,
+            searched_listed,
+            "{awaited:?}: a search ranks by relevance"
+        );
+    }
+
+    let status = |store: &mut LibraryStore, awaited: &AwaitedDelivery| {
+        let model = store.read_model(awaited)?;
+        assert_eq!(
+            store.attention(awaited)?,
+            LibraryAttention {
+                count: model.attention_count,
+                names: model.attention_names.clone(),
+                resource_count: model.attention_resource_count,
+                awaiting_delivery_count: model.awaiting_delivery_count,
+            }
+        );
+        Ok::<_, LibraryError>((
+            model.attention_count,
+            model.attention_names,
+            model.attention_resource_count,
+            model.awaiting_delivery_count,
+        ))
+    };
     assert_eq!(
-        store
-            .indexed_resource_page(
-                &ResourcePageRequest::new(0, 25, "in sync", None).with_needs_attention(true)
-            )?
-            .total_count,
-        0,
-        "the attention filter combines with search"
+        status(&mut store, &AwaitedDelivery::Nothing)?,
+        (3, vec!["Modified".into(), "Other outdated".into()], 3, 0)
     );
-    assert_eq!(resource_page(&mut store, "", None, 0, 25)?.total_count, 4);
+    assert_eq!(
+        status(&mut store, &awaiting_outdated)?,
+        (2, vec!["Modified".into(), "Other outdated".into()], 2, 1),
+        "a Modified copy counts though a delivery covers its Resource"
+    );
+    assert_eq!(
+        status(&mut store, &AwaitedDelivery::Everything)?,
+        (1, vec!["Modified".into()], 1, 2)
+    );
     Ok(())
 }
 

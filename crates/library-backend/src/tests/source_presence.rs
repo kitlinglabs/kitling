@@ -184,7 +184,7 @@ fn the_status_names_the_first_resources_that_need_a_fix() -> Result<(), Box<dyn 
     }
     store.publish_authoritative_snapshot(&snapshot, "test-changed-copies")?;
 
-    let status = store.read_model()?;
+    let status = store.read_model(&AwaitedDelivery::Nothing)?;
     assert_eq!(status.attention_names, ["docs", "pdf"]);
     assert_eq!(status.attention_resource_count, 3);
     Ok(())

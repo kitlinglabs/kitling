@@ -1,6 +1,7 @@
 //! Creating, updating, importing, and validating resources.
 
 use super::*;
+use crate::library_store::AwaitedDelivery;
 use domain::inputs::CreateResourceInput;
 
 #[test]
@@ -43,7 +44,7 @@ fn harness_instructions_keep_scope_and_identity_after_edit_and_reload()
         Some(domain::harness::HarnessId::Codex)
     );
     let mut store = LibraryStore::open(root.path())?;
-    let model = store.read_model()?;
+    let model = store.read_model(&AwaitedDelivery::Nothing)?;
     let codex_entry = model
         .global_instructions
         .iter()

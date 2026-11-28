@@ -649,7 +649,7 @@ fn context_impact_sort_orders_by_real_committed_totals() -> Result<(), Box<dyn E
     let mut store = LibraryStore::open(root.path())?;
     let mut request = ResourcePageRequest::new(0, 10, "", None);
     request.sort = ResourceSort::ContextImpactDescending;
-    let page = store.indexed_resource_page(&request)?;
+    let page = store.indexed_resource_page(&request, &AwaitedDelivery::Nothing)?;
     let names = page
         .entries
         .iter()

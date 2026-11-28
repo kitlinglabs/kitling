@@ -1,11 +1,12 @@
 //! Library read model, project summaries, global instructions, and indexed resource pages.
 
-use super::authority_metadata::{attention_resources, authority_status_counts};
+use super::authority_metadata::{installation_attention, installed_target_count};
 use super::operations::{operation_count, running_operations};
 use super::{
-    GLOBAL_INSTRUCTION_SQL_RESOURCES, LibraryReadModel, LibraryResourcePage, LibraryStore,
-    MAX_ATTENTION_NAMES, MAX_GLOBAL_INSTRUCTION_ENTRIES, MAX_RECOVERY_SUMMARIES,
-    OperationLedgerState, RecoveryOperationSummary, resource_index, sqlite_error, usize_from_i64,
+    AwaitedDelivery, GLOBAL_INSTRUCTION_SQL_RESOURCES, LibraryAttention, LibraryReadModel,
+    LibraryResourcePage, LibraryStore, MAX_ATTENTION_NAMES, MAX_GLOBAL_INSTRUCTION_ENTRIES,
+    MAX_RECOVERY_SUMMARIES, OperationLedgerState, RecoveryOperationSummary, resource_index,
+    sqlite_error, usize_from_i64,
 };
 use crate::LibraryError;
 use domain::resource::SourceStatus;
@@ -18,11 +19,15 @@ use std::path::Path;
 
 impl LibraryStore {
     /// Returns compact status counts from the indexed metadata without opening canonical files.
+    /// The `Outdated` copies `awaited` covers do not count as needing attention.
     ///
     /// # Errors
     ///
     /// Returns a storage error when the import or indexed count queries cannot complete.
-    pub fn read_model(&mut self) -> Result<LibraryReadModel, LibraryError> {
+    pub fn read_model(
+        &mut self,
+        awaited: &AwaitedDelivery,
+    ) -> Result<LibraryReadModel, LibraryError> {
         let _span = tracing::debug_span!("storage.read_model").entered();
         self.ensure_library_ready()?;
         // What the Library lists: global instructions show above the list, not in it.
@@ -37,34 +42,56 @@ impl LibraryStore {
                 |row| row.get::<_, i64>(0),
             )
             .map_err(|source| sqlite_error("count listed resources", source))?;
-        let (installed_target_count, persisted_attention_count) =
-            authority_status_counts(&self.connection)?;
+        let installed_target_count = installed_target_count(&self.connection)?;
         let recovery_operations = self
             .operations(Some(OperationLedgerState::RecoveryRequired))?
             .into_iter()
             .take(MAX_RECOVERY_SUMMARIES)
             .map(RecoveryOperationSummary::from)
             .collect::<Vec<_>>();
-        let attention_count = persisted_attention_count.saturating_add(operation_count(
-            &self.connection,
-            OperationLedgerState::RecoveryRequired,
-        )?);
-        let (attention_names, attention_resource_count) =
-            attention_resources(&self.connection, MAX_ATTENTION_NAMES)?;
+        let attention = self.counted_attention(awaited)?;
         let projects = self.project_summaries()?;
         let global_instructions = self.global_instruction_entries()?;
         let running_operations = running_operations(&self.connection, MAX_RECOVERY_SUMMARIES)?;
         Ok(LibraryReadModel {
             resource_count: usize_from_i64(resource_count, "indexed resource count")?,
             installed_target_count,
-            attention_count,
-            attention_names,
-            attention_resource_count,
+            attention_count: attention.count,
+            attention_names: attention.names,
+            attention_resource_count: attention.resource_count,
+            awaiting_delivery_count: attention.awaiting_delivery_count,
             projects,
             global_instructions,
             recovery_operations,
             running_operations,
         })
+    }
+
+    /// What needs attention, exactly as [`Self::read_model`] counts it, without the rest of the
+    /// status: a cheap recount once `awaited` changed.
+    ///
+    /// # Errors
+    ///
+    /// Returns a storage error when the import or indexed count queries cannot complete.
+    pub fn attention(
+        &mut self,
+        awaited: &AwaitedDelivery,
+    ) -> Result<LibraryAttention, LibraryError> {
+        self.ensure_library_ready()?;
+        self.counted_attention(awaited)
+    }
+
+    /// The installations needing attention and the interrupted changes waiting for review.
+    fn counted_attention(
+        &self,
+        awaited: &AwaitedDelivery,
+    ) -> Result<LibraryAttention, LibraryError> {
+        let mut attention = installation_attention(&self.connection, awaited, MAX_ATTENTION_NAMES)?;
+        attention.count = attention.count.saturating_add(operation_count(
+            &self.connection,
+            OperationLedgerState::RecoveryRequired,
+        )?);
+        Ok(attention)
     }
 
     fn project_summaries(&self) -> Result<Vec<ProjectSummary>, LibraryError> {
@@ -167,7 +194,9 @@ impl LibraryStore {
         .collect()
     }
 
-    /// Executes the indexed collection request used by the engine Interface.
+    /// Executes the indexed collection request used by the engine Interface. The Needs attention
+    /// filter leaves out a Resource whose only records needing attention are `Outdated` copies
+    /// `awaited` covers, as [`Self::read_model`] counts them.
     ///
     /// Activity-aware sorts aggregate and order the complete filtered collection before
     /// pagination; name sorting pages matching IDs first so enrichment is bounded to the page.
@@ -178,7 +207,8 @@ impl LibraryStore {
     pub fn indexed_resource_page(
         &mut self,
         request: &ResourcePageRequest,
+        awaited: &AwaitedDelivery,
     ) -> Result<LibraryResourcePage, LibraryError> {
-        resource_index::read(self, request)
+        resource_index::read(self, request, awaited)
     }
 }

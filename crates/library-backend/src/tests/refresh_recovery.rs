@@ -184,7 +184,7 @@ fn opening_another_backend_never_recovers_an_admitted_live_operation() -> Result
     // A second backend (desktop prompt reads, a CLI) opens its own index while the first
     // mutation sits between `begin` and completion.
     let other = SqliteLibraryBackend::new(root.path(), environment.clone());
-    other.with_index_store(LibraryStore::read_model)?;
+    other.with_index_store(|store| store.read_model(&AwaitedDelivery::Nothing))?;
     let state = |backend: &SqliteLibraryBackend| {
         backend
             .with_index_store(|store| store.operation("live-mutation"))

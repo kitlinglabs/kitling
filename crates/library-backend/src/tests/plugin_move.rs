@@ -495,7 +495,7 @@ impl MoveFixture {
 
     fn attention_count(&self) -> Result<usize, Box<dyn Error>> {
         Ok(LibraryStore::open(self.library.path())?
-            .read_model()?
+            .read_model(&AwaitedDelivery::Nothing)?
             .attention_count)
     }
 }

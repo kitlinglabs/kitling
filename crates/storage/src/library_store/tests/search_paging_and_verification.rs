@@ -96,7 +96,7 @@ fn global_instructions_are_excluded_from_filtered_pages() -> Result<(), Box<dyn 
     let mut request = ResourcePageRequest::new(0, 25, "", None);
     request.instruction_filter = engine::queries::ResourceInstructionFilter::ExcludeGlobal;
     assert_eq!(
-        page_names(&store.indexed_resource_page(&request)?),
+        page_names(&store.indexed_resource_page(&request, &AwaitedDelivery::Nothing)?),
         ["Plain skill"]
     );
     Ok(())
@@ -117,9 +117,14 @@ fn the_ready_line_counts_what_the_library_lists() -> TestResult {
     let mut store = LibraryStore::open(root.path())?;
     let mut request = ResourcePageRequest::new(0, 25, "", None);
     request.instruction_filter = engine::queries::ResourceInstructionFilter::ExcludeGlobal;
-    let listed = store.indexed_resource_page(&request)?.total_count;
+    let listed = store
+        .indexed_resource_page(&request, &AwaitedDelivery::Nothing)?
+        .total_count;
     assert_eq!(listed, 1);
-    assert_eq!(store.read_model()?.resource_count, listed);
+    assert_eq!(
+        store.read_model(&AwaitedDelivery::Nothing)?.resource_count,
+        listed
+    );
     Ok(())
 }
 

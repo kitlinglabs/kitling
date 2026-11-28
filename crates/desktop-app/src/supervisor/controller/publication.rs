@@ -12,7 +12,7 @@ use crate::supervisor::subscriber_delivery::{
     deliver_usage_history_read, deliver_usage_history_reading, invalidate_and_deliver,
     invalidate_context_queries, invalidate_mutation_queries, invalidate_prompt_queries,
     invalidate_resource_mutation_queries, publish_context_command, publish_prompt_command,
-    settle_resource_mutation,
+    recount_attention_after_delivery, settle_resource_mutation,
 };
 use async_channel::Sender;
 use engine::ids::LibraryId;
@@ -178,7 +178,10 @@ impl Publisher<'_> {
 
     fn publish_write(&self, outcome: WriteOutcome) -> Publication {
         match outcome {
-            WriteOutcome::Response(response) => response.deliver(),
+            WriteOutcome::Response(response) => {
+                response.deliver();
+                return Publication::Delivered;
+            }
             WriteOutcome::Mutation {
                 result_sender,
                 update,
@@ -207,6 +210,8 @@ impl Publisher<'_> {
                 settle_command(self.scheduler, responder, result, delivery, reconciliation);
             }
         }
+        // A commit whose delivery could not be queued leaves nothing for its status to wait on.
+        self.with_registry(recount_attention_after_delivery);
         // Write publication never stops the lane, even when the registry is gone.
         Publication::Delivered
     }
@@ -361,11 +366,15 @@ impl Publisher<'_> {
 
     fn publish_reconciliation(&self, outcome: ReconciliationOutcome) -> Publication {
         let retry = matches!(outcome, ReconciliationOutcome::Retry { .. });
+        let lane = outcome.lane();
         let publication = self.publish_reconciliation_outcome(outcome);
         // After any continuation is queued, so the pass ends (and logs its summary) only once
         // nothing of it remains. A retry is queued again after its delay and stays running.
         if !retry {
-            self.scheduler.settle_harness_reconciliation();
+            self.scheduler.settle_harness_reconciliation(lane);
+            // A pass that ended with a copy still not in sync makes a status that waited on it
+            // stale.
+            self.with_registry(recount_attention_after_delivery);
         }
         publication
     }
@@ -426,5 +435,138 @@ impl Publisher<'_> {
                 invalidate_and_deliver(state, library, None, invalidate_resource_mutation_queries);
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::library_queries::{CachedQueryValue, LibraryQueryStore};
+    use crate::supervisor::tests::{subscribed_delivery_registry, test_library};
+    use engine::library_runtime::BackgroundLibraryMaintenance;
+    use engine::queries::ResourcePageRequest;
+    use engine::read_models::{LibraryStatusReadModel, ResourcePage};
+    use runtime::scheduling::{LibraryExecutionClass, ScheduledLibraryWork};
+    use std::{cell::RefCell, rc::Rc};
+
+    /// A status that left a copy out of attention while its delivery was queued is read again
+    /// once that delivery has ended, with the Needs attention list: a copy the delivery could
+    /// not update must reach the menu bar and the list, though no install published a status.
+    #[test]
+    fn a_status_that_waited_on_delivery_is_read_again_once_the_delivery_ends() {
+        let library = test_library();
+        let (registry, _receiver) = subscribed_delivery_registry();
+        let state = Rc::new(RefCell::new(registry));
+        let scheduler = state.borrow().libraries[&library].scheduler.clone();
+        let needs_attention = ResourcePageRequest::new(0, 25, "", None).with_needs_attention(true);
+        let list = LibraryQueryStore::resource_key(&needs_attention);
+        {
+            let mut registry = state.borrow_mut();
+            let queries = &mut registry
+                .libraries
+                .get_mut(&library)
+                .unwrap_or_else(|| panic!("registration"))
+                .queries;
+            queries.publish_status(Arc::new(LibraryStatusReadModel {
+                awaiting_delivery_count: 1,
+                ..LibraryStatusReadModel::empty(library.clone())
+            }));
+            let admission = queries.admit_read(list.clone());
+            assert!(queries.complete_read(
+                &admission,
+                Ok(CachedQueryValue::ResourcePage(Arc::new(
+                    ResourcePage::empty(
+                        library.clone(),
+                        engine::ids::Generation::default(),
+                        &needs_attention,
+                    )
+                )))
+            ));
+        }
+        let list_is_stale = || {
+            state.borrow().libraries[&library]
+                .queries
+                .needs_revalidation(&list)
+        };
+        assert!(scheduler.enqueue_harness_reconciliation_request(
+            HarnessReconciliationRequest::resource(crate::test_id("resource"))
+        ));
+        let Some(ScheduledLibraryWork::HarnessReconciliation(step)) =
+            scheduler.take_next_scheduled(LibraryExecutionClass::Maintenance)
+        else {
+            panic!("the delivery was not queued");
+        };
+        let weak = Rc::downgrade(&state);
+        let publisher = Publisher {
+            state: &weak,
+            library: &library,
+            scheduler: &scheduler,
+            query: None,
+        };
+
+        // The pass goes on: the status still waits on it.
+        let _ = publisher.publish(ExecutionOutcome::Reconciliation(
+            ReconciliationOutcome::Step {
+                next: Some(step.after_automatic_target("codex".to_owned())),
+            },
+        ));
+        assert!(!list_is_stale());
+        assert!(matches!(
+            scheduler.take_next_scheduled(LibraryExecutionClass::Maintenance),
+            Some(ScheduledLibraryWork::HarnessReconciliation(_))
+        ));
+
+        // The pass ends with nothing else to deliver.
+        let _ = publisher.publish(ExecutionOutcome::Reconciliation(
+            ReconciliationOutcome::Step { next: None },
+        ));
+        assert!(list_is_stale(), "Needs attention is read again");
+        assert!(
+            matches!(
+                scheduler.take_next_scheduled(LibraryExecutionClass::Maintenance),
+                Some(ScheduledLibraryWork::Maintenance(
+                    BackgroundLibraryMaintenance::Reconcile(request)
+                )) if request.refresh
+            ),
+            "the status is read again"
+        );
+    }
+
+    /// A status that left nothing out waits on no delivery: a pass ending reads nothing again.
+    #[test]
+    fn a_status_that_waited_on_nothing_is_not_read_again_when_delivery_ends() {
+        let library = test_library();
+        let (registry, _receiver) = subscribed_delivery_registry();
+        let state = Rc::new(RefCell::new(registry));
+        let scheduler = state.borrow().libraries[&library].scheduler.clone();
+        state
+            .borrow_mut()
+            .libraries
+            .get_mut(&library)
+            .unwrap_or_else(|| panic!("registration"))
+            .queries
+            .publish_status(Arc::new(LibraryStatusReadModel::empty(library.clone())));
+        assert!(scheduler.enqueue_all_harness_reconciliation());
+        assert!(
+            scheduler
+                .take_next_scheduled(LibraryExecutionClass::Maintenance)
+                .is_some()
+        );
+        let weak = Rc::downgrade(&state);
+        let publisher = Publisher {
+            state: &weak,
+            library: &library,
+            scheduler: &scheduler,
+            query: None,
+        };
+
+        let _ = publisher.publish(ExecutionOutcome::Reconciliation(
+            ReconciliationOutcome::Step { next: None },
+        ));
+        assert!(
+            scheduler
+                .take_next_scheduled(LibraryExecutionClass::Maintenance)
+                .is_none()
+        );
     }
 }

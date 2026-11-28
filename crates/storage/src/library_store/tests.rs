@@ -60,7 +60,10 @@ fn resource_page(
     offset: usize,
     limit: usize,
 ) -> Result<LibraryResourcePage, LibraryError> {
-    store.indexed_resource_page(&ResourcePageRequest::new(offset, limit, query, kind))
+    store.indexed_resource_page(
+        &ResourcePageRequest::new(offset, limit, query, kind),
+        &AwaitedDelivery::Nothing,
+    )
 }
 
 fn resource_page_for_harness(
@@ -73,6 +76,7 @@ fn resource_page_for_harness(
 ) -> Result<LibraryResourcePage, LibraryError> {
     store.indexed_resource_page(
         &ResourcePageRequest::new(offset, limit, query, kind).for_harness(harness),
+        &AwaitedDelivery::Nothing,
     )
 }
 
@@ -89,6 +93,7 @@ fn resource_page_with_insights(
         &ResourcePageRequest::new(offset, limit, query, kind)
             .with_activity_window(activity_window)
             .with_sort(sort),
+        &AwaitedDelivery::Nothing,
     )
 }
 

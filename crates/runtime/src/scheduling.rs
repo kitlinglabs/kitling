@@ -29,6 +29,7 @@ use engine::{
     responder::Responder,
     usage::ActivityScanRequest,
 };
+use library_backend::awaited_delivery::SharedAwaitedDelivery;
 use pending::{FairTurns, MaintenanceSlots, PendingLibraryWork};
 use std::{
     collections::VecDeque,
@@ -36,6 +37,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
+use storage::library_store::AwaitedDelivery;
 
 /// Identifies one window subscriber whose queued content reads can be purged together.
 pub type SubscriberId = u64;
@@ -125,6 +127,9 @@ pub struct LibraryScheduler {
     plugin_changes: library_backend::plugin_cache::PluginChanges,
     /// Harness folders this Library's delivery mutations just wrote (the backend records them).
     own_harness_writes: library_backend::own_writes::OwnHarnessWrites,
+    /// What automatic Harness delivery is about to update, which this keeps current for the
+    /// backend's attention counts ([`LibraryRuntimeMailbox::awaited_delivery`]).
+    awaited_delivery: SharedAwaitedDelivery,
     /// Source observations superseded in a row since one last completed, for their backoff.
     superseded_source_observations: Arc<std::sync::atomic::AtomicU32>,
     /// The one eval run this Library may have going.
@@ -287,9 +292,15 @@ struct LibraryRuntimeMailbox {
     automatic: MaintenanceSlots,
     initial_background: InitialBackgroundState,
     closed: bool,
-    /// A Harness reconciliation step or its automatic mutation was handed to a lane and its
-    /// outcome is not yet published (see [`LibraryScheduler::settle_harness_reconciliation`]).
-    harness_reconciliation_running: bool,
+    /// The scope of the Harness reconciliation step handed to the maintenance lane, until its
+    /// outcome is published (see [`LibraryScheduler::settle_harness_reconciliation`]).
+    reconciliation_step: Option<HarnessReconciliationScope>,
+    /// The scope of the pass whose automatic install was handed to the write lane, until its
+    /// outcome is published.
+    automatic_install: Option<HarnessReconciliationScope>,
+    /// The scope of the Harness reconciliation the write lane's last commit implies, from the
+    /// commit until its settlement queues it (see [`LibraryScheduler::hold_committed_delivery`]).
+    committed_delivery: Option<HarnessReconciliationScope>,
     /// What the current Harness reconciliation pass did with its Targets so far.
     reconciliation_tally: ReconciliationTally,
 }
@@ -370,6 +381,87 @@ impl LibraryRuntimeMailbox {
                     .map(ScheduledLibraryWork::AutomaticHarnessMutation)
             },
         )
+    }
+
+    /// Queues `request` unless a queued pass already covers it. Returns whether it is covered
+    /// now; `false` when the queue is full.
+    fn admit_harness_reconciliation(&mut self, mut request: HarnessReconciliationRequest) -> bool {
+        if request
+            .scheduler_generation
+            .is_some_and(|generation| generation < self.harness_reconciliation_generation)
+        {
+            // A replacement full pass also supersedes continuations returning
+            // from the write lane after that replacement has started.
+            return true;
+        }
+        if self
+            .harness_reconciliations
+            .iter()
+            .any(|queued| queued == &request || queued.subsumes(&request))
+        {
+            return true;
+        }
+        self.harness_reconciliations
+            .retain(|queued| !request.subsumes(queued));
+        if self
+            .harness_reconciliations
+            .iter_mut()
+            .any(|queued| queued.merge_selected_resources(&request))
+        {
+            return true;
+        }
+        if self.harness_reconciliations.len() >= MAX_PENDING_HARNESS_RECONCILIATIONS {
+            return false;
+        }
+        if request.scheduler_generation.is_none()
+            && matches!(request.scope, HarnessReconciliationScope::AllActive)
+        {
+            self.harness_reconciliation_generation += 1;
+        }
+        request.scheduler_generation = Some(self.harness_reconciliation_generation);
+        self.harness_reconciliations.push_back(request);
+        true
+    }
+
+    /// What automatic Harness delivery is about to update: every queued reconciliation and
+    /// automatic install, the work handed to a lane, and the delivery a commit holds until it is
+    /// queued. Nothing while automatic work is paused, since then none of it runs.
+    fn awaited_delivery(&self) -> AwaitedDelivery {
+        if self.automatic_paused || self.closed {
+            return AwaitedDelivery::Nothing;
+        }
+        let scopes = self
+            .harness_reconciliations
+            .iter()
+            .map(|request| &request.scope)
+            .chain(
+                self.automatic_mutations
+                    .iter()
+                    .map(|mutation| &mutation.resume.scope),
+            )
+            .chain(&self.reconciliation_step)
+            .chain(&self.automatic_install)
+            .chain(&self.committed_delivery);
+        let mut resource_ids = Vec::new();
+        for scope in scopes {
+            match scope {
+                HarnessReconciliationScope::Harness(_) | HarnessReconciliationScope::AllActive => {
+                    return AwaitedDelivery::Everything;
+                }
+                HarnessReconciliationScope::Resource(resource_id) => {
+                    resource_ids.push(resource_id.clone());
+                }
+                HarnessReconciliationScope::SelectedResources(selected) => {
+                    resource_ids.extend(selected.iter().cloned());
+                }
+            }
+        }
+        if resource_ids.is_empty() {
+            return AwaitedDelivery::Nothing;
+        }
+        resource_ids.sort();
+        resource_ids.dedup();
+        AwaitedDelivery::Resources(resource_ids.into())
     }
 }
 
@@ -559,7 +651,9 @@ impl LibraryScheduler {
                     automatic: MaintenanceSlots::default(),
                     initial_background: InitialBackgroundState::Pending,
                     closed: false,
-                    harness_reconciliation_running: false,
+                    reconciliation_step: None,
+                    automatic_install: None,
+                    committed_delivery: None,
                     reconciliation_tally: ReconciliationTally::default(),
                 })),
                 interactive_wake,
@@ -568,6 +662,7 @@ impl LibraryScheduler {
                 shutdown,
                 plugin_changes: library_backend::plugin_cache::PluginChanges::default(),
                 own_harness_writes: library_backend::own_writes::OwnHarnessWrites::default(),
+                awaited_delivery: SharedAwaitedDelivery::default(),
                 superseded_source_observations: Arc::default(),
                 eval: eval_lane::EvalLane::default(),
             },
@@ -586,12 +681,19 @@ impl LibraryScheduler {
         })
     }
 
+    /// Records what automatic Harness delivery is about to update now, for the backend's
+    /// attention counts. Called with the mailbox locked after each change that can move it.
+    fn publish_awaited_delivery(&self, mailbox: &LibraryRuntimeMailbox) {
+        self.awaited_delivery.set(mailbox.awaited_delivery());
+    }
+
     /// Stops admission and closes every wake channel so lane tasks and the watch task finish
     /// once their current job returns. Queued work is discarded; durable operations are
     /// recovered by the operation ledger on the next open.
     pub fn close(&self) {
         let mut mailbox = self.lock_mailbox();
         mailbox.closed = true;
+        self.publish_awaited_delivery(&mailbox);
         // Dropping queued writes drops their responders, so callers blocked on an answer
         // (CLI sessions) observe cancellation instead of waiting on a closed lane.
         let discarded =
@@ -688,8 +790,13 @@ impl LibraryScheduler {
         }
     }
 
+    /// Pauses or resumes automatic work. While it is paused no automatic delivery runs, so an
+    /// `Outdated` copy counts as needing attention at once ([`Self::awaits_delivery`]).
     pub fn set_automatic_paused(&self, paused: bool) {
-        self.lock_mailbox().automatic_paused = paused;
+        let mut mailbox = self.lock_mailbox();
+        mailbox.automatic_paused = paused;
+        self.publish_awaited_delivery(&mailbox);
+        drop(mailbox);
         if !paused {
             self.wake(LibraryExecutionClass::Maintenance);
             self.wake(LibraryExecutionClass::SerializedWrite);
@@ -720,6 +827,53 @@ impl LibraryScheduler {
     #[must_use]
     pub fn own_harness_writes(&self) -> library_backend::own_writes::OwnHarnessWrites {
         self.own_harness_writes.clone()
+    }
+
+    /// The handle a Library's backend reads what automatic delivery is about to update from:
+    /// it leaves those `Outdated` copies out of what needs attention.
+    #[must_use]
+    pub fn awaited_delivery(&self) -> SharedAwaitedDelivery {
+        self.awaited_delivery.clone()
+    }
+
+    /// Whether automatic delivery is queued or running for some Resource now, so a status may
+    /// leave copies it is about to update out of attention.
+    #[must_use]
+    pub fn awaits_delivery(&self) -> bool {
+        self.awaited_delivery.current() != AwaitedDelivery::Nothing
+    }
+
+    /// Holds `reconciliation`, which a commit on the write lane implies, until the commit's
+    /// settlement queues it ([`Self::queue_committed_delivery`]): meanwhile, and once it is
+    /// queued, the copies it will update do not count as needing attention.
+    pub fn hold_committed_delivery(&self, reconciliation: &HarnessReconciliationRequest) {
+        let mut mailbox = self.lock_mailbox();
+        mailbox.committed_delivery = Some(reconciliation.scope.clone());
+        self.publish_awaited_delivery(&mailbox);
+        drop(mailbox);
+    }
+
+    /// Queues the Harness reconciliation a settled commit implies, if any, in place of the hold
+    /// its execution placed ([`Self::hold_committed_delivery`]), in one step so nothing it covers
+    /// counts as needing attention in between. Returns `false` when admission refused it.
+    #[must_use]
+    pub fn queue_committed_delivery(
+        &self,
+        reconciliation: Option<HarnessReconciliationRequest>,
+    ) -> bool {
+        let Some(reconciliation) = reconciliation else {
+            let mut mailbox = self.lock_mailbox();
+            mailbox.committed_delivery = None;
+            self.publish_awaited_delivery(&mailbox);
+            drop(mailbox);
+            return true;
+        };
+        self.admit(LibraryExecutionClass::Maintenance, |mailbox| {
+            mailbox.committed_delivery = None;
+            let admitted = mailbox.admit_harness_reconciliation(reconciliation);
+            self.publish_awaited_delivery(mailbox);
+            admitted
+        })
     }
 
     /// Counts one more source observation superseded since the last completed one, and returns
@@ -851,6 +1005,7 @@ impl LibraryScheduler {
                     resume,
                     target_id,
                 });
+            self.publish_awaited_delivery(mailbox);
             true
         })
     }
@@ -870,18 +1025,32 @@ impl LibraryScheduler {
     #[must_use]
     pub fn harness_reconciliation_busy(&self) -> bool {
         let mailbox = self.lock_mailbox();
-        mailbox.harness_reconciliation_running
+        mailbox.reconciliation_step.is_some()
+            || mailbox.automatic_install.is_some()
             || !mailbox.harness_reconciliations.is_empty()
             || !mailbox.automatic_mutations.is_empty()
     }
 
-    /// Records that the outcome of the Harness reconciliation work a lane last ran was
-    /// published; a continuation it queued keeps the reconciliation busy. When nothing of the
-    /// pass remains, logs its one summary line and returns its tally.
-    pub fn settle_harness_reconciliation(&self) -> Option<ReconciliationTally> {
+    /// Records that the outcome of the Harness reconciliation work `lane` last ran (a step on
+    /// the maintenance lane, an automatic install on the write lane) was published; a
+    /// continuation it queued keeps the reconciliation busy. When nothing of the pass remains,
+    /// logs its one summary line and returns its tally.
+    pub fn settle_harness_reconciliation(
+        &self,
+        lane: LibraryExecutionClass,
+    ) -> Option<ReconciliationTally> {
         let mut mailbox = self.lock_mailbox();
-        mailbox.harness_reconciliation_running = false;
-        if !mailbox.harness_reconciliations.is_empty() || !mailbox.automatic_mutations.is_empty() {
+        match lane {
+            LibraryExecutionClass::Maintenance => mailbox.reconciliation_step = None,
+            LibraryExecutionClass::SerializedWrite => mailbox.automatic_install = None,
+            LibraryExecutionClass::InteractiveRead => {}
+        }
+        self.publish_awaited_delivery(&mailbox);
+        if mailbox.reconciliation_step.is_some()
+            || mailbox.automatic_install.is_some()
+            || !mailbox.harness_reconciliations.is_empty()
+            || !mailbox.automatic_mutations.is_empty()
+        {
             return None;
         }
         let tally = std::mem::take(&mut mailbox.reconciliation_tally);
@@ -917,45 +1086,12 @@ impl LibraryScheduler {
     #[must_use]
     pub fn enqueue_harness_reconciliation_request(
         &self,
-        mut request: HarnessReconciliationRequest,
+        request: HarnessReconciliationRequest,
     ) -> bool {
         self.admit(LibraryExecutionClass::Maintenance, |mailbox| {
-            if request
-                .scheduler_generation
-                .is_some_and(|generation| generation < mailbox.harness_reconciliation_generation)
-            {
-                // A replacement full pass also supersedes continuations returning
-                // from the write lane after that replacement has started.
-                return true;
-            }
-            if mailbox
-                .harness_reconciliations
-                .iter()
-                .any(|queued| queued == &request || queued.subsumes(&request))
-            {
-                return true;
-            }
-            mailbox
-                .harness_reconciliations
-                .retain(|queued| !request.subsumes(queued));
-            if mailbox
-                .harness_reconciliations
-                .iter_mut()
-                .any(|queued| queued.merge_selected_resources(&request))
-            {
-                return true;
-            }
-            if mailbox.harness_reconciliations.len() >= MAX_PENDING_HARNESS_RECONCILIATIONS {
-                return false;
-            }
-            if request.scheduler_generation.is_none()
-                && matches!(request.scope, HarnessReconciliationScope::AllActive)
-            {
-                mailbox.harness_reconciliation_generation += 1;
-            }
-            request.scheduler_generation = Some(mailbox.harness_reconciliation_generation);
-            mailbox.harness_reconciliations.push_back(request);
-            true
+            let admitted = mailbox.admit_harness_reconciliation(request);
+            self.publish_awaited_delivery(mailbox);
+            admitted
         })
     }
 
@@ -1042,33 +1178,42 @@ impl LibraryScheduler {
                     && !mailbox.automatic_paused
                     && let Some(request) = mailbox.harness_reconciliations.pop_front()
                 {
-                    mailbox.harness_reconciliation_running = true;
-                    return Some(ScheduledLibraryWork::HarnessReconciliation(request));
+                    Some(ScheduledLibraryWork::HarnessReconciliation(request))
+                } else {
+                    mailbox
+                        .pending
+                        .take_background_maintenance()
+                        .or_else(|| mailbox.take_automatic_maintenance())
+                        .map(ScheduledLibraryWork::Maintenance)
+                        .or_else(|| {
+                            if mailbox.automatic_paused {
+                                return None;
+                            }
+                            mailbox
+                                .harness_reconciliations
+                                .pop_front()
+                                .map(ScheduledLibraryWork::HarnessReconciliation)
+                        })
                 }
-                mailbox
-                    .pending
-                    .take_background_maintenance()
-                    .or_else(|| mailbox.take_automatic_maintenance())
-                    .map(ScheduledLibraryWork::Maintenance)
-                    .or_else(|| {
-                        if mailbox.automatic_paused {
-                            return None;
-                        }
-                        mailbox
-                            .harness_reconciliations
-                            .pop_front()
-                            .map(ScheduledLibraryWork::HarnessReconciliation)
-                    })
             }
         };
-        if matches!(
-            work,
-            Some(
-                ScheduledLibraryWork::HarnessReconciliation(_)
-                    | ScheduledLibraryWork::AutomaticHarnessMutation(_)
-            )
-        ) {
-            mailbox.harness_reconciliation_running = true;
+        // The write lane takes its next job only once the last one settled, so a commit's hold
+        // left behind (its job panicked before settling) ends here.
+        let hold_dropped = class == LibraryExecutionClass::SerializedWrite
+            && mailbox.committed_delivery.take().is_some();
+        let delivery_handed = match &work {
+            Some(ScheduledLibraryWork::HarnessReconciliation(request)) => {
+                mailbox.reconciliation_step = Some(request.scope.clone());
+                true
+            }
+            Some(ScheduledLibraryWork::AutomaticHarnessMutation(mutation)) => {
+                mailbox.automatic_install = Some(mutation.resume.scope.clone());
+                true
+            }
+            _ => false,
+        };
+        if hold_dropped || delivery_handed {
+            self.publish_awaited_delivery(&mailbox);
         }
         let automatic_pending = match class {
             LibraryExecutionClass::InteractiveRead => false,
@@ -1302,7 +1447,10 @@ mod tests {
         assert!(scheduler.enqueue_harness_reconciliation_request(
             crate::reconciliation_request::HarnessReconciliationRequest::all_active()
         ));
-        assert_eq!(scheduler.settle_harness_reconciliation(), None);
+        assert_eq!(
+            scheduler.settle_harness_reconciliation(LibraryExecutionClass::Maintenance),
+            None
+        );
         assert!(scheduler.harness_reconciliation_busy());
 
         assert!(
@@ -1312,7 +1460,7 @@ mod tests {
         );
         scheduler.tally_reconciled_target(ReconciledTarget::Delivered);
         assert_eq!(
-            scheduler.settle_harness_reconciliation(),
+            scheduler.settle_harness_reconciliation(LibraryExecutionClass::Maintenance),
             Some(ReconciliationTally {
                 delivered: 2,
                 left_alone: 1,
@@ -1320,7 +1468,128 @@ mod tests {
             })
         );
         assert!(!scheduler.harness_reconciliation_busy());
-        assert_eq!(scheduler.settle_harness_reconciliation(), None);
+        assert_eq!(
+            scheduler.settle_harness_reconciliation(LibraryExecutionClass::Maintenance),
+            None
+        );
+    }
+
+    /// What the backend leaves out of attention follows one automatic delivery from the commit
+    /// that implies it until its pass ends: the commit's hold, the queued pass, its step, the
+    /// install the step queues, and the continuation that install resumes.
+    #[test]
+    fn awaited_delivery_follows_a_pass_from_its_commit_until_it_ends() {
+        let (scheduler, _read, _write, _maintenance) = LibraryScheduler::new();
+        let awaited = scheduler.awaited_delivery();
+        let resource = test_id::<ResourceId>("resource");
+        let only_resource = AwaitedDelivery::Resources(vec![resource.clone()].into());
+        let pass = HarnessReconciliationRequest::resource(resource);
+        assert_eq!(awaited.current(), AwaitedDelivery::Nothing);
+
+        scheduler.hold_committed_delivery(&pass);
+        assert_eq!(awaited.current(), only_resource, "held from the commit");
+        assert!(scheduler.queue_committed_delivery(Some(pass)));
+        assert_eq!(
+            awaited.current(),
+            only_resource,
+            "queued in place of the hold"
+        );
+
+        let Some(ScheduledLibraryWork::HarnessReconciliation(step)) =
+            scheduler.take_next_scheduled(LibraryExecutionClass::Maintenance)
+        else {
+            panic!("the pass was not queued");
+        };
+        assert_eq!(awaited.current(), only_resource, "while its step runs");
+        assert!(scheduler.enqueue_automatic_harness_mutation(
+            LibraryMutation::ExportPortablePackage {
+                destination: "install".into(),
+            },
+            step.clone(),
+            "codex".to_owned(),
+        ));
+        assert_eq!(
+            scheduler.settle_harness_reconciliation(LibraryExecutionClass::Maintenance),
+            None
+        );
+        assert_eq!(awaited.current(), only_resource, "while its install waits");
+
+        assert!(matches!(
+            scheduler.take_next_scheduled(LibraryExecutionClass::SerializedWrite),
+            Some(ScheduledLibraryWork::AutomaticHarnessMutation(_))
+        ));
+        assert_eq!(awaited.current(), only_resource, "while its install runs");
+        // Publishing the install queues the pass's continuation before settling.
+        assert!(scheduler.enqueue_harness_reconciliation_request(
+            step.after_automatic_target("codex".to_owned())
+        ));
+        let _ = scheduler.settle_harness_reconciliation(LibraryExecutionClass::SerializedWrite);
+        assert_eq!(
+            awaited.current(),
+            only_resource,
+            "while its continuation waits"
+        );
+
+        assert!(
+            scheduler
+                .take_next_scheduled(LibraryExecutionClass::Maintenance)
+                .is_some()
+        );
+        let _ = scheduler.settle_harness_reconciliation(LibraryExecutionClass::Maintenance);
+        assert_eq!(
+            awaited.current(),
+            AwaitedDelivery::Nothing,
+            "the pass ended"
+        );
+        assert!(!scheduler.awaits_delivery());
+    }
+
+    /// A whole-Library or Harness pass covers every Resource; paused automatic work covers none,
+    /// since nothing will deliver until it resumes.
+    #[test]
+    fn awaited_delivery_covers_everything_for_a_full_pass_and_nothing_while_paused() {
+        let (scheduler, _read, _write, _maintenance) = LibraryScheduler::new();
+        let awaited = scheduler.awaited_delivery();
+        assert!(
+            scheduler.enqueue_harness_reconciliation_request(
+                HarnessReconciliationRequest::resources(vec![
+                    test_id::<ResourceId>("b"),
+                    test_id::<ResourceId>("a"),
+                ])
+                .unwrap_or_else(|| panic!("no Resources selected"))
+            )
+        );
+        assert_eq!(
+            awaited.current(),
+            AwaitedDelivery::Resources(
+                vec![test_id::<ResourceId>("a"), test_id::<ResourceId>("b")].into()
+            )
+        );
+        assert!(scheduler.enqueue_harness_reconciliation(domain::harness::HarnessId::Codex));
+        assert_eq!(awaited.current(), AwaitedDelivery::Everything);
+
+        scheduler.set_automatic_paused(true);
+        assert_eq!(awaited.current(), AwaitedDelivery::Nothing);
+        scheduler.set_automatic_paused(false);
+        assert_eq!(awaited.current(), AwaitedDelivery::Everything);
+    }
+
+    /// A commit whose job never settled (it panicked) holds nothing once the write lane moves on.
+    #[test]
+    fn the_write_lane_drops_a_commit_hold_its_job_left_behind() {
+        let (scheduler, _read, _write, _maintenance) = LibraryScheduler::new();
+        scheduler.hold_committed_delivery(&HarnessReconciliationRequest::resource(test_id::<
+            ResourceId,
+        >(
+            "resource"
+        )));
+        assert!(scheduler.awaits_delivery());
+        assert!(
+            scheduler
+                .take_next_scheduled(LibraryExecutionClass::SerializedWrite)
+                .is_none()
+        );
+        assert!(!scheduler.awaits_delivery());
     }
 
     #[test]

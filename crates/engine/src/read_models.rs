@@ -192,6 +192,10 @@ pub struct LibraryStatusReadModel {
     pub attention_names: Vec<String>,
     /// How many Resources need attention; one with several such records counts once.
     pub attention_resource_count: usize,
+    /// `Outdated` copies an automatic delivery that is queued or running will bring to the new
+    /// version. They are not in `attention_count` until that delivery has finished; one it left
+    /// not in sync counts then.
+    pub awaiting_delivery_count: usize,
     /// Number of currently installed native targets.
     pub installed_target_count: usize,
     /// Bounded catalogue of registered projects and current local-folder availability.
@@ -762,6 +766,7 @@ impl LibraryStatusReadModel {
             attention_count: 0,
             attention_names: Vec::new(),
             attention_resource_count: 0,
+            awaiting_delivery_count: 0,
             installed_target_count: 0,
             projects: Vec::new(),
             harnesses: Vec::new(),

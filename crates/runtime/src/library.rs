@@ -121,7 +121,8 @@ impl LibraryRuntime {
             harness_configuration.clone(),
         )
         .with_plugin_changes(scheduler.plugin_changes())
-        .with_own_harness_writes(scheduler.own_harness_writes());
+        .with_own_harness_writes(scheduler.own_harness_writes())
+        .with_awaited_delivery(scheduler.awaited_delivery());
         let plugins = backend.plugin_cache();
         let source_references = Arc::new(crate::sources::SourceReferences::default());
         let lane = || LaneRuntime {
@@ -496,6 +497,7 @@ impl LibraryRuntime {
     }
 
     fn settle_reconciliation(&self, outcome: ReconciliationOutcome) {
+        let lane = outcome.lane();
         match outcome {
             ReconciliationOutcome::Step { next } => {
                 if let Some(next) = next {
@@ -531,7 +533,7 @@ impl LibraryRuntime {
         }
         // After any continuation or retry is queued, so the pass ends (and logs its summary)
         // only once nothing of it remains.
-        self.scheduler.settle_harness_reconciliation();
+        self.scheduler.settle_harness_reconciliation(lane);
     }
 
     /// Holds the writer gate, as a long write or scan does.

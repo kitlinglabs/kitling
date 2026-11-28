@@ -216,6 +216,32 @@ pub(super) fn invalidate_and_deliver(
     }
 }
 
+/// Reads the status again once automatic delivery has nothing queued or running, when the last
+/// one published left `Outdated` copies out of attention because that delivery was about to
+/// update them. A copy it could not update (the install failed, its harness is held, the copy was
+/// left alone) needs attention now: the fresh status tells the menu bar, and the Resource lists
+/// (the Needs attention filter among them) are read again. While automatic work is paused
+/// nothing is awaited either, so pausing it ends the wait the same way.
+pub(super) fn recount_attention_after_delivery(state: &mut LibraryRegistry, library: &LibraryId) {
+    let Some(registration) = state.libraries.get(library) else {
+        return;
+    };
+    let waited_on_delivery = registration
+        .queries
+        .snapshot::<LibraryStatusReadModel>(&LibraryQueryKey::Status)
+        .data
+        .is_some_and(|status| status.awaiting_delivery_count > 0);
+    if !waited_on_delivery || registration.scheduler.awaits_delivery() {
+        return;
+    }
+    if !registration.scheduler.enqueue_reconcile(true, false) {
+        tracing::warn!(%library, "the status could not be read again after delivery");
+    }
+    invalidate_and_deliver(state, library, None, |registration| {
+        invalidate_query_families(registration, [QueryFamily::ResourceCollection])
+    });
+}
+
 /// Advances every Resource-dependent query fence as one application-thread transition. The
 /// journal admission caller invokes this before releasing the registry borrow, so an accepted
 /// mutation cannot race a read publication that still represents the pre-admission epoch.

@@ -150,7 +150,9 @@ fn execute_resource_draft_clear(
 
 /// Executes a submitted Library mutation. A committed create also delivers the new Resource to
 /// active Harnesses inline, unless automatic work is paused; the reconciliation queued after the
-/// mutation delivers it on resume instead.
+/// mutation delivers it on resume instead. The reconciliation a commit implies is held until its
+/// settlement queues it, and the commit's status already leaves the copies it will update out of
+/// attention.
 fn execute_submitted_mutation(
     coordinator: &LibraryCoordinator<SqliteLibraryBackend>,
     mutation: LibraryMutation,
@@ -161,11 +163,6 @@ fn execute_submitted_mutation(
 ) -> ExecutionOutcome {
     let is_create = matches!(mutation, LibraryMutation::CreateResource { .. });
     let mut update = execute_library_mutation(coordinator, mutation);
-    if let LibraryMutationUpdate::Completed { outcome, .. } = &update {
-        runtime
-            .source_references
-            .after_commit(coordinator, &runtime.library_root, outcome);
-    }
     let mut inline_delivery = false;
     if let LibraryMutationUpdate::Completed {
         read_model,
@@ -185,6 +182,19 @@ fn execute_submitted_mutation(
         inline_delivery = delivery.settled_inline();
         *delivery_slot = Some(Box::new(delivery));
     }
+    // As soon after the commit as is known, so a status read meanwhile waits on it too.
+    if let Some(reconciliation) = mutation_reconciliation(&update, inline_delivery)
+        && let LibraryMutationUpdate::Completed { read_model, .. } = &mut update
+    {
+        // Not yet shared: the update was built just above.
+        let read_model = std::sync::Arc::make_mut(read_model);
+        await_committed_delivery(scheduler, runtime, &reconciliation, read_model);
+    }
+    if let LibraryMutationUpdate::Completed { outcome, .. } = &update {
+        runtime
+            .source_references
+            .after_commit(coordinator, &runtime.library_root, outcome);
+    }
     ExecutionOutcome::Write(WriteOutcome::Mutation {
         result_sender,
         update,
@@ -195,7 +205,8 @@ fn execute_submitted_mutation(
 
 /// Executes a submitted mutation as an engine command. A committed create delivers the new
 /// Resource inline exactly as the FIFO mutation path does, and the commit's read model reflects
-/// those installs.
+/// those installs, or leaves out of attention the copies the reconciliation it implies will
+/// update.
 fn execute_command_mutation(
     coordinator: &LibraryCoordinator<SqliteLibraryBackend>,
     mutation: LibraryMutation,
@@ -206,11 +217,6 @@ fn execute_command_mutation(
 ) -> ExecutionOutcome {
     let is_create = matches!(mutation, LibraryMutation::CreateResource { .. });
     let mut result = execute_mutation_command(coordinator, mutation, actor);
-    if let Ok(CommandResult::Mutation { outcome, .. }) = &result {
-        runtime
-            .source_references
-            .after_commit(coordinator, &runtime.library_root, outcome);
-    }
     let delivery = match &mut result {
         Ok(CommandResult::Mutation {
             read_model,
@@ -235,6 +241,17 @@ fn execute_command_mutation(
         }
         _ => None,
     };
+    // As soon after the commit as is known, so a status read meanwhile waits on it too.
+    if let Some(reconciliation) = &reconciliation
+        && let Ok(CommandResult::Mutation { read_model, .. }) = &mut result
+    {
+        await_committed_delivery(scheduler, runtime, reconciliation, read_model);
+    }
+    if let Ok(CommandResult::Mutation { outcome, .. }) = &result {
+        runtime
+            .source_references
+            .after_commit(coordinator, &runtime.library_root, outcome);
+    }
     ExecutionOutcome::Write(WriteOutcome::Command {
         responder,
         result: Box::new(result),
@@ -266,6 +283,41 @@ fn deliver_created_inline(
         "created Resource delivery finished"
     );
     Some(delivery)
+}
+
+/// Holds `reconciliation`, which the commit implies, in the scheduler until the commit's
+/// settlement queues it, and recounts the commit's attention with it: the `Outdated` copies that
+/// delivery will update do not need the person's attention. Only the attention is counted again,
+/// not the rest of the status.
+fn await_committed_delivery(
+    scheduler: &LibraryScheduler,
+    runtime: &LaneRuntime,
+    reconciliation: &HarnessReconciliationRequest,
+    read_model: &mut LibraryStatusReadModel,
+) {
+    scheduler.hold_committed_delivery(reconciliation);
+    // With nothing counted, or no delivery to wait for (automatic work is paused), the count
+    // stands.
+    if read_model.attention_count == 0 || !scheduler.awaits_delivery() {
+        return;
+    }
+    let attention = runtime
+        .content_backend
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .attention();
+    match attention {
+        Ok(attention) => {
+            read_model.attention_count = attention.count;
+            read_model.attention_names = attention.names;
+            read_model.attention_resource_count = attention.resource_count;
+            read_model.awaiting_delivery_count = attention.awaiting_delivery_count;
+        }
+        Err(error) => tracing::warn!(
+            error = %error,
+            "the committed status could not leave out the copies its delivery will update"
+        ),
+    }
 }
 
 /// Runs one mutation at the coordinator's current generation on behalf of `actor`.
@@ -397,8 +449,9 @@ pub(crate) fn mutation_reconciliation(
     }
 }
 
-/// Answers a submitted mutation and queues the reconciliation its commit implies. Hosts call
-/// this after publishing the outcome to their own observers.
+/// Answers a submitted mutation and queues the reconciliation its commit implies, in place of
+/// the hold its execution placed. Hosts call this after publishing the outcome to their own
+/// observers.
 pub fn settle_mutation(
     scheduler: &LibraryScheduler,
     result_sender: &Sender<LibraryMutationUpdate>,
@@ -407,15 +460,14 @@ pub fn settle_mutation(
 ) {
     let reconciliation = mutation_reconciliation(&update, inline_delivery);
     deliver_response(result_sender, update);
-    if let Some(reconciliation) = reconciliation {
-        log_rejected_admission(
-            scheduler.enqueue_harness_reconciliation_request(reconciliation),
-            "mutation_reconciliation",
-        );
-    }
+    log_rejected_admission(
+        scheduler.queue_committed_delivery(reconciliation),
+        "mutation_reconciliation",
+    );
 }
 
-/// Answers an engine-command mutation and queues the reconciliation its commit implies.
+/// Answers an engine-command mutation and queues the reconciliation its commit implies, in place
+/// of the hold its execution placed.
 pub fn settle_command(
     scheduler: &LibraryScheduler,
     responder: Responder<MutationAnswer, CommandFailure>,
@@ -427,10 +479,8 @@ pub fn settle_command(
         responder,
         result.map(|result| MutationAnswer { result, delivery }),
     );
-    if let Some(reconciliation) = reconciliation {
-        log_rejected_admission(
-            scheduler.enqueue_harness_reconciliation_request(reconciliation),
-            "mutation_reconciliation",
-        );
-    }
+    log_rejected_admission(
+        scheduler.queue_committed_delivery(reconciliation),
+        "mutation_reconciliation",
+    );
 }

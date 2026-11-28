@@ -466,6 +466,36 @@ fn explicit_refresh_revalidates_the_shown_detail_while_automatic_work_is_paused(
     assert!(next_detail_read(&state, library).is_none());
 }
 
+/// Pausing automatic work ends any wait on delivery: a status that left a queued delivery's
+/// copies out of attention is read again, so they count at once.
+#[test]
+fn pausing_automatic_work_reads_a_status_that_waited_on_delivery_again() {
+    let library = &test_library();
+    let (mut state, _mailbox) = subscribed_delivery_registry();
+    let scheduler = registration(&mut state, library).scheduler.clone();
+    registration(&mut state, library)
+        .queries
+        .publish_status(Arc::new(LibraryStatusReadModel {
+            awaiting_delivery_count: 2,
+            ..LibraryStatusReadModel::empty(library.clone())
+        }));
+    assert!(scheduler.enqueue_harness_reconciliation_request(
+        runtime::reconciliation_request::HarnessReconciliationRequest::resource(crate::test_id(
+            "resource"
+        ))
+    ));
+
+    state.set_energy_constrained(true);
+
+    assert!(!scheduler.awaits_delivery());
+    assert!(matches!(
+        scheduler.take_next_scheduled(runtime::scheduling::LibraryExecutionClass::Maintenance),
+        Some(runtime::scheduling::ScheduledLibraryWork::Maintenance(
+            BackgroundLibraryMaintenance::Reconcile(request)
+        )) if request.refresh
+    ));
+}
+
 /// A source observation reporting one tracked native source of `resource_id` as missing.
 fn missing_source_observation(resource_id: &str) -> engine::read_models::SourceRefreshResult {
     engine::read_models::SourceRefreshResult {

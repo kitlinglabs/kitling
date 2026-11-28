@@ -5,7 +5,10 @@ use super::{
     HarnessAvailability, LibraryRegistrationHandle, LibrarySubscription,
     LibrarySubscriptionInterest, SupervisorHandle,
     controller::{ControllerLane, spawn_controller_task},
-    subscriber_delivery::{deliver_query_update, invalidate_resource_mutation_queries},
+    subscriber_delivery::{
+        deliver_query_update, invalidate_resource_mutation_queries,
+        recount_attention_after_delivery,
+    },
     subscriber_mailbox::SubscriberMailbox,
     watch_task::{BackgroundDrop, WatchSpec, WatchTask, spawn_watch_task},
 };
@@ -992,9 +995,15 @@ impl LibraryRegistry {
         for registration in self.libraries.values() {
             registration.scheduler.set_automatic_paused(constrained);
         }
-        if changed && !constrained {
-            let libraries = self.libraries.keys().cloned().collect::<Vec<_>>();
-            for library in libraries {
+        if !changed {
+            return;
+        }
+        let libraries = self.libraries.keys().cloned().collect::<Vec<_>>();
+        for library in libraries {
+            if constrained {
+                // Paused, no delivery runs: a copy a status left out for one counts now.
+                recount_attention_after_delivery(self, &library);
+            } else {
                 self.request_automatic_catchup(&library, "energy_recovery");
             }
         }

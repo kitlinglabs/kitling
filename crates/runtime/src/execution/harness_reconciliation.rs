@@ -5,7 +5,9 @@ use super::writes::execute_library_mutation;
 use super::{ExecutionOutcome, LaneRuntime, log_rejected_admission};
 use crate::outcomes::{LibraryMutationError, LibraryMutationUpdate};
 use crate::reconciliation_request::{HarnessReconciliationRequest, HarnessReconciliationScope};
-use crate::scheduling::{AutomaticHarnessMutation, LibraryScheduler, ReconciledTarget};
+use crate::scheduling::{
+    AutomaticHarnessMutation, LibraryExecutionClass, LibraryScheduler, ReconciledTarget,
+};
 use domain::identifiers::ResourceId;
 use domain::{harness::HarnessId, installation::HarnessTarget};
 use engine::{
@@ -37,6 +39,18 @@ pub enum ReconciliationOutcome {
         resume: HarnessReconciliationRequest,
         target_id: String,
     },
+}
+
+impl ReconciliationOutcome {
+    /// The lane that ran the work this settles: a step, or its retry, on the maintenance lane;
+    /// an automatic install on the write lane.
+    #[must_use]
+    pub const fn lane(&self) -> LibraryExecutionClass {
+        match self {
+            Self::Step { .. } | Self::Retry { .. } => LibraryExecutionClass::Maintenance,
+            Self::AutomaticMutation { .. } => LibraryExecutionClass::SerializedWrite,
+        }
+    }
 }
 
 const fn step(next: Option<HarnessReconciliationRequest>) -> ExecutionOutcome {

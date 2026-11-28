@@ -157,7 +157,7 @@ fn trust_as(
 fn project_needs_trust(fixture: &ProjectFixture) -> Result<bool, Box<dyn Error>> {
     let mut store = LibraryStore::open(fixture.library.path())?;
     Ok(store
-        .read_model()?
+        .read_model(&AwaitedDelivery::Nothing)?
         .projects
         .iter()
         .find(|project| project.id == fixture.project_id)

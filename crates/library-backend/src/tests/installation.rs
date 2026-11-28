@@ -869,7 +869,10 @@ fn install_and_remove_mutations_keep_receipts_inside_the_engine_lane() -> Result
         .into_iter()
         .find(|operation| operation.state == OperationLedgerState::RecoveryRequired)
         .ok_or("target-write failure was not marked for recovery")?;
-    assert_eq!(store.read_model()?.attention_count, 1);
+    assert_eq!(
+        store.read_model(&AwaitedDelivery::Nothing)?.attention_count,
+        1
+    );
     drop(store);
 
     let artifact = Path::new(&installation.artifact_root);
@@ -996,7 +999,10 @@ fn install_and_remove_mutations_keep_receipts_inside_the_engine_lane() -> Result
         .into_iter()
         .find(|operation| operation.state == OperationLedgerState::RecoveryRequired)
         .ok_or("receipt failure was not marked for recovery")?;
-    assert_eq!(store.read_model()?.attention_count, 1);
+    assert_eq!(
+        store.read_model(&AwaitedDelivery::Nothing)?.attention_count,
+        1
+    );
     // The install finished (target, receipt, no journal): no resolution may record it failed.
     let reviewing = SqliteLibraryBackend::new(library.path(), environment.clone());
     assert_eq!(

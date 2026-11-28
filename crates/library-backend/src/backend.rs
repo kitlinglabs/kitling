@@ -830,9 +830,10 @@ impl LibraryBackend for SqliteLibraryBackend {
         }
 
         self.ensure_catalog_runtime_evidence();
+        let awaited = self.awaited_delivery.current();
         let (snapshot, indexed_model, trusted) = self.with_index_store(|store| {
             let snapshot = store.authoritative_metadata_snapshot()?;
-            let indexed_model = store.read_model()?;
+            let indexed_model = store.read_model(&awaited)?;
             let trusted = store.trusted_project_ids()?;
             Ok((snapshot, indexed_model, trusted))
         })?;
@@ -905,7 +906,7 @@ impl LibraryBackend for SqliteLibraryBackend {
         };
         let indexed_model =
             if statuses_persisted || echoes_removed || !result.missing_sources.is_empty() {
-                self.with_index_store(LibraryStore::read_model)?
+                self.indexed_read_model()?
             } else {
                 indexed_model
             };
@@ -1015,7 +1016,7 @@ impl LibraryBackend for SqliteLibraryBackend {
             tracing::warn!(error = %error, "context snapshot could not be recorded");
         }
         self.maintain_storage_if_idle(now_ms);
-        let indexed_model = self.with_index_store(LibraryStore::read_model)?;
+        let indexed_model = self.indexed_read_model()?;
         self.ensure_catalog_runtime_evidence();
         let read_model = resource_queries::compact_read_model(
             library,
@@ -1537,7 +1538,7 @@ impl LibraryBackend for SqliteLibraryBackend {
         if operation.is_cancelled() {
             return Ok(OperationResult::Cancelled);
         }
-        let indexed_model = self.with_index_store(LibraryStore::read_model)?;
+        let indexed_model = self.indexed_read_model()?;
         let read_model = resource_queries::compact_read_model(
             library,
             operation.generation(),

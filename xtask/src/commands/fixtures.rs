@@ -205,7 +205,12 @@ mod tests {
         assert!(count > 0);
         let mut store = LibraryStore::open(&library)?;
         store.validate_current_schema()?;
-        assert_eq!(store.read_model()?.resource_count, count);
+        assert_eq!(
+            store
+                .read_model(&storage::library_store::AwaitedDelivery::Nothing)?
+                .resource_count,
+            count
+        );
         Ok(())
     }
 }

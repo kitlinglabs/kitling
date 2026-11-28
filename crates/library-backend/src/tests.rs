@@ -44,7 +44,7 @@ use std::fs;
 use storage::library_store::ActivityObserverCursor;
 use storage::{
     authoring::ResourceAuthoring,
-    library_store::{LibraryStore, OperationLedgerState},
+    library_store::{AwaitedDelivery, LibraryStore, OperationLedgerState},
     load_resource_files,
 };
 use tempfile::tempdir;

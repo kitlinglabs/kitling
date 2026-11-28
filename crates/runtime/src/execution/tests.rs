@@ -1703,6 +1703,9 @@ fn a_non_executable_script_added_after_trust_is_not_taken() -> Result<(), Box<dy
 #[path = "plugin_tests.rs"]
 mod plugin;
 
+#[path = "delivery_attention_tests.rs"]
+mod delivery_attention;
+
 /// A temp Library runtime whose next `panics` jobs on this thread panic before running.
 fn panicking_runtime(
     root: &Path,

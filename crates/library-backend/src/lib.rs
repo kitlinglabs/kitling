@@ -36,10 +36,11 @@ use std::{
 use storage::{
     LibraryError,
     authoring::{AuthoringError, LibraryWriteSession, OperationAdmission},
-    library_store::{LibraryStore, OperationLedgerState},
+    library_store::{LibraryAttention, LibraryReadModel, LibraryStore, OperationLedgerState},
 };
 
 mod agent_changes;
+pub mod awaited_delivery;
 mod backend;
 mod content;
 mod deletion;
@@ -138,6 +139,9 @@ pub struct SqliteLibraryBackend {
     /// Harness folders a delivery mutation just wrote, shared by every execution lane and the
     /// runtime's watcher, which drops their echo.
     own_harness_writes: own_writes::OwnHarnessWrites,
+    /// The Resources automatic delivery is queued or running for, which the runtime's scheduler
+    /// keeps current: their `Outdated` copies do not count as needing attention.
+    awaited_delivery: awaited_delivery::SharedAwaitedDelivery,
     /// Where a copy that changed in a harness goes when the person deletes it anyway.
     trash: trash::Trash,
     runtime_evidence: Vec<(HarnessId, HarnessRuntimeEvidence)>,
@@ -280,6 +284,7 @@ impl SqliteLibraryBackend {
             source_inventory: source_reconciliation::SourceInventory::default(),
             plugins: plugin_cache::PluginCache::default(),
             own_harness_writes: own_writes::OwnHarnessWrites::default(),
+            awaited_delivery: awaited_delivery::SharedAwaitedDelivery::default(),
             trash,
             runtime_evidence: Vec::new(),
             token_footprints_initialized: false,
@@ -302,6 +307,35 @@ impl SqliteLibraryBackend {
     pub fn with_own_harness_writes(mut self, writes: own_writes::OwnHarnessWrites) -> Self {
         self.own_harness_writes = writes;
         self
+    }
+
+    /// Counts what needs attention leaving out the `Outdated` copies `awaited` (the runtime's
+    /// handle) says automatic delivery is about to update.
+    #[must_use]
+    pub fn with_awaited_delivery(
+        mut self,
+        awaited: awaited_delivery::SharedAwaitedDelivery,
+    ) -> Self {
+        self.awaited_delivery = awaited;
+        self
+    }
+
+    /// What needs attention now, counted as the status counts it: a cheap recount, without the
+    /// rest of the status, once what automatic delivery awaits changed.
+    ///
+    /// # Errors
+    ///
+    /// Returns a backend error when the local index cannot be read.
+    pub fn attention(&self) -> Result<LibraryAttention, SqliteLibraryBackendError> {
+        let awaited = self.awaited_delivery.current();
+        self.with_index_store(|store| store.attention(&awaited))
+    }
+
+    /// The indexed status, the `Outdated` copies automatic delivery is about to update left out
+    /// of attention.
+    fn indexed_read_model(&self) -> Result<LibraryReadModel, SqliteLibraryBackendError> {
+        let awaited = self.awaited_delivery.current();
+        self.with_index_store(|store| store.read_model(&awaited))
     }
 
     /// Moves the copies that changed in a harness and that the person deletes anyway into
@@ -712,7 +746,7 @@ impl SqliteLibraryBackend {
                 });
             }
         }
-        let indexed_model = self.with_index_store(LibraryStore::read_model)?;
+        let indexed_model = self.indexed_read_model()?;
         self.ensure_catalog_runtime_evidence();
         self.with_index_store(|store| {
             store

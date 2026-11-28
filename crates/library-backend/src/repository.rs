@@ -17,8 +17,8 @@ use engine::{
 };
 use harnesses::file_approvals::{delivery_bundle, needs_approvals};
 use harnesses::usage::NativeUsageEvidenceGateway;
+use storage::LibraryError;
 use storage::library_store::agent_lookup::ResolvedResourceRow;
-use storage::{LibraryError, library_store::LibraryStore};
 
 /// The backend as the Target application's repository for one plan, with the Targets the
 /// caller already discovered this step, if any: borrowed, never a copy of the backend.
@@ -185,12 +185,12 @@ impl SqliteLibraryBackend {
         }
 
         self.ensure_catalog_runtime_evidence();
-        let mut indexed_model = self.with_index_store(LibraryStore::read_model)?;
+        let mut indexed_model = self.indexed_read_model()?;
         if repair == RecoveryRepair::ProvenLinkedInstalls
             && indexed_model.attention_count > 0
             && self.repair_proven_linked_installs()
         {
-            indexed_model = self.with_index_store(LibraryStore::read_model)?;
+            indexed_model = self.indexed_read_model()?;
         }
         if operation.is_cancelled() {
             return Ok(OperationResult::Cancelled);
@@ -227,7 +227,9 @@ impl SqliteLibraryBackend {
             return Ok(OperationResult::Cancelled);
         }
 
-        let indexed_page = self.with_index_store(|store| store.indexed_resource_page(request))?;
+        let awaited = self.awaited_delivery.current();
+        let indexed_page =
+            self.with_index_store(|store| store.indexed_resource_page(request, &awaited))?;
         if operation.is_cancelled() {
             return Ok(OperationResult::Cancelled);
         }
