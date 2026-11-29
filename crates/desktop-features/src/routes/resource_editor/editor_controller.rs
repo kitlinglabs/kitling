@@ -123,6 +123,7 @@ impl ResourceEditorController {
                 | ResourceRouteEvent::ManageHarnesses
                 | ResourceRouteEvent::ShowProject(_)
                 | ResourceRouteEvent::OpenEvalSheet(_)
+                | ResourceRouteEvent::SeeEvalCases(_)
                 | ResourceRouteEvent::OpenResource(_) => {}
             },
         )];

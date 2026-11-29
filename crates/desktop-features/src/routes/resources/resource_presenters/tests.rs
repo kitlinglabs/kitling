@@ -1373,6 +1373,29 @@ fn follow_banners_say_why_updates_wait_and_offer_the_way_on() {
             resume: true,
         })
     );
+    assert_eq!(
+        follow_banner(
+            FollowState::UpdateWaiting(WaitingBecause::Paused(PauseReason::Unfinished)),
+            "grepika"
+        ),
+        Some(FollowBanner {
+            title: "Update available",
+            body: "grepika's update couldn't finish its check in Evals, so it wasn't applied."
+                .to_owned(),
+            use_update: true,
+            resume: false,
+        })
+    );
+    assert_eq!(
+        follow_banner(FollowState::Paused(PauseReason::Unfinished), "grepika"),
+        Some(FollowBanner {
+            title: "Updates paused",
+            body: "An update from grepika couldn't finish its check, so it wasn't applied."
+                .to_owned(),
+            use_update: false,
+            resume: true,
+        })
+    );
 }
 
 /// The Versions fact counts the versions and says when the newest was made.

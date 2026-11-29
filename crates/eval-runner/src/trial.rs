@@ -224,7 +224,6 @@ fn run_in(
             domain::harness::HarnessId::Codex => codex_rollout_model(&prepared.home),
             _ => None,
         });
-    let arm = request.arm.arm();
     let ending = child_ending(&finished, request.timeout);
     let spec = &request.setup.spec;
     let phrases = engine::eval_ending::ErrorPhrases {
@@ -243,10 +242,10 @@ fn run_in(
     } else {
         // Judge last: the other graders decide first, and a judge runs only when every one of
         // them passed. A trial that already failed is never judged and costs no judge call.
-        let graded = grade(request.case, &arm, &observation);
+        let graded = grade(request.case, &observation);
         if awaits_judge(&graded) {
             observation.judgements = judgements(request, &observation, cancel);
-            grade(request.case, &arm, &observation)
+            grade(request.case, &observation)
         } else {
             graded
         }
@@ -437,8 +436,10 @@ fn run_harness(
     })
 }
 
-/// Each judge grader's verdict on a finished trial. A judge that gives no answer leaves its
-/// criterion ungraded (`NotJudged`), and says why in the log.
+/// Each judge grader's verdict on a finished trial. A judge that answered "unknown" fails its
+/// grader as undecided ([`engine::eval_trial::JUDGE_UNDECIDED`]); a judge that gave no answer
+/// at all (none set up, or it broke) leaves its criterion ungraded (`NotJudged`), and says why
+/// in the log.
 fn judgements(
     request: &TrialRequest<'_>,
     observation: &TrialObservation,
@@ -447,23 +448,30 @@ fn judgements(
     let CaseKind::Task { graders } = &request.case.kind else {
         return Vec::new();
     };
+    let Some(judge) = request.judge else {
+        return Vec::new();
+    };
     graders
         .iter()
         .filter_map(|grader| match grader {
             domain::eval_suite::Grader::Judge { criterion } => Some(criterion),
             _ => None,
         })
-        .map(|criterion| engine::eval_trial::Judgement {
-            criterion: criterion.clone(),
-            verdict: request
-                .judge
-                .map_or(engine::eval_trial::JudgeVerdict::Unknown, |judge| {
-                    super::judge::judge(judge, criterion, observation, request.env, cancel)
-                        .unwrap_or_else(|error| {
-                            tracing::warn!(%error, "the model judge gave no verdict");
-                            engine::eval_trial::JudgeVerdict::Unknown
-                        })
-                }),
+        .filter_map(|criterion| {
+            let verdict = super::judge::judge(
+                judge,
+                request.case,
+                criterion,
+                observation,
+                request.env,
+                cancel,
+            )
+            .inspect_err(|error| tracing::warn!(%error, "the model judge gave no verdict"))
+            .ok()?;
+            Some(engine::eval_trial::Judgement {
+                criterion: criterion.clone(),
+                verdict,
+            })
         })
         .collect()
 }

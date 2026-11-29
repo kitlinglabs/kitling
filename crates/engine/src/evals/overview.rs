@@ -23,6 +23,7 @@ use domain::eval_suite::{CaseDigest, CaseId, DeliveredDigest, EvalSuite, ModelPi
 use domain::harness::HarnessId;
 use domain::identifiers::{ResourceId, RevisionId};
 
+use crate::eval_checks::{UnfinishedTrials, failing_update_cases, unfinished_update_trials};
 use crate::eval_estimate::{CaseShape, TrialStats};
 use crate::eval_records::{
     EvalArmRecord, EvalChecks, EvalSkill, EvalTrialRecord, LatestEvalArm, LatestEvalResults,
@@ -30,9 +31,14 @@ use crate::eval_records::{
 };
 use crate::eval_reuse::{Reusable, RunContext};
 use crate::eval_run::EvalCell;
-use crate::eval_scoring::{QualityResult, RevisionFacts, SecurityLevel, Uplift, impact_pct, score};
-use crate::eval_statistics::{ChangeVerdict, ComparisonKey, RunOn, is_regression_case, is_stale};
-use crate::eval_summary::{ArmCounts, EvalSummary, HarnessRun, SummaryInput, summarize};
+use crate::eval_scoring::{QualityResult, RevisionFacts, SecurityLevel, Uplift};
+use crate::eval_statistics::{
+    ChangeVerdict, ComparisonKey, Measure, RunOn, is_regression_case, is_stale,
+};
+use crate::eval_summary::{
+    ArmCounts, CaseMeasures, EvalSummary, HarnessRun, SummaryInput, case_measures, score_of,
+    summarize,
+};
 use crate::eval_trial::TryStep;
 use crate::upstream::PauseReason;
 
@@ -42,6 +48,9 @@ pub struct EvalOverview {
     pub skills: Vec<EvalSkillCard>,
     /// The skills with no eval and no runs, by name: what an eval can be added to.
     pub untested: Vec<UntestedSkill>,
+    /// How often the Library saw each skill loaded before the overview was read; a skill
+    /// with no load in the last 30 days is left out.
+    pub loads: BTreeMap<ResourceId, RecentLoads>,
     /// Every skill's measured trials: what each card's next run is estimated from.
     pub trial_stats: TrialStats,
     /// What a next run runs on: what each card's reuse and staleness were decided against.
@@ -74,6 +83,16 @@ pub struct LatestRunState {
     pub tasks: CaseCounts,
 }
 
+/// How many times the Library saw a Resource loaded (`resource_activity_events`) in the 7 and
+/// the 30 days up to a moment: the picker's "Used 41 times this week".
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct RecentLoads {
+    /// Loads in the last 7 days.
+    pub week: u32,
+    /// Loads in the last 30 days, the week's included.
+    pub month: u32,
+}
+
 /// A skill with no `evals/` cases and no runs.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UntestedSkill {
@@ -81,6 +100,9 @@ pub struct UntestedSkill {
     pub name: String,
     /// The head Revision and its version number, which an added eval builds on.
     pub head: Option<(RevisionId, u32)>,
+    /// The head's Quality checks, in [`crate::eval_scoring::QualityCheck::ALL`] order; empty
+    /// when the head wasn't read or isn't a skill.
+    pub quality: Vec<QualityResult>,
 }
 
 /// One failing test on one harness: the first try that didn't pass.
@@ -148,6 +170,9 @@ pub struct EvalSkillCard {
     /// (version, score) oldest first, for the sparkline and the chart.
     pub history: Vec<(u32, u32)>,
     pub ran_on: Vec<EvalRanOn>,
+    /// What the baseline's results ran on, on each harness the head ran: "not compared with
+    /// sonnet runs" when its model differs.
+    pub previous_ran_on: Vec<EvalRanOn>,
     /// When the latest run of the head finished.
     pub ran_at_ms: Option<i64>,
     /// The first failure per (harness, test), in that order.
@@ -159,6 +184,13 @@ pub struct EvalSkillCard {
     pub took: Option<RunTook>,
     /// The newest run of the head, whatever its status; `None` when none tested it.
     pub latest_run: Option<LatestRunState>,
+    /// The waiting update's trials that never finished in the skill's newest run, when that
+    /// run was its before-update check ("Update waits: 3 trials timed out.").
+    pub update_check_unfinished: Option<UnfinishedTrials>,
+    /// The cases the head passed every time that the waiting update failed in the skill's
+    /// newest run, when that run was its before-update check ("1 case v5 passed every time now
+    /// fails.").
+    pub update_check_failing: Option<u32>,
     /// What the head delivers (its files without `evals/`), when its files were read.
     pub delivered: Option<DeliveredDigest>,
     /// What the baseline (`previous`) delivers, when known. The same as `delivered`: there is
@@ -185,25 +217,32 @@ impl EvalSkillCard {
         self.delivered.is_some() && self.delivered == self.previous_delivered
     }
 
-    /// Whether the head tested worse than its baseline (or a tradeoff), and the person hasn't
-    /// chosen to keep it: they decide between going back and keeping it.
+    /// Whether the head tested worse than its baseline (or a tradeoff), or a measure moved down
+    /// too close to call (updates stay safe: the person decides), and the person hasn't chosen
+    /// to keep it: they decide between going back and keeping it.
     #[must_use]
     pub fn awaiting_decision(&self) -> bool {
         let worse = matches!(
             self.summary.comparison.verdict(),
             Some(ChangeVerdict::Worse | ChangeVerdict::Tradeoff(_))
+        ) || matches!(
+            crate::eval_checks::check_result(&self.summary),
+            crate::eval_checks::CheckResult::TooCloseDown { .. }
         );
         let kept = self.head.as_ref().map(|(head, _)| head) == self.checks.kept_revision.as_ref();
         worse && !kept
     }
 
     /// Whether the skill needs the person: worse than before and not kept, an update its check
-    /// held as worse, a suite that can't be read, a run that couldn't finish, or a skill that
-    /// makes results worse.
+    /// held as worse, too close to call, or unfinished, a suite that can't be read, a run that
+    /// couldn't finish, or a skill that makes results worse.
     #[must_use]
     pub fn needs_you(&self) -> bool {
         self.awaiting_decision()
-            || self.update_waiting == Some(PauseReason::Regressed)
+            || matches!(
+                self.update_waiting,
+                Some(PauseReason::Regressed | PauseReason::Unfinished | PauseReason::TooClose)
+            )
             || (self.suite_error.is_some() && !self.from_source)
             || (self.summary.scored.is_none() && self.summary.infrastructure_failures > 0)
             || self.summary.uplift.is_some_and(Uplift::makes_worse)
@@ -292,8 +331,9 @@ pub fn first_failures<'a>(
 }
 
 /// Builds the overview from storage's newest results, each skill's loaded head (`loaded`, by
-/// skill) and baseline (`versions`, by Revision; any other version may be left out), the
-/// baselines the person chose, and what a next run runs on (`context`).
+/// skill; an untested skill's gives its Quality checks) and baseline (`versions`, by Revision;
+/// any other version may be left out), the baselines the person chose, and what a next run
+/// runs on (`context`). The Library's [`RecentLoads`] are the caller's to add.
 #[must_use]
 pub fn build_overview(
     skills: &[EvalSkill],
@@ -342,12 +382,18 @@ pub fn build_overview(
                     tokens,
                 });
             }
-            card.latest_run = card.head.as_ref().and_then(|(head, _)| {
-                let run = results
-                    .runs
-                    .iter()
-                    .find(|run| run.resource_id == skill.resource_id)?;
-                latest_run_state(run, arms, head, &card.versions)
+            let newest_run = results
+                .runs
+                .iter()
+                .find(|run| run.resource_id == skill.resource_id);
+            card.latest_run = card
+                .head
+                .as_ref()
+                .and_then(|(head, _)| latest_run_state(newest_run?, arms, head, &card.versions));
+            card.update_check_unfinished =
+                newest_run.and_then(|run| unfinished_update_trials(run, arms, &card.versions));
+            card.update_check_failing = newest_run.and_then(|run| {
+                failing_update_cases(run, arms, &card.versions, &card.head_regression_cases)
             });
             card
         })
@@ -361,11 +407,17 @@ pub fn build_overview(
             head: skill
                 .head()
                 .map(|head| (head.revision_id.clone(), head.number)),
+            quality: loaded
+                .get(&skill.resource_id)
+                .and_then(|loaded| loaded.as_ref().ok()?.facts.as_ref())
+                .map(|facts| facts.quality.clone())
+                .unwrap_or_default(),
         })
         .collect();
     EvalOverview {
         skills: cards,
         untested,
+        loads: BTreeMap::new(),
         trial_stats: TrialStats::default(),
         context: context.clone(),
     }
@@ -512,11 +564,11 @@ pub fn run_comparison(
     })?;
     let summary = summarize(&SummaryInput {
         quality: Vec::new(),
-        baseline_quality: None,
         security: SecurityLevel::None,
         idle_tokens: None,
         baseline_idle_tokens: None,
         runs,
+        measures: trial_measures(run.arms.iter().flat_map(|arm| &arm.trials)),
         initial_trials: crate::eval_run::RunDepth::Standard.most_per_case(),
     });
     Some(RunComparison {
@@ -611,18 +663,7 @@ impl<'a> Recorded<'a> {
     }
 
     fn counts(&self) -> ArmCounts {
-        let (input_tokens, output_tokens) =
-            self.trials.iter().fold((0, 0), |(input, output), trial| {
-                (
-                    input + trial.metrics.input_tokens.unwrap_or(0),
-                    output + trial.metrics.output_tokens.unwrap_or(0),
-                )
-            });
-        ArmCounts {
-            cases: self.case_counts(),
-            input_tokens,
-            output_tokens,
-        }
+        arm_counts(self.trials.iter().copied())
     }
 }
 
@@ -673,12 +714,21 @@ impl<'a> LatestArms<'a> {
 }
 
 fn counts(arm: &EvalArmRecord) -> ArmCounts {
-    let (input_tokens, output_tokens) = arm.tokens();
-    ArmCounts {
-        cases: arm.counts(),
-        input_tokens,
-        output_tokens,
+    arm_counts(&arm.trials)
+}
+
+/// The counts of `trials`, with whether the skill loaded in each.
+fn arm_counts<'t>(trials: impl IntoIterator<Item = &'t EvalTrialRecord>) -> ArmCounts {
+    let mut counts = ArmCounts::default();
+    for trial in trials {
+        counts.record(
+            &trial.case_id,
+            &trial.outcome,
+            &trial.metrics,
+            trial.skill_load(),
+        );
     }
+    counts
 }
 
 fn key(arm: &EvalArmRecord) -> ComparisonKey {
@@ -694,6 +744,7 @@ fn key(arm: &EvalArmRecord) -> ComparisonKey {
 struct HeadRuns {
     runs: Vec<HarnessRun>,
     ran_on: Vec<EvalRanOn>,
+    previous_ran_on: Vec<EvalRanOn>,
     ran_at_ms: Option<i64>,
     failures: Vec<EvalFailure>,
     tries: Vec<TryComparison>,
@@ -756,6 +807,13 @@ fn head_runs(
                 .map(|trial| (harness, &trial.case_id, &trial.outcome)),
         );
         let baseline = baseline_on(&harness);
+        if let Some(baseline) = &baseline {
+            read.previous_ran_on.push(EvalRanOn {
+                harness,
+                version: baseline.newest.harness_version.clone(),
+                model: baseline.newest.model.clone(),
+            });
+        }
         read.tries.extend(try_comparisons(
             &recorded,
             baseline.as_ref(),
@@ -804,7 +862,6 @@ fn history(
     skill: &EvalSkill,
     latest: &LatestArms<'_>,
     delivered: &dyn Fn(&RevisionId) -> Option<DeliveredDigest>,
-    quality_pct: u32,
     head: Option<(u32, u32)>,
 ) -> Vec<(u32, u32)> {
     let mut history: Vec<(u32, u32)> = skill
@@ -812,17 +869,18 @@ fn history(
         .iter()
         .rev()
         .filter_map(|version| {
-            let rates: Vec<(u32, u32)> = latest
-                .content(delivered(&version.revision_id).as_ref())?
+            let recorded = latest.content(delivered(&version.revision_id).as_ref())?;
+            let measures = trial_measures(
+                recorded
+                    .values()
+                    .flat_map(|recorded| recorded.trials.iter().copied()),
+            );
+            let counts: Vec<(CaseId, CaseCounts)> = recorded
                 .values()
-                .flat_map(|recorded| {
-                    recorded
-                        .case_counts()
-                        .into_values()
-                        .map(|counts| (counts.passes(), counts.tries()))
-                })
+                .flat_map(|recorded| recorded.case_counts())
                 .collect();
-            impact_pct(&rates).map(|impact| (version.number, score(impact, quality_pct)))
+            score_of(counts.iter().map(|(id, counts)| (id, *counts)), &measures)
+                .map(|score| (version.number, score))
         })
         .collect();
     if let Some((number, score)) = head
@@ -831,6 +889,14 @@ fn history(
         point.1 = score;
     }
     history
+}
+
+/// The measure each case of `trials` counts toward, by the kind each was recorded as.
+fn trial_measures<'t>(trials: impl IntoIterator<Item = &'t EvalTrialRecord>) -> CaseMeasures {
+    trials
+        .into_iter()
+        .map(|trial| (trial.case_id.clone(), Measure::of(trial.kind)))
+        .collect()
 }
 
 /// The tests the latest results of what delivered `delivered` passed every time, on any
@@ -932,16 +998,21 @@ fn card(
         suite,
         &run_on,
     );
+    // Each case's measure by the kind its trials were recorded as, the suite's own where it
+    // has the case.
+    let mut measures = trial_measures(arms.iter().flat_map(|latest| latest.arm.trials.iter()));
+    if let Some(suite) = suite {
+        measures.extend(case_measures(suite.cases()));
+    }
     let summary = summarize(&SummaryInput {
         quality: quality.clone(),
-        baseline_quality: None,
         security: facts.map_or(SecurityLevel::None, |facts| facts.security),
         idle_tokens: facts.and_then(|facts| facts.idle_tokens),
         baseline_idle_tokens: None,
         runs: read.runs,
+        measures: measures.clone(),
         initial_trials: crate::eval_run::RunDepth::Standard.most_per_case(),
     });
-    let quality_pct = summary.quality_pct;
     let head_point = head
         .as_ref()
         .zip(summary.score())
@@ -975,9 +1046,9 @@ fn card(
         head_regression_cases: passed_every_time(latest, delivered.as_ref()),
         resource_id: skill.resource_id.clone(),
         name: skill.name.clone(),
-        history: history(skill, latest, &delivered_by, quality_pct, head_point),
+        history: history(skill, latest, &delivered_by, head_point),
         repository: loaded.map_or_else(Vec::new, |loaded| {
-            repository_results(&loaded.committed, &versions, quality_pct)
+            repository_results(&loaded.committed, &versions, &measures)
         }),
         head,
         previous,
@@ -991,12 +1062,15 @@ fn card(
         summary,
         quality,
         ran_on: read.ran_on,
+        previous_ran_on: read.previous_ran_on,
         ran_at_ms: read.ran_at_ms,
         failures: read.failures,
         tries: read.tries,
         started_by_agent: None,
         took: None,
         latest_run: None,
+        update_check_unfinished: None,
+        update_check_failing: None,
         delivered,
         previous_delivered,
         run_on,
@@ -1007,28 +1081,26 @@ fn card(
     }
 }
 
-/// The committed results that name one of the skill's listed versions, scored with the head's
-/// Quality.
+/// The committed results that name one of the skill's listed versions, each case under its
+/// measure in `measures`.
 fn repository_results(
     committed: &[(String, EvalResultV1)],
     versions: &[(RevisionId, u32)],
-    quality_pct: u32,
+    measures: &CaseMeasures,
 ) -> Vec<RepositoryResult> {
     committed
         .iter()
         .filter_map(|(path, record)| {
             let (_, version) = versions.iter().find(|(id, _)| *id == record.revision_id)?;
-            let rates: Vec<(u32, u32)> = record
-                .cases
-                .values()
-                .map(|counts| (counts.passes(), counts.tries()))
-                .collect();
             Some(RepositoryResult {
                 version: *version,
                 harness: record.harness,
                 harness_version: record.harness_version.clone(),
                 model: record.model.clone(),
-                score: impact_pct(&rates).map(|impact| score(impact, quality_pct)),
+                score: score_of(
+                    record.cases.iter().map(|(id, counts)| (id, *counts)),
+                    measures,
+                ),
                 path: path.clone(),
                 ran_at: record.ran_at.clone(),
             })
@@ -1232,6 +1304,15 @@ mod tests {
         .remove(0)
     }
 
+    /// Six task cases, the fewest a measure's test can call better or worse, each run
+    /// `trials` times passing or not.
+    fn six(trials: usize, passed: bool) -> Vec<(&'static str, bool)> {
+        ["a", "b", "c", "d", "e", "f"]
+            .into_iter()
+            .flat_map(|case| std::iter::repeat_n((case, passed), trials))
+            .collect()
+    }
+
     /// An attempt's verdict is its cases against the run's other version; a run that tested
     /// no other version has none.
     #[test]
@@ -1242,15 +1323,25 @@ mod tests {
             &resource,
             2,
             vec![
-                arm(&published, &[("asks", false); 8]),
-                arm(&attempt, &[("asks", true); 8]),
+                arm(&published, &six(8, false)),
+                arm(&attempt, &six(8, true)),
             ],
         );
         assert_eq!(run_verdict(&better, &attempt), Some(ChangeVerdict::Better));
         assert_eq!(run_verdict(&better, &published), Some(ChangeVerdict::Worse));
-        let alone = run(&resource, 3, vec![arm(&attempt, &[("asks", true); 8])]);
+        let alone = run(&resource, 3, vec![arm(&attempt, &six(8, true))]);
         assert_eq!(run_verdict(&alone, &attempt), None);
         assert_eq!(run_verdict(&better, &revision('c')), None);
+        // One case alone can't decide a measure.
+        let one = run(
+            &resource,
+            4,
+            vec![
+                arm(&published, &[("asks", false); 8]),
+                arm(&attempt, &[("asks", true); 8]),
+            ],
+        );
+        assert_eq!(run_verdict(&one, &attempt), Some(ChangeVerdict::TooClose));
     }
 
     /// A run's comparison names the version the candidate was compared with and both scores,
@@ -1259,15 +1350,12 @@ mod tests {
     fn a_run_comparison_names_the_other_version_and_both_scores() {
         let (published, attempt) = (revision('a'), revision('b'));
         let resource = ResourceId::try_new("haiku").unwrap_or_else(|error| panic!("{error}"));
-        let mut outcomes = [("asks", true); 8];
+        let mut outcomes = six(8, true);
         outcomes[0].1 = false;
         let better = run(
             &resource,
             2,
-            vec![
-                arm(&published, &[("asks", false); 8]),
-                arm(&attempt, &outcomes),
-            ],
+            vec![arm(&published, &six(8, false)), arm(&attempt, &outcomes)],
         );
         let compared = run_comparison(&better, &attempt);
         assert_eq!(
@@ -1276,12 +1364,9 @@ mod tests {
                 .map(|compared| (compared.verdict, &compared.baseline)),
             Some((ChangeVerdict::Better, &published))
         );
-        let scores = compared.and_then(|compared| compared.scores);
-        assert!(
-            scores.is_some_and(|(before, after)| before < after),
-            "{scores:?}"
-        );
-        let alone = run(&resource, 3, vec![arm(&attempt, &[("asks", true); 8])]);
+        // 47 of 48 task trials (98) against none.
+        assert_eq!(compared.and_then(|compared| compared.scores), Some((0, 98)));
+        let alone = run(&resource, 3, vec![arm(&attempt, &six(8, true))]);
         assert_eq!(run_comparison(&alone, &attempt), None);
     }
 
@@ -1321,26 +1406,24 @@ mod tests {
         let runs = [run(
             &skill.resource_id,
             2,
-            vec![
-                arm(&old, &[("asks", true); 8]),
-                arm(&new, &[("asks", false); 8]),
-            ],
+            vec![arm(&old, &six(8, true)), arm(&new, &six(8, false))],
         )];
         let card = overview(&skill, &runs);
         assert_eq!(card.previous, Some((old, 1)));
-        assert_eq!(card.summary.status(), SummaryStatus::Down { points: 70 });
+        assert_eq!(card.summary.status(), SummaryStatus::Down { points: 100 });
         assert!(card.awaiting_decision());
         assert!(card.needs_you());
-        assert_eq!(card.history, [(1, 70), (2, 0)]);
+        assert_eq!(card.history, [(1, 100), (2, 0)]);
+        assert_eq!(card.failures.len(), 6, "each failing case once");
         assert_eq!(
-            card.failures,
-            [EvalFailure {
-                case_id: case_id("asks"),
+            card.failures[0],
+            EvalFailure {
+                case_id: case_id("a"),
                 harness: HarnessId::ClaudeCode,
                 outcome: failed(),
-            }]
+            }
         );
-        assert_eq!(card.tries.len(), 1, "one failing test, with its tries");
+        assert_eq!(card.tries.len(), 6, "each failing case, with its tries");
         assert_eq!(
             (card.tries[0].current.len(), card.tries[0].baseline.len()),
             (8, 8)
@@ -1355,13 +1438,10 @@ mod tests {
         let runs = [run(
             &skill.resource_id,
             2,
-            vec![
-                arm(&old, &[("asks", true); 8]),
-                arm(&new, &[("asks", false); 8]),
-            ],
+            vec![arm(&old, &six(8, true)), arm(&new, &six(8, false))],
         )];
         let card = overview(&skill, &runs);
-        assert_eq!(card.summary.status(), SummaryStatus::Down { points: 70 });
+        assert_eq!(card.summary.status(), SummaryStatus::Down { points: 100 });
         assert!(!card.awaiting_decision());
         assert!(!card.needs_you());
     }
@@ -1418,8 +1498,8 @@ mod tests {
         for runs in [[newer.clone(), older.clone()], [older, newer]] {
             let card = overview(&skill, &runs);
             assert_eq!(card.ran_at_ms, Some(9));
-            // Every try passed (impact 100) without Quality checks read.
-            assert_eq!(card.summary.score(), Some(70));
+            // Every trial passed: 100, whatever Quality says (none was read).
+            assert_eq!(card.summary.score(), Some(100));
             assert!(card.failures.is_empty());
             assert_eq!(card.head_regression_cases, [case_id("asks")]);
         }
@@ -1612,7 +1692,7 @@ mod tests {
                 harness: HarnessId::Codex,
                 harness_version: "0.140.0".to_owned(),
                 model: "gpt".to_owned(),
-                score: Some(70),
+                score: Some(100),
                 path: "evals/results/a.json".to_owned(),
                 ran_at: "2026-11-22T00:00:00Z".to_owned(),
             }]
@@ -1675,6 +1755,49 @@ mod tests {
         assert!(
             card_of(false).needs_you(),
             "their own unreadable eval needs them"
+        );
+    }
+
+    /// A skill with no eval carries its head's Quality checks, for the picker's suggestions;
+    /// one whose head wasn't read carries none.
+    #[test]
+    fn an_untested_skill_carries_its_heads_quality() {
+        let quality = vec![QualityResult {
+            check: crate::eval_scoring::QualityCheck::SaysWhen,
+            passed: false,
+        }];
+        let untested = |name: &str| EvalSkill {
+            has_suite: false,
+            ..skill(name, &[revision('a')])
+        };
+        let read = untested("haiku");
+        let loaded = BTreeMap::from([(
+            read.resource_id.clone(),
+            Ok(LoadedHead {
+                facts: Some(RevisionFacts {
+                    quality: quality.clone(),
+                    security: SecurityLevel::None,
+                    idle_tokens: None,
+                }),
+                ..LoadedHead::default()
+            }),
+        )]);
+        let overview = build_overview(
+            &[read, untested("unread")],
+            &LatestEvalResults::default(),
+            &loaded,
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &crate::eval_reuse::RunContext::default(),
+        );
+        let qualities: Vec<(&str, &[QualityResult])> = overview
+            .untested
+            .iter()
+            .map(|skill| (skill.name.as_str(), skill.quality.as_slice()))
+            .collect();
+        assert_eq!(
+            qualities,
+            [("haiku", quality.as_slice()), ("unread", &[][..])]
         );
     }
 }

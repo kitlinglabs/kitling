@@ -18,6 +18,7 @@ use domain::eval_suite::{CaseDigest, CaseId, DeliveredDigest, SuiteDigest, Trial
 use domain::harness::HarnessId;
 use domain::identifiers::{ResourceId, RevisionId};
 use engine::eval_estimate::{TrialStats, TrialStatsRow, TrialSums};
+use engine::eval_overview::RecentLoads;
 use engine::eval_records::{
     CheckSwitch, EvalArmRecord, EvalChecks, EvalRevision, EvalRunBegin, EvalRunEnd, EvalRunRecord,
     EvalSkill, EvalTrialRecord, EvalTrialWrite, EvalVersion, LatestEvalArm, LatestEvalResults,
@@ -763,6 +764,55 @@ impl LibraryStore {
             });
         }
         Ok(stats)
+    }
+
+    /// How many times each Resource was seen loaded (`resource_activity_events`) in the 7 and
+    /// the 30 days up to `now_ms`, as Usage counts a window ([`super::ActivityWindow`]: from
+    /// its cutoff to `now_ms`, both included). A Resource with no load in the 30 days is left
+    /// out.
+    ///
+    /// # Errors
+    ///
+    /// Returns a storage error, or an invalid-data error for a malformed identity.
+    pub fn recent_loads(
+        &self,
+        now_ms: i64,
+    ) -> Result<BTreeMap<ResourceId, RecentLoads>, LibraryError> {
+        let week = super::ActivityWindow::Days7.cutoff_ms(now_ms);
+        let month = super::ActivityWindow::Days30.cutoff_ms(now_ms);
+        let rows = self
+            .connection
+            .prepare_cached(
+                "SELECT resource_id,
+                        SUM(CASE WHEN observed_at_ms >= ?1 THEN 1 ELSE 0 END), COUNT(*)
+                 FROM resource_activity_events
+                 WHERE observed_at_ms >= ?2 AND observed_at_ms <= ?3
+                 GROUP BY resource_id",
+            )
+            .and_then(|mut statement| {
+                statement
+                    .query_map(params![week, month, now_ms], |row| {
+                        Ok((
+                            row.get::<_, String>(0)?,
+                            row.get::<_, i64>(1)?,
+                            row.get::<_, i64>(2)?,
+                        ))
+                    })?
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .map_err(|source| sqlite_error("read recent loads", source))?;
+        let count = |value: i64| u32::try_from(value).unwrap_or(u32::MAX);
+        rows.into_iter()
+            .map(|(resource, week, month)| {
+                Ok((
+                    ResourceId::try_new(resource).map_err(validation)?,
+                    RecentLoads {
+                        week: count(week),
+                        month: count(month),
+                    },
+                ))
+            })
+            .collect()
     }
 
     /// The skills whose head Revision has `evals/` cases or that have runs, by name, each with

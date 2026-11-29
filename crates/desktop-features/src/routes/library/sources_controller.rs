@@ -50,9 +50,15 @@ impl LibrarySessionController {
     }
 
     /// Keeps the sources current for `library`: read now, then whenever another window, the
-    /// command-line host, or the daily check changes them.
+    /// command-line host, or the daily check changes them. Its eval runs are followed with
+    /// them, for an update that waits on its check.
     pub(super) fn watch_sources(&self, library: &LibraryId, cx: &mut Context<Self>) {
         self.sources.update(cx, SourcesState::reset);
+        if let Some(handle) = self.request_handle() {
+            let runs = desktop_app::eval_runs::EvalRuns::for_library(&handle, cx);
+            self.sources
+                .update(cx, |sources, cx| sources.follow_eval_runs(runs, cx));
+        }
         let supervisor = cx.global::<ApplicationSupervisor>().handle();
         let Some(changes) = supervisor.watch_proposals(library) else {
             return;

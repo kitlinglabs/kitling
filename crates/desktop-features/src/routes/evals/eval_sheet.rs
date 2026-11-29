@@ -1,18 +1,21 @@
-//! The Add eval sheet's state and words (docs/evals-plan.md, Desktop): which cases each tab
-//! holds, what Save would write, and every line the sheet shows. Pure, so it is tested without
-//! a window; the view (`eval_sheet_view`) keeps one text field per case and reports each edit
-//! here.
+//! The Add eval sheet's state and words (docs/evals-plan.md, Desktop; E3 and E4): which cases
+//! each section of its one list holds, what Save would write, and every line the sheet shows.
+//! Pure, so it is tested without a window; the view (`eval_sheet_view`) keeps one text field
+//! per case and reports each edit here.
 //!
-//! A new eval is drafted from the skill's description; a skill that has cases opens them instead
-//! (edit mode), each kept with its id so Save leaves its files as they are and replaces only an
+//! A new eval is drafted from the skill's `SKILL.md` (E3); the person can write their own cases
+//! meanwhile, and drafted ones join them. A skill that has cases opens them instead (edit
+//! mode), each kept with its id so Save leaves its files as they are and replaces only an
 //! edited prompt (`domain::eval_suite_reader::suite_files`).
 
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use domain::eval_suite::{
-    CaseId, CaseKind, EvalCase, EvalSuite, Grader, ModelPins, TrialKind, TriggerExpectation,
+    CaseFixture, CaseId, CaseKind, EvalCase, EvalSuite, Grader, ModelPins, TrialKind,
+    TriggerExpectation,
 };
-use domain::eval_suite_reader::{DraftCase, DraftKind};
+use domain::eval_suite_reader::{DraftCase, DraftKind, FileCheck};
 use domain::harness::HarnessId;
 use domain::identifiers::ResourceId;
 use engine::eval_estimate::{
@@ -25,9 +28,10 @@ use runtime::preferences::eval_setup::EvalModel;
 use super::eval_setup::{ModelSlot, SetupProblem};
 use super::evals_presenters::{duration_range, trials};
 
-pub(super) const DRAFTED: &str = "Drafted from the description. Edit or remove any before saving.";
+pub(super) const DRAFTED: &str = "Drafted from SKILL.md. Edit or remove any before saving.";
 pub(super) const READING: &str = "Reading the skill…";
-pub(super) const DRAFTING: &str = "Drafting cases from the description…";
+pub(super) const TAKING_LONGER: &str = "Taking longer than usual.";
+pub(super) const WRITE_YOUR_OWN: &str = "Write your own cases";
 pub(super) const TRY_AGAIN: &str = "Try again";
 pub(super) const CANCEL: &str = "Cancel";
 pub(super) const SAVING: &str = "Saving…";
@@ -35,24 +39,63 @@ pub(super) const SAVE_AND_RUN_QUICK_CHECK: &str = "Save and run quick check";
 pub(super) const ADD_CASE: &str = "Add a case";
 pub(super) const ADD_TASK: &str = "Add a task";
 pub(super) const PASSES_WHEN: &str = "Passes when";
+/// The label beside the files a task starts from.
+pub(super) const FILES: &str = "Files";
+/// Under a new task's empty Passes when, once Save was pressed.
+pub(super) const PASSES_WHEN_EMPTY: &str = "Say what a good result does.";
 pub(super) const PROMPT_PLACEHOLDER: &str = "What someone would ask";
 pub(super) const PASSES_WHEN_PLACEHOLDER: &str = "One sentence a model checks the reply against";
 /// A saved task whose graders aren't one judged sentence: they are kept as written.
 pub(super) const OWN_GRADERS: &str = "Uses its own graders";
-/// The tabs' accessible name.
-pub(super) const TABS_LABEL: &str = "Kinds of case";
+
+/// How long drafting runs before the busy line shows its elapsed time.
+pub(super) const ELAPSED_AFTER: Duration = Duration::from_secs(5);
+/// How long drafting usually takes at most: past it, the sheet says it is taking longer.
+pub(super) const USUALLY_UNDER: Duration = Duration::from_secs(60);
 
 /// "Eval for frontend-design".
 pub(super) fn title(name: &str) -> String {
     format!("Eval for {name}")
 }
 
+/// The drafting busy line's accessible name, steady while its shown time ticks, so a screen
+/// reader announces it once; also what it shows before [`ELAPSED_AFTER`].
+pub(super) const DRAFTING: &str = "Drafting cases from SKILL.md…";
+
+/// The busy line while drafting: [`DRAFTING`], then from [`ELAPSED_AFTER`] on with the time it
+/// has taken, "Drafting cases from SKILL.md · 0:24".
+pub(super) fn drafting_line(elapsed: Duration) -> String {
+    if elapsed < ELAPSED_AFTER {
+        return DRAFTING.to_owned();
+    }
+    let seconds = elapsed.as_secs();
+    format!(
+        "Drafting cases from SKILL.md · {}:{:02}",
+        seconds / 60,
+        seconds % 60
+    )
+}
+
+/// The line under it: how long drafting usually takes and on what ("Usually under a minute,
+/// on Claude Code · haiku."), or [`TAKING_LONGER`] past [`USUALLY_UNDER`].
+pub(super) fn drafting_note(elapsed: Duration, model: Option<&str>) -> String {
+    if elapsed >= USUALLY_UNDER {
+        return TAKING_LONGER.to_owned();
+    }
+    model.map_or_else(
+        || "Usually under a minute.".to_owned(),
+        |model| {
+            format!(
+                "Usually under a minute, on {} · {model}.",
+                display_name(HarnessId::ClaudeCode)
+            )
+        },
+    )
+}
+
 /// Why the draft failed, with the reason the drafter gave.
 pub(super) fn draft_failed(reason: &str) -> String {
-    format!(
-        "Couldn't draft cases: {}. Write your own in the tabs below.",
-        sentence(reason)
-    )
+    format!("Couldn't draft cases: {}.", sentence(reason))
 }
 
 /// Why the skill couldn't be read for its eval.
@@ -84,17 +127,35 @@ pub(super) fn save_label(count: usize) -> String {
     }
 }
 
-/// A case's remove button's accessible name: "Remove case 2".
-pub(super) fn remove_label(position: usize) -> String {
-    format!("Remove case {}", position + 1)
+/// A case's remove button's accessible name: "Remove should-load case 2", "Remove task 1".
+pub(super) fn remove_label(section: CaseSection, position: usize) -> String {
+    format!("Remove {}", case_name(section, position))
 }
 
-/// A case's prompt field's accessible name: "Case 2", or "Task 2 prompt" on the Tasks tab.
-pub(super) fn prompt_label(tab: CaseTab, position: usize) -> String {
-    match tab {
-        CaseTab::Tasks => format!("Task {} prompt", position + 1),
-        CaseTab::Should | CaseTab::ShouldNot => format!("Case {}", position + 1),
+/// A case's prompt field's accessible name: "Should-load case 2", "Task 1 prompt".
+pub(super) fn prompt_label(section: CaseSection, position: usize) -> String {
+    let name = case_name(section, position);
+    match section {
+        CaseSection::Tasks => format!("{} prompt", capitalised(&name)),
+        CaseSection::Should | CaseSection::ShouldNot => capitalised(&name),
     }
+}
+
+/// "should-load case 2", "shouldn't-load case 1", "task 3".
+fn case_name(section: CaseSection, position: usize) -> String {
+    let number = position + 1;
+    match section {
+        CaseSection::Should => format!("should-load case {number}"),
+        CaseSection::ShouldNot => format!("shouldn't-load case {number}"),
+        CaseSection::Tasks => format!("task {number}"),
+    }
+}
+
+fn capitalised(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(chars).collect()
+    })
 }
 
 /// A task's Passes when field's accessible name: "Task 2 passes when".
@@ -102,16 +163,28 @@ pub(super) fn passes_when_label(position: usize) -> String {
     format!("Task {} passes when", position + 1)
 }
 
-/// One tab of the sheet: a kind of case.
+/// The files a task starts from, as its Files line shows them: "changes.patch, notes.md".
+pub(super) fn files_line(fixtures: &[CaseFixture]) -> Option<String> {
+    (!fixtures.is_empty()).then(|| {
+        fixtures
+            .iter()
+            .map(|fixture| fixture.path.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    })
+}
+
+/// One section of the sheet's list: a kind of case, named by what it passes on.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(super) enum CaseTab {
+pub(super) enum CaseSection {
     #[default]
     Should,
     ShouldNot,
     Tasks,
 }
 
-impl CaseTab {
+impl CaseSection {
+    /// In the list's order, which is also the keyboard's.
     pub(super) const ALL: [Self; 3] = [Self::Should, Self::ShouldNot, Self::Tasks];
 
     /// Its position among [`Self::ALL`].
@@ -123,30 +196,18 @@ impl CaseTab {
         }
     }
 
-    const fn name(self) -> &'static str {
+    /// Its heading, which says what its cases pass on: "Should load the skill".
+    pub(super) const fn name(self) -> &'static str {
         match self {
-            Self::Should => "Should trigger",
-            Self::ShouldNot => "Shouldn't trigger",
+            Self::Should => "Should load the skill",
+            Self::ShouldNot => "Shouldn't load it",
             Self::Tasks => "Tasks",
         }
     }
 
-    /// "Should trigger · 5", or only the name while it holds no case.
+    /// Its accessible name, with the cases Save writes of it: "Should load the skill, 5".
     pub(super) fn label(self, count: usize) -> String {
-        if count == 0 {
-            self.name().to_owned()
-        } else {
-            format!("{} · {count}", self.name())
-        }
-    }
-
-    /// The one grader a trigger tab's cases share; a task says its own.
-    pub(super) const fn grader(self) -> Option<&'static str> {
-        match self {
-            Self::Should => Some("Grader: the skill loads."),
-            Self::ShouldNot => Some("Grader: the skill doesn't load."),
-            Self::Tasks => None,
-        }
+        format!("{}, {count}", self.name())
     }
 
     /// The add button's label.
@@ -156,9 +217,18 @@ impl CaseTab {
             Self::Tasks => ADD_TASK,
         }
     }
+
+    /// The add button's accessible name, telling its section's apart.
+    pub(super) const fn add_accessible_label(self) -> &'static str {
+        match self {
+            Self::Should => "Add a case that should load the skill",
+            Self::ShouldNot => "Add a case that shouldn't load it",
+            Self::Tasks => ADD_TASK,
+        }
+    }
 }
 
-/// What a case passes on besides its tab.
+/// What a case passes on besides its section.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum PassesWhen {
     /// A trigger case: whether the skill loads.
@@ -176,112 +246,145 @@ pub(super) struct SheetCase {
     pub(super) id: Option<domain::eval_suite::CaseId>,
     pub(super) prompt: String,
     pub(super) passes_when: PassesWhen,
+    /// The files a task starts from: a drafted task's, written by Save, or a saved task's,
+    /// kept as they are.
+    pub(super) files: Vec<CaseFixture>,
+    /// A drafted task's checks on the files it leaves, written by Save beside its sentence.
+    checks: Vec<FileCheck>,
 }
 
 impl SheetCase {
-    const fn new(tab: CaseTab) -> Self {
+    const fn new(section: CaseSection) -> Self {
         Self {
             id: None,
             prompt: String::new(),
-            passes_when: match tab {
-                CaseTab::Tasks => PassesWhen::Sentence(String::new()),
-                CaseTab::Should | CaseTab::ShouldNot => PassesWhen::Trigger,
+            passes_when: match section {
+                CaseSection::Tasks => PassesWhen::Sentence(String::new()),
+                CaseSection::Should | CaseSection::ShouldNot => PassesWhen::Trigger,
             },
+            files: Vec::new(),
+            checks: Vec::new(),
         }
     }
 
     fn filled(&self) -> bool {
         !self.prompt.trim().is_empty()
     }
+
+    /// A new task with a prompt whose Passes when is empty: Save refuses it.
+    pub(super) fn lacks_passes_when(&self) -> bool {
+        self.filled()
+            && matches!(&self.passes_when, PassesWhen::Sentence(sentence) if sentence.trim().is_empty())
+    }
 }
 
-/// Every case of the sheet, by tab.
+/// Every case of the sheet, by section.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(super) struct SheetCases([Vec<SheetCase>; 3]);
 
 impl SheetCases {
-    /// The drafted cases, each in its tab, in the order drafted.
+    /// The drafted cases, each in its section, in the order drafted.
+    #[cfg(test)]
     pub(super) fn drafted(drafts: &[DraftCase]) -> Self {
         let mut cases = Self::default();
-        for draft in drafts {
-            let (tab, passes_when) = match &draft.kind {
-                DraftKind::ShouldLoad => (CaseTab::Should, PassesWhen::Trigger),
-                DraftKind::ShouldNotLoad => (CaseTab::ShouldNot, PassesWhen::Trigger),
-                DraftKind::Task { passes_when } => (
-                    CaseTab::Tasks,
-                    PassesWhen::Sentence(passes_when.clone().unwrap_or_default()),
-                ),
-            };
-            cases.0[tab.index()].push(SheetCase {
-                id: draft.id.clone(),
-                prompt: draft.prompt.clone(),
-                passes_when,
-            });
-        }
+        cases.append(drafts);
         cases
     }
 
     /// The suite's cases, each kept with its id: a trigger case by what it expects, a task with
-    /// its judged sentence when that is its one grader besides the skill loading.
+    /// its judged sentence when that is its one grader besides the skill loading, and the
+    /// files it starts from.
     pub(super) fn saved(suite: &EvalSuite) -> Self {
         let mut cases = Self::default();
         for case in suite.cases() {
-            let (tab, passes_when) = match &case.kind {
+            let (section, passes_when) = match &case.kind {
                 CaseKind::Trigger {
                     expect: TriggerExpectation::ShouldLoad,
-                } => (CaseTab::Should, PassesWhen::Trigger),
+                } => (CaseSection::Should, PassesWhen::Trigger),
                 CaseKind::Trigger {
                     expect: TriggerExpectation::ShouldNotLoad,
-                } => (CaseTab::ShouldNot, PassesWhen::Trigger),
+                } => (CaseSection::ShouldNot, PassesWhen::Trigger),
                 CaseKind::Task { graders } => (
-                    CaseTab::Tasks,
+                    CaseSection::Tasks,
                     PassesWhen::Kept(
                         judged_sentence(graders).unwrap_or_else(|| OWN_GRADERS.to_owned()),
                     ),
                 ),
             };
-            cases.0[tab.index()].push(SheetCase {
+            cases.0[section.index()].push(SheetCase {
                 id: Some(case.id.clone()),
                 prompt: case.prompt.clone(),
                 passes_when,
+                files: case.fixtures.clone(),
+                checks: Vec::new(),
             });
         }
         cases
     }
 
-    /// The cases written so far, then `drafts`, each in its tab.
-    fn with_drafted(&self, drafts: &[DraftCase]) -> Self {
-        let mut drafted = Self::drafted(drafts);
-        for (kept, added) in self.0.iter().zip(&mut drafted.0) {
-            let mut cases: Vec<SheetCase> =
-                kept.iter().filter(|case| case.filled()).cloned().collect();
-            cases.append(added);
-            *added = cases;
+    /// Adds `drafts` after the cases already in each section, in the order drafted.
+    pub(super) fn append(&mut self, drafts: &[DraftCase]) {
+        for draft in drafts {
+            let (section, passes_when, files, checks) = match &draft.kind {
+                DraftKind::ShouldLoad => (
+                    CaseSection::Should,
+                    PassesWhen::Trigger,
+                    Vec::new(),
+                    Vec::new(),
+                ),
+                DraftKind::ShouldNotLoad => (
+                    CaseSection::ShouldNot,
+                    PassesWhen::Trigger,
+                    Vec::new(),
+                    Vec::new(),
+                ),
+                DraftKind::Task {
+                    passes_when,
+                    fixtures,
+                    checks,
+                } => (
+                    CaseSection::Tasks,
+                    PassesWhen::Sentence(passes_when.clone().unwrap_or_default()),
+                    fixtures.clone(),
+                    checks.clone(),
+                ),
+            };
+            self.0[section.index()].push(SheetCase {
+                id: draft.id.clone(),
+                prompt: draft.prompt.clone(),
+                passes_when,
+                files,
+                checks,
+            });
         }
-        drafted
     }
 
-    pub(super) fn cases(&self, tab: CaseTab) -> &[SheetCase] {
-        &self.0[tab.index()]
+    pub(super) fn cases(&self, section: CaseSection) -> &[SheetCase] {
+        &self.0[section.index()]
     }
 
-    /// Adds an empty case to `tab` and returns its position.
-    pub(super) fn add(&mut self, tab: CaseTab) -> usize {
-        let cases = &mut self.0[tab.index()];
-        cases.push(SheetCase::new(tab));
+    /// Whether no section holds a case, filled or not.
+    pub(super) fn is_empty(&self) -> bool {
+        self.0.iter().all(Vec::is_empty)
+    }
+
+    /// Adds an empty case to `section` and returns its position.
+    pub(super) fn add(&mut self, section: CaseSection) -> usize {
+        let cases = &mut self.0[section.index()];
+        cases.push(SheetCase::new(section));
         cases.len() - 1
     }
 
-    /// Removes `tab`'s case at `position`; Save drops a saved one.
-    pub(super) fn remove(&mut self, tab: CaseTab, position: usize) {
-        let cases = &mut self.0[tab.index()];
+    /// Removes `section`'s case at `position`; Save drops a saved one.
+    pub(super) fn remove(&mut self, section: CaseSection, position: usize) {
+        let cases = &mut self.0[section.index()];
         if position < cases.len() {
             cases.remove(position);
         }
     }
 
-    pub(super) fn set_prompt(&mut self, tab: CaseTab, position: usize, prompt: &str) {
-        if let Some(case) = self.0[tab.index()].get_mut(position) {
+    pub(super) fn set_prompt(&mut self, section: CaseSection, position: usize, prompt: &str) {
+        if let Some(case) = self.0[section.index()].get_mut(position) {
             prompt.clone_into(&mut case.prompt);
         }
     }
@@ -291,41 +394,60 @@ impl SheetCases {
         if let Some(SheetCase {
             passes_when: PassesWhen::Sentence(held),
             ..
-        }) = self.0[CaseTab::Tasks.index()].get_mut(position)
+        }) = self.0[CaseSection::Tasks.index()].get_mut(position)
         {
             sentence.clone_into(held);
         }
     }
 
-    /// `tab`'s cases with a prompt: what Save writes of it.
-    pub(super) fn filled(&self, tab: CaseTab) -> usize {
-        self.cases(tab).iter().filter(|case| case.filled()).count()
+    /// `section`'s cases with a prompt: what Save writes of it.
+    pub(super) fn filled(&self, section: CaseSection) -> usize {
+        self.cases(section)
+            .iter()
+            .filter(|case| case.filled())
+            .count()
     }
 
     /// Every case with a prompt.
     pub(super) fn filled_total(&self) -> usize {
-        CaseTab::ALL.iter().map(|tab| self.filled(*tab)).sum()
+        CaseSection::ALL
+            .iter()
+            .map(|section| self.filled(*section))
+            .sum()
+    }
+
+    /// Whether a new task with a prompt has no Passes when.
+    pub(super) fn lacks_passes_when(&self) -> bool {
+        self.cases(CaseSection::Tasks)
+            .iter()
+            .any(SheetCase::lacks_passes_when)
     }
 
     /// What Save writes: every case with a prompt, trigger cases first, then tasks. A saved case
-    /// keeps its id; a new task without a sentence passes when the reply says something.
+    /// keeps its id and its files; a new task brings its sentence, files and checks.
     pub(super) fn drafts(&self) -> Vec<DraftCase> {
-        CaseTab::ALL
+        CaseSection::ALL
             .iter()
-            .flat_map(|tab| self.cases(*tab).iter().map(move |case| (*tab, case)))
+            .flat_map(|section| {
+                self.cases(*section)
+                    .iter()
+                    .map(move |case| (*section, case))
+            })
             .filter(|(_, case)| case.filled())
-            .map(|(tab, case)| DraftCase {
+            .map(|(section, case)| DraftCase {
                 id: case.id.clone(),
                 prompt: case.prompt.trim().to_owned(),
-                kind: match (tab, &case.passes_when) {
-                    (CaseTab::Should, _) => DraftKind::ShouldLoad,
-                    (CaseTab::ShouldNot, _) => DraftKind::ShouldNotLoad,
-                    (CaseTab::Tasks, PassesWhen::Sentence(sentence)) => DraftKind::Task {
+                kind: match (section, &case.passes_when) {
+                    (CaseSection::Should, _) => DraftKind::ShouldLoad,
+                    (CaseSection::ShouldNot, _) => DraftKind::ShouldNotLoad,
+                    (CaseSection::Tasks, PassesWhen::Sentence(sentence)) => DraftKind::Task {
                         passes_when: Some(sentence.trim().to_owned())
                             .filter(|sentence| !sentence.is_empty()),
+                        fixtures: case.files.clone(),
+                        checks: case.checks.clone(),
                     },
-                    (CaseTab::Tasks, PassesWhen::Trigger | PassesWhen::Kept(_)) => {
-                        DraftKind::Task { passes_when: None }
+                    (CaseSection::Tasks, PassesWhen::Trigger | PassesWhen::Kept(_)) => {
+                        DraftKind::judged(None)
                     }
                 },
             })
@@ -351,11 +473,12 @@ fn judged_sentence(graders: &[Grader]) -> Option<String> {
 /// Where the sheet is.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum SheetPhase {
-    /// Reading the skill's head: its description and any cases it has.
+    /// Reading the skill's head: its `SKILL.md` and any cases it has.
     Reading,
-    /// Claude Code drafts cases from the description; Cancel stops it.
+    /// Claude Code drafts cases from `SKILL.md` (E3), or the draft failed; Write your own
+    /// cases opens the list meanwhile, and Cancel stops it.
     Drafting,
-    /// The person edits the cases.
+    /// The person edits the list; a draft may still be on its way.
     Editing,
     /// Save submitted the new version and waits for the Library.
     Saving,
@@ -372,12 +495,12 @@ pub(super) enum AfterSave {
     RunQuickCheck,
 }
 
-/// What went wrong, shown over the tabs until the next try.
+/// What went wrong, shown over the list until the next try.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum SheetProblem {
     /// The skill couldn't be read; Try again reads it again. Nothing can be saved without it.
     Read(String),
-    /// Nothing was drafted; Try again drafts again, and the tabs stay editable.
+    /// Nothing was drafted; Try again drafts again, Write your own cases opens the list.
     Draft(String),
     /// Save made no version, in words; the edits stay.
     Save(String),
@@ -407,12 +530,16 @@ pub(super) struct SheetModel {
     pub(super) next_version: u32,
     pub(super) phase: SheetPhase,
     pub(super) problem: Option<SheetProblem>,
-    pub(super) tab: CaseTab,
     pub(super) cases: SheetCases,
     /// The cases as saved, in edit mode; Save waits for a change to them.
     saved: Option<SheetCases>,
-    /// Whether the cases shown were drafted.
+    /// Whether drafted cases joined the list.
     drafted: bool,
+    /// A draft is on its way.
+    pub(super) drafting: bool,
+    /// Save was pressed with a new task lacking its Passes when: each such task says so until
+    /// it has one.
+    pub(super) passes_when_checked: bool,
     /// The harnesses and models Save writes into `evals/config.toml`.
     pub(super) models: SheetModels,
     /// What the Save in flight does once it lands.
@@ -427,10 +554,11 @@ impl SheetModel {
             next_version: head_version.saturating_add(1),
             phase: SheetPhase::Reading,
             problem: None,
-            tab: CaseTab::default(),
             cases: SheetCases::default(),
             saved: None,
             drafted: false,
+            drafting: false,
+            passes_when_checked: false,
             models: SheetModels::default(),
             after_save: AfterSave::default(),
         }
@@ -460,32 +588,54 @@ impl SheetModel {
         }
     }
 
-    /// Try again after a failed draft: drafting starts again.
+    /// A draft starts (again, after Try again): the list stays open when it was.
     pub(super) fn draft_again(&mut self) {
         self.problem = None;
-        self.phase = SheetPhase::Drafting;
+        self.drafting = true;
+        if self.phase != SheetPhase::Editing {
+            self.phase = SheetPhase::Drafting;
+        }
     }
 
-    /// The draft answered. Drafted cases join any the person already wrote; a failure leaves
-    /// the tabs to fill by hand, with one empty case to start from.
-    pub(super) fn drafted(&mut self, drafted: Result<Vec<DraftCase>, String>) {
+    /// Write your own cases: the list opens now, with an empty case to start from when it holds
+    /// none, while any draft goes on. Returns that case's section and position.
+    pub(super) fn write_own(&mut self) -> Option<(CaseSection, usize)> {
         self.phase = SheetPhase::Editing;
+        if matches!(self.problem, Some(SheetProblem::Draft(_))) {
+            self.problem = None;
+        }
+        self.cases
+            .is_empty()
+            .then(|| (CaseSection::Should, self.cases.add(CaseSection::Should)))
+    }
+
+    /// The draft answered. Drafted cases join any the person already wrote, after them; a
+    /// failure says why, keeping the list as it is.
+    pub(super) fn drafted(&mut self, drafted: Result<Vec<DraftCase>, String>) {
+        self.drafting = false;
         match drafted {
             Ok(drafts) => {
                 self.problem = None;
                 self.drafted = true;
-                self.cases = self.cases.with_drafted(&drafts);
-            }
-            Err(reason) => {
-                self.problem = Some(SheetProblem::Draft(reason));
-                if CaseTab::ALL
-                    .iter()
-                    .all(|tab| self.cases.cases(*tab).is_empty())
-                {
-                    self.cases.add(self.tab);
+                self.cases.append(&drafts);
+                if self.phase == SheetPhase::Drafting {
+                    self.phase = SheetPhase::Editing;
                 }
             }
+            Err(reason) => self.problem = Some(SheetProblem::Draft(reason)),
         }
+    }
+
+    /// Save was pressed: whether it may go on. A new task with no Passes when stops it, and
+    /// from then on each such task says so until it has one.
+    pub(super) fn check_passes_when(&mut self) -> bool {
+        self.passes_when_checked = true;
+        !self.cases.lacks_passes_when()
+    }
+
+    /// Whether `case` shows [`PASSES_WHEN_EMPTY`] under its Passes when.
+    pub(super) fn says_passes_when_is_empty(&self, case: &SheetCase) -> bool {
+        self.passes_when_checked && case.lacks_passes_when()
     }
 
     /// Save was submitted, to do `after` once it lands.
@@ -516,16 +666,43 @@ impl SheetModel {
         (self.drafted && self.shows_cases()).then_some(DRAFTED)
     }
 
-    /// The busy line while reading or drafting.
-    pub(super) const fn busy(&self) -> Option<&'static str> {
-        match (self.phase, &self.problem) {
-            (SheetPhase::Reading, None) => Some(READING),
-            (SheetPhase::Drafting, _) => Some(DRAFTING),
-            _ => None,
+    /// The busy line as shown: while reading, and while a draft is on its way, `elapsed` into
+    /// it.
+    pub(super) fn busy(&self, elapsed: Duration) -> Option<String> {
+        if self.drafting {
+            Some(drafting_line(elapsed))
+        } else if self.phase == SheetPhase::Reading && self.problem.is_none() {
+            Some(READING.to_owned())
+        } else {
+            None
         }
     }
 
-    /// Whether the tabs and their cases show: once drafting ended, or the cases were read.
+    /// The busy line's accessible name: steady while the shown time ticks ([`DRAFTING`]).
+    pub(super) fn busy_label(&self) -> Option<&'static str> {
+        if self.drafting {
+            Some(DRAFTING)
+        } else if self.phase == SheetPhase::Reading && self.problem.is_none() {
+            Some(READING)
+        } else {
+            None
+        }
+    }
+
+    /// The line under the busy line while only the draft shows (E3): how long it usually takes
+    /// on `model`, Set up evals' drafting model, or that it is taking longer.
+    pub(super) fn drafting_note(&self, elapsed: Duration, model: Option<&str>) -> Option<String> {
+        (self.drafting && self.phase == SheetPhase::Drafting).then(|| drafting_note(elapsed, model))
+    }
+
+    /// Whether Write your own cases shows: while drafting, or after it failed, before the list
+    /// is open.
+    pub(super) const fn offers_write_own(&self) -> bool {
+        matches!(self.phase, SheetPhase::Drafting)
+    }
+
+    /// Whether the list of cases shows: once the person opened it, drafting ended, or the cases
+    /// were read.
     pub(super) const fn shows_cases(&self) -> bool {
         matches!(self.phase, SheetPhase::Editing | SheetPhase::Saving)
     }
@@ -536,7 +713,8 @@ impl SheetModel {
     }
 
     /// Whether Save can start: a case to write, nothing in flight, valid models, and in edit
-    /// mode a change to the cases or the models.
+    /// mode a change to the cases or the models. A missing Passes when doesn't turn it off:
+    /// pressing Save says what is missing.
     pub(super) fn can_save(&self) -> bool {
         self.phase == SheetPhase::Editing
             && self.save_count() > 0
@@ -544,9 +722,9 @@ impl SheetModel {
             && (self.saved.as_ref() != Some(&self.cases) || self.models.changed())
     }
 
-    /// `tab`'s label, counting the cases Save writes.
-    pub(super) fn tab_label(&self, tab: CaseTab) -> String {
-        tab.label(self.cases.filled(tab))
+    /// `section`'s accessible name, counting the cases Save writes.
+    pub(super) fn section_label(&self, section: CaseSection) -> String {
+        section.label(self.cases.filled(section))
     }
 }
 
@@ -728,7 +906,7 @@ impl SheetCases {
                 let (kind, judge_calls) = match &draft.kind {
                     DraftKind::ShouldLoad => (TrialKind::ShouldLoad, 0),
                     DraftKind::ShouldNotLoad => (TrialKind::ShouldNotLoad, 0),
-                    DraftKind::Task { passes_when } => (
+                    DraftKind::Task { passes_when, .. } => (
                         TrialKind::Task,
                         if passes_when.is_some() {
                             1

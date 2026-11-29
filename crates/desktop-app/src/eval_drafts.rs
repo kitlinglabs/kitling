@@ -1,15 +1,17 @@
 //! Who drafts an eval's cases (docs/evals-plan.md, the Add eval sheet): one [`EvalDrafts`] per
 //! app, beside [`crate::eval_runs::EvalRuns`].
 //!
-//! A draft is a read-only Claude Code run with no tools (`runtime::evals::draft_cases`). It
-//! blocks for up to a few minutes, so it runs on a thread of its own, never on an executor
-//! worker, and dropping its [`DraftCancel`] stops it. The verify sandbox and tests install
-//! another [`EvalDrafter`], so no process is ever spawned there.
+//! A draft is a read-only Claude Code run with no tools (`runtime::evals::draft_cases`) that
+//! reads the skill's description, `SKILL.md` body and invocation policy. It blocks for up to a
+//! few minutes, so it runs on a thread of its own, never on an executor worker, and dropping its
+//! [`DraftCancel`] stops it. The verify sandbox and tests install another [`EvalDrafter`], so no
+//! process is ever spawned there.
 
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use domain::eval_drafting::DraftSource;
 use domain::eval_suite_reader::DraftCase;
 use gpui::{App, AppContext as _, Global, Task};
 
@@ -19,17 +21,11 @@ pub type DraftResult = Result<Vec<DraftCase>, String>;
 /// Why nothing drafts or runs before Set up evals is saved.
 pub const NOT_SET_UP: &str = "evals aren't set up yet";
 
-/// Drafts cases for a skill from its description.
+/// Drafts cases for a skill from its `SKILL.md`.
 pub trait EvalDrafter {
-    /// Drafts cases for the skill `name` described by `description`; `cancel` is set once the
-    /// person no longer wants them.
-    fn draft(
-        &self,
-        name: String,
-        description: String,
-        cancel: Arc<AtomicBool>,
-        cx: &App,
-    ) -> Task<DraftResult>;
+    /// Drafts cases for the skill `source` describes; `cancel` is set once the person no longer
+    /// wants them.
+    fn draft(&self, source: DraftSource, cancel: Arc<AtomicBool>, cx: &App) -> Task<DraftResult>;
 }
 
 /// Stops its draft when dropped: Cancel, or closing the sheet.
@@ -68,21 +64,12 @@ impl EvalDrafts {
         cx.set_global(Self::new(Rc::new(SandboxDrafter)));
     }
 
-    /// Starts drafting cases for `name` from `description`, or `None` when no drafter is
+    /// Starts drafting cases for the skill `source` describes, or `None` when no drafter is
     /// installed. The draft stops once the returned [`DraftCancel`] is dropped.
-    pub fn start(
-        name: &str,
-        description: &str,
-        cx: &App,
-    ) -> Option<(Task<DraftResult>, DraftCancel)> {
+    pub fn start(source: &DraftSource, cx: &App) -> Option<(Task<DraftResult>, DraftCancel)> {
         let drafts = cx.try_global::<Self>()?.clone();
         let cancel = Arc::new(AtomicBool::new(false));
-        let task = drafts.0.draft(
-            name.to_owned(),
-            description.to_owned(),
-            Arc::clone(&cancel),
-            cx,
-        );
+        let task = drafts.0.draft(source.clone(), Arc::clone(&cancel), cx);
         Some((task, DraftCancel(cancel)))
     }
 }
@@ -91,13 +78,7 @@ impl EvalDrafts {
 struct ClaudeDrafter;
 
 impl EvalDrafter for ClaudeDrafter {
-    fn draft(
-        &self,
-        name: String,
-        description: String,
-        cancel: Arc<AtomicBool>,
-        cx: &App,
-    ) -> Task<DraftResult> {
+    fn draft(&self, source: DraftSource, cancel: Arc<AtomicBool>, cx: &App) -> Task<DraftResult> {
         let Some(setup) = crate::preference_writer::current_eval_setup(cx).0 else {
             return Task::ready(Err(NOT_SET_UP.to_owned()));
         };
@@ -107,9 +88,8 @@ impl EvalDrafter for ClaudeDrafter {
             .name("kitling-eval-draft".to_owned())
             .spawn(move || {
                 let environment = runtime::evals::EvalEnvironment::of_process();
-                let drafted =
-                    runtime::evals::draft_cases(&environment, &model, &name, &description, &cancel)
-                        .map_err(|error| error.to_string());
+                let drafted = runtime::evals::draft_cases(&environment, &model, &source, &cancel)
+                    .map_err(|error| error.to_string());
                 let _ = answer.send_blocking(drafted);
             });
         if let Err(error) = started {
@@ -130,26 +110,36 @@ struct SandboxDrafter;
 
 #[cfg(any(test, feature = "test-support", feature = "verify"))]
 impl EvalDrafter for SandboxDrafter {
-    fn draft(&self, name: String, _: String, _: Arc<AtomicBool>, cx: &App) -> Task<DraftResult> {
+    fn draft(&self, source: DraftSource, _: Arc<AtomicBool>, cx: &App) -> Task<DraftResult> {
         let fault = crate::verify_faults::VerifyFaults::current(cx)
             .and_then(|faults| faults.answer(crate::verify_faults::Read::DraftEval));
         fault.map_or_else(
-            || Task::ready(Ok(sandbox_cases(&name))),
+            || Task::ready(Ok(sandbox_cases(&source.name))),
             |answer| cx.background_spawn(async move { Err(answer.failure().await.detail) }),
         )
     }
 }
 
 /// The cases the sandbox drafts for `name`: five that should load it, five near misses and
-/// three tasks, as Claude Code drafts them.
+/// three tasks, each task with the files it starts from and a check on the files it leaves, as
+/// Claude Code drafts them.
 #[cfg(any(test, feature = "test-support", feature = "verify"))]
 #[must_use]
 pub fn sandbox_cases(name: &str) -> Vec<DraftCase> {
-    use domain::eval_suite_reader::DraftKind;
+    use domain::eval_suite::{CaseFixture, WorkspacePath};
+    use domain::eval_suite_reader::{DraftKind, FileCheck};
     let case = |prompt: String, kind| DraftCase {
         id: None,
         prompt,
         kind,
+    };
+    // Fixed, valid paths and patterns: a sandbox draft can't fail to build them.
+    let path = |path: &str| WorkspacePath::try_new(path).ok();
+    let fixture = |file: &str, content: &str| {
+        path(file).map(|path| CaseFixture {
+            path,
+            content: content.as_bytes().to_vec(),
+        })
     };
     let subject = name.to_lowercase();
     let mut cases: Vec<DraftCase> = [
@@ -173,30 +163,42 @@ pub fn sandbox_cases(name: &str) -> Vec<DraftCase> {
         .into_iter()
         .map(|prompt| case(prompt.to_owned(), DraftKind::ShouldNotLoad)),
     );
+    let tasks = [
+        (
+            format!("Do a {subject} of notes.md and write what you find to findings.md"),
+            "findings.md lists at least one finding about notes.md",
+            fixture(
+                "notes.md",
+                "# Release notes\n\nFixed the retry bug in fetch.ts.\nTODO: say which version.\n",
+            ),
+            path("findings.md").map(FileCheck::Exists),
+        ),
+        (
+            format!("Do a {subject} of the empty file blank.txt"),
+            "The reply says there is nothing to review",
+            fixture("blank.txt", ""),
+            None,
+        ),
+        (
+            format!("Summarise your {subject} of main.py in one paragraph"),
+            "The reply is one paragraph about main.py",
+            fixture("main.py", "def main():\n    print(\"hello\")\n"),
+            None,
+        ),
+    ];
     cases.extend(
-        [
-            (
-                format!("Do a {subject} of notes.md and write what you find to findings.md"),
-                "findings.md lists at least one finding about notes.md",
-            ),
-            (
-                format!("Do a {subject} of the empty file blank.txt"),
-                "The reply says there is nothing to review",
-            ),
-            (
-                format!("Summarise your {subject} of main.py in one paragraph"),
-                "The reply is one paragraph about main.py",
-            ),
-        ]
-        .into_iter()
-        .map(|(prompt, passes_when)| {
-            case(
-                prompt,
-                DraftKind::Task {
-                    passes_when: Some(passes_when.to_owned()),
-                },
-            )
-        }),
+        tasks
+            .into_iter()
+            .map(|(prompt, passes_when, fixture, check)| {
+                case(
+                    prompt,
+                    DraftKind::Task {
+                        passes_when: Some(passes_when.to_owned()),
+                        fixtures: fixture.into_iter().collect(),
+                        checks: check.into_iter().collect(),
+                    },
+                )
+            }),
     );
     cases
 }

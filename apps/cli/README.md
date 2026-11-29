@@ -142,7 +142,9 @@ and the eval loop's `eval_run` (with `dry_run`), `eval_status`, `eval_cancel`, `
 `eval_trial`, `eval_suite_get`, `eval_suite_save` and `eval_cases_draft`. Eval runs happen in the
 Kitling app, which must have the Library open, and need "Agents can run evals" in Settings →
 Agents. Each tool sends one or more protocol operations (`src/mcp/tools.rs` lists them), and
-results are `structuredContent` plus the same JSON as text.
+results are `structuredContent` plus the same JSON as text. A drafted task carries its `fixtures`
+(`[{path, content}]`) and `checks` (`file_exists` with a `path`, `files_match` with a `pattern`),
+and `eval_suite_save` takes a drafted case back as it came.
 A 2026 client that declares the `io.modelcontextprotocol/tasks` extension gets a started eval run
 back as a task (its id is the run id) and polls it with `tasks/get`; other clients use
 `eval_status`.

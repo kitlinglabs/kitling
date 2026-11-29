@@ -17,7 +17,9 @@ use engine::commands::{CommandResult, LibraryCommand};
 use engine::mutations::{LibraryMutation, MutationOutcome};
 use eval_runner::probe::HarnessSetup;
 use harnesses::{configuration::HarnessConfiguration, inventory::HarnessEnvironment};
-use protocol::evals::{EvalCaseInput, EvalCaseKind, EvalRunFields};
+use protocol::evals::{
+    EvalCaseInput, EvalCaseKind, EvalFileCheckDto, EvalFixtureDto, EvalRunFields,
+};
 use protocol::request::{Request, RequestEnvelope};
 use protocol::response::{ErrorCode, Response};
 use serde_json::{Value, json};
@@ -378,6 +380,7 @@ fn an_attempt_runs_against_the_published_version_and_its_spend_is_recorded() -> 
         &fixture.runtime,
         &std::collections::BTreeMap::new(),
         &engine::eval_reuse::RunContext::default(),
+        0,
     )?;
     let card = &overview.skills[0];
     let same_start = engine::eval_checks::EvalRunStart {
@@ -839,6 +842,8 @@ fn suite_saves_keep_held_out_and_the_users_cases_the_users() -> TestResult {
         prompt: prompt.to_owned(),
         kind: EvalCaseKind::ShouldNotLoad,
         passes_when: None,
+        fixtures: Vec::new(),
+        checks: Vec::new(),
         held_out,
     };
     let before = suite(CLAUDE)?;
@@ -963,6 +968,8 @@ fn an_agent_never_runs_a_suite_it_wrote_alone() -> TestResult {
                 prompt: "Write a haiku.".to_owned(),
                 kind: EvalCaseKind::ShouldLoad,
                 passes_when: None,
+                fixtures: Vec::new(),
+                checks: Vec::new(),
                 held_out: false,
             }],
             remove: Vec::new(),
@@ -1048,6 +1055,8 @@ fn a_result_says_when_the_suite_changed_since_the_agents_previous_run() -> TestR
                 prompt: "Write a haiku about frost.".to_owned(),
                 kind: EvalCaseKind::ShouldLoad,
                 passes_when: None,
+                fixtures: Vec::new(),
+                checks: Vec::new(),
                 held_out: false,
             }],
             remove: Vec::new(),
@@ -1164,7 +1173,8 @@ fn drafts_and_runs_wait_for_set_up_evals() -> TestResult {
 }
 
 /// Drafting asks Claude Code (its stand-in here) and saves nothing; it counts against the day's
-/// budget as one trial, since a drafting question reports no usage.
+/// budget as one trial, since a drafting question reports no usage. haiku-writer leaves model
+/// invocation off, so only the user invokes it: no drafted case should load it.
 #[test]
 fn drafted_cases_save_nothing_and_count_against_the_budget() -> TestResult {
     let fixture = sealed_library()?;
@@ -1183,7 +1193,6 @@ fn drafted_cases_save_nothing_and_count_against_the_budget() -> TestResult {
     assert_eq!(
         drafted["cases"],
         json!([
-            { "prompt": "Write a haiku about tea.", "kind": "should_load" },
             { "prompt": "Fix my build.", "kind": "should_not_load" },
             {
                 "prompt": "Write haiku.md",
@@ -1207,6 +1216,174 @@ fn drafted_cases_save_nothing_and_count_against_the_budget() -> TestResult {
         suite["etag"],
         fixture.published.as_str(),
         "nothing was saved"
+    );
+    Ok(())
+}
+
+/// A drafted task carries its starting files and file checks over the wire, and saving the
+/// draft as it came writes them: the fixtures under `evals/<case>/fixtures/` and the checks as
+/// graders after the judged sentence. An unsafe path, an invalid pattern, files on a
+/// should-load case, or too many fixtures are refused naming the case and field.
+#[test]
+#[allow(clippy::too_many_lines)] // One draft, one save, then each refusal in turn.
+fn drafted_task_files_and_checks_save_with_the_task() -> TestResult {
+    let fixture = sealed_library()?;
+    let answer = r#"{"type":"result","structured_output":{"should":[],"should_not":[],"tasks":[{"prompt":"Write poem.md from notes.md","passes_when":"poem.md holds a haiku","fixtures":[{"path":"notes/rain.md","content":"It rained all day.\n"}],"checks":[{"kind":"file_exists","path":"poem.md"},{"kind":"files_match","pattern":"(?i)rain"}]}]}}"#;
+    let body =
+        format!("case \"$*\" in *'--model opus'*--json-schema*) printf '%s\\n' '{answer}';; esac");
+    let host = host(&fixture, &body, settings(false))?;
+    let drafted = ok(send(
+        &host,
+        CLAUDE,
+        Request::EvalCasesDraft {
+            skill: "haiku-writer".to_owned(),
+        },
+    ))?;
+    assert_eq!(
+        drafted["cases"],
+        json!([{
+            "prompt": "Write poem.md from notes.md",
+            "kind": "task",
+            "passes_when": "poem.md holds a haiku",
+            "fixtures": [{ "path": "notes/rain.md", "content": "It rained all day.\n" }],
+            "checks": [
+                { "kind": "file_exists", "path": "poem.md" },
+                { "kind": "files_match", "pattern": "(?i)rain" },
+            ],
+        }])
+    );
+
+    let suite = ok(send(
+        &host,
+        CLAUDE,
+        Request::EvalSuiteGet {
+            skill: "haiku-writer".to_owned(),
+        },
+    ))?;
+    let etag = suite["etag"].as_str().unwrap_or_default().to_owned();
+    let save = |cases: Vec<EvalCaseInput>| {
+        send(
+            &host,
+            CLAUDE,
+            Request::EvalSuiteSave {
+                skill: "haiku-writer".to_owned(),
+                if_match: etag.clone(),
+                cases,
+                remove: Vec::new(),
+            },
+        )
+    };
+    // The drafted cases go back exactly as they came.
+    let task: Vec<EvalCaseInput> = serde_json::from_value(drafted["cases"].clone())?;
+    let refused = |cases: Vec<EvalCaseInput>| {
+        let response = save(cases);
+        assert_eq!(code(&response), Some(ErrorCode::Usage), "{response:?}");
+        response.error.map(|error| error.message)
+    };
+    let with = |change: &dyn Fn(&mut EvalCaseInput)| {
+        let mut case = task[0].clone();
+        change(&mut case);
+        vec![task[0].clone(), case]
+    };
+    assert_eq!(
+        refused(with(&|case| case.fixtures[0].path = "../escape".to_owned())).as_deref(),
+        Some("cases[1].fixtures[0].path: \"../escape\" is not a path inside the workspace")
+    );
+    assert_eq!(
+        refused(with(&|case| case.fixtures.push(case.fixtures[0].clone()))).as_deref(),
+        Some("cases[1].fixtures[1].path: \"notes/rain.md\" is already a fixture of this case")
+    );
+    let bad_pattern = refused(with(&|case| {
+        case.checks[1] = EvalFileCheckDto::FilesMatch {
+            pattern: "(".to_owned(),
+        };
+    }));
+    assert!(
+        bad_pattern
+            .as_deref()
+            .is_some_and(|message| message
+                .starts_with("cases[1].checks[1].pattern: `(` isn't a valid pattern")),
+        "{bad_pattern:?}"
+    );
+    assert_eq!(
+        refused(with(&|case| {
+            case.kind = EvalCaseKind::ShouldLoad;
+            case.passes_when = None;
+        }))
+        .as_deref(),
+        Some(
+            "cases[1]: fixtures and checks are for a task case; a should_load or \
+             should_not_load case is graded on whether the skill loads"
+        )
+    );
+    assert_eq!(
+        refused(with(&|case| {
+            case.fixtures = (0..=protocol::evals::MAX_CASE_FIXTURES)
+                .map(|index| EvalFixtureDto {
+                    path: format!("notes/{index}.md"),
+                    content: String::new(),
+                })
+                .collect();
+        }))
+        .as_deref(),
+        Some("cases[1].fixtures: a task has at most 20 fixtures; got 21")
+    );
+    assert_eq!(
+        refused(with(&|case| {
+            case.fixtures[0].content = "x".repeat(protocol::evals::MAX_FIXTURE_BYTES + 1);
+        }))
+        .as_deref(),
+        Some("cases[1].fixtures[0].content: a fixture is at most 65536 bytes; got 65537")
+    );
+
+    let saved = ok(save(task))?;
+    let id = saved["added"][0].as_str().ok_or("the task's id")?;
+    assert_eq!(id, "write-poem-md-from-notes-md", "{saved}");
+    let after = ok(send(
+        &host,
+        CLAUDE,
+        Request::EvalSuiteGet {
+            skill: "haiku-writer".to_owned(),
+        },
+    ))?;
+    let graders = after["cases"]
+        .as_array()
+        .and_then(|cases| cases.iter().find(|case| case["id"] == id))
+        .map(|case| case["graders"].clone());
+    assert_eq!(
+        graders,
+        Some(json!([
+            "(model-judged) poem.md holds a haiku",
+            "`poem.md` exists",
+            "the files matches /(?i)rain/",
+        ]))
+    );
+    let CommandResult::EvalRevision { revision } = execute(
+        &fixture.runtime,
+        LibraryCommand::ReadEvalRevision {
+            generation: generation(&fixture.runtime)?,
+            resource_id: fixture.resource_id.clone(),
+            revision_id: RevisionId::try_new(saved["etag"].as_str().unwrap_or_default())?,
+        },
+    )?
+    else {
+        return Err("the read answered with another result".into());
+    };
+    let fixtures: Vec<(&str, &[u8])> = revision
+        .files
+        .iter()
+        .filter(|(file, _)| {
+            file.relative_path
+                .starts_with(&format!("evals/{id}/fixtures/"))
+        })
+        .map(|(file, bytes)| (file.relative_path.as_str(), bytes.as_slice()))
+        .collect();
+    assert_eq!(
+        fixtures,
+        [(
+            "evals/write-poem-md-from-notes-md/fixtures/notes/rain.md",
+            b"It rained all day.\n".as_slice()
+        )]
     );
     Ok(())
 }

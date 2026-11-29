@@ -924,6 +924,37 @@ pub(crate) fn follow_banner(
             true,
             false,
         ),
+        FollowState::Paused(PauseReason::Unfinished) => (
+            UPDATES_PAUSED,
+            format!("An update from {source} couldn't finish its check, so it wasn't applied."),
+            false,
+            true,
+        ),
+        // A trial that never finishes counts as failed: the update waits for the person.
+        FollowState::UpdateWaiting(WaitingBecause::Paused(PauseReason::Unfinished)) => (
+            UPDATE_AVAILABLE,
+            format!("{source}'s update couldn't finish its check in Evals, so it wasn't applied."),
+            true,
+            false,
+        ),
+        FollowState::Paused(PauseReason::TooClose) => (
+            UPDATES_PAUSED,
+            format!(
+                "An update from {source} tested lower, too close to call, so it wasn't applied."
+            ),
+            false,
+            true,
+        ),
+        // Updates stay safe: a result that moved down without a certain answer waits for the
+        // person.
+        FollowState::UpdateWaiting(WaitingBecause::Paused(PauseReason::TooClose)) => (
+            UPDATE_AVAILABLE,
+            format!(
+                "{source}'s update tested lower in Evals, too close to call, so it wasn't applied."
+            ),
+            true,
+            false,
+        ),
         FollowState::UpdateWaiting(WaitingBecause::Paused(PauseReason::Checking)) => (
             UPDATE_AVAILABLE,
             format!("{source} has an update. Evals is testing it before it applies."),

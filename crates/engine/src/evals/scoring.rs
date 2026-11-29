@@ -1,15 +1,18 @@
 //! A skill's score out of 100, built from parts the user can open (docs/evals-plan.md, Scoring).
 //!
-//! Score = 70% Impact + 30% Quality. Security sits beside it and is never averaged in, because
-//! good results don't make a risky skill safe. Scores are computed when read, never stored, so a
-//! change of weights changes every score consistently.
+//! Score = half Triggers + half Task, each the share of graded trials of that kind that passed
+//! ("27 of 30 right", "8 of 9 trials"). An eval with only one kind scores on that kind and says
+//! so. Quality is advice beside the score, never in it, and Security sits beside it too:
+//! good results don't make a risky skill safe. Scores are computed when read, never stored, so
+//! a change of weights changes every score consistently.
 
 use domain::trust::TrustFlagKind;
 
-/// Impact's share of the score, in percent: whether the skill works matters most.
-pub const IMPACT_WEIGHT: u32 = 70;
-/// Quality's share of the score, in percent: following best practice helps, but less.
-pub const QUALITY_WEIGHT: u32 = 30;
+/// Triggers' share of the score, in percent: loading when it should and only then.
+pub const TRIGGERS_WEIGHT: u64 = 50;
+/// Task's share of the score, in percent: doing the job once loaded. Half each, because a
+/// skill that never loads helps no one and one that loads and fails helps no one either.
+pub const TASK_WEIGHT: u64 = 50;
 
 /// The lowest score of each band.
 pub const SCORE_BAND_GREAT: u32 = 90;
@@ -247,37 +250,89 @@ fn markdown_links(markdown: &str) -> Vec<String> {
     links
 }
 
-/// The share of tries that passed, averaged over (case, harness) pairs, as a percentage.
-///
-/// `rates` holds `(passes, tries)` for each pair with at least one graded try.
-#[must_use]
-pub fn impact_pct(rates: &[(u32, u32)]) -> Option<u32> {
-    let graded: Vec<(u32, u32)> = rates
-        .iter()
-        .copied()
-        .filter(|(_, tries)| *tries > 0)
-        .collect();
-    if graded.is_empty() {
-        return None;
-    }
-    let sum: f64 = graded
-        .iter()
-        .map(|(passes, tries)| f64::from(*passes) / f64::from(*tries))
-        .sum();
-    let count = f64::from(u32::try_from(graded.len()).unwrap_or(u32::MAX));
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "0..=100"
-    )]
-    let pct = (sum / count * 100.0).round().clamp(0.0, 100.0) as u32;
-    Some(pct)
+/// The graded trials of one kind that passed, pooled over cases and harnesses: "27 of 30".
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PassRate {
+    passes: u32,
+    /// Never zero.
+    tries: u32,
 }
 
-/// `round(0.7 × Impact + 0.3 × Quality)`.
+impl PassRate {
+    /// `passes` of `tries`; `None` without a graded trial.
+    #[must_use]
+    pub fn of(passes: u32, tries: u32) -> Option<Self> {
+        (tries > 0).then(|| Self {
+            passes: passes.min(tries),
+            tries,
+        })
+    }
+
+    /// Every graded trial of `counts`, pooled; `None` when none was graded.
+    #[must_use]
+    pub fn pooled(
+        counts: impl IntoIterator<Item = domain::eval_result::CaseCounts>,
+    ) -> Option<Self> {
+        let (passes, tries) = counts
+            .into_iter()
+            .fold((0_u32, 0_u32), |(passes, tries), counts| {
+                (
+                    passes.saturating_add(counts.passes()),
+                    tries.saturating_add(counts.tries()),
+                )
+            });
+        Self::of(passes, tries)
+    }
+
+    #[must_use]
+    pub const fn passes(self) -> u32 {
+        self.passes
+    }
+
+    #[must_use]
+    pub const fn tries(self) -> u32 {
+        self.tries
+    }
+
+    /// The share in whole percent, rounded half up.
+    #[must_use]
+    pub const fn pct(self) -> u32 {
+        let (passes, tries) = (self.passes as u64, self.tries as u64);
+        // At most 100, so it fits.
+        #[expect(clippy::cast_possible_truncation, reason = "0..=100")]
+        let pct = ((200 * passes + tries) / (2 * tries)) as u32;
+        pct
+    }
+}
+
+/// Which kinds of case a score is built from.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ScoreFrom {
+    Both,
+    /// The eval has no task case with a graded trial: "Score from triggers only."
+    TriggersOnly,
+    /// The eval has no trigger case with a graded trial: "Score from tasks only."
+    TaskOnly,
+}
+
+/// `round(0.5 × Triggers + 0.5 × Task)` out of 100, from the exact shares (27 of 30 and 8 of
+/// 9 make 89, not the 90 their rounded percentages would); a kind with no graded trial leaves
+/// the score to the other. `None` when neither has one.
 #[must_use]
-pub const fn score(impact_pct: u32, quality_pct: u32) -> u32 {
-    (IMPACT_WEIGHT * impact_pct + QUALITY_WEIGHT * quality_pct + 50) / 100
+pub fn score(triggers: Option<PassRate>, task: Option<PassRate>) -> Option<(u32, ScoreFrom)> {
+    let exact = |rate: PassRate| (u64::from(rate.passes), u64::from(rate.tries));
+    let (numerator, denominator, from) = match (triggers.map(exact), task.map(exact)) {
+        (Some((t_passes, t_tries)), Some((k_passes, k_tries))) => (
+            TRIGGERS_WEIGHT * t_passes * k_tries + TASK_WEIGHT * k_passes * t_tries,
+            t_tries * k_tries,
+            ScoreFrom::Both,
+        ),
+        (Some((passes, tries)), None) => (100 * passes, tries, ScoreFrom::TriggersOnly),
+        (None, Some((passes, tries))) => (100 * passes, tries, ScoreFrom::TaskOnly),
+        (None, None) => return None,
+    };
+    let rounded = (2 * numerator + denominator) / (2 * denominator);
+    Some((u32::try_from(rounded).unwrap_or(100).min(100), from))
 }
 
 /// Impact with the skill against the same tests with nothing delivered.
@@ -339,20 +394,38 @@ pub struct RevisionFacts {
 mod tests {
     use super::*;
 
+    fn rate(passes: u32, tries: u32) -> Option<PassRate> {
+        PassRate::of(passes, tries)
+    }
+
     #[test]
-    fn score_and_bands_follow_the_weights() {
-        assert_eq!(score(100, 90), 97);
-        assert_eq!(score(80, 100), 86);
+    fn the_score_is_triggers_and_task_half_each() {
+        let table = [
+            // The wireframe's E10: 27 of 30 (90%) and 8 of 9 (88.9%) make 89.4.
+            (rate(27, 30), rate(8, 9), Some((89, ScoreFrom::Both))),
+            (rate(30, 30), rate(0, 9), Some((50, ScoreFrom::Both))),
+            // 0.5 × 1/3 + 0.5 × 2/3 = 50 exactly.
+            (rate(1, 3), rate(2, 3), Some((50, ScoreFrom::Both))),
+            // 0.5 × 1/2 + 0.5 × 2/3 = 58.33.
+            (rate(1, 2), rate(2, 3), Some((58, ScoreFrom::Both))),
+            // 0.5 × 1/8 + 0.5 × 0 = 6.25.
+            (rate(1, 8), rate(0, 4), Some((6, ScoreFrom::Both))),
+            (rate(9, 10), None, Some((90, ScoreFrom::TriggersOnly))),
+            // 2 of 3 is 66.7: rounds up.
+            (None, rate(2, 3), Some((67, ScoreFrom::TaskOnly))),
+            (None, None, None),
+        ];
+        for (triggers, task, want) in table {
+            assert_eq!(score(triggers, task), want, "{triggers:?} {task:?}");
+        }
+        assert_eq!(PassRate::of(1, 0), None);
+        assert_eq!(rate(1, 2).map(PassRate::pct), Some(50));
+        assert_eq!(rate(2, 3).map(PassRate::pct), Some(67));
+        assert_eq!(rate(1, 8).map(PassRate::pct), Some(13));
         assert_eq!(ScoreBand::of(97), ScoreBand::Great);
         assert_eq!(ScoreBand::of(86), ScoreBand::Good);
         assert_eq!(ScoreBand::of(50), ScoreBand::NeedsWork);
         assert_eq!(ScoreBand::of(49), ScoreBand::Poor);
-    }
-
-    #[test]
-    fn impact_averages_pass_shares_over_graded_pairs() {
-        assert_eq!(impact_pct(&[(3, 3), (1, 3), (0, 0)]), Some(67));
-        assert_eq!(impact_pct(&[(0, 0)]), None);
     }
 
     #[test]

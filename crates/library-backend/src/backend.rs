@@ -772,6 +772,27 @@ impl LibraryBackend for SqliteLibraryBackend {
             .map(OperationResult::Completed)
     }
 
+    fn read_recent_loads(
+        &mut self,
+        _library: &LibraryId,
+        now_ms: i64,
+        operation: &OperationContext,
+    ) -> Result<
+        OperationResult<
+            std::collections::BTreeMap<
+                domain::identifiers::ResourceId,
+                engine::eval_overview::RecentLoads,
+            >,
+        >,
+        Self::Error,
+    > {
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        self.with_index_store(|store| store.recent_loads(now_ms))
+            .map(OperationResult::Completed)
+    }
+
     fn read_harness_models_seen(
         &mut self,
         _library: &LibraryId,

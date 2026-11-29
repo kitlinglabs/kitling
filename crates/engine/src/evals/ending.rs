@@ -4,7 +4,7 @@
 //! The runtime runs the child and reports how it ended; this module decides what that means,
 //! so the rules are tested without a process.
 
-use domain::eval_result::{InfrastructureReason, TrialOutcome};
+use domain::eval_result::{GraderFailure, InfrastructureReason, TrialOutcome};
 use domain::eval_suite::CaseKind;
 
 use crate::eval_trial::{TrialEvent, TrialObservation};
@@ -42,8 +42,11 @@ pub struct ErrorPhrases<'a> {
 ///
 /// A trigger trial (`kind`) whose harness started is graded however it ended (its turn cap,
 /// its timeout, or an exit mid-turn): it didn't load the skill in time, which is its answer.
-/// Not logged in, a usage limit, an unknown model, a crash before the harness started, and
-/// cancelling stay infrastructure.
+/// A task trial whose harness started (it emitted any event) and didn't finish its turn fails
+/// with the reason, under [`UNFINISHED_CHECK`]: "didn't finish within 300 s", "stopped with
+/// exit code 1". A trial that never finishes counts as failed, so a hang never passes. Not
+/// logged in, a usage limit, an unknown model, a crash or timeout before the harness started,
+/// and cancelling stay infrastructure.
 #[must_use]
 pub fn classify(
     kind: &CaseKind,
@@ -98,19 +101,26 @@ pub fn classify(
             });
         }
     }
-    let started = observation
-        .events
-        .iter()
-        .any(|event| matches!(event, TrialEvent::Started { .. }));
-    let decided_by_ending = matches!(kind, CaseKind::Trigger { .. }) && started;
+    let started = !observation.events.is_empty();
+    let task = matches!(kind, CaseKind::Task { .. });
+    let unfinished = |observed: String| {
+        Some(TrialOutcome::Fail {
+            failed: vec![GraderFailure {
+                check: UNFINISHED_CHECK.to_owned(),
+                observed,
+            }],
+        })
+    };
     match ending {
         ChildEnding::Cancelled => infrastructure(InfrastructureReason::Cancelled),
-        ChildEnding::TimedOut { seconds } if !turn_ended && !decided_by_ending => {
+        _ if turn_ended => None,
+        ChildEnding::TimedOut { seconds } if !started => {
             infrastructure(InfrastructureReason::TimedOut { seconds })
         }
-        ChildEnding::Exited { exit_code }
-            if !turn_ended && !decided_by_ending && observation.harness_error().is_none() =>
-        {
+        ChildEnding::TimedOut { seconds } if task => {
+            unfinished(format!("didn't finish within {seconds} s"))
+        }
+        ChildEnding::Exited { exit_code } if !started && observation.harness_error().is_none() => {
             let detail = stderr
                 .lines()
                 .rev()
@@ -121,9 +131,18 @@ pub fn classify(
                 );
             infrastructure(InfrastructureReason::Crashed { exit_code, detail })
         }
+        ChildEnding::Exited { exit_code } if task && observation.harness_error().is_none() => {
+            unfinished(exit_code.map_or_else(
+                || "stopped by a signal".to_owned(),
+                |code| format!("stopped with exit code {code}"),
+            ))
+        }
         _ => None,
     }
 }
+
+/// The check a started task trial that didn't finish its turn fails.
+pub const UNFINISHED_CHECK: &str = "the trial finishes";
 
 /// Whether a trial of a case of `kind` already has its answer and can stop: a trigger trial
 /// stops as soon as the skill loads or the first reply ends without it.
@@ -200,12 +219,7 @@ mod tests {
 
     #[test]
     fn a_trigger_trial_that_started_reads_its_ending_as_loaded_or_not() {
-        use domain::eval_result::{Arm, GraderFailure};
-        use domain::identifiers::RevisionId;
-        let arm = Arm::Revision(
-            RevisionId::try_new(format!("sha256:{}", "a".repeat(64)))
-                .unwrap_or_else(|error| panic!("{error:?}: valid")),
-        );
+        use domain::eval_result::GraderFailure;
         let started = TrialEvent::Started { model: None };
         let loaded = TrialEvent::SkillLoaded {
             name: "haiku".to_owned(),
@@ -310,7 +324,7 @@ mod tests {
                 &observation,
                 phrases(&login_errors()),
             )
-            .unwrap_or_else(|| crate::eval_trial::grade(&case, &arm, &observation));
+            .unwrap_or_else(|| crate::eval_trial::grade(&case, &observation));
             assert_eq!(
                 outcome, expected,
                 "{expect:?} {ending:?} {stderr:?} {events:?}"
@@ -553,6 +567,66 @@ mod tests {
         ];
         for (kind, events, expected) in cases {
             assert_eq!(decided(kind, &events), expected, "{kind:?} {events:?}");
+        }
+    }
+
+    /// The trial that started and didn't finish: graded as failed with its reason, so a hang
+    /// never passes. Before the harness started, the same endings say nothing about the skill.
+    #[test]
+    fn a_started_task_trial_that_doesnt_finish_fails_with_its_reason() {
+        let started = || TrialObservation {
+            events: vec![TrialEvent::Started { model: None }],
+            ..TrialObservation::default()
+        };
+        let task = CaseKind::Task {
+            graders: Vec::new(),
+        };
+        let fail = |observed: &str| {
+            Some(TrialOutcome::Fail {
+                failed: vec![GraderFailure {
+                    check: UNFINISHED_CHECK.to_owned(),
+                    observed: observed.to_owned(),
+                }],
+            })
+        };
+        let phrases = ErrorPhrases::default();
+        let cases = [
+            (
+                ChildEnding::TimedOut { seconds: 300 },
+                started(),
+                fail("didn't finish within 300 s"),
+            ),
+            (
+                ChildEnding::Exited { exit_code: Some(1) },
+                started(),
+                fail("stopped with exit code 1"),
+            ),
+            (
+                ChildEnding::Exited { exit_code: None },
+                started(),
+                fail("stopped by a signal"),
+            ),
+            (
+                ChildEnding::TimedOut { seconds: 300 },
+                TrialObservation::default(),
+                Some(TrialOutcome::Infrastructure {
+                    reason: InfrastructureReason::TimedOut { seconds: 300 },
+                }),
+            ),
+            (
+                ChildEnding::Cancelled,
+                started(),
+                Some(TrialOutcome::Infrastructure {
+                    reason: InfrastructureReason::Cancelled,
+                }),
+            ),
+        ];
+        for (ending, observation, expected) in cases {
+            assert_eq!(
+                classify(&task, ending, "", &observation, phrases),
+                expected,
+                "{ending:?}"
+            );
         }
     }
 }

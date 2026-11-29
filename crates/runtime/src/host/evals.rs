@@ -29,11 +29,11 @@ use std::time::Duration;
 use domain::eval_result::{Arm, CaseCounts, TrialOutcome};
 use domain::eval_run::{EvalRunId, EvalRunStatus, EvalTrigger};
 use domain::eval_suite::{
-    CaseId, CaseKind, CaseSplit, DeliveredDigest, EvalCase, EvalSuite, SuiteDigest,
-    TriggerExpectation,
+    CaseFixture, CaseId, CaseKind, CaseSplit, DeliveredDigest, EvalCase, EvalSuite, RegexPattern,
+    SuiteDigest, TriggerExpectation, WorkspacePath,
 };
 use domain::eval_suite_reader::{
-    DraftCase, DraftKind, SuiteFile, case_added_by, suite_files, with_added_by,
+    DraftCase, DraftKind, FileCheck, SuiteFile, case_added_by, suite_files, with_added_by,
 };
 use domain::harness::HarnessId;
 use domain::identifiers::{ResourceId, RevisionId};
@@ -44,9 +44,10 @@ use engine::eval_records::{
 };
 use engine::eval_run::{EvalCell, RunDepth};
 use engine::eval_scoring::{RevisionFacts, SecurityLevel, quality_pct};
-use engine::eval_statistics::{CaseChange, ChangeVerdict, ComparisonKey};
+use engine::eval_statistics::{CaseChange, ChangeVerdict, ComparisonKey, Measure, MeasureChange};
 use engine::eval_summary::{
-    ArmCounts, Comparison, EvalSummary, HarnessRun, SummaryInput, summarize,
+    ArmCounts, CaseMeasures, Comparison, EvalSummary, HarnessRun, SummaryInput, case_measures,
+    summarize,
 };
 use engine::mutations::{LibraryMutation, MutationOutcome};
 use engine::operation::{Actor, ActorKind};
@@ -55,11 +56,12 @@ use engine::read_models::ResolvedResource;
 use eval_runner::arm::{SkillUnderEval, from_revision, revision_facts};
 use protocol::evals::{
     CannotRunDto, CheckedRun, EvalArmDto, EvalBusyDto, EvalCaseInput, EvalCaseKind, EvalCasesDto,
-    EvalEstimateDto, EvalFinishedDto, EvalNoHarnessDto, EvalPlanDto, EvalRequest,
-    EvalResultCaseDto, EvalResultsDto, EvalScorePartsDto, EvalSpendDto, EvalStartedDto,
-    EvalStartedState, EvalStatusDto, EvalSuiteSavedDto, FailingTrialDto, GraderMissDto,
-    HeldOutResultDto, ImpactPctDto, InfrastructureFailureDto, OldNewDto, RemainingTodayDto,
-    ResultsOf, RunningEvalDto, TradeoffDto,
+    EvalDraftedCaseDto, EvalEstimateDto, EvalFileCheckDto, EvalFinishedDto, EvalFixtureDto,
+    EvalMeasureDto, EvalNoHarnessDto, EvalPlanDto, EvalRequest, EvalResultCaseDto, EvalResultsDto,
+    EvalScorePartsDto, EvalSpendDto, EvalStartedDto, EvalStartedState, EvalStatusDto,
+    EvalSuiteSavedDto, FailingTrialDto, GraderMissDto, HeldOutResultDto, InfrastructureFailureDto,
+    MAX_CASE_CHECKS, MAX_CASE_FIXTURES, MAX_FIXTURE_BYTES, OldNewDto, RemainingTodayDto, ResultsOf,
+    RunningEvalDto, TradeoffDto,
 };
 use protocol::response::{ErrorBody, ErrorCode, Response, WaitingDto, resolved, to_data};
 use serde_json::{Value, json};
@@ -186,6 +188,29 @@ const fn comparison_word(comparison: Comparison) -> &'static str {
     }
 }
 
+const fn measure_word(change: MeasureChange) -> &'static str {
+    match change {
+        MeasureChange::Same => "same",
+        MeasureChange::Better => "better",
+        MeasureChange::Worse => "worse",
+        MeasureChange::TooClose => "too_close",
+    }
+}
+
+/// One measure of `summary` for `parts`: its pass rate in each version, and how it moved.
+fn measure_dto(summary: &EvalSummary, measure: Measure) -> EvalMeasureDto {
+    let part = summary.measure(measure);
+    EvalMeasureDto {
+        pct: OldNewDto {
+            old: part.and_then(|part| part.baseline).map(|rate| rate.pct()),
+            new: part.map(|part| part.head.pct()),
+        },
+        change: part
+            .and_then(|part| part.change)
+            .map(|change| measure_word(change).to_owned()),
+    }
+}
+
 const fn change_word(change: CaseChange) -> &'static str {
     match change {
         CaseChange::Improved => "improved",
@@ -201,6 +226,8 @@ const fn check_word(check: CheckResult) -> &'static str {
     match check {
         CheckResult::NoRegression => "no_regression",
         CheckResult::Regressed => "regressed",
+        CheckResult::TooCloseDown { .. } => "too_close_down",
+        CheckResult::Unfinished(_) => "unfinished",
         CheckResult::NotCompared => "not_compared",
     }
 }
@@ -311,6 +338,22 @@ impl RunView {
         self.record.arms.first().map(|arm| &arm.suite_digest)
     }
 
+    /// Each case's measure: its kind in the suite it ran, else the kind its trials were
+    /// recorded as.
+    fn measures(&self) -> CaseMeasures {
+        let mut measures: CaseMeasures = self
+            .record
+            .arms
+            .iter()
+            .flat_map(|arm| &arm.trials)
+            .map(|trial| (trial.case_id.clone(), Measure::of(trial.kind)))
+            .collect();
+        if let Some(suite) = &self.suite {
+            measures.extend(case_measures(suite.cases()));
+        }
+        measures
+    }
+
     /// The summary of the cases `keep` admits: per harness, the candidate against the
     /// baseline, under each arm's own key.
     fn summary(&self, keep: &dyn Fn(&CaseId) -> bool, initial_trials: u32) -> EvalSummary {
@@ -322,13 +365,12 @@ impl RunView {
                 .find(|arm| arm.harness == harness && self.role(&arm.arm) == role)?;
             let mut counts = ArmCounts::default();
             for trial in arm.trials.iter().filter(|trial| keep(&trial.case_id)) {
-                counts
-                    .cases
-                    .entry(trial.case_id.clone())
-                    .or_default()
-                    .record(&trial.outcome);
-                counts.input_tokens += trial.metrics.input_tokens.unwrap_or(0);
-                counts.output_tokens += trial.metrics.output_tokens.unwrap_or(0);
+                counts.record(
+                    &trial.case_id,
+                    &trial.outcome,
+                    &trial.metrics,
+                    trial.skill_load(),
+                );
             }
             let key = ComparisonKey {
                 harness,
@@ -358,10 +400,6 @@ impl RunView {
                 .as_ref()
                 .map(|facts| facts.quality.clone())
                 .unwrap_or_default(),
-            baseline_quality: self
-                .baseline_facts
-                .as_ref()
-                .map(|facts| facts.quality.clone()),
             security: self
                 .candidate_facts
                 .as_ref()
@@ -375,6 +413,7 @@ impl RunView {
                 .as_ref()
                 .and_then(|facts| facts.idle_tokens),
             runs,
+            measures: self.measures(),
             initial_trials,
         })
     }
@@ -1328,9 +1367,8 @@ impl Host {
                 new: overall.score(),
             },
             parts: EvalScorePartsDto {
-                impact_pct: ImpactPctDto {
-                    new: overall.scored.map(|scored| scored.impact_pct),
-                },
+                triggers: measure_dto(&overall, Measure::Triggers),
+                task: measure_dto(&overall, Measure::Task),
                 quality_pct: OldNewDto {
                     old: quality(&view.baseline_facts),
                     new: quality(&view.candidate_facts),
@@ -1585,7 +1623,7 @@ impl Host {
         let mut edits: BTreeMap<CaseId, String> = BTreeMap::new();
         let mut removed: Vec<CaseId> = Vec::new();
         let mut added: Vec<DraftCase> = Vec::new();
-        for case in cases {
+        for (position, case) in cases.into_iter().enumerate() {
             match case.id {
                 Some(id) => {
                     let id = CaseId::try_new(id).map_err(|error| {
@@ -1605,6 +1643,15 @@ impl Host {
                         return Err(failed(
                             ErrorCode::NotFound,
                             format!("there is no tuning case {id}; add it without an id"),
+                        ));
+                    }
+                    if !case.fixtures.is_empty() || !case.checks.is_empty() {
+                        return Err(failed(
+                            ErrorCode::Usage,
+                            format!(
+                                "cases[{position}]: fixtures and checks go on a new task case; \
+                                 a case with id changes only its prompt"
+                            ),
                         ));
                     }
                     if own(&id) {
@@ -1634,16 +1681,31 @@ impl Host {
                              case is graded on whether the skill loads",
                         ));
                     }
+                    let kind = match case.kind {
+                        EvalCaseKind::ShouldLoad | EvalCaseKind::ShouldNotLoad
+                            if !case.fixtures.is_empty() || !case.checks.is_empty() =>
+                        {
+                            return Err(failed(
+                                ErrorCode::Usage,
+                                format!(
+                                    "cases[{position}]: fixtures and checks are for a task \
+                                     case; a should_load or should_not_load case is graded on \
+                                     whether the skill loads"
+                                ),
+                            ));
+                        }
+                        EvalCaseKind::ShouldLoad => DraftKind::ShouldLoad,
+                        EvalCaseKind::ShouldNotLoad => DraftKind::ShouldNotLoad,
+                        EvalCaseKind::Task => DraftKind::Task {
+                            fixtures: task_fixtures(position, &case.fixtures)?,
+                            checks: task_checks(position, &case.checks)?,
+                            passes_when: case.passes_when,
+                        },
+                    };
                     added.push(DraftCase {
                         id: None,
                         prompt: case.prompt,
-                        kind: match case.kind {
-                            EvalCaseKind::ShouldLoad => DraftKind::ShouldLoad,
-                            EvalCaseKind::ShouldNotLoad => DraftKind::ShouldNotLoad,
-                            EvalCaseKind::Task => DraftKind::Task {
-                                passes_when: case.passes_when,
-                            },
-                        },
+                        kind,
                     });
                 }
             }
@@ -1789,8 +1851,7 @@ impl Host {
         let drafted = crate::evals::draft_cases(
             environment,
             setup.drafting_model(),
-            &detail.resource.name,
-            &detail.resource.description,
+            &domain::eval_drafting::DraftSource::of(&detail.resource),
             &AtomicBool::new(false),
         )
         .map_err(Self::eval_error)?;
@@ -1811,20 +1872,7 @@ impl Host {
         }
         Ok(json!({
             "skill": resolved.slug,
-            "cases": drafted
-                .iter()
-                .map(|case| match &case.kind {
-                    DraftKind::ShouldLoad => json!({ "prompt": case.prompt, "kind": "should_load" }),
-                    DraftKind::ShouldNotLoad => {
-                        json!({ "prompt": case.prompt, "kind": "should_not_load" })
-                    }
-                    DraftKind::Task { passes_when } => json!({
-                        "prompt": case.prompt,
-                        "kind": "task",
-                        "passes_when": passes_when,
-                    }),
-                })
-                .collect::<Vec<_>>(),
+            "cases": drafted.iter().map(EvalDraftedCaseDto::from).collect::<Vec<_>>(),
             "spent_tokens": estimate.tokens,
             "next": "Nothing is saved yet: add the cases worth keeping with eval_suite_save.",
         }))
@@ -1838,6 +1886,66 @@ fn suite_views(files: &[(String, Vec<u8>)]) -> Vec<SuiteFile<'_>> {
         .map(|(path, content)| SuiteFile {
             relative_path: path,
             content,
+        })
+        .collect()
+}
+
+/// The fixtures of the new task at `cases[position]`, each path inside the workspace, once,
+/// within [`MAX_CASE_FIXTURES`] and [`MAX_FIXTURE_BYTES`].
+fn task_fixtures(position: usize, fixtures: &[EvalFixtureDto]) -> Handled<Vec<CaseFixture>> {
+    let refused =
+        |message: String| failed(ErrorCode::Usage, format!("cases[{position}].{message}"));
+    if fixtures.len() > MAX_CASE_FIXTURES {
+        return Err(refused(format!(
+            "fixtures: a task has at most {MAX_CASE_FIXTURES} fixtures; got {}",
+            fixtures.len()
+        )));
+    }
+    let mut checked: Vec<CaseFixture> = Vec::with_capacity(fixtures.len());
+    for (index, fixture) in fixtures.iter().enumerate() {
+        let path = WorkspacePath::try_new(fixture.path.clone())
+            .map_err(|error| refused(format!("fixtures[{index}].path: {}", error.message)))?;
+        if checked.iter().any(|earlier| earlier.path == path) {
+            return Err(refused(format!(
+                "fixtures[{index}].path: {:?} is already a fixture of this case",
+                path.as_str()
+            )));
+        }
+        if fixture.content.len() > MAX_FIXTURE_BYTES {
+            return Err(refused(format!(
+                "fixtures[{index}].content: a fixture is at most {MAX_FIXTURE_BYTES} bytes; got {}",
+                fixture.content.len()
+            )));
+        }
+        checked.push(CaseFixture {
+            path,
+            content: fixture.content.as_bytes().to_vec(),
+        });
+    }
+    Ok(checked)
+}
+
+/// The file checks of the new task at `cases[position]`: paths inside the workspace, valid
+/// patterns, at most [`MAX_CASE_CHECKS`].
+fn task_checks(position: usize, checks: &[EvalFileCheckDto]) -> Handled<Vec<FileCheck>> {
+    let refused =
+        |message: String| failed(ErrorCode::Usage, format!("cases[{position}].{message}"));
+    if checks.len() > MAX_CASE_CHECKS {
+        return Err(refused(format!(
+            "checks: a task has at most {MAX_CASE_CHECKS} checks; got {}",
+            checks.len()
+        )));
+    }
+    checks
+        .iter()
+        .enumerate()
+        .map(|(index, check)| match check {
+            EvalFileCheckDto::FileExists { path } => WorkspacePath::try_new(path.clone())
+                .map(FileCheck::Exists)
+                .map_err(|error| refused(format!("checks[{index}].path: {}", error.message))),
+            EvalFileCheckDto::FilesMatch { pattern } => RegexPattern::try_new(pattern.clone())
+                .map(FileCheck::Matches)
+                .map_err(|error| refused(format!("checks[{index}].pattern: {}", error.message))),
         })
         .collect()
 }

@@ -117,7 +117,7 @@ pub enum Verb {
     /// Run a skill folder's eval cases (`evals/`) in real harnesses and print its score.
     ///
     /// Each trial runs headless in a temporary home with only this skill delivered, using your
-    /// own harness login. Exits 9 when a case the baseline passed every time regressed.
+    /// own harness login. Exits 9 when Triggers or Task got worse than the baseline by its test.
     Eval(EvalArgs),
 }
 

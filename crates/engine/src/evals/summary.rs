@@ -2,35 +2,138 @@
 //! the version before, and the cases behind it (docs/evals-plan.md, Statistics and Scoring).
 //!
 //! Storage supplies counts; this module classifies; the desktop and the CLI word it. The score
-//! summarises, and the per-case intervals decide: [`SummaryStatus::Down`] is said only when a
-//! case really regressed, otherwise the change is [`SummaryStatus::TooClose`].
+//! summarises, and each measure's test decides ([`crate::eval_statistics::decide_measure`]):
+//! [`SummaryStatus::Down`] is said only when Triggers or Task really got worse, otherwise a
+//! moved score is [`SummaryStatus::TooClose`] or [`SummaryStatus::Same`].
 
 use std::collections::BTreeMap;
 
-use domain::eval_result::CaseCounts;
-use domain::eval_suite::CaseId;
+use domain::eval_result::{CaseCounts, TrialMetrics, TrialOutcome};
+use domain::eval_suite::{CaseId, EvalCase, TrialKind};
 use domain::harness::HarnessId;
 
+use crate::eval_checks::{HowUnfinished, UnfinishedTrials, never_finished};
 use crate::eval_scoring::{
-    QualityResult, ScoreBand, SecurityLevel, Uplift, impact_pct, quality_pct, score,
+    PassRate, QualityResult, ScoreBand, ScoreFrom, SecurityLevel, Uplift, quality_pct, score,
 };
 use crate::eval_statistics::{
-    BandDrop, CaseChange, ChangeVerdict, ComparisonKey, CostChange, NotComparable, classify_case,
-    comparable, verdict,
+    BandDrop, CaseChange, ChangeVerdict, ComparisonKey, CostChange, Measure, MeasureChange,
+    NotComparable, PairedCase, classify_case, comparable, decide_measure, verdict,
 };
+use crate::eval_trial::judge_undecided;
 
-/// Passes and graded tries.
-type Rate = (u32, u32);
+/// The measure each case counts toward, by id. A case it doesn't name counts as a task, as a
+/// stored trial of no recorded kind does.
+pub type CaseMeasures = BTreeMap<CaseId, Measure>;
+
+/// The measures of `cases`.
+#[must_use]
+pub fn case_measures<'a>(cases: impl IntoIterator<Item = &'a EvalCase>) -> CaseMeasures {
+    cases
+        .into_iter()
+        .map(|case| (case.id.clone(), Measure::of(TrialKind::of(case))))
+        .collect()
+}
+
+/// The measure of `case_id` in `measures`.
+#[must_use]
+pub fn measure_of(measures: &CaseMeasures, case_id: &CaseId) -> Measure {
+    measures.get(case_id).copied().unwrap_or(Measure::Task)
+}
+
+/// The score of `cases`' counts: each measure's graded trials pooled, half each.
+#[must_use]
+pub fn score_of<'a>(
+    cases: impl IntoIterator<Item = (&'a CaseId, CaseCounts)>,
+    measures: &CaseMeasures,
+) -> Option<u32> {
+    let (triggers, task) = pooled_by_measure(cases, measures);
+    score(triggers, task).map(|(score, _)| score)
+}
+
+/// `cases`' graded trials pooled per measure: (Triggers, Task).
+fn pooled_by_measure<'a>(
+    cases: impl IntoIterator<Item = (&'a CaseId, CaseCounts)>,
+    measures: &CaseMeasures,
+) -> (Option<PassRate>, Option<PassRate>) {
+    let (mut triggers, mut task) = (Vec::new(), Vec::new());
+    for (case_id, counts) in cases {
+        match measure_of(measures, case_id) {
+            Measure::Triggers => triggers.push(counts),
+            Measure::Task => task.push(counts),
+        }
+    }
+    (PassRate::pooled(triggers), PassRate::pooled(task))
+}
 
 /// One arm's counts on one harness.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ArmCounts {
     pub cases: BTreeMap<CaseId, CaseCounts>,
+    /// What each case's graded trials showed besides passing.
+    pub indicators: BTreeMap<CaseId, CaseIndicators>,
     pub input_tokens: u64,
     pub output_tokens: u64,
 }
 
+/// Whether the skill loaded in a trial: an indicator beside a task, never deciding it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SkillLoad {
+    Loaded,
+    NotLoaded,
+}
+
+/// What a case's graded trials showed besides passing: shown beside the case, never deciding
+/// it (docs/evals-plan.md, Engine: results).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct CaseIndicators {
+    /// Graded trials in which the skill loaded: "loaded in `loaded` of `graded`".
+    pub loaded: u32,
+    /// Graded trials: passes plus failures.
+    pub graded: u32,
+    /// Graded trials that failed because a model judge couldn't decide.
+    pub judge_undecided: u32,
+    /// Graded trials that started and never finished, which count as failed.
+    pub unfinished: u32,
+    /// Of `unfinished`, those that stopped (exited or were killed) rather than timed out.
+    pub stopped: u32,
+}
+
 impl ArmCounts {
+    /// Adds one trial of `case_id`: its outcome, tokens and whether the skill loaded.
+    pub fn record(
+        &mut self,
+        case_id: &CaseId,
+        outcome: &TrialOutcome,
+        metrics: &TrialMetrics,
+        load: SkillLoad,
+    ) {
+        self.cases
+            .entry(case_id.clone())
+            .or_default()
+            .record(outcome);
+        if !matches!(outcome, TrialOutcome::Infrastructure { .. }) {
+            let indicators = self.indicators.entry(case_id.clone()).or_default();
+            indicators.graded += 1;
+            if load == SkillLoad::Loaded {
+                indicators.loaded += 1;
+            }
+            if judge_undecided(outcome) {
+                indicators.judge_undecided += 1;
+            }
+            match never_finished(outcome) {
+                Some(HowUnfinished::TimedOut) => indicators.unfinished += 1,
+                Some(HowUnfinished::Stopped) => {
+                    indicators.unfinished += 1;
+                    indicators.stopped += 1;
+                }
+                None => {}
+            }
+        }
+        self.input_tokens += metrics.input_tokens.unwrap_or(0);
+        self.output_tokens += metrics.output_tokens.unwrap_or(0);
+    }
+
     /// Tokens per graded or failed trial, when any ran.
     #[must_use]
     pub fn tokens_per_task(&self) -> Option<u64> {
@@ -40,13 +143,6 @@ impl ArmCounts {
             .map(|counts| u64::from(counts.tries() + counts.infrastructure()))
             .sum();
         (trials > 0).then(|| (self.input_tokens + self.output_tokens) / trials)
-    }
-
-    fn rates(&self) -> Vec<(u32, u32)> {
-        self.cases
-            .values()
-            .map(|counts| (counts.passes(), counts.tries()))
-            .collect()
     }
 }
 
@@ -66,12 +162,12 @@ pub struct HarnessRun {
 #[derive(Clone, Debug)]
 pub struct SummaryInput {
     pub quality: Vec<QualityResult>,
-    /// Quality of the baseline Revision, when it differs.
-    pub baseline_quality: Option<Vec<QualityResult>>,
     pub security: SecurityLevel,
     pub idle_tokens: Option<u64>,
     pub baseline_idle_tokens: Option<u64>,
     pub runs: Vec<HarnessRun>,
+    /// Which measure each case counts toward.
+    pub measures: CaseMeasures,
     /// Trials per case in a first pass, to tell confirmed changes apart.
     pub initial_trials: u32,
 }
@@ -85,14 +181,17 @@ pub struct CaseSummary {
     pub baseline: Option<CaseCounts>,
     /// [`CaseChange::NoBaseline`] exactly when `baseline` is `None`.
     pub change: CaseChange,
+    /// Whether the skill loaded, and judge verdicts that couldn't decide, in its trials.
+    pub indicators: CaseIndicators,
 }
 
 /// A skill's score, when any try was graded.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Scored {
-    pub impact_pct: u32,
     /// Out of 100.
     pub score: u32,
+    /// Which kinds of case it is built from.
+    pub from: ScoreFrom,
 }
 
 impl Scored {
@@ -101,6 +200,18 @@ impl Scored {
     pub const fn band(self) -> ScoreBand {
         ScoreBand::of(self.score)
     }
+}
+
+/// One measure of the head's result: its graded trials, and against the baseline.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MeasureSummary {
+    pub measure: Measure,
+    /// The head's graded trials of this kind, every harness pooled: "27 of 30".
+    pub head: PassRate,
+    /// The baseline's, over the same cases on the harnesses compared ("down from 28").
+    pub baseline: Option<PassRate>,
+    /// How it moved by its test; `None` when not compared.
+    pub change: Option<MeasureChange>,
 }
 
 /// How the latest runs compare with the baseline Revision's.
@@ -174,7 +285,15 @@ pub struct EvalSummary {
     pub baseline_score: Option<u32>,
     pub comparison: Comparison,
     pub cases: Vec<CaseSummary>,
+    /// Triggers, then Task: each measure the head has graded trials of.
+    pub measures: Vec<MeasureSummary>,
     pub infrastructure_failures: u32,
+    /// Graded trials that failed because a model judge couldn't decide: counted as not passed
+    /// and shown as a count ("2 trials the judge couldn't decide").
+    pub judge_undecided: u32,
+    /// The head's trials that started and never finished, which count as failed ("2 trials
+    /// timed out and count as failed.").
+    pub unfinished: Option<UnfinishedTrials>,
 }
 
 impl EvalSummary {
@@ -188,6 +307,14 @@ impl EvalSummary {
     #[must_use]
     pub fn band(&self) -> Option<ScoreBand> {
         self.scored.map(Scored::band)
+    }
+
+    /// The head's result in `measure`, when it has graded trials of that kind.
+    #[must_use]
+    pub fn measure(&self, measure: Measure) -> Option<&MeasureSummary> {
+        self.measures
+            .iter()
+            .find(|summary| summary.measure == measure)
     }
 
     /// How many cases got worse, better, stayed the same, or moved without certainty.
@@ -263,25 +390,28 @@ pub struct ChangeCounts {
 /// Summarises a skill's latest runs.
 #[must_use]
 pub fn summarize(input: &SummaryInput) -> EvalSummary {
-    let quality = quality_pct(&input.quality);
-    let rates: Vec<(u32, u32)> = input
+    let graded = input
         .runs
         .iter()
-        .flat_map(|run| run.current.rates())
-        .collect();
-    let quick_check = !rates.is_empty()
+        .flat_map(|run| run.current.cases.values())
+        .any(|counts| counts.tries() > 0);
+    let quick_check = graded
         && input.runs.iter().all(|run| {
             run.current
                 .cases
                 .values()
                 .all(|counts| counts.tries() + counts.infrastructure() <= 1)
         });
-    let scored = impact_pct(&rates)
+    let head = pooled_by_measure(
+        input
+            .runs
+            .iter()
+            .flat_map(|run| run.current.cases.iter().map(|(id, counts)| (id, *counts))),
+        &input.measures,
+    );
+    let scored = score(head.0, head.1)
         .filter(|_| !quick_check)
-        .map(|impact_pct| Scored {
-            impact_pct,
-            score: score(impact_pct, quality),
-        });
+        .map(|(score, from)| Scored { score, from });
     let current_score = scored.map(|scored| scored.score);
 
     let mut not_comparable = None;
@@ -301,8 +431,10 @@ pub fn summarize(input: &SummaryInput) -> EvalSummary {
         .collect();
 
     let mut cases = Vec::new();
-    let mut changes = Vec::new();
+    let mut paired: BTreeMap<Measure, Vec<PairedCase>> = BTreeMap::new();
     let mut infrastructure_failures = 0;
+    let mut judge_undecided = 0;
+    let (mut unfinished, mut stopped) = (0_u32, 0_u32);
     for run in &input.runs {
         let baseline = run
             .baseline
@@ -315,63 +447,98 @@ pub fn summarize(input: &SummaryInput) -> EvalSummary {
             let change = before.map_or(CaseChange::NoBaseline, |before| {
                 classify_case(before, *counts, input.initial_trials)
             });
-            if before.is_some() {
-                changes.push(change);
+            if let Some(before) = before {
+                paired
+                    .entry(measure_of(&input.measures, case_id))
+                    .or_default()
+                    .push(PairedCase {
+                        baseline: before,
+                        head: *counts,
+                    });
             }
+            let indicators = run
+                .current
+                .indicators
+                .get(case_id)
+                .copied()
+                .unwrap_or_default();
+            judge_undecided += indicators.judge_undecided;
+            unfinished += indicators.unfinished;
+            stopped += indicators.stopped;
             cases.push(CaseSummary {
                 case_id: case_id.clone(),
                 harness: run.key.harness,
                 counts: *counts,
                 baseline: before,
                 change,
+                indicators,
             });
         }
     }
 
-    let baseline_rates: Vec<(u32, u32)> = comparable_runs
-        .iter()
-        .filter_map(|run| run.baseline.as_ref())
-        .flat_map(|(_, counts)| counts.rates())
+    let compared = !comparable_runs.is_empty();
+    let measures: Vec<MeasureSummary> = Measure::ALL
+        .into_iter()
+        .zip([head.0, head.1])
+        .filter_map(|(measure, rate)| {
+            let changes = paired.get(&measure).map_or(&[][..], Vec::as_slice);
+            Some(MeasureSummary {
+                measure,
+                head: rate?,
+                baseline: PassRate::pooled(changes.iter().map(|pair| pair.baseline)),
+                change: compared.then(|| decide_measure(changes, input.initial_trials)),
+            })
+        })
         .collect();
-    let baseline_quality = input
-        .baseline_quality
-        .as_deref()
-        .map_or(quality, quality_pct);
-    let baseline_score = impact_pct(&baseline_rates).map(|impact| score(impact, baseline_quality));
+    let baseline_score = compared
+        .then(|| {
+            let rate = |measure| {
+                measures
+                    .iter()
+                    .find(|summary| summary.measure == measure)
+                    .and_then(|summary| summary.baseline)
+            };
+            score(rate(Measure::Triggers), rate(Measure::Task)).map(|(score, _)| score)
+        })
+        .flatten();
 
-    let comparison = if comparable_runs.is_empty() {
-        not_comparable.map_or(Comparison::NoBaseline, Comparison::NotComparable)
-    } else {
+    let comparison = if compared {
         let cost = match (current_score, baseline_score) {
             (Some(now), Some(before)) => Some(cost_change(input, &comparable_runs, now, before)),
             _ => None,
         };
+        let changes: Vec<MeasureChange> = measures
+            .iter()
+            .filter_map(|summary| summary.change)
+            .collect();
         Comparison::Compared(verdict(&changes, cost))
+    } else {
+        not_comparable.map_or(Comparison::NoBaseline, Comparison::NotComparable)
     };
 
     // Uplift compares the same task cases with and without the skill; trigger cases never run
     // in the no-skill arm.
-    let (with_tasks, without_tasks): (Vec<Rate>, Vec<Rate>) = input
+    let (with_tasks, without_tasks): (Vec<CaseCounts>, Vec<CaseCounts>) = input
         .runs
         .iter()
         .filter_map(|run| Some((run, run.without_skill.as_ref()?)))
         .flat_map(|(run, without)| {
-            without.cases.iter().filter_map(|(case_id, counts)| {
-                let with = run.current.cases.get(case_id)?;
-                Some((
-                    (with.passes(), with.tries()),
-                    (counts.passes(), counts.tries()),
-                ))
-            })
+            without
+                .cases
+                .iter()
+                .filter_map(|(case_id, counts)| Some((*run.current.cases.get(case_id)?, *counts)))
         })
         .unzip();
-    let uplift = match (impact_pct(&with_tasks), impact_pct(&without_tasks)) {
-        (Some(with), Some(without)) => Some(Uplift::of(with, without)),
+    let uplift = match (
+        PassRate::pooled(with_tasks),
+        PassRate::pooled(without_tasks),
+    ) {
+        (Some(with), Some(without)) => Some(Uplift::of(with.pct(), without.pct())),
         _ => None,
     };
 
     EvalSummary {
-        quality_pct: quality,
+        quality_pct: quality_pct(&input.quality),
         security: input.security,
         scored,
         quick_check,
@@ -379,7 +546,17 @@ pub fn summarize(input: &SummaryInput) -> EvalSummary {
         baseline_score,
         comparison,
         cases,
+        measures,
         infrastructure_failures,
+        judge_undecided,
+        unfinished: (unfinished > 0).then_some(UnfinishedTrials {
+            count: unfinished,
+            how: if stopped > 0 {
+                HowUnfinished::Stopped
+            } else {
+                HowUnfinished::TimedOut
+            },
+        }),
     }
 }
 
@@ -469,17 +646,31 @@ mod tests {
                 .collect(),
             input_tokens: 800,
             output_tokens: 200,
+            indicators: BTreeMap::new(),
         }
     }
 
+    /// Every case of `runs` counts as a task, but those named `load…`, which are triggers.
     fn input(runs: Vec<HarnessRun>) -> SummaryInput {
+        let measures = runs
+            .iter()
+            .flat_map(|run| run.current.cases.keys())
+            .map(|id| {
+                let measure = if id.as_str().starts_with("load") {
+                    Measure::Triggers
+                } else {
+                    Measure::Task
+                };
+                (id.clone(), measure)
+            })
+            .collect();
         SummaryInput {
             quality: quality(10),
-            baseline_quality: None,
             security: SecurityLevel::None,
             idle_tokens: Some(60),
             baseline_idle_tokens: Some(60),
             runs,
+            measures,
             initial_trials: 3,
         }
     }
@@ -492,19 +683,68 @@ mod tests {
             baseline: None,
             without_skill: Some(arm(&[("b", 1, 3)])),
         }]));
+        // Tasks only: 5 of 6 trials, 83.
         assert_eq!(
             summary.scored,
             Some(Scored {
-                impact_pct: 83,
-                score: 88
+                score: 83,
+                from: ScoreFrom::TaskOnly
             })
         );
         assert_eq!(summary.rating(), Some(Rating::Band(ScoreBand::Good)));
-        // Uplift compares only the cases both arms ran: b, 2 of 3 against 1 of 3.
+        // Uplift compares only the cases both arms ran: b, 2 of 3 (67%) against 1 of 3 (33%).
         assert_eq!(summary.uplift, Some(Uplift::Ratio { hundredths: 203 }));
         assert_eq!(summary.comparison, Comparison::NoBaseline);
         assert_eq!(summary.status(), SummaryStatus::FirstRun);
         assert_eq!(summary.cases[0].change, CaseChange::NoBaseline);
+        assert_eq!(summary.measure(Measure::Triggers), None);
+        assert_eq!(
+            summary
+                .measure(Measure::Task)
+                .map(|task| (task.head, task.change)),
+            Some((PassRate::of(5, 6).unwrap_or_else(|| panic!("graded")), None))
+        );
+    }
+
+    /// Quality is advice: it never moves the score, which is Triggers and Task, half each.
+    #[test]
+    fn the_score_is_triggers_and_task_half_each_and_quality_stays_out() {
+        let run = || HarnessRun {
+            key: key('a'),
+            // Triggers 27 of 30, Task 8 of 9: 89.
+            current: arm(&[
+                ("load-a", 9, 10),
+                ("load-b", 9, 10),
+                ("load-c", 9, 10),
+                ("task-a", 3, 3),
+                ("task-b", 3, 3),
+                ("task-c", 2, 3),
+            ]),
+            baseline: None,
+            without_skill: None,
+        };
+        let mut poor_quality = input(vec![run()]);
+        poor_quality.quality = quality(2);
+        for summary in [summarize(&input(vec![run()])), summarize(&poor_quality)] {
+            assert_eq!(
+                summary.scored,
+                Some(Scored {
+                    score: 89,
+                    from: ScoreFrom::Both
+                })
+            );
+        }
+        let triggers_only = summarize(&input(vec![HarnessRun {
+            current: arm(&[("load-a", 9, 10)]),
+            ..run()
+        }]));
+        assert_eq!(
+            triggers_only.scored,
+            Some(Scored {
+                score: 90,
+                from: ScoreFrom::TriggersOnly
+            })
+        );
     }
 
     /// One trial per case can't carry a score; a second trial on any case can.
@@ -541,20 +781,62 @@ mod tests {
         assert_eq!(summary.rating(), Some(Rating::MakesResultsWorse));
     }
 
+    /// Six task cases that fell are a measure that got worse; one case moving among thirty is
+    /// the same; one case on its own is too close to call.
     #[test]
-    fn a_confirmed_regression_reads_as_down_and_a_small_move_as_too_close() {
+    fn a_measure_that_got_worse_reads_as_down_and_a_small_move_as_too_close() {
+        let fell: Vec<(String, u32, u32)> = (0..6)
+            .map(|n| (format!("fell-{n}"), 0, 8))
+            .chain([("kept".to_owned(), 8, 8)])
+            .collect();
+        let before: Vec<(String, u32, u32)> =
+            fell.iter().map(|(id, _, _)| (id.clone(), 8, 8)).collect();
+        let named = |cases: &[(String, u32, u32)]| {
+            arm(&cases
+                .iter()
+                .map(|(id, passes, tries)| (id.as_str(), *passes, *tries))
+                .collect::<Vec<_>>())
+        };
         let regressed = summarize(&input(vec![HarnessRun {
             key: key('a'),
-            current: arm(&[("a", 0, 8), ("b", 8, 8)]),
-            baseline: Some((key('a'), arm(&[("a", 8, 8), ("b", 8, 8)]))),
+            current: named(&fell),
+            baseline: Some((key('a'), named(&before))),
             without_skill: None,
         }]));
         assert_eq!(
             regressed.comparison,
             Comparison::Compared(ChangeVerdict::Worse)
         );
-        assert_eq!(regressed.status(), SummaryStatus::Down { points: 35 });
-        assert_eq!(regressed.change_counts().worse, 1);
+        // 8 of 56 trials now (14), all 56 before (100).
+        assert_eq!(regressed.status(), SummaryStatus::Down { points: 86 });
+        assert_eq!(regressed.change_counts().worse, 6);
+        let task = regressed.measure(Measure::Task).copied();
+        assert_eq!(
+            task.map(|task| (
+                task.head.passes(),
+                task.head.tries(),
+                task.baseline.map(PassRate::passes),
+                task.change
+            )),
+            Some((8, 56, Some(56), Some(MeasureChange::Worse)))
+        );
+
+        let thirty: Vec<(String, u32, u32)> =
+            (0..30).map(|n| (format!("load-{n}"), 3, 3)).collect();
+        let mut one_flaky = thirty.clone();
+        one_flaky[0].1 = 2;
+        let same = summarize(&input(vec![HarnessRun {
+            key: key('a'),
+            current: named(&one_flaky),
+            baseline: Some((key('a'), named(&thirty))),
+            without_skill: None,
+        }]));
+        assert_eq!(same.status(), SummaryStatus::Same);
+        assert_eq!(
+            same.measure(Measure::Triggers)
+                .and_then(|triggers| triggers.change),
+            Some(MeasureChange::Same)
+        );
 
         let close = summarize(&input(vec![HarnessRun {
             key: key('a'),
@@ -586,5 +868,70 @@ mod tests {
         let summary = summarize(&input(Vec::new()));
         assert_eq!((summary.scored, summary.quality_pct), (None, 100));
         assert_eq!(summary.status(), SummaryStatus::NotRunYet);
+    }
+
+    /// Whether the skill loaded is shown beside a task, never deciding it; a judge that
+    /// couldn't decide counts as not passed and is counted apart.
+    #[test]
+    fn a_case_reads_loaded_in_k_of_n_and_counts_the_judge_undecided() {
+        use domain::eval_result::GraderFailure;
+        let case = CaseId::try_new("a").unwrap_or_else(|error| panic!("{error:?}: valid"));
+        let undecided = TrialOutcome::Fail {
+            failed: vec![GraderFailure {
+                check: "(model-judged) is polite".to_owned(),
+                observed: crate::eval_trial::JUDGE_UNDECIDED.to_owned(),
+            }],
+        };
+        let unfinished = TrialOutcome::Fail {
+            failed: vec![GraderFailure {
+                check: crate::eval_ending::UNFINISHED_CHECK.to_owned(),
+                observed: "didn't finish within 300 s".to_owned(),
+            }],
+        };
+        let mut counts = ArmCounts::default();
+        let metrics = TrialMetrics::default();
+        counts.record(&case, &TrialOutcome::Pass, &metrics, SkillLoad::Loaded);
+        counts.record(&case, &TrialOutcome::Pass, &metrics, SkillLoad::NotLoaded);
+        counts.record(&case, &undecided, &metrics, SkillLoad::Loaded);
+        counts.record(&case, &unfinished, &metrics, SkillLoad::NotLoaded);
+        counts.record(
+            &case,
+            &TrialOutcome::Infrastructure {
+                reason: domain::eval_result::InfrastructureReason::Cancelled,
+            },
+            &metrics,
+            SkillLoad::Loaded,
+        );
+        let summary = summarize(&input(vec![HarnessRun {
+            key: key('a'),
+            current: counts,
+            baseline: None,
+            without_skill: None,
+        }]));
+        assert_eq!(
+            summary.cases[0].indicators,
+            CaseIndicators {
+                loaded: 2,
+                graded: 4,
+                judge_undecided: 1,
+                unfinished: 1,
+                stopped: 0,
+            }
+        );
+        assert_eq!(
+            (
+                summary.cases[0].counts.passes(),
+                summary.cases[0].counts.tries()
+            ),
+            (2, 4)
+        );
+        assert_eq!(summary.judge_undecided, 1);
+        assert_eq!(
+            summary.unfinished,
+            Some(UnfinishedTrials {
+                count: 1,
+                how: HowUnfinished::TimedOut
+            })
+        );
     }
 }

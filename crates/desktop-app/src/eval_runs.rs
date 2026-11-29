@@ -18,7 +18,7 @@
 //! ([`EvalLibrary::running_run`], woken by [`EvalLibrary::watch_lane`]) and shown as the run in
 //! flight, with Stop, the way the person's own runs are.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -27,21 +27,23 @@ use domain::eval_run::{EvalRunId, EvalTrigger};
 use domain::eval_suite::CaseId;
 use domain::harness::HarnessId;
 use domain::identifiers::ResourceId;
-use engine::eval_checks::{EvalRunStart, RunSubject, due_check};
+use engine::eval_checks::{EvalRunStart, RunSubject, UnfinishedTrials, due_check};
 use engine::eval_estimate::{
     FinishedTime, Parallelism, PlannedWork, TimeLeft, TrialStats, estimate, time_left,
 };
-use engine::eval_overview::EvalOverview;
+use engine::eval_overview::{EvalOverview, EvalSkillCard};
 use engine::eval_run::{RunDepth, RunPass, RunPause};
 use engine::ids::LibraryId;
 use engine::mutations::LibraryMutation;
+use engine::upstream::PauseReason;
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, Subscription, Task};
+use runtime::evals::run_models;
 use runtime::evals::waits::RunBudget;
 use runtime::evals::{
     EvalRunEvent, EvalRunFailure, EvalRunFinished, FinishedTrial, PlannedPass, SkippedHarness,
 };
 use runtime::outcomes::{LibraryMutationError, LibraryMutationUpdate};
-use runtime::preferences::eval_setup::EvalSetup;
+use runtime::preferences::eval_setup::{EvalModel, EvalSetup};
 use runtime::scheduling::eval_lane::RunningRun;
 
 use crate::supervisor::evals::StartedEvalRun;
@@ -82,6 +84,12 @@ impl EvalLibrary for LibraryRequestHandle {
         self.read_eval_overview(
             std::collections::BTreeMap::new(),
             engine::eval_reuse::RunContext::default(),
+            // The checks use no loads, so the system clock serves.
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |elapsed| {
+                    i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX)
+                }),
             cx,
         )
     }
@@ -260,6 +268,9 @@ pub struct EvalRun {
     pub stopping: bool,
     /// The agent that started it (`agent:<name>`); `None` for the person's own run.
     pub started_by: Option<String>,
+    /// What started it: the person, an automatic run (after a save, before an update), or an
+    /// agent. A list row says "Checking v4" while an automatic run goes.
+    pub trigger: EvalTrigger,
     /// Why the run waits now (a usage limit, a sign-out, its token budget); `None` while it
     /// goes.
     pub paused: Option<RunPause>,
@@ -292,6 +303,45 @@ impl EvalRun {
             Some(TimeLeft::LongerThanUsual) => None,
             None => self.live.as_ref()?.expected(&self.resource_id),
         }
+    }
+}
+
+/// A skill's update that waits on its before-update check, as the overview last read it: what
+/// the Library's row and details say about it while it waits (docs/evals-plan.md, E12).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct WaitingUpdate {
+    /// Why it waits: its check is due or going, or what the check found.
+    pub because: PauseReason,
+    /// The skill's version now; the update would be the next.
+    pub head: u32,
+    /// How many cases the check runs: those the version now passed every time; 0 when none
+    /// did, so it runs every case.
+    pub cases: usize,
+    /// Where the check runs: each harness on its model (the eval's, else Set up evals').
+    pub runs_on: Vec<(HarnessId, String)>,
+    /// Of the cases the version now passed every time, how many fail with the update, once
+    /// its check ran.
+    pub failing: Option<u32>,
+    /// The update's trials that never finished, when its check couldn't finish.
+    pub unfinished: Option<UnfinishedTrials>,
+}
+
+impl WaitingUpdate {
+    /// `card`'s waiting update, run on `models` where its eval names none; `None` when no
+    /// update waits.
+    fn of(card: &EvalSkillCard, models: &BTreeMap<HarnessId, EvalModel>) -> Option<Self> {
+        let because = card.update_waiting?;
+        let harnesses: Vec<HarnessId> = models.keys().copied().collect();
+        Some(Self {
+            because,
+            head: card.head.as_ref().map_or(0, |(_, number)| *number),
+            cases: card.head_regression_cases.len(),
+            runs_on: run_models(&card.models, &harnesses, models)
+                .into_iter()
+                .collect(),
+            failing: card.update_check_failing,
+            unfinished: card.update_check_unfinished,
+        })
     }
 }
 
@@ -334,6 +384,8 @@ pub struct EvalRuns {
     /// The key the next run gets.
     next_key: u64,
     read_task: Option<Task<()>>,
+    /// Each skill whose update waits on its check, as the last overview read it.
+    waiting_updates: BTreeMap<ResourceId, WaitingUpdate>,
     /// Runs once the Library closes: the app forgets this Library's runs.
     on_closed: Option<OnClosed>,
     _watch: Task<()>,
@@ -432,6 +484,7 @@ impl EvalRuns {
             queued: Vec::new(),
             next_key: 0,
             read_task: None,
+            waiting_updates: BTreeMap::new(),
             on_closed: None,
             _watch: watch,
             _watch_lane: watch_lane,
@@ -492,6 +545,7 @@ impl EvalRuns {
                             skipped: Vec::new(),
                             stopping: false,
                             started_by: Some(started_by),
+                            trigger: EvalTrigger::Agent,
                             paused: running.paused,
                             key,
                             run_id: Some(running.run_id),
@@ -546,6 +600,22 @@ impl EvalRuns {
     #[must_use]
     pub fn last_in_line(&self) -> Option<&EvalRun> {
         self.queued().last().or(self.run.as_ref())
+    }
+
+    /// The run of `resource_id` in flight or queued.
+    #[must_use]
+    pub fn run_of(&self, resource_id: &ResourceId) -> Option<&EvalRun> {
+        self.run
+            .iter()
+            .chain(self.queued())
+            .find(|run| &run.resource_id == resource_id)
+    }
+
+    /// The update of `resource_id` waiting on its before-update check, as the overview last
+    /// read it; `None` when none waits.
+    #[must_use]
+    pub fn waiting_update(&self, resource_id: &ResourceId) -> Option<&WaitingUpdate> {
+        self.waiting_updates.get(resource_id)
     }
 
     /// About how long until the queued run on `resource_id` starts, as of `now_ms`: what is
@@ -616,6 +686,13 @@ impl EvalRuns {
         }));
     }
 
+    /// Forgets the checks already started for `resource_id`, so its check starts again once it
+    /// is due (Run check again: the update is held for its check again).
+    pub fn check_again(&mut self, resource_id: &ResourceId) {
+        self.checks_started
+            .retain(|(started, _)| started != resource_id);
+    }
+
     /// Starts the first check that is due; while a run goes, it queues behind it.
     fn receive_overview(&mut self, overview: &EvalOverview, cx: &mut Context<Self>) {
         self.read_once = true;
@@ -623,6 +700,22 @@ impl EvalRuns {
             .skills
             .iter()
             .any(|card| card.checks.on_save.is_on() || card.checks.before_update.is_on());
+        let models = crate::preference_writer::current_eval_setup(cx)
+            .0
+            .map(|setup| setup.models().clone())
+            .unwrap_or_default();
+        let waiting: BTreeMap<ResourceId, WaitingUpdate> = overview
+            .skills
+            .iter()
+            .filter_map(|card| {
+                WaitingUpdate::of(card, &models).map(|update| (card.resource_id.clone(), update))
+            })
+            .collect();
+        if waiting != self.waiting_updates {
+            self.waiting_updates = waiting;
+            cx.emit(EvalRunsEvent::Changed);
+            cx.notify();
+        }
         // Nothing runs before Set up evals is saved; the checks wait for it.
         let harnesses = Self::harnesses(cx);
         if harnesses.is_empty() {
@@ -742,6 +835,7 @@ impl EvalRuns {
             skipped: Vec::new(),
             stopping: false,
             started_by: None,
+            trigger,
             paused: None,
             key,
             run_id: None,
@@ -794,15 +888,16 @@ impl EvalRuns {
         }
     }
 
-    /// Shows `run` as the person's own run in flight, without starting anything: verify
-    /// scenarios and tests show a run with trials already landed. Hold the eval lane alongside
-    /// it so nothing else starts.
+    /// Shows `run`, started by `trigger`, as the run in flight, without starting anything:
+    /// verify scenarios and tests show a run with trials already landed. Hold the eval lane
+    /// alongside it so nothing else starts.
     #[cfg(any(test, feature = "test-support", feature = "verify"))]
     pub fn show_run(
         &mut self,
         resource_id: ResourceId,
         run_id: EvalRunId,
         live: LiveRun,
+        trigger: EvalTrigger,
         cx: &mut Context<Self>,
     ) {
         let key = self.next_key();
@@ -813,6 +908,7 @@ impl EvalRuns {
             skipped: Vec::new(),
             stopping: false,
             started_by: None,
+            trigger,
             paused: None,
             key,
             run_id: Some(run_id),
@@ -852,6 +948,7 @@ impl EvalRuns {
             skipped: Vec::new(),
             stopping: false,
             started_by: None,
+            trigger: EvalTrigger::Manual,
             paused: None,
             key,
             run_id: Some(run_id),

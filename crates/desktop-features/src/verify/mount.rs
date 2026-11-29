@@ -442,6 +442,23 @@ pub enum SeededRunState {
     PausedOnLimit,
     /// A quick check of another skill (`resource_id`) waits behind it (E5, E8).
     Queuing { resource_id: ResourceId },
+    /// It goes as the automatic run after a save, checking the version saved (E11).
+    CheckingSave,
+    /// It goes as the automatic run before an update applies, checking the update (E12).
+    CheckingUpdate,
+}
+
+impl SeededRunState {
+    /// What started the run.
+    const fn trigger(&self) -> domain::eval_run::EvalTrigger {
+        match self {
+            Self::Going | Self::PausedOnLimit | Self::Queuing { .. } => {
+                domain::eval_run::EvalTrigger::Manual
+            }
+            Self::CheckingSave => domain::eval_run::EvalTrigger::OnSave,
+            Self::CheckingUpdate => domain::eval_run::EvalTrigger::BeforeUpdate,
+        }
+    }
 }
 
 /// The stand-in admission [`show_eval_run`] holds the eval lane with, for the frame.
@@ -486,9 +503,11 @@ pub fn show_eval_run(
         cx.set_global(HeldPersonRun(admission));
         let runs = desktop_app::eval_runs::EvalRuns::for_library(handle, cx);
         runs.update(cx, |runs, cx| {
-            runs.show_run(resource_id.clone(), run_id, live, cx);
+            runs.show_run(resource_id.clone(), run_id, live, state.trigger(), cx);
             match &state {
-                SeededRunState::Going => {}
+                SeededRunState::Going
+                | SeededRunState::CheckingSave
+                | SeededRunState::CheckingUpdate => {}
                 SeededRunState::PausedOnLimit => {
                     let now = crate::features::relative_time::VERIFY_NOW_MS;
                     runs.show_paused(

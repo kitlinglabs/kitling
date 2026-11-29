@@ -76,6 +76,10 @@ pub(crate) enum ResourceDetailEvent {
     ResumeUpdates,
     /// The follow banner's Use update: take the source's version the Resource kept out.
     UseSourceUpdate,
+    /// The update-check card's Run check again: the update waits for its check again.
+    RunEvalCheckAgain,
+    /// The update-check card's See cases: the skill's cases on the Evals page.
+    SeeEvalCases,
     /// The version history's back control or Escape: return to the details.
     LeaveVersionHistory,
     /// More actions → Stop updates: stop following the Resource's source.
@@ -438,17 +442,28 @@ impl ResourceDetailView {
         let head_origin = route.head_origin();
         let source_line = self.source_line(resource, head_origin.as_ref(), cx);
         let lines = plugin_lines(&detail, route.plugin_copy_removal());
-        let follow_banner = {
+        let (follow_banner, check_banner) = {
             let sources = self.sources.read(cx);
-            sources.for_resource(&resource.id).and_then(|status| {
+            let check_banner = sources.eval_runs().and_then(|runs| {
+                let runs = runs.read(cx);
+                crate::routes::evals::waiting_update::library_banner(
+                    runs.waiting_update(&resource.id)?,
+                    runs.run_of(&resource.id),
+                    crate::features::relative_time::now_ms(cx),
+                    crate::features::relative_time::zone(cx),
+                )
+            });
+            let follow_banner = sources.for_resource(&resource.id).and_then(|status| {
                 follow_banner(
                     status.updates_of(&resource.id)?,
                     &crate::routes::library::source_presenters::list_name(&status.source.kind),
                 )
-            })
+            });
+            (follow_banner, check_banner)
         };
         let summary = DetailSummary {
             follow_banner,
+            check_banner,
             versions: route.versions_fact(),
             publications: self.publication_rows(&resource.id, cx),
             facts: derived.facts,
@@ -978,6 +993,19 @@ impl super::ResourceRoute {
                 if let Some(detail) = self.selected_detail() {
                     let resource_id = detail.resource.id.clone();
                     self.use_source_update(resource_id, window, cx);
+                }
+            }
+            ResourceDetailEvent::RunEvalCheckAgain => {
+                if let Some(detail) = self.selected_detail() {
+                    let resource_id = detail.resource.id.clone();
+                    self.run_eval_check_again(resource_id, window, cx);
+                }
+            }
+            ResourceDetailEvent::SeeEvalCases => {
+                if let Some(detail) = self.selected_detail() {
+                    cx.emit(super::ResourceRouteEvent::SeeEvalCases(
+                        detail.resource.id.clone(),
+                    ));
                 }
             }
             ResourceDetailEvent::LeaveVersionHistory => {

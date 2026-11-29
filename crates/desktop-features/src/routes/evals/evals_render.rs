@@ -3,11 +3,11 @@
 //! ([`super::evals_presenters::EvalsPage`]); rendering formats nothing.
 
 use super::evals_presenters::{
-    self as copy, Callout, CalloutAction, EvalRow, EvalsPage, FailureGroup, FooterLine,
-    HarnessGrid, Inspector, PickerRow, QueuedLine, RowGroup, ScoreTile, SheetAction, StatusKind,
-    StoppedStrip, Tests, TryColumn, TryModel, matching_rows,
+    self as copy, Callout, CalloutAction, CheckKind, EvalRow, EvalsPage, FailureGroup, FooterLine,
+    HarnessGrid, Inspector, Picker, PickerRow, QueuedLine, RowGroup, ScoreTile, SheetAction,
+    StatusKind, StoppedStrip, Tests, TryColumn, TryModel, matching_rows,
 };
-use super::evals_view::{CheckKind, EVALS_CONTEXT, EvalsView, EvalsViewEvent, TRY_VIEWER_CONTEXT};
+use super::evals_view::{EVALS_CONTEXT, EvalsView, EvalsViewEvent, TRY_VIEWER_CONTEXT};
 use super::run_strip::{self, RunningStrip};
 use crate::actions::{
     CloseTry, NextTry, OpenTry, PreviousTry, RunEvals, SelectNextResource, SelectPreviousResource,
@@ -59,8 +59,8 @@ const GRID_CELL_WIDTH: f32 = 96.;
 const LABEL_WIDTH: f32 = 112.;
 /// The picker's width, in the empty page and the header's popover.
 const PICKER_WIDTH: f32 = 400.;
-/// A picker row.
-const PICKER_ROW_HEIGHT: f32 = 36.;
+/// A picker row: the skill's name over its usage line.
+const PICKER_ROW_HEIGHT: f32 = 48.;
 /// The header popover's list scrolls past this height.
 const PICKER_LIST_MAX_HEIGHT: f32 = 320.;
 
@@ -269,25 +269,115 @@ fn disclosure(
         .when(open, |this| this.content(content()))
 }
 
-/// One of the skill's checks, as a checkbox that writes it; `enabled` is false while the eval
-/// it runs can't be read.
+/// The ask's width (E11).
+const ASK_WIDTH: f32 = 400.;
+
+/// One of the skill's automatic runs, as a checkbox: `enabled` is false while the eval it runs
+/// can't be read. Unticking switches it off at once; ticking asks first, in a popover over the
+/// footer, what each run does and costs (E11), and only Turn on switches it on.
 fn check_box(
     id: &'static str,
     label: &'static str,
     checked: bool,
     enabled: bool,
     check: CheckKind,
+    view: &EvalsView,
     cx: &Context<EvalsView>,
 ) -> AnyElement {
-    let view = cx.weak_entity();
-    Checkbox::new(id)
+    let weak = cx.weak_entity();
+    let checkbox = Checkbox::new(id)
         .label(label)
         .checked(checked)
-        .disabled(!enabled)
-        .on_click(move |checked, _, cx| {
-            let on = CheckSwitch::from(*checked);
-            let _ = view.update(cx, |view, cx| view.set_check(check, on, cx));
+        .disabled(!enabled);
+    if checked || !enabled {
+        return checkbox
+            .on_click(move |checked, _, cx| {
+                let on = CheckSwitch::from(*checked);
+                let _ = weak.update(cx, |view, cx| view.set_check(check, on, cx));
+            })
+            .into_any_element();
+    }
+    let ask = view
+        .asking
+        .as_ref()
+        .filter(|ask| ask.check == check)
+        .cloned();
+    let (toggled, ticked) = (weak.clone(), weak.clone());
+    Popover::new(("evals-check-ask", check as usize))
+        .open(ask.is_some())
+        .anchor(gpui::Anchor::BottomLeft)
+        .on_open_change(move |open, _, cx| {
+            let _ = toggled.update(cx, |view, cx| {
+                if *open {
+                    view.ask_automatic_run(check, cx);
+                } else {
+                    view.cancel_automatic_run(cx);
+                }
+            });
         })
+        .accessibility_label(ask.as_ref().map_or(label, |ask| ask.title))
+        .accessible_trigger(checkbox.on_click(move |_, _, cx| {
+            let _ = ticked.update(cx, |view, cx| view.ask_automatic_run(check, cx));
+        }))
+        // Focus moves into the ask, where Cancel and Turn on are a Tab away.
+        .track_focus(&view.ask_focus)
+        .content({
+            let focus = view.ask_focus.clone();
+            move |_, _, _| {
+                ask.as_ref().map_or_else(
+                    || div().into_any_element(),
+                    |ask| ask_content(ask, &weak, &focus),
+                )
+            }
+        })
+        .into_any_element()
+}
+
+/// The ask's body: its title, what each run does, what it costs, then Cancel and Turn on.
+fn ask_content(
+    ask: &copy::AutomaticRunAsk,
+    view: &WeakEntity<EvalsView>,
+    focus: &gpui::FocusHandle,
+) -> AnyElement {
+    let (cancel, turn_on) = (view.clone(), view.clone());
+    v_flex()
+        .id("evals-check-ask-body")
+        .test_support()
+        .track_focus(focus)
+        .w(px(ASK_WIDTH))
+        .gap_3()
+        .child(
+            div()
+                .id("evals-check-ask-title")
+                .test_support()
+                .role(Role::Heading)
+                .aria_label(ask.title)
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(ask.title),
+        )
+        .child(text_line("evals-check-ask-does", ask.does.clone()))
+        .children(ask.costs.clone().map(|costs| {
+            text_line("evals-check-ask-costs", costs).font_weight(FontWeight::SEMIBOLD)
+        }))
+        .child(
+            h_flex()
+                .gap_2()
+                .justify_end()
+                .child(
+                    app_button("evals-check-ask-cancel", ButtonRole::Neutral)
+                        .label(super::run_popover::CANCEL)
+                        .on_click(move |_, _, cx| {
+                            let _ = cancel.update(cx, |view, cx| view.cancel_automatic_run(cx));
+                        }),
+                )
+                .child(
+                    app_button("evals-check-ask-turn-on", ButtonRole::Primary)
+                        .label(copy::TURN_ON)
+                        .on_click(move |_, _, cx| {
+                            let _ = turn_on.update(cx, |view, cx| view.turn_on_automatic_run(cx));
+                        }),
+                ),
+        )
         .into_any_element()
 }
 
@@ -308,18 +398,23 @@ fn text(value: impl Into<SharedString>) -> AnyElement {
     div().child(value.into()).into_any_element()
 }
 
-/// The picker: a search field over the skills without an eval whose name matches it. Choosing
-/// one opens its sheet.
+/// The picker: a search field over the skills an eval can be added to whose name matches it,
+/// in its Suggested and All skills groups, each under its heading. Choosing one opens its
+/// sheet.
 fn picker(
     id: &'static str,
-    rows: &[PickerRow],
+    picker: &Picker,
     search: &Entity<InputState>,
     view: &WeakEntity<EvalsView>,
     cx: &App,
 ) -> AnyElement {
     let query = search.read(cx).value().to_string();
-    let matching = matching_rows(rows, &query);
-    let list = if matching.is_empty() {
+    let groups = [
+        ("suggested", copy::PICKER_SUGGESTED, &picker.suggested),
+        ("all", copy::PICKER_ALL, &picker.all),
+    ]
+    .map(|(key, title, rows)| (key, title, matching_rows(rows, &query)));
+    let list = if groups.iter().all(|(_, _, rows)| rows.is_empty()) {
         div()
             .py_2()
             .child(muted_line(
@@ -331,35 +426,17 @@ fn picker(
     } else {
         v_flex()
             .id(SharedString::from(format!("{id}-list")))
-            .test_support()
-            .role(Role::List)
-            .aria_label(copy::PICKER_LABEL)
             .max_h(px(PICKER_LIST_MAX_HEIGHT))
             .overflow_y_scroll()
-            .children(matching.into_iter().enumerate().map(|(index, row)| {
-                let view = view.clone();
-                let resource_id = row.resource_id.clone();
-                toolbar_button(SharedString::from(format!("{id}-skill-{index}")), cx)
-                    .w_full()
-                    .h(px(PICKER_ROW_HEIGHT))
-                    .accessibility_label(row.name.clone())
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .min_w_0()
-                            .justify_between()
-                            .gap_2()
-                            .child(div().min_w_0().truncate().child(row.name.clone()))
-                            .child(
-                                Icon::new(IconName::ChevronRight)
-                                    .text_color(cx.theme().muted_foreground),
-                            ),
-                    )
-                    .on_click(move |_, window, cx| {
-                        let _ =
-                            view.update(cx, |view, cx| view.open_sheet(&resource_id, window, cx));
-                    })
-            }))
+            .gap_2()
+            .children(
+                groups
+                    .into_iter()
+                    .filter(|(_, _, rows)| !rows.is_empty())
+                    .map(|(key, title, rows)| {
+                        picker_group(&format!("{id}-{key}"), title, &rows, view, cx)
+                    }),
+            )
             .into_any_element()
     };
     v_flex()
@@ -367,6 +444,65 @@ fn picker(
         .gap_2()
         .child(Input::new(search).aria_label(copy::SEARCH_SKILLS))
         .child(list)
+        .into_any_element()
+}
+
+/// One of the picker's groups: its heading, which names it, over its rows, each the skill's
+/// name over its usage line, with a chevron.
+fn picker_group(
+    id: &str,
+    title: &'static str,
+    rows: &[&PickerRow],
+    view: &WeakEntity<EvalsView>,
+    cx: &App,
+) -> AnyElement {
+    let muted = cx.theme().muted_foreground;
+    v_flex()
+        .id(SharedString::from(id.to_owned()))
+        .test_support()
+        .role(Role::Group)
+        .aria_label(title)
+        .child(
+            div()
+                .pb_1()
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(muted)
+                .child(title),
+        )
+        .children(rows.iter().enumerate().map(|(index, row)| {
+            let view = view.clone();
+            let resource_id = row.resource_id.clone();
+            toolbar_button(SharedString::from(format!("{id}-{index}")), cx)
+                .w_full()
+                .h(px(PICKER_ROW_HEIGHT))
+                .accessibility_label(row.label.clone())
+                .child(
+                    h_flex()
+                        .w_full()
+                        .min_w_0()
+                        .justify_between()
+                        .gap_2()
+                        .child(
+                            v_flex()
+                                .min_w_0()
+                                .items_start()
+                                .child(div().min_w_0().truncate().child(row.name.clone()))
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_xs()
+                                        .text_color(muted)
+                                        .child(row.line.clone()),
+                                ),
+                        )
+                        .child(Icon::new(IconName::ChevronRight).text_color(muted)),
+                )
+                .on_click(move |_, window, cx| {
+                    let _ = view.update(cx, |view, cx| view.open_sheet(&resource_id, window, cx));
+                })
+        }))
         .into_any_element()
 }
 
@@ -504,7 +640,7 @@ impl EvalsView {
                         .test_support()
                         .role(Role::Group)
                         .aria_label(copy::PICKER_LABEL)
-                        .w(px(PICKER_WIDTH - 80.))
+                        .w(px(PICKER_WIDTH))
                         .gap_2()
                         .child(picker("evals-picker", &rows, &search, &view, cx))
                         .child(
@@ -675,9 +811,8 @@ impl EvalsView {
                                     .child(copy::EMPTY_TITLE),
                             )
                             .child(
-                                div()
-                                    .text_color(theme.muted_foreground)
-                                    .child(copy::PICKER_DESCRIPTION),
+                                text_line("evals-picker-lead", page.picker.lead.clone())
+                                    .text_color(theme.muted_foreground),
                             ),
                     )
                     .child(picker(
@@ -856,7 +991,7 @@ impl EvalsView {
                         .gap_1()
                         .children(strip.failures.iter().enumerate().map(|(index, group)| {
                             Self::render_failure(
-                                ("evals-run-failure", "evals-run-see-try"),
+                                ("evals-run-failure", "evals-run-see-try", copy::SEE_A_TRY),
                                 group,
                                 index,
                                 cx,
@@ -895,6 +1030,20 @@ impl EvalsView {
     }
 
     fn render_headline(inspector: &Inspector, cx: &App) -> AnyElement {
+        // When the headline carries the verdict ("Worse than v2. …") it carries its mark too,
+        // so the change never rests on color or on a status line that isn't there.
+        let mark = (inspector.status.is_none() && inspector.result_label.is_some())
+            .then_some(inspector.kind)
+            .filter(|kind| *kind != StatusKind::Neutral)
+            .map(|kind| {
+                let (icon, _) = status_icon(kind);
+                let color = match kind {
+                    StatusKind::Better => cx.theme().success,
+                    StatusKind::Worse => cx.theme().danger,
+                    StatusKind::Problem | StatusKind::Neutral => cx.theme().warning,
+                };
+                Icon::new(icon).size_4().text_color(color)
+            });
         h_flex()
             .id("evals-headline")
             .gap_4()
@@ -918,19 +1067,40 @@ impl EvalsView {
                     .children(inspector.quick.as_ref().map(|quick| {
                         muted_line("evals-quick-check-label", quick.label.clone(), cx)
                     }))
+                    .children(
+                        inspector
+                            .result_label
+                            .clone()
+                            .map(|label| muted_line("evals-result-label", label, cx)),
+                    )
                     .child(
-                        div()
-                            .id("evals-headline-text")
-                            .test_support()
-                            .role(Role::Status)
-                            .aria_label(inspector.headline.clone())
-                            .text_base()
-                            .child(inspector.headline.clone()),
+                        h_flex().gap_1p5().items_center().children(mark).child(
+                            div()
+                                .id("evals-headline-text")
+                                .test_support()
+                                .role(Role::Status)
+                                .aria_label(inspector.headline.clone())
+                                .min_w_0()
+                                .text_base()
+                                .child(inspector.headline.clone()),
+                        ),
                     )
                     .children(
                         inspector.quick.as_ref().map(|quick| {
                             muted_line("evals-quick-check-note", quick.note.clone(), cx)
                         }),
+                    )
+                    .children(
+                        inspector
+                            .score_from
+                            .clone()
+                            .map(|line| muted_line("evals-score-from", line, cx)),
+                    )
+                    .children(
+                        inspector
+                            .unfinished
+                            .clone()
+                            .map(|line| muted_line("evals-unfinished", line, cx)),
                     ),
             )
             .into_any_element()
@@ -951,6 +1121,11 @@ impl EvalsView {
     fn render_callout_action(action: &CalloutAction, cx: &Context<Self>) -> AnyElement {
         let (id, on_click): (&'static str, fn(&mut Self, &mut Context<Self>)) = match action {
             CalloutAction::UseUpdateAnyway => ("evals-use-update", Self::use_update_anyway),
+            CalloutAction::RunCheckAgain => ("evals-run-check-again", Self::run_check_again),
+            CalloutAction::SeeCases => ("evals-see-cases", |this, cx| {
+                this.open.tests = true;
+                cx.notify();
+            }),
             CalloutAction::GoBack(_) => ("evals-go-back", Self::go_back),
             CalloutAction::Keep(_) => ("evals-keep", |this, cx| this.keep_head(cx)),
         };
@@ -998,14 +1173,14 @@ impl EvalsView {
             .into_any_element()
     }
 
-    /// The person's checks for this skill: the inspector's footer line, below the scrolling
-    /// body, so they stay in reach however long the evidence above runs.
-    fn render_checks(inspector: &Inspector, cx: &Context<Self>) -> AnyElement {
+    /// The skill's automatic runs: the inspector's footer line, below the scrolling body, so
+    /// they stay in reach however long the evidence above runs.
+    fn render_checks(&self, inspector: &Inspector, cx: &Context<Self>) -> AnyElement {
         h_flex()
             .id("evals-checks")
             .test_support()
             .role(Role::Group)
-            .aria_label(copy::CHECKS)
+            .aria_label(copy::AUTOMATIC_RUNS)
             .flex_none()
             .items_start()
             .gap_4()
@@ -1017,7 +1192,7 @@ impl EvalsView {
                 div()
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(cx.theme().muted_foreground)
-                    .child(copy::CHECKS),
+                    .child(copy::AUTOMATIC_RUNS),
             )
             // A narrow inspector wraps the second check under the first, not under the label.
             .child(
@@ -1033,6 +1208,7 @@ impl EvalsView {
                         inspector.checks.on_save,
                         inspector.checks.enabled,
                         CheckKind::OnSave,
+                        self,
                         cx,
                     ))
                     .child(check_box(
@@ -1041,28 +1217,49 @@ impl EvalsView {
                         inspector.checks.before_update,
                         inspector.checks.enabled,
                         CheckKind::BeforeUpdate,
+                        self,
                         cx,
                     )),
             )
             .into_any_element()
     }
 
-    fn render_breakdown(inspector: &Inspector, cx: &Context<Self>) -> AnyElement {
+    fn render_breakdown(&self, inspector: &Inspector, cx: &Context<Self>) -> AnyElement {
         let breakdown = &inspector.breakdown;
-        let mut rows = vec![label_row(
-            "evals-quality",
-            copy::QUALITY,
-            text(breakdown.quality.clone()),
-            cx,
-        )];
-        if let Some(impact) = &breakdown.impact {
+        let mut rows = Vec::new();
+        if let Some(triggers) = &breakdown.triggers {
             rows.push(label_row(
-                "evals-impact",
-                copy::IMPACT,
-                text(impact.clone()),
+                "evals-triggers",
+                copy::TRIGGERS,
+                text(triggers.clone()),
                 cx,
             ));
         }
+        if let Some(task) = &breakdown.task {
+            rows.push(label_row("evals-task", copy::TASK, text(task.clone()), cx));
+        }
+        // Quality is advice, its checks one click away.
+        rows.push(label_row(
+            "evals-quality",
+            copy::QUALITY,
+            h_flex()
+                .gap_3()
+                .items_center()
+                .child(text(breakdown.quality.clone()))
+                .when(breakdown.see_checks, |row| {
+                    row.child(
+                        app_button("evals-see-checks", ButtonRole::Neutral)
+                            .label(copy::SEE_CHECKS)
+                            .ghost()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.open.checks = !this.open.checks;
+                                cx.notify();
+                            })),
+                    )
+                })
+                .into_any_element(),
+            cx,
+        ));
         rows.push(label_row(
             "evals-security",
             copy::SECURITY,
@@ -1186,18 +1383,19 @@ impl EvalsView {
         )
     }
 
-    /// One failing test; `ids` name its group and its See a trial button, so the run strip's
-    /// failures and the result's never share an id.
+    /// One failing test; `ids` name its group and its button, with the button's word ("See a
+    /// trial" while a run goes, "See trials" on a result), so the run strip's failures and the
+    /// result's never share an id.
     fn render_failure(
-        ids: (&'static str, &'static str),
+        ids: (&'static str, &'static str, &'static str),
         group: &FailureGroup,
         index: usize,
         cx: &Context<Self>,
     ) -> AnyElement {
         let see = group.try_index.map(|comparison| {
             app_button((ids.1, index), ButtonRole::Neutral)
-                .label(copy::SEE_A_TRY)
-                .accessibility_label(group.see_a_try_label())
+                .label(ids.2)
+                .accessibility_label(group.see_label(ids.2))
                 .ghost()
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.open_try(comparison, window, cx);
@@ -1240,7 +1438,12 @@ impl EvalsView {
             .iter()
             .enumerate()
             .map(|(index, group)| {
-                Self::render_failure(("evals-failure", "evals-see-try"), group, index, cx)
+                Self::render_failure(
+                    ("evals-failure", "evals-see-try", copy::SEE_TRIALS),
+                    group,
+                    index,
+                    cx,
+                )
             })
             .collect();
         section("evals-failures", heading.into(), rows, cx)
@@ -1249,6 +1452,16 @@ impl EvalsView {
     fn render_test_rows(tests: &Tests, cx: &App) -> AnyElement {
         v_flex()
             .w_full()
+            .when_some(tests.undecided.clone(), |this, undecided| {
+                this.child(
+                    div()
+                        .id("evals-tests-undecided")
+                        .test_support()
+                        .text_sm()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(undecided),
+                )
+            })
             .children(tests.rows.iter().enumerate().map(|(index, row)| {
                 let (icon, tone) = pass_icon(row.passed);
                 h_flex()
@@ -1613,7 +1826,7 @@ impl EvalsView {
                 .as_ref()
                 .map(|callout| self.render_callout(callout, cx)),
         );
-        body.push(Self::render_breakdown(inspector, cx));
+        body.push(self.render_breakdown(inspector, cx));
         body.push(self.render_how(cx));
         body.extend(
             inspector
@@ -1639,7 +1852,7 @@ impl EvalsView {
                 .as_ref()
                 .map(|tests| self.render_tests(tests, cx)),
         );
-        if !inspector.quality_fixes.is_empty() {
+        if self.open.checks && !inspector.quality_fixes.is_empty() {
             body.push(Self::render_quality_fixes(&inspector.quality_fixes, cx));
         }
         body.push(Self::render_footer(&inspector.footer, cx));
@@ -1688,7 +1901,7 @@ impl EvalsView {
             })
             .when(!covered, |this| {
                 this.vertical_scrollbar(&self.inspector_scroll)
-                    .child(Self::render_checks(inspector, cx))
+                    .child(self.render_checks(inspector, cx))
             })
             .children(viewer)
             .into_any_element()

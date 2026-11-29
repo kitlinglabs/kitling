@@ -425,6 +425,93 @@ pub(super) fn render_follow_banner(
         .into_any_element()
 }
 
+/// The banner over the facts while the skill's update waits on its eval check (E12): a spinner
+/// while the check runs, what it runs or found, then its buttons (See cases, Run check again,
+/// Use the update anyway) as the state offers them.
+pub(super) fn render_update_check_banner(
+    banner: crate::routes::evals::waiting_update::UpdateCheckBanner,
+    view: &WeakEntity<ResourceDetailView>,
+    cx: &App,
+) -> AnyElement {
+    use crate::routes::evals::waiting_update::{UpdateCheckAction, UpdateCheckBanner};
+    let UpdateCheckBanner {
+        title,
+        body,
+        checking,
+        actions,
+    } = banner;
+    h_flex()
+        .id("resource-update-check-banner")
+        .test_support()
+        .role(Role::Status)
+        .aria_label(format!("{title}. {body}"))
+        .w_full()
+        .flex_wrap()
+        .items_center()
+        .justify_between()
+        .gap_3()
+        .px_3()
+        .py_2()
+        .rounded_lg()
+        .border_1()
+        .border_color(cx.theme().border)
+        .bg(cx.theme().secondary)
+        .child(
+            h_flex()
+                .flex_1()
+                .min_w_0()
+                .items_start()
+                .gap_2()
+                .when(checking, |this| {
+                    this.child(
+                        div()
+                            .pt_0p5()
+                            .child(gpui_component::spinner::Spinner::new().xsmall()),
+                    )
+                })
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_0p5()
+                        .child(div().text_sm().font_medium().child(title))
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(body),
+                        ),
+                ),
+        )
+        .when(!actions.is_empty(), |this| {
+            this.child(
+                h_flex()
+                    .flex_none()
+                    .gap_2()
+                    .children(actions.into_iter().map(|action| {
+                        let (id, event) = match action {
+                            UpdateCheckAction::SeeCases => (
+                                "resource-update-check-see-cases",
+                                ResourceDetailEvent::SeeEvalCases,
+                            ),
+                            UpdateCheckAction::RunCheckAgain => (
+                                "resource-update-check-run-again",
+                                ResourceDetailEvent::RunEvalCheckAgain,
+                            ),
+                            UpdateCheckAction::UseUpdateAnyway => (
+                                "resource-update-check-use-update",
+                                ResourceDetailEvent::UseSourceUpdate,
+                            ),
+                        };
+                        app_button(id, ButtonRole::Neutral)
+                            .label(action.label())
+                            .on_click(banner_action(view.clone(), Banner::Follow, event))
+                    })),
+            )
+        })
+        .into_any_element()
+}
+
 /// The banner over the facts while the Resource waits for a yes on more tools: who asks for
 /// what, the tools, a line saying what already happened, then Don't allow and Allow.
 pub(super) fn render_request_banner(

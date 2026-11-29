@@ -117,6 +117,23 @@ pub enum Seed {
     /// saved and quick-checked on Claude Code and haiku, one trial per case: triggers 2 of 3,
     /// task 1 of 1, nine minutes ago.
     EvalsQuickCheck,
+    /// The fixture Library with Test Plan given a ten-case trigger eval (v2) and then a changed
+    /// SKILL.md (v3), both run on Claude Code and haiku, three trials a case: v2 right 28 of 30,
+    /// v3 21 of 30 with seven cases down, so v3 is worse than v2 (E10, Worse).
+    EvalsWorse,
+    /// The fixture Library with Release notes installed from Kitling's catalog with a
+    /// three-case eval, run three times on each case, and its before-update check on. An
+    /// update waited for its check, whose three trials of the update all timed out, so it
+    /// waits for the person (E12, couldn't finish).
+    EvalsUpdateUnfinished,
+    /// [`Seed::EvalsUpdateUnfinished`] where the check's trials of the update ran, and one case
+    /// failed once: too close to call, so the update waits for the person (E12).
+    EvalsUpdateTooClose,
+    /// [`Seed::EvalsUpdateUnfinished`] before its check ran: the update stays held, and its
+    /// check goes for the frame, four minutes left. No harness runs.
+    EvalsUpdateChecking,
+    /// [`Seed::EvalsRunning`] as Commit Message's automatic run after a save (E11).
+    EvalsCheckRunning,
     /// No Library is open, and Discover's catalog lists the sandbox's picks
     /// (`desktop_app::catalog::CatalogService::install_offline_with_picks`), so the picks, their
     /// ⟳, and how their refresh went are drawn above Popular.

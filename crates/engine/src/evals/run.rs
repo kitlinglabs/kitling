@@ -7,11 +7,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use domain::eval_result::{Arm, CaseCounts, EvalResultV1, Provenance, TrialMetrics, TrialOutcome};
-use domain::eval_suite::{CaseDigest, CaseId, EvalCase, SuiteDigest};
+use domain::eval_suite::{CaseDigest, CaseId, EvalCase, SuiteDigest, TrialKind};
 use domain::harness::HarnessId;
 
-use crate::eval_statistics::{CaseChange, ComparisonKey, classify_case};
-use crate::eval_summary::{ArmCounts, HarnessRun};
+use crate::eval_statistics::{ComparisonKey, Measure, PairedCase, can_still_flip};
+use crate::eval_summary::{ArmCounts, HarnessRun, SkillLoad};
 use crate::eval_trial::TrialEvent;
 
 /// One finished trial.
@@ -159,13 +159,16 @@ impl EvalRunReport {
             .iter()
             .filter(|trial| &trial.arm == arm && trial.harness == harness)
         {
-            counts
-                .cases
-                .entry(trial.case_id.clone())
-                .or_default()
-                .record(&trial.outcome);
-            counts.input_tokens += trial.metrics.input_tokens.unwrap_or(0);
-            counts.output_tokens += trial.metrics.output_tokens.unwrap_or(0);
+            let load = if trial
+                .events
+                .iter()
+                .any(|event| matches!(event, TrialEvent::SkillLoaded { .. }))
+            {
+                SkillLoad::Loaded
+            } else {
+                SkillLoad::NotLoaded
+            };
+            counts.record(&trial.case_id, &trial.outcome, &trial.metrics, load);
         }
         (!counts.cases.is_empty()).then_some(counts)
     }
@@ -431,8 +434,12 @@ pub fn plan<'a>(
     planned
 }
 
-/// The cases whose counts moved between the two compared versions ([`compared_arms`]) on any
-/// of `harnesses` without a certain answer: they get confirm trials.
+/// The cases that get confirm trials: those whose rate moved between the two compared
+/// versions ([`compared_arms`]) on any of `harnesses` with room for more trials, in a measure
+/// (Triggers or Task) whose decision those trials could still flip
+/// ([`crate::eval_statistics::can_still_flip`]). A measure already decided either way, or one
+/// whose cases are too few for any split to count, gets none (docs/evals-plan.md, Engine:
+/// results 7).
 #[must_use]
 pub fn changed_cases<'a>(
     cases: &[&'a EvalCase],
@@ -445,23 +452,43 @@ pub fn changed_cases<'a>(
         return Vec::new();
     };
     let counts = report.counts();
+    let pair = |case: &EvalCase, harness: HarnessId| {
+        let get = |arm: &Arm| {
+            counts
+                .get(&(arm.clone(), harness, case.id.clone()))
+                .copied()
+                .unwrap_or_default()
+        };
+        PairedCase {
+            baseline: get(old),
+            head: get(new),
+        }
+    };
+    let mut confirm: BTreeSet<&CaseId> = BTreeSet::new();
+    for measure in Measure::ALL {
+        let pairs: Vec<(&CaseId, PairedCase)> = cases
+            .iter()
+            .filter(|case| Measure::of(TrialKind::of(case)) == measure)
+            .flat_map(|case| {
+                harnesses
+                    .iter()
+                    .map(|&harness| (&case.id, pair(case, harness)))
+            })
+            .collect();
+        let paired: Vec<PairedCase> = pairs.iter().map(|(_, pair)| *pair).collect();
+        if can_still_flip(&paired, initial_trials) {
+            confirm.extend(
+                pairs
+                    .iter()
+                    .filter(|(_, pair)| pair.still_open(initial_trials))
+                    .map(|(case_id, _)| *case_id),
+            );
+        }
+    }
     cases
         .iter()
         .copied()
-        .filter(|case| {
-            harnesses.iter().any(|&harness| {
-                let get = |arm: &Arm| {
-                    counts
-                        .get(&(arm.clone(), harness, case.id.clone()))
-                        .copied()
-                        .unwrap_or_default()
-                };
-                matches!(
-                    classify_case(get(old), get(new), initial_trials),
-                    CaseChange::ChangedNotCertain { .. }
-                )
-            })
-        })
+        .filter(|case| confirm.contains(&case.id))
         .collect()
 }
 
@@ -622,30 +649,55 @@ mod tests {
         );
     }
 
+    /// Confirm trials go to the moved cases of a measure whose answer they could still flip:
+    /// Task, where five cases fell and one rose (six all one way would be worse), never to
+    /// Triggers, where one moved case among ties can't change the answer.
     #[test]
-    fn only_cases_that_moved_without_a_certain_answer_get_confirm_trials() {
+    fn confirm_trials_go_only_where_the_measure_can_still_flip() {
         let (old, new) = (revision('a'), revision('b'));
-        let cases = [task("same"), task("moved"), task("gone")];
+        let fell = ["fell-1", "fell-2", "fell-3", "fell-4", "fell-5"];
+        let mut cases: Vec<EvalCase> = fell.iter().map(|id| task(id)).collect();
+        cases.extend([task("rose"), task("same"), task("gone")]);
+        cases.extend([trigger("loads"), trigger("loads-too"), trigger("flaky")]);
         let mut report = EvalRunReport::default();
-        report.trials.extend(trials(&old, "same", 3, 0));
-        report.trials.extend(trials(&new, "same", 3, 0));
-        report.trials.extend(trials(&old, "moved", 3, 0));
-        report.trials.extend(trials(&new, "moved", 1, 2));
+        for id in fell {
+            report.trials.extend(trials(&old, id, 3, 0));
+            report.trials.extend(trials(&new, id, 2, 1));
+        }
+        report.trials.extend(trials(&old, "rose", 2, 1));
+        report.trials.extend(trials(&new, "rose", 3, 0));
+        for id in ["same", "loads", "loads-too"] {
+            report.trials.extend(trials(&old, id, 3, 0));
+            report.trials.extend(trials(&new, id, 3, 0));
+        }
+        report.trials.extend(trials(&old, "flaky", 3, 0));
+        report.trials.extend(trials(&new, "flaky", 0, 3));
         report.trials.extend(trials(&Arm::NoSkill, "gone", 0, 3));
         let refs: Vec<&EvalCase> = cases.iter().collect();
         let harnesses = [HarnessId::ClaudeCode];
-        let changed = |arms: &[Arm]| -> Vec<&str> {
-            changed_cases(&refs, arms, &harnesses, &report, 3)
+        let changed = |arms: &[Arm], report: &EvalRunReport| -> Vec<&str> {
+            changed_cases(&refs, arms, &harnesses, report, 3)
                 .into_iter()
                 .map(|case| case.id.as_str())
                 .collect()
         };
-        assert_eq!(changed(&[old, new.clone(), Arm::NoSkill]), ["moved"]);
+        let arms = [old.clone(), new.clone(), Arm::NoSkill];
         assert_eq!(
-            changed(&[new, Arm::NoSkill]),
+            changed(&arms, &report),
+            ["fell-1", "fell-2", "fell-3", "fell-4", "fell-5", "rose"]
+        );
+        assert_eq!(
+            changed(&[new.clone(), Arm::NoSkill], &report),
             Vec::<&str>::new(),
             "one version compares with nothing"
         );
+        // Once every moved case holds its confirm trials, nothing can flip it.
+        let mut confirmed = report.clone();
+        for id in fell.into_iter().chain(["rose"]) {
+            confirmed.trials.extend(trials(&old, id, 5, 0));
+            confirmed.trials.extend(trials(&new, id, 5, 0));
+        }
+        assert_eq!(changed(&arms, &confirmed), Vec::<&str>::new());
     }
 
     #[test]

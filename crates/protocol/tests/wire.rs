@@ -1301,8 +1301,8 @@ fn typed_status_and_plan_fields_keep_their_wire_words() -> TestResult {
 fn eval_results_encode_to_the_documented_object() -> TestResult {
     use domain::harness::HarnessId;
     use protocol::evals::{
-        EvalArmDto, EvalResultCaseDto, EvalResultsDto, EvalScorePartsDto, EvalSpendDto,
-        FailingTrialDto, GraderMissDto, HeldOutResultDto, ImpactPctDto, InfrastructureFailureDto,
+        EvalArmDto, EvalMeasureDto, EvalResultCaseDto, EvalResultsDto, EvalScorePartsDto,
+        EvalSpendDto, FailingTrialDto, GraderMissDto, HeldOutResultDto, InfrastructureFailureDto,
         OldNewDto, TradeoffDto,
     };
 
@@ -1321,7 +1321,20 @@ fn eval_results_encode_to_the_documented_object() -> TestResult {
             new: Some(80),
         },
         parts: EvalScorePartsDto {
-            impact_pct: ImpactPctDto { new: Some(40) },
+            triggers: EvalMeasureDto {
+                pct: OldNewDto {
+                    old: None,
+                    new: Some(90),
+                },
+                change: None,
+            },
+            task: EvalMeasureDto {
+                pct: OldNewDto {
+                    old: None,
+                    new: Some(70),
+                },
+                change: None,
+            },
             quality_pct: OldNewDto {
                 old: None,
                 new: Some(90),
@@ -1404,7 +1417,11 @@ fn eval_results_encode_to_the_documented_object() -> TestResult {
         "revision_id": "rev-2",
         "baseline_revision_id": null,
         "score": { "old": null, "new": 80 },
-        "parts": { "impact_pct": { "new": 40 }, "quality_pct": { "old": null, "new": 90 } },
+        "parts": {
+            "triggers": { "pct": { "old": null, "new": 90 }, "change": null },
+            "task": { "pct": { "old": null, "new": 70 }, "change": null },
+            "quality_pct": { "old": null, "new": 90 }
+        },
         "tokens_per_task": { "old": null, "new": 1200 },
         "idle_tokens": { "old": 10, "new": null },
         "tuning_verdict": "better",
@@ -1539,4 +1556,74 @@ fn suite_saves_and_busy_refusals_encode_to_the_documented_objects() -> TestResul
             },
         }),
     )
+}
+
+/// A drafted task carries its fixtures and file checks in the words drafting uses, a trigger
+/// case carries neither, and `eval_suite_save` takes a drafted case back as it came.
+#[test]
+fn drafted_cases_carry_task_files_and_save_takes_them_back() -> TestResult {
+    use domain::eval_suite::{CaseFixture, RegexPattern, WorkspacePath};
+    use domain::eval_suite_reader::{DraftCase, DraftKind, FileCheck};
+    use protocol::evals::{EvalCaseInput, EvalDraftedCaseDto, EvalFileCheckDto};
+
+    let task = EvalDraftedCaseDto::from(&DraftCase {
+        id: None,
+        prompt: "Write poem.md".to_owned(),
+        kind: DraftKind::Task {
+            passes_when: Some("poem.md holds a haiku".to_owned()),
+            fixtures: vec![CaseFixture {
+                path: WorkspacePath::try_new("notes/rain.md")?,
+                content: b"rain\n".to_vec(),
+            }],
+            checks: vec![
+                FileCheck::Exists(WorkspacePath::try_new("poem.md")?),
+                FileCheck::Matches(RegexPattern::try_new("(?i)rain")?),
+            ],
+        },
+    });
+    let task_wire = serde_json::json!({
+        "prompt": "Write poem.md",
+        "kind": "task",
+        "passes_when": "poem.md holds a haiku",
+        "fixtures": [{ "path": "notes/rain.md", "content": "rain\n" }],
+        "checks": [
+            { "kind": "file_exists", "path": "poem.md" },
+            { "kind": "files_match", "pattern": "(?i)rain" },
+        ],
+    });
+    assert_wire(&task, &task_wire)?;
+    assert_wire(
+        &EvalDraftedCaseDto::from(&DraftCase {
+            id: None,
+            prompt: "Fix my build.".to_owned(),
+            kind: DraftKind::ShouldNotLoad,
+        }),
+        &serde_json::json!({ "prompt": "Fix my build.", "kind": "should_not_load" }),
+    )?;
+
+    let input: EvalCaseInput = serde_json::from_value(task_wire)?;
+    assert_eq!(input.fixtures, task.fixtures);
+    assert_eq!(
+        input.checks,
+        [
+            EvalFileCheckDto::FileExists {
+                path: "poem.md".to_owned()
+            },
+            EvalFileCheckDto::FilesMatch {
+                pattern: "(?i)rain".to_owned()
+            },
+        ]
+    );
+    let trigger: EvalCaseInput = serde_json::from_value(serde_json::json!({ "prompt": "Hi" }))?;
+    assert!(trigger.fixtures.is_empty() && trigger.checks.is_empty());
+    assert!(
+        serde_json::from_value::<EvalCaseInput>(serde_json::json!({
+            "prompt": "Hi",
+            "kind": "task",
+            "checks": [{ "kind": "file_missing", "path": "a" }],
+        }))
+        .is_err(),
+        "an unknown check kind is refused"
+    );
+    Ok(())
 }

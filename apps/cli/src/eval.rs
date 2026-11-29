@@ -3,8 +3,8 @@
 //!
 //! It is the same engine as the app: the same suite reader, delivery, transports, grading,
 //! statistics and score. Progress goes to stderr, the answer to stdout. With `--baseline` it
-//! compares two versions and exits [`REGRESSION_EXIT_CODE`] when a case the baseline passed
-//! every time regressed, so a team's CI can decide what to do.
+//! compares two versions and exits [`REGRESSION_EXIT_CODE`] when Triggers or Task got worse by
+//! its test (each measure decided over its cases, paired), so a team's CI can decide what to do.
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -20,8 +20,8 @@ use domain::harness::HarnessId;
 use engine::eval_checks::{CheckResult, check_result};
 use engine::eval_overview::{EvalFailure, first_failures};
 use engine::eval_run::{EvalRunReport, RunDepth};
-use engine::eval_scoring::{QualityCheck, Uplift};
-use engine::eval_statistics::{CaseChange, wilson};
+use engine::eval_scoring::{PassRate, QualityCheck, ScoreFrom, Uplift};
+use engine::eval_statistics::{CaseChange, Measure, MeasureChange, wilson};
 use engine::eval_summary::{CaseSummary, EvalSummary};
 use eval_runner::arm::{SkillUnderEval, from_folder, revision_facts};
 use eval_runner::probe::HarnessSetup;
@@ -33,7 +33,7 @@ use runtime::preferences::eval_setup::{EvalModel, EvalSetup};
 use crate::args::EvalArgs;
 use crate::eval_words;
 
-/// The exit code when a regression case regressed.
+/// The exit code when Triggers or Task got worse than the baseline by its test.
 pub const REGRESSION_EXIT_CODE: i32 = 9;
 
 pub fn lookup(name: &str) -> Option<OsString> {
@@ -374,10 +374,15 @@ fn text_report(
             let _ = writeln!(out, "{name}: no score. {status}.");
         }
     }
-    let mut parts = vec![format!("Quality {}%", summary.quality_pct)];
-    if let Some(scored) = summary.scored {
-        parts.push(format!("Impact {}%", scored.impact_pct));
-    }
+    let mut parts: Vec<String> = summary
+        .measures
+        .iter()
+        .map(eval_words::measure_line)
+        .collect();
+    parts.push(format!(
+        "Quality {}% (advice, not in the score)",
+        summary.quality_pct
+    ));
     if let Some(uplift) = summary.uplift {
         parts.push(format!("Uplift {}", eval_words::uplift(uplift)));
     }
@@ -389,6 +394,12 @@ fn text_report(
         parts.push(format!("Baseline {before}"));
     }
     let _ = writeln!(out, "  {}", parts.join(" · "));
+    if let Some(from) = summary
+        .scored
+        .and_then(|scored| eval_words::score_from(scored.from))
+    {
+        let _ = writeln!(out, "  {from}");
+    }
     if with_baseline {
         let changes = summary.change_counts();
         let _ = writeln!(
@@ -485,6 +496,9 @@ fn case_json(case: &CaseSummary) -> serde_json::Value {
         "passes": case.counts.passes(),
         "tries": case.counts.tries(),
         "infrastructure": case.counts.infrastructure(),
+        // Indicators beside the result, never deciding it.
+        "skillLoaded": case.indicators.loaded,
+        "judgeUndecided": case.indicators.judge_undecided,
         "baselinePasses": case.baseline.map(CaseCounts::passes),
         "baselineTries": case.baseline.map(CaseCounts::tries),
         // An uncompared case has always reported `null` here.
@@ -504,12 +518,31 @@ fn json_report(summary: &EvalSummary, report: &EvalRunReport, current: &ArmInput
             })
         })
         .collect();
+    let measure = |measure: Measure| {
+        summary.measure(measure).map(|part| {
+            serde_json::json!({
+                "passes": part.head.passes(),
+                "tries": part.head.tries(),
+                "pct": part.head.pct(),
+                "baselinePasses": part.baseline.map(PassRate::passes),
+                "baselineTries": part.baseline.map(PassRate::tries),
+                // How the measure moved by its test; `null` when not compared.
+                "change": part.change.map(MeasureChange::wire_value),
+            })
+        })
+    };
     serde_json::json!({
         "score": summary.score(),
+        "scoreFrom": summary.scored.map(|scored| match scored.from {
+            ScoreFrom::Both => "triggers-and-task",
+            ScoreFrom::TriggersOnly => "triggers",
+            ScoreFrom::TaskOnly => "task",
+        }),
         "band": summary.rating().map(eval_words::rating),
         "status": eval_words::status(summary.status(), "the baseline"),
         "qualityPct": summary.quality_pct,
-        "impactPct": summary.scored.map(|scored| scored.impact_pct),
+        "triggers": measure(Measure::Triggers),
+        "task": measure(Measure::Task),
         "uplift": summary.uplift.map(eval_words::uplift),
         "security": eval_words::security(summary.security),
         "baselineScore": summary.baseline_score,
@@ -519,7 +552,8 @@ fn json_report(summary: &EvalSummary, report: &EvalRunReport, current: &ArmInput
     .to_string()
 }
 
-/// `--draft-tests`: drafts tests from the description and writes them beside any already there.
+/// `--draft-tests`: drafts tests from the skill (its description, `SKILL.md` and invocation
+/// policy) and writes them beside any already there.
 fn draft(arguments: &EvalArgs, current: &SkillUnderEval) -> i32 {
     let ArmInput::Revision {
         resource, bundle, ..
@@ -532,43 +566,24 @@ fn draft(arguments: &EvalArgs, current: &SkillUnderEval) -> i32 {
         Ok(helper) => helper,
         Err(error) => return fail(format!("drafting needs Claude Code: {error}")),
     };
-    eprintln!("Drafting tests from the description…");
-    let drafted = match eval_runner::draft::draft_tests(
+    eprintln!("Drafting tests from SKILL.md…");
+    let drafts = match eval_runner::draft::draft_tests(
         &helper,
-        resource.slug.as_str(),
-        &resource.description,
+        &domain::eval_drafting::DraftSource::of(resource),
         &lookup,
         &interrupt_flag(),
     ) {
         Ok(drafted) => drafted,
         Err(error) => return fail(error),
     };
-    let mut drafts: Vec<domain::eval_suite_reader::DraftCase> = Vec::new();
-    let draft = |prompt: &str, kind| domain::eval_suite_reader::DraftCase {
-        id: None,
-        prompt: prompt.to_owned(),
-        kind,
+    let count = |kind: fn(&domain::eval_suite_reader::DraftKind) -> bool| {
+        drafts.iter().filter(|draft| kind(&draft.kind)).count()
     };
-    drafts.extend(
-        drafted
-            .should
-            .iter()
-            .map(|prompt| draft(prompt, domain::eval_suite_reader::DraftKind::ShouldLoad)),
+    let (should, should_not, tasks) = (
+        count(|kind| matches!(kind, domain::eval_suite_reader::DraftKind::ShouldLoad)),
+        count(|kind| matches!(kind, domain::eval_suite_reader::DraftKind::ShouldNotLoad)),
+        count(|kind| matches!(kind, domain::eval_suite_reader::DraftKind::Task { .. })),
     );
-    drafts.extend(
-        drafted
-            .should_not
-            .iter()
-            .map(|prompt| draft(prompt, domain::eval_suite_reader::DraftKind::ShouldNotLoad)),
-    );
-    drafts.extend(drafted.tasks.iter().map(|task| {
-        draft(
-            &task.prompt,
-            domain::eval_suite_reader::DraftKind::Task {
-                passes_when: Some(task.passes_when.clone()),
-            },
-        )
-    }));
     let original: Vec<domain::eval_suite_reader::SuiteFile<'_>> = bundle
         .files()
         .iter()
@@ -608,10 +623,7 @@ fn draft(arguments: &EvalArgs, current: &SkillUnderEval) -> i32 {
         }
     }
     crate::output::stdout(&format!(
-        "Drafted {} should, {} shouldn't and {} task tests ({written} files). Read and edit them before you run them.\n",
-        drafted.should.len(),
-        drafted.should_not.len(),
-        drafted.tasks.len()
+        "Drafted {should} should, {should_not} shouldn't and {tasks} task tests ({written} files). Read and edit them before you run them.\n",
     ));
     0
 }
@@ -787,6 +799,7 @@ mod tests {
             change: CaseChange::ChangedNotCertain {
                 confirmed: Confirmation::Pending,
             },
+            indicators: engine::eval_summary::CaseIndicators::default(),
         };
         assert_eq!(case_json(&case)["change"], "changed-not-certain");
         let uncompared = CaseSummary {

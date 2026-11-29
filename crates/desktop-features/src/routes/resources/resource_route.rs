@@ -441,6 +441,8 @@ pub(crate) enum ResourceRouteEvent {
     ShowProject(String),
     /// More actions → Add eval or Edit eval: Evals opens with the skill's eval sheet.
     OpenEvalSheet(ResourceId),
+    /// The update-check card's See cases: Evals opens on the skill's cases.
+    SeeEvalCases(ResourceId),
     /// The details asked to show another Resource (the one whose copy already uses this one's
     /// name).
     OpenResource(ResourceId),

@@ -736,7 +736,7 @@ CREATE TABLE upstream_members (
 
 CREATE TABLE upstream_member_updates (
     resource_id TEXT PRIMARY KEY NOT NULL,
-    paused TEXT CHECK (paused IS NULL OR paused IN ('went_back', 'chosen', 'checking', 'regressed')),
+    paused TEXT CHECK (paused IS NULL OR paused IN ('went_back', 'chosen', 'checking', 'regressed', 'unfinished', 'too_close')),
     held_digest TEXT CHECK (held_digest IS NULL OR length(CAST(held_digest AS BLOB)) BETWEEN 1 AND 128),
     resumed_digest TEXT
         CHECK (resumed_digest IS NULL OR length(CAST(resumed_digest AS BLOB)) BETWEEN 1 AND 128),

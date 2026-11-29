@@ -65,6 +65,8 @@ pub mod upstream;
 
 // Evals context: a skill's eval suite, how its cases are read, and the counts-only records a
 // run produces (`evals/`).
+#[path = "evals/drafting.rs"]
+pub mod eval_drafting;
 #[path = "evals/result.rs"]
 pub mod eval_result;
 #[path = "evals/run.rs"]

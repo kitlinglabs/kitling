@@ -252,9 +252,15 @@ pub(super) fn running_strip(
     ))
 }
 
-/// The list row's status while `run` goes: "Running · 4 min left", or while it waits "Paused ·
+/// The list row's status while `run` goes: "Running · 4 min left", or for an automatic run
+/// checking version `checked` "Checking v4 · 2 min left" (E11); while it waits "Paused ·
 /// resumes 15:00" (a resume time read in `zone`).
-pub(super) fn running_row(run: &EvalRun, now_ms: i64, zone: chrono::FixedOffset) -> String {
+pub(super) fn running_row(
+    run: &EvalRun,
+    checked: Option<u32>,
+    now_ms: i64,
+    zone: chrono::FixedOffset,
+) -> String {
     if let Some(pause) = &run.paused {
         return match pause {
             RunPause::UsageLimit { resumes_at_ms, .. } => {
@@ -266,10 +272,17 @@ pub(super) fn running_row(run: &EvalRun, now_ms: i64, zone: chrono::FixedOffset)
             RunPause::Budget { .. } => "Paused · token budget reached".to_owned(),
         };
     }
+    let (doing, alone) = checked.map_or_else(
+        || ("Running".to_owned(), RUNNING.to_owned()),
+        |version| {
+            let doing = format!("Checking v{version}");
+            (doing.clone(), doing)
+        },
+    );
     match run.time_left(now_ms) {
-        Some(TimeLeft::About(left)) => format!("Running · {} left", short_time(left)),
-        Some(TimeLeft::LongerThanUsual) => "Running · taking longer than usual".to_owned(),
-        None => RUNNING.to_owned(),
+        Some(TimeLeft::About(left)) => format!("{doing} · {} left", short_time(left)),
+        Some(TimeLeft::LongerThanUsual) => format!("{doing} · taking longer than usual"),
+        None => alone,
     }
 }
 
@@ -469,7 +482,7 @@ fn failures(
 }
 
 /// "4 min", "1 h 10 min": whole minutes, rounded up, never "0 min".
-fn short_time(left: Duration) -> String {
+pub(super) fn short_time(left: Duration) -> String {
     let minutes = left.as_secs().div_ceil(60).max(1);
     if minutes < 60 {
         format!("{minutes} min")

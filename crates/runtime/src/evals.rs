@@ -39,10 +39,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use domain::eval_drafting::DraftSource;
 use domain::eval_result::{Arm, EvalResultV1, TrialOutcome};
 use domain::eval_run::{EvalRunId, EvalRunStatus, EvalTrigger};
 use domain::eval_suite::{CaseId, DeliveredDigest, EvalCase, EvalSuite, ModelPins, TrialKind};
-use domain::eval_suite_reader::{DraftCase, DraftKind};
+use domain::eval_suite_reader::DraftCase;
 use domain::harness::HarnessId;
 use domain::identifiers::{ResourceId, RevisionId};
 use engine::commands::{CommandResult, LibraryCommand};
@@ -61,7 +62,7 @@ use engine::eval_run::{
     compared_arms,
 };
 use engine::eval_statistics::RunOn;
-use engine::eval_summary::{EvalSummary, SummaryInput, summarize};
+use engine::eval_summary::{EvalSummary, SummaryInput, case_measures, summarize};
 use engine::eval_trial::TryStep;
 use engine::operation::Actor;
 use eval_runner::arm::{
@@ -308,6 +309,20 @@ pub struct EvalRunPlan {
     pub work: PlannedWork,
     /// Where the run is recorded; `None` for a folder run.
     pub library: Option<LibraryRun>,
+    /// A before-update check of an update that carries its own cases: they run after the
+    /// check, as their own run, once the check lets the update apply. They never decide it.
+    pub own_cases: Option<OwnCases>,
+}
+
+/// The waiting update's own cases (its `evals/`), run after its before-update check.
+///
+/// They are planned once the check's trials are stored, so those already run are reused: a
+/// quick check of the update alone on its own suite, recorded as its own run. Once the update
+/// applies those trials are the new head's results, shown as its own.
+#[derive(Clone, Debug)]
+pub struct OwnCases {
+    start: EvalRunStart,
+    setup: EvalSetup,
 }
 
 impl EvalRunPlan {
@@ -392,7 +407,6 @@ impl EvalRunPlan {
                 .as_ref()
                 .map(|facts| facts.quality.clone())
                 .unwrap_or_default(),
-            baseline_quality: baseline_facts.as_ref().map(|facts| facts.quality.clone()),
             security: facts
                 .as_ref()
                 .map_or(engine::eval_scoring::SecurityLevel::None, |facts| {
@@ -401,6 +415,7 @@ impl EvalRunPlan {
             idle_tokens: facts.as_ref().and_then(|facts| facts.idle_tokens),
             baseline_idle_tokens: baseline_facts.as_ref().and_then(|facts| facts.idle_tokens),
             runs: report.harness_runs(&self.harness_ids(), &subject_arm, baseline_arm.as_ref()),
+            measures: case_measures(self.request.suite.cases()),
             initial_trials: self.request.depth.most_per_case(),
         })
     }
@@ -412,6 +427,7 @@ impl EvalRunPlan {
             report,
             &self.stored_arms(),
             &self.harness_ids(),
+            &case_measures(self.request.suite.cases()),
             self.request.depth.most_per_case(),
         )
     }
@@ -458,11 +474,13 @@ pub fn plan_folder(
 
 /// Plans `start` on a Library skill (`PlanEvalRun`).
 ///
-/// It runs the head against its baseline, or the waiting update against its head. Cases the
-/// suite no longer has are left out. Each harness runs on the eval's model for it, else
-/// `setup`'s; `setup`'s drafting model judges. A baseline that delivers the head's files isn't
-/// run, and every cell whose result is stored under what it would run on now is reused
-/// ([`engine::eval_reuse`]): a plan whose cells all ran runs nothing ([`EvalRunPlan::is_up_to_date`]).
+/// It runs the head against its baseline, or the waiting update against its head on the
+/// head's cases (its before-update check; the update's own cases run after it, as
+/// [`OwnCases`], and never decide it). Cases the suite no longer has are left out. Each
+/// harness runs on the eval's model for it, else `setup`'s; `setup`'s drafting model judges. A
+/// baseline that delivers the head's files isn't run, and every cell whose result is stored
+/// under what it would run on now is reused ([`engine::eval_reuse`]): a plan whose cells all
+/// ran runs nothing ([`EvalRunPlan::is_up_to_date`]).
 ///
 /// # Errors
 ///
@@ -505,9 +523,10 @@ fn plan_library_from(
     environment: &EvalEnvironment,
 ) -> Result<EvalRunPlan, EvalError> {
     let head = from_revision(read_revision(runtime, &start.resource_id, &start.head)?)?;
-    let mut arms = Vec::new();
-    let suite = match start.subject {
+    let mut own_cases = None;
+    let (suite, mut arms) = match start.subject {
         RunSubject::Head => {
+            let mut arms = Vec::new();
             if let Some(baseline) = &start.baseline {
                 let baseline =
                     from_revision(read_revision(runtime, &start.resource_id, baseline)?)?;
@@ -517,17 +536,18 @@ fn plan_library_from(
                     arms.push(baseline.arm);
                 }
             }
-            let suite = head.suite.clone();
             arms.push(head.arm);
-            suite
+            (head.suite, arms)
         }
         RunSubject::IncomingUpdate => {
             let incoming = read_incoming(runtime, &start.resource_id, &head)?;
-            // The update's own tests decide, as they will once it applies.
-            let suite = incoming.suite.clone().or_else(|| head.suite.clone());
-            arms.push(head.arm);
-            arms.push(incoming.arm);
-            suite
+            if incoming.suite.is_some() {
+                own_cases = Some(OwnCases {
+                    start: start.clone(),
+                    setup: setup.clone(),
+                });
+            }
+            update_check(head, incoming)
         }
     };
     let suite = match suite_from {
@@ -541,42 +561,21 @@ fn plan_library_from(
     if start.uplift {
         arms.push(ArmInput::NoSkill);
     }
-    let options = EvalRunOptions {
-        harnesses: start.harnesses.clone(),
-        models: setup.models().clone(),
-        this_run: start.models.clone(),
-        judge_model: setup.drafting_model().clone(),
-        cases: start
-            .cases
-            .iter()
-            .filter(|case| suite.case(case).is_some())
-            .cloned()
-            .collect(),
-        depth: start.depth,
-        timeout: eval_runner::runner::DEFAULT_TRIAL_TIMEOUT,
-        budget_usd: None,
-        parallelism: setup.parallelism(),
-    };
+    let cases = start
+        .cases
+        .iter()
+        .filter(|case| suite.case(case).is_some())
+        .cloned()
+        .collect();
+    let options = run_options(start, setup, cases, start.depth);
     let library = LibraryRun {
         resource_id: start.resource_id.clone(),
         trigger: start.trigger,
         started_by: None,
         subject: start.subject,
     };
-    // Run again reuses nothing: every planned trial runs.
-    let stored = match start.stored {
-        engine::eval_checks::StoredResults::Reuse => match execute(runtime, |generation| {
-            LibraryCommand::ReadEvalStoredResults {
-                generation,
-                resource_id: start.resource_id.clone(),
-            }
-        })? {
-            CommandResult::EvalStoredResults { arms } => arms,
-            _ => return Err(unexpected("an eval read")),
-        },
-        engine::eval_checks::StoredResults::RunAgain => Vec::new(),
-    };
-    plan_arms(
+    let stored = stored_results(runtime, start)?;
+    let plan = plan_arms(
         suite,
         arms,
         &options,
@@ -584,7 +583,97 @@ fn plan_library_from(
         Some(library),
         &stored,
         environment,
-    )
+    )?;
+    Ok(EvalRunPlan { own_cases, ..plan })
+}
+
+/// A before-update check of `incoming` against `head`: both run the head's suite, so the
+/// update is asked what the head passes. The update's own `evals/` never decide its check
+/// ([`own_cases`] run them after). Returns the suite and the arms, the head first.
+fn update_check(
+    head: SkillUnderEval,
+    incoming: SkillUnderEval,
+) -> (Option<EvalSuite>, Vec<ArmInput>) {
+    (head.suite, vec![head.arm, incoming.arm])
+}
+
+/// The run of the update's own cases: `incoming` alone, on its own suite. `None` when it
+/// carries no cases.
+fn own_cases(incoming: SkillUnderEval) -> Option<(EvalSuite, Vec<ArmInput>)> {
+    Some((incoming.suite?, vec![incoming.arm]))
+}
+
+/// Plans [`OwnCases`] now (after its check stored its trials): `None` when the update
+/// carries no cases, or every one already ran on it.
+fn plan_own_cases(
+    runtime: &LibraryRuntime,
+    own: &OwnCases,
+    environment: &EvalEnvironment,
+) -> Result<Option<EvalRunPlan>, EvalError> {
+    let start = &own.start;
+    let head = from_revision(read_revision(runtime, &start.resource_id, &start.head)?)?;
+    let Some((suite, arms)) = own_cases(read_incoming(runtime, &start.resource_id, &head)?) else {
+        return Ok(None);
+    };
+    let options = run_options(start, &own.setup, Vec::new(), RunDepth::QuickCheck);
+    let library = LibraryRun {
+        resource_id: start.resource_id.clone(),
+        trigger: start.trigger,
+        started_by: None,
+        subject: RunSubject::IncomingUpdate,
+    };
+    let stored = stored_results(runtime, start)?;
+    let plan = plan_arms(
+        suite,
+        arms,
+        &options,
+        &RunCells::All,
+        Some(library),
+        &stored,
+        environment,
+    )?;
+    Ok((!plan.is_up_to_date()).then_some(plan))
+}
+
+/// How `start` runs `cases` at `depth`: on its harnesses, each on the eval's model for it (or
+/// the run's own), else `setup`'s; `setup`'s drafting model judges.
+fn run_options(
+    start: &EvalRunStart,
+    setup: &EvalSetup,
+    cases: Vec<CaseId>,
+    depth: RunDepth,
+) -> EvalRunOptions {
+    EvalRunOptions {
+        harnesses: start.harnesses.clone(),
+        models: setup.models().clone(),
+        this_run: start.models.clone(),
+        judge_model: setup.drafting_model().clone(),
+        cases,
+        depth,
+        timeout: eval_runner::runner::DEFAULT_TRIAL_TIMEOUT,
+        budget_usd: None,
+        parallelism: setup.parallelism(),
+    }
+}
+
+/// The skill's stored results `start` may reuse: none for Run again, which runs every planned
+/// trial.
+fn stored_results(
+    runtime: &LibraryRuntime,
+    start: &EvalRunStart,
+) -> Result<Vec<LatestEvalArm>, EvalError> {
+    match start.stored {
+        engine::eval_checks::StoredResults::Reuse => match execute(runtime, |generation| {
+            LibraryCommand::ReadEvalStoredResults {
+                generation,
+                resource_id: start.resource_id.clone(),
+            }
+        })? {
+            CommandResult::EvalStoredResults { arms } => Ok(arms),
+            _ => Err(unexpected("an eval read")),
+        },
+        engine::eval_checks::StoredResults::RunAgain => Ok(Vec::new()),
+    }
 }
 
 /// The model each of `harnesses` runs on: the eval's own model for it (`pins`), else
@@ -736,6 +825,7 @@ fn plan_arms(
         skipped,
         work,
         library,
+        own_cases: None,
     })
 }
 
@@ -951,7 +1041,10 @@ pub enum WhenBusy {
 /// later ([`read_overview`]). A queued run sends nothing until it has the lane
 /// ([`EvalRunEvent::Begun`]); one cancelled while queued ends with a [`EvalRunFailureKind::Busy`]
 /// failure and records nothing. A usage limit, a sign-out (the person's runs only) and the
-/// environment's token budget pause the run ([`EvalRunEvent::Paused`], also on the lane).
+/// environment's token budget pause the run ([`EvalRunEvent::Paused`], also on the lane). A
+/// before-update check that lets its update apply runs the update's [`OwnCases`] next, on the
+/// same lane and progress, recorded as a run of their own; [`EvalRunEvent::Finished`] still
+/// says what the check found.
 ///
 /// # Errors
 ///
@@ -1011,65 +1104,22 @@ pub fn start(
                     }
                 },
             };
-            let finished = RunRecorder::begin(&runtime, &plan, &target, thread_run_id).and_then(
-                |mut recorder| {
-                    let _ = sender.try_send(EvalRunEvent::Begun {
-                        started_at_ms: recorder.started_at_ms,
-                    });
-                    let cancel = admission.cancel_flag();
-                    let outcome = run(&plan, &environment, signed_out, cancel, &mut |event| {
-                        match event {
-                            EvalProgress::Planned { pass, cases, work } => {
-                                let _ = sender.try_send(EvalRunEvent::Planned(PlannedPass {
-                                    pass,
-                                    cases,
-                                    work,
-                                }));
-                            }
-                            EvalProgress::TrialStarted {
-                                number,
-                                total,
-                                case_id,
-                                harness,
-                            } => {
-                                admission.reached((number, total), harness, case_id);
-                                let _ = sender.try_send(EvalRunEvent::TrialStarted {
-                                    number,
-                                    total,
-                                    harness,
-                                    case_id: case_id.clone(),
-                                });
-                            }
-                            EvalProgress::TrialFinished { record, transcript } => {
-                                match recorder.record(record, transcript) {
-                                    Ok(trial) => {
-                                        let _ = sender.try_send(EvalRunEvent::TrialFinished(trial));
-                                    }
-                                    // A run that can't keep its trials stops spending on them.
-                                    Err(error) => {
-                                        recorder.failed.get_or_insert(error);
-                                        cancel.store(true, Ordering::Relaxed);
-                                    }
-                                }
-                            }
-                            EvalProgress::Paused(pause) => {
-                                admission.paused(Some(pause.clone()));
-                                let _ = sender.try_send(EvalRunEvent::Paused {
-                                    pause,
-                                    at_ms: environment.waits.now_ms(),
-                                });
-                            }
-                            EvalProgress::Resumed => {
-                                admission.paused(None);
-                                let _ = sender.try_send(EvalRunEvent::Resumed {
-                                    at_ms: environment.waits.now_ms(),
-                                });
-                            }
-                        }
-                    });
-                    recorder.finish(&outcome)
-                },
-            );
+            let going = Going {
+                runtime: &runtime,
+                environment: &environment,
+                signed_out,
+                admission: &admission,
+                sender: &sender,
+            };
+            let finished = going.run(&plan, &target, thread_run_id, Announce::Begun);
+            // A check that lets its update apply runs the update's own cases next, as their
+            // own run; what they find never decides it.
+            if let (Ok(check), Some(own)) = (&finished, &plan.own_cases)
+                && check.check.lets_update_apply(check.status)
+                && !admission.cancel_flag().load(Ordering::Relaxed)
+            {
+                going.run_own_cases(own);
+            }
             // The lane passes on before the last event, so the next queued run starts at once.
             drop(admission);
             let _ = sender.try_send(EvalRunEvent::Finished(
@@ -1092,6 +1142,121 @@ pub fn start(
 enum Admitting {
     Now(crate::scheduling::eval_lane::EvalAdmission),
     Queued(crate::scheduling::eval_lane::QueuedRun),
+}
+
+/// A run thread's lane admission, progress channel and environment: what each run it records
+/// reports to.
+struct Going<'a> {
+    runtime: &'a LibraryRuntime,
+    environment: &'a EvalEnvironment,
+    signed_out: SignedOutRuns,
+    admission: &'a crate::scheduling::eval_lane::EvalAdmission,
+    sender: &'a async_channel::Sender<EvalRunEvent>,
+}
+
+/// Whether a run says it has begun: the first run of a thread does; the update's own cases
+/// that follow its check go on in the same strip.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Announce {
+    Begun,
+    Quietly,
+}
+
+impl Going<'_> {
+    /// Records `plan` on `target` as `run_id` and runs it, reporting each event.
+    fn run(
+        &self,
+        plan: &EvalRunPlan,
+        target: &LibraryRun,
+        run_id: EvalRunId,
+        announce: Announce,
+    ) -> Result<EvalRunFinished, EvalError> {
+        let Self {
+            runtime,
+            environment,
+            signed_out,
+            admission,
+            sender,
+        } = *self;
+        let mut recorder = RunRecorder::begin(runtime, plan, target, run_id)?;
+        if announce == Announce::Begun {
+            let _ = sender.try_send(EvalRunEvent::Begun {
+                started_at_ms: recorder.started_at_ms,
+            });
+        }
+        let cancel = admission.cancel_flag();
+        let outcome = run(
+            plan,
+            environment,
+            signed_out,
+            cancel,
+            &mut |event| match event {
+                EvalProgress::Planned { pass, cases, work } => {
+                    let _ =
+                        sender.try_send(EvalRunEvent::Planned(PlannedPass { pass, cases, work }));
+                }
+                EvalProgress::TrialStarted {
+                    number,
+                    total,
+                    case_id,
+                    harness,
+                } => {
+                    admission.reached((number, total), harness, case_id);
+                    let _ = sender.try_send(EvalRunEvent::TrialStarted {
+                        number,
+                        total,
+                        harness,
+                        case_id: case_id.clone(),
+                    });
+                }
+                EvalProgress::TrialFinished { record, transcript } => {
+                    match recorder.record(record, transcript) {
+                        Ok(trial) => {
+                            let _ = sender.try_send(EvalRunEvent::TrialFinished(trial));
+                        }
+                        // A run that can't keep its trials stops spending on them.
+                        Err(error) => {
+                            recorder.failed.get_or_insert(error);
+                            cancel.store(true, Ordering::Relaxed);
+                        }
+                    }
+                }
+                EvalProgress::Paused(pause) => {
+                    admission.paused(Some(pause.clone()));
+                    let _ = sender.try_send(EvalRunEvent::Paused {
+                        pause,
+                        at_ms: environment.waits.now_ms(),
+                    });
+                }
+                EvalProgress::Resumed => {
+                    admission.paused(None);
+                    let _ = sender.try_send(EvalRunEvent::Resumed {
+                        at_ms: environment.waits.now_ms(),
+                    });
+                }
+            },
+        );
+        recorder.finish(&outcome)
+    }
+
+    /// Plans and runs the update's own cases after its check, as their own run. Whatever
+    /// happens to it is logged: the check already decided.
+    fn run_own_cases(&self, own: &OwnCases) {
+        let ran = plan_own_cases(self.runtime, own, self.environment).and_then(|plan| {
+            let Some((plan, target)) =
+                plan.and_then(|plan| plan.library.clone().map(|target| (plan, target)))
+            else {
+                return Ok(());
+            };
+            let run_id = EvalRunId::try_new(uuid::Uuid::new_v4().to_string())
+                .map_err(|error| EvalError::Library(error.message))?;
+            self.run(&plan, &target, run_id, Announce::Quietly)
+                .map(|_| ())
+        });
+        if let Err(error) = ran {
+            tracing::warn!(%error, "the update's own cases couldn't run");
+        }
+    }
 }
 
 /// Asks the Library's run `run_id` to stop (`CancelEvalRun`); `false` when it isn't the run
@@ -1393,18 +1558,21 @@ pub fn run_context(setup: Option<&EvalSetup>, probed: &[EvalHarness]) -> RunCont
     }
 }
 
-/// Reads everything the Evals page shows: the listed skills, each one's newest arms, and each
-/// head Revision and its baseline (once per Revision, [`HeadCache`]), with `baselines` the
-/// person chose and what a next run runs on (`context`, [`run_context`]).
+/// Reads everything the Evals page shows: the skills, each one's newest arms, each head
+/// Revision (an untested skill's too, for its Quality checks) and each listed skill's baseline
+/// (once per Revision, [`HeadCache`]), and the Library's loads in the 7 and 30 days up to
+/// `now_ms`, with `baselines` the person chose and what a next run runs on (`context`,
+/// [`run_context`]).
 ///
 /// # Errors
 ///
-/// Returns why the Library couldn't answer the listing or the runs. A head that can't be read
-/// is that skill's card's error instead.
+/// Returns why the Library couldn't answer the listing, the runs or the loads. A head that
+/// can't be read is that skill's card's error instead.
 pub fn read_overview(
     runtime: &LibraryRuntime,
     baselines: &BTreeMap<ResourceId, RevisionId>,
     context: &RunContext,
+    now_ms: i64,
 ) -> Result<EvalOverview, EvalError> {
     let CommandResult::EvalSkills { skills } = execute(runtime, |generation| {
         LibraryCommand::ReadEvalSkills { generation }
@@ -1437,11 +1605,12 @@ pub fn read_overview(
     let mut loaded = BTreeMap::new();
     let mut versions = BTreeMap::new();
     let mut kept: BTreeSet<&RevisionId> = BTreeSet::new();
-    // Every listed skill's head is read: a skill with runs but no tests still has a Quality
-    // score, and a skill with tests a suite. A skill with neither is only offered an eval. Its
-    // baseline is read too: what it delivers decides whether there is anything to compare,
-    // and its cases which of the head's changed.
-    for skill in skills.iter().filter(|skill| skill.listed()) {
+    // Every skill's head is read: a skill with runs but no tests still has a Quality score, a
+    // skill with tests a suite, and a skill with neither, which is only offered an eval, the
+    // Quality checks the picker suggests from. A listed skill's baseline is read too: what it
+    // delivers decides whether there is anything to compare, and its cases which of the
+    // head's changed.
+    for skill in &skills {
         let Some(head) = skill.head() else {
             continue;
         };
@@ -1452,6 +1621,9 @@ pub fn read_overview(
         };
         loaded.insert(skill.resource_id.clone(), read(&head.revision_id));
         kept.insert(&head.revision_id);
+        if !skill.listed() {
+            continue;
+        }
         let baseline = baselines
             .get(&skill.resource_id)
             .and_then(|chosen| {
@@ -1470,8 +1642,23 @@ pub fn read_overview(
     cache.keep_only(&kept);
     Ok(EvalOverview {
         trial_stats: read_trial_stats(runtime)?,
+        loads: read_recent_loads(runtime, now_ms)?,
         ..build_overview(&skills, &results, &loaded, &versions, baselines, context)
     })
+}
+
+/// Each Resource's loads in the 7 and 30 days up to `now_ms` (`ReadRecentLoads`).
+fn read_recent_loads(
+    runtime: &LibraryRuntime,
+    now_ms: i64,
+) -> Result<BTreeMap<ResourceId, engine::eval_overview::RecentLoads>, EvalError> {
+    match execute(runtime, |generation| LibraryCommand::ReadRecentLoads {
+        generation,
+        now_ms,
+    })? {
+        CommandResult::RecentLoads { loads } => Ok(loads),
+        _ => Err(unexpected("an activity read")),
+    }
 }
 
 /// Each skill's newest results per cell and newest run (`ReadEvalLatestResults`).
@@ -1498,11 +1685,13 @@ pub fn read_trial_stats(runtime: &LibraryRuntime) -> Result<TrialStats, EvalErro
     }
 }
 
-/// Drafts cases for the skill `name` from its `description`, for the Add eval sheet, on
-/// `model` (Set up evals' drafting and judging model).
+/// Drafts cases for the skill `source` describes, for the Add eval sheet, on `model` (Set up
+/// evals' drafting and judging model).
 ///
-/// A read-only Claude Code run with no tools (`eval_runner::draft`) writes prompts that should
-/// and shouldn't load the skill, and tasks each with one judged sentence. Every case is new
+/// A read-only Claude Code run with no tools (`eval_runner::draft`) reads the skill's
+/// description, `SKILL.md` body and invocation policy, and writes prompts that should and
+/// shouldn't load it, and tasks with the files they start from, one judged sentence and file
+/// checks, tidied for review (`domain::eval_drafting::tidy_drafts`). Every case is new
 /// (`id: None`), for the person to edit before anything is saved. It blocks for up to a few
 /// minutes: call it on a thread of its own; `cancel` stops it.
 ///
@@ -1513,38 +1702,14 @@ pub fn read_trial_stats(runtime: &LibraryRuntime) -> Result<TrialStats, EvalErro
 pub fn draft_cases(
     environment: &EvalEnvironment,
     model: &EvalModel,
-    name: &str,
-    description: &str,
+    source: &DraftSource,
     cancel: &AtomicBool,
 ) -> Result<Vec<DraftCase>, EvalError> {
     let lookup = environment.lookup();
     let helper = claude_helper(environment, model.as_str(), &lookup)?;
-    let drafted = eval_runner::draft::draft_tests(&helper, name, description, &lookup, cancel)?;
-    let case = |prompt: &str, kind| DraftCase {
-        id: None,
-        prompt: prompt.to_owned(),
-        kind,
-    };
-    let mut cases: Vec<DraftCase> = drafted
-        .should
-        .iter()
-        .map(|prompt| case(prompt, DraftKind::ShouldLoad))
-        .collect();
-    cases.extend(
-        drafted
-            .should_not
-            .iter()
-            .map(|prompt| case(prompt, DraftKind::ShouldNotLoad)),
-    );
-    cases.extend(drafted.tasks.iter().map(|task| {
-        case(
-            &task.prompt,
-            DraftKind::Task {
-                passes_when: Some(task.passes_when.clone()),
-            },
-        )
-    }));
-    Ok(cases)
+    Ok(eval_runner::draft::draft_tests(
+        &helper, source, &lookup, cancel,
+    )?)
 }
 
 /// Claude Code on `model` for a question (a model judge, drafted cases), found the way the

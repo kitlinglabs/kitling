@@ -5,11 +5,13 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::time::Duration;
 
 use super::eval_sheet::{
-    AfterSave, CaseTab, DRAFTED, DRAFTING, OWN_GRADERS, PassesWhen, READING, SheetCases,
-    SheetModel, SheetPhase, SheetProblem, draft_failed, passes_when_label, prompt_label,
-    read_failed, remove_label, save_failed, save_label, saving_makes, title,
+    AfterSave, CaseSection, DRAFTED, DRAFTING, OWN_GRADERS, PASSES_WHEN_EMPTY, PassesWhen, READING,
+    SheetCases, SheetModel, SheetPhase, SheetProblem, TAKING_LONGER, draft_failed, drafting_line,
+    drafting_note, files_line, passes_when_label, prompt_label, read_failed, remove_label,
+    save_failed, save_label, saving_makes, title,
 };
 use super::eval_sheet_view::SheetSource;
 use super::evals_view::EvalsView;
@@ -18,11 +20,12 @@ use crate::shell::desktop_shell::KitlingDesktop;
 use crate::test_harness::{root_shell_window, settle};
 use desktop_app::eval_drafts::{DraftResult, EvalDrafter, EvalDrafts};
 use desktop_ui::rendered_node;
-use domain::eval_suite::{CaseId, EvalSuite};
+use domain::eval_drafting::{DraftSource, SkillInvocation};
+use domain::eval_suite::{CaseFixture, CaseId, EvalSuite, WorkspacePath};
 use domain::eval_suite_reader::{DraftCase, DraftKind, SuiteFile, read_suite, suite_files};
 use domain::identifiers::{ResourceId, RevisionId};
 use engine::eval_overview::{EvalOverview, UntestedSkill};
-use gpui::{App, Entity, Task, VisualTestContext};
+use gpui::{App, AppContext as _, Entity, Task, VisualTestContext};
 
 fn draft(prompt: &str, kind: DraftKind) -> DraftCase {
     DraftCase {
@@ -32,11 +35,21 @@ fn draft(prompt: &str, kind: DraftKind) -> DraftCase {
     }
 }
 
+fn fixture(path: &str, content: &str) -> CaseFixture {
+    CaseFixture {
+        path: WorkspacePath::try_new(path).unwrap_or_else(|error| panic!("{error}")),
+        content: content.as_bytes().to_vec(),
+    }
+}
+
+/// A drafted task starting from notes.md.
 fn task(prompt: &str, passes_when: &str) -> DraftCase {
     draft(
         prompt,
         DraftKind::Task {
             passes_when: Some(passes_when.to_owned()),
+            fixtures: vec![fixture("notes.md", "# Notes\n")],
+            checks: Vec::new(),
         },
     )
 }
@@ -54,6 +67,7 @@ fn drafted() -> Vec<DraftCase> {
 fn drafted_sheet() -> SheetModel {
     let mut sheet = SheetModel::new("code-review", 2);
     assert!(sheet.read(Ok(None)), "no suite: the sheet drafts");
+    sheet.draft_again();
     sheet.drafted(Ok(drafted()));
     sheet
 }
@@ -91,6 +105,15 @@ fn suite_of(files: &[(String, Vec<u8>)]) -> EvalSuite {
         .unwrap_or_else(|| panic!("the files hold a suite"))
 }
 
+fn prompts(sheet: &SheetModel, section: CaseSection) -> Vec<String> {
+    sheet
+        .cases
+        .cases(section)
+        .iter()
+        .map(|case| case.prompt.clone())
+        .collect()
+}
+
 #[test]
 fn the_sheet_s_words() {
     assert_eq!(title("frontend-design"), "Eval for frontend-design");
@@ -98,13 +121,26 @@ fn the_sheet_s_words() {
     assert_eq!(save_label(1), "Save 1 case");
     assert_eq!(save_label(0), "Save");
     assert_eq!(saving_makes(3), "Saving makes v3");
-    assert_eq!(remove_label(0), "Remove case 1");
-    assert_eq!(prompt_label(CaseTab::Should, 1), "Case 2");
-    assert_eq!(prompt_label(CaseTab::Tasks, 0), "Task 1 prompt");
+    assert_eq!(
+        CaseSection::ALL.map(|section| remove_label(section, 1)),
+        [
+            "Remove should-load case 2",
+            "Remove shouldn't-load case 2",
+            "Remove task 2"
+        ]
+    );
+    assert_eq!(
+        CaseSection::ALL.map(|section| prompt_label(section, 0)),
+        [
+            "Should-load case 1",
+            "Shouldn't-load case 1",
+            "Task 1 prompt"
+        ]
+    );
     assert_eq!(passes_when_label(2), "Task 3 passes when");
     assert_eq!(
-        draft_failed("the claude command isn't installed"),
-        "Couldn't draft cases: the claude command isn't installed. Write your own in the tabs below."
+        draft_failed("Claude Code didn't answer within 3 minutes"),
+        "Couldn't draft cases: Claude Code didn't answer within 3 minutes."
     );
     assert_eq!(
         read_failed("the Library is not open."),
@@ -114,94 +150,191 @@ fn the_sheet_s_words() {
         save_failed("the head moved"),
         "Couldn't save the eval: the head moved."
     );
+    // Section names are the grader: no separate "Grader:" line.
     assert_eq!(
+        CaseSection::ALL.map(CaseSection::name),
+        ["Should load the skill", "Shouldn't load it", "Tasks"]
+    );
+    assert_eq!(CaseSection::Should.label(5), "Should load the skill, 5");
+    assert_eq!(
+        CaseSection::ALL.map(CaseSection::add_label),
+        ["Add a case", "Add a case", "Add a task"]
+    );
+    assert_eq!(
+        CaseSection::ALL.map(CaseSection::add_accessible_label),
         [
-            CaseTab::Should.grader(),
-            CaseTab::ShouldNot.grader(),
-            CaseTab::Tasks.grader()
-        ],
-        [
-            Some("Grader: the skill loads."),
-            Some("Grader: the skill doesn't load."),
-            None
+            "Add a case that should load the skill",
+            "Add a case that shouldn't load it",
+            "Add a task"
         ]
     );
+    assert_eq!(PASSES_WHEN_EMPTY, "Say what a good result does.");
     assert_eq!(
-        [CaseTab::Should.add_label(), CaseTab::Tasks.add_label()],
-        ["Add a case", "Add a task"]
+        DRAFTED,
+        "Drafted from SKILL.md. Edit or remove any before saving."
     );
+    assert_eq!(
+        files_line(&[fixture("changes.patch", ""), fixture("notes.md", "")]).as_deref(),
+        Some("changes.patch, notes.md")
+    );
+    assert_eq!(files_line(&[]), None);
 }
 
-/// A draft fills each tab with its kind, in the order drafted, and says it was drafted.
+/// Drafting shows its elapsed time after 5 s, says how long it usually takes on the drafting
+/// model, and after a minute that it is taking longer.
 #[test]
-fn a_draft_fills_the_tabs_by_kind() {
+fn drafting_says_how_long_it_has_taken() {
+    assert_eq!(
+        drafting_line(Duration::from_secs(4)),
+        "Drafting cases from SKILL.md…"
+    );
+    assert_eq!(
+        drafting_line(Duration::from_secs(24)),
+        "Drafting cases from SKILL.md · 0:24"
+    );
+    assert_eq!(
+        drafting_line(Duration::from_secs(72)),
+        "Drafting cases from SKILL.md · 1:12"
+    );
+    assert_eq!(
+        drafting_note(Duration::from_secs(24), Some("haiku")),
+        "Usually under a minute, on Claude Code · haiku."
+    );
+    assert_eq!(
+        drafting_note(Duration::from_secs(24), None),
+        "Usually under a minute."
+    );
+    assert_eq!(
+        drafting_note(Duration::from_secs(60), Some("haiku")),
+        TAKING_LONGER
+    );
+    assert_eq!(TAKING_LONGER, "Taking longer than usual.");
+}
+
+/// A draft fills each section with its kind, in the order drafted, and says it was drafted;
+/// a task keeps the files it starts from.
+#[test]
+fn a_draft_fills_the_sections_by_kind() {
     let sheet = drafted_sheet();
     assert_eq!(sheet.phase, SheetPhase::Editing);
     assert_eq!(sheet.problem, None);
     assert_eq!(sheet.subtitle(), Some(DRAFTED));
-    assert_eq!(sheet.busy(), None);
+    assert_eq!(sheet.busy(Duration::ZERO), None);
     assert_eq!(
-        CaseTab::ALL.map(|tab| sheet.tab_label(tab)),
-        ["Should trigger · 2", "Shouldn't trigger · 1", "Tasks · 1"]
+        CaseSection::ALL.map(|section| sheet.section_label(section)),
+        [
+            "Should load the skill, 2",
+            "Shouldn't load it, 1",
+            "Tasks, 1"
+        ]
     );
-    let prompts = |tab| -> Vec<String> {
-        sheet
-            .cases
-            .cases(tab)
-            .iter()
-            .map(|case| case.prompt.clone())
-            .collect()
-    };
     assert_eq!(
-        prompts(CaseTab::Should),
+        prompts(&sheet, CaseSection::Should),
         ["Review this diff", "Check my staged change"]
     );
+    let task = &sheet.cases.cases(CaseSection::Tasks)[0];
     assert_eq!(
-        sheet.cases.cases(CaseTab::Tasks)[0].passes_when,
+        task.passes_when,
         PassesWhen::Sentence("findings.md lists a finding".to_owned())
     );
+    assert_eq!(task.files, [fixture("notes.md", "# Notes\n")]);
     assert_eq!(sheet.next_version, 3);
     assert_eq!(sheet.save_count(), 4);
     assert!(sheet.can_save());
 }
 
-/// Reading, then drafting, show one busy line each and no tabs or Save.
+/// Reading shows its busy line; drafting shows the drafting line, how long it usually takes,
+/// and Write your own cases, but no list or Save.
 #[test]
 fn reading_and_drafting_show_a_busy_line_and_no_save() {
     let mut sheet = SheetModel::new("code-review", 1);
-    assert_eq!(sheet.busy(), Some(READING));
+    assert_eq!(sheet.busy(Duration::ZERO).as_deref(), Some(READING));
     assert!(!sheet.shows_cases());
     assert!(sheet.read(Ok(None)));
+    sheet.draft_again();
     assert_eq!(sheet.phase, SheetPhase::Drafting);
-    assert_eq!(sheet.busy(), Some(DRAFTING));
+    assert_eq!(
+        sheet.busy(Duration::from_secs(24)).as_deref(),
+        Some("Drafting cases from SKILL.md · 0:24")
+    );
+    assert_eq!(
+        sheet
+            .drafting_note(Duration::from_secs(24), Some("haiku"))
+            .as_deref(),
+        Some("Usually under a minute, on Claude Code · haiku.")
+    );
+    assert!(sheet.offers_write_own());
     assert!(!sheet.shows_cases());
     assert!(!sheet.can_save());
     assert_eq!(sheet.subtitle(), None);
+}
+
+/// Write your own cases opens the list at once with a case to write; the draft goes on, and
+/// its cases join after the ones written meanwhile.
+#[test]
+fn cases_written_while_drafting_stay_when_the_draft_arrives() {
+    let mut sheet = SheetModel::new("code-review", 1);
+    assert!(sheet.read(Ok(None)));
+    sheet.draft_again();
+    assert_eq!(sheet.write_own(), Some((CaseSection::Should, 0)));
+    assert!(sheet.shows_cases());
+    assert!(!sheet.offers_write_own());
+    assert!(sheet.drafting, "the draft goes on");
+    assert_eq!(
+        sheet.busy(Duration::from_secs(10)).as_deref(),
+        Some("Drafting cases from SKILL.md · 0:10")
+    );
+    assert_eq!(
+        sheet.drafting_note(Duration::from_secs(10), Some("haiku")),
+        None,
+        "the list shows, so only the busy line stays"
+    );
+    sheet
+        .cases
+        .set_prompt(CaseSection::Should, 0, "Review my change");
+    sheet.drafted(Ok(drafted()));
+    assert_eq!(sheet.phase, SheetPhase::Editing);
+    assert_eq!(sheet.busy(Duration::ZERO), None);
+    assert_eq!(
+        prompts(&sheet, CaseSection::Should),
+        [
+            "Review my change",
+            "Review this diff",
+            "Check my staged change"
+        ]
+    );
+    assert_eq!(sheet.save_count(), 5);
 }
 
 /// Adding, editing and removing change what Save writes; an empty case never counts.
 #[test]
 fn add_edit_and_remove_change_the_count() {
     let mut sheet = drafted_sheet();
-    let added = sheet.cases.add(CaseTab::ShouldNot);
+    let added = sheet.cases.add(CaseSection::ShouldNot);
     assert_eq!(added, 1);
-    assert_eq!(sheet.tab_label(CaseTab::ShouldNot), "Shouldn't trigger · 1");
+    assert_eq!(
+        sheet.section_label(CaseSection::ShouldNot),
+        "Shouldn't load it, 1"
+    );
     assert_eq!(sheet.save_count(), 4, "an empty case isn't saved");
     sheet
         .cases
-        .set_prompt(CaseTab::ShouldNot, added, "  Fix CSS  ");
+        .set_prompt(CaseSection::ShouldNot, added, "  Fix CSS  ");
     assert_eq!(sheet.save_count(), 5);
-    sheet.cases.remove(CaseTab::Should, 0);
-    assert_eq!(sheet.tab_label(CaseTab::Should), "Should trigger · 1");
+    sheet.cases.remove(CaseSection::Should, 0);
     assert_eq!(
-        sheet.cases.cases(CaseTab::Should)[0].prompt,
-        "Check my staged change"
+        sheet.section_label(CaseSection::Should),
+        "Should load the skill, 1"
     );
-    sheet.cases.remove(CaseTab::Should, 9);
+    assert_eq!(
+        prompts(&sheet, CaseSection::Should),
+        ["Check my staged change"]
+    );
+    sheet.cases.remove(CaseSection::Should, 9);
     assert_eq!(sheet.save_count(), 4, "removing past the end does nothing");
     sheet.cases.set_passes_when(0, "The reply names notes.md");
     assert_eq!(
-        sheet.cases.cases(CaseTab::Tasks)[0].passes_when,
+        sheet.cases.cases(CaseSection::Tasks)[0].passes_when,
         PassesWhen::Sentence("The reply names notes.md".to_owned())
     );
 }
@@ -210,16 +343,21 @@ fn add_edit_and_remove_change_the_count() {
 #[test]
 fn save_is_disabled_at_zero_cases_and_while_saving() {
     let mut sheet = drafted_sheet();
-    for tab in CaseTab::ALL {
-        while !sheet.cases.cases(tab).is_empty() {
-            sheet.cases.remove(tab, 0);
+    for section in CaseSection::ALL {
+        while !sheet.cases.cases(section).is_empty() {
+            sheet.cases.remove(section, 0);
         }
     }
-    sheet.cases.add(CaseTab::Should);
+    sheet.cases.add(CaseSection::Should);
     assert_eq!(sheet.save_count(), 0);
     assert!(!sheet.can_save());
-    assert_eq!(sheet.tab_label(CaseTab::Should), "Should trigger");
-    sheet.cases.set_prompt(CaseTab::Should, 0, "Review this");
+    assert_eq!(
+        sheet.section_label(CaseSection::Should),
+        "Should load the skill, 0"
+    );
+    sheet
+        .cases
+        .set_prompt(CaseSection::Should, 0, "Review this");
     assert!(sheet.can_save());
     assert_eq!(
         sheet.primary_save(),
@@ -239,30 +377,62 @@ fn save_is_disabled_at_zero_cases_and_while_saving() {
     assert!(sheet.can_save());
 }
 
-/// Save writes exactly the cases with a prompt, trimmed, trigger cases first; a task with no
-/// sentence passes when the reply says something.
+/// Save refuses a new task with no Passes when, saying so under that task until it has one.
+#[test]
+fn save_refuses_a_task_without_passes_when() {
+    let mut sheet = drafted_sheet();
+    let added = sheet.cases.add(CaseSection::Tasks);
+    sheet
+        .cases
+        .set_prompt(CaseSection::Tasks, added, "Summarise main.py");
+    let unchecked = sheet.cases.cases(CaseSection::Tasks)[added].clone();
+    assert!(
+        !sheet.says_passes_when_is_empty(&unchecked),
+        "nothing says so before Save"
+    );
+    assert!(sheet.can_save(), "Save stays on, to say what is missing");
+    assert!(!sheet.check_passes_when(), "Save stops");
+    let empty = sheet.cases.cases(CaseSection::Tasks)[added].clone();
+    assert!(sheet.says_passes_when_is_empty(&empty));
+    let drafted_task = sheet.cases.cases(CaseSection::Tasks)[0].clone();
+    assert!(!sheet.says_passes_when_is_empty(&drafted_task));
+    sheet
+        .cases
+        .set_passes_when(added, "The reply is one paragraph");
+    let filled = sheet.cases.cases(CaseSection::Tasks)[added].clone();
+    assert!(!sheet.says_passes_when_is_empty(&filled));
+    assert!(sheet.check_passes_when());
+}
+
+/// Save writes exactly the cases with a prompt, trimmed, trigger cases first; a drafted task
+/// brings its files.
 #[test]
 fn save_builds_the_exact_draft_list() {
     let mut sheet = drafted_sheet();
-    sheet.cases.set_prompt(CaseTab::Should, 1, "  ");
-    let added = sheet.cases.add(CaseTab::Tasks);
+    sheet.cases.set_prompt(CaseSection::Should, 1, "  ");
+    let added = sheet.cases.add(CaseSection::Tasks);
     sheet
         .cases
-        .set_prompt(CaseTab::Tasks, added, "Summarise main.py");
-    sheet.cases.set_passes_when(added, "   ");
+        .set_prompt(CaseSection::Tasks, added, "Summarise main.py");
+    sheet
+        .cases
+        .set_passes_when(added, "  The reply is one paragraph ");
     assert_eq!(
         sheet.cases.drafts(),
         [
             draft("Review this diff", DraftKind::ShouldLoad),
             draft("Write a haiku", DraftKind::ShouldNotLoad),
             task("Review notes.md", "findings.md lists a finding"),
-            draft("Summarise main.py", DraftKind::Task { passes_when: None }),
+            draft(
+                "Summarise main.py",
+                DraftKind::judged(Some("The reply is one paragraph".to_owned()))
+            ),
         ]
     );
 }
 
 /// A skill with cases opens them, each with its id, so Save keeps its files; Save waits for a
-/// change, and a saved task's graders show read-only.
+/// change, and a saved task's graders and files show read-only.
 #[test]
 fn edit_mode_keeps_each_case_s_id() {
     let files = suite_files_of(&drafted());
@@ -272,21 +442,30 @@ fn edit_mode_keeps_each_case_s_id() {
     assert_eq!(sheet.phase, SheetPhase::Editing);
     assert_eq!(sheet.subtitle(), None, "nothing was drafted");
     assert_eq!(
-        CaseTab::ALL.map(|tab| sheet.tab_label(tab)),
-        ["Should trigger · 2", "Shouldn't trigger · 1", "Tasks · 2"]
+        CaseSection::ALL.map(|section| sheet.section_label(section)),
+        [
+            "Should load the skill, 2",
+            "Shouldn't load it, 1",
+            "Tasks, 2"
+        ]
     );
-    let tasks = sheet.cases.cases(CaseTab::Tasks);
+    let tasks = sheet.cases.cases(CaseSection::Tasks);
     assert_eq!(
         tasks
             .iter()
-            .map(|case| (case.prompt.as_str(), case.passes_when.clone()))
+            .map(|case| (
+                case.prompt.as_str(),
+                case.passes_when.clone(),
+                case.files.len()
+            ))
             .collect::<Vec<_>>(),
         [
             (
                 "Review notes.md",
-                PassesWhen::Kept("findings.md lists a finding".to_owned())
+                PassesWhen::Kept("findings.md lists a finding".to_owned()),
+                1
             ),
-            ("Write poem.md", PassesWhen::Kept(OWN_GRADERS.to_owned())),
+            ("Write poem.md", PassesWhen::Kept(OWN_GRADERS.to_owned()), 0),
         ]
     );
     assert!(!sheet.can_save(), "nothing changed yet");
@@ -294,8 +473,9 @@ fn edit_mode_keeps_each_case_s_id() {
     assert!(!sheet.can_save(), "a saved task's graders stay as written");
     sheet
         .cases
-        .set_prompt(CaseTab::Tasks, 1, "Write poem.md as a haiku");
+        .set_prompt(CaseSection::Tasks, 1, "Write poem.md as a haiku");
     assert!(sheet.can_save());
+    assert!(sheet.check_passes_when(), "saved tasks keep their graders");
     let drafts = sheet.cases.drafts();
     assert!(drafts.iter().all(|draft| draft.id.is_some()), "{drafts:?}");
     assert_eq!(
@@ -303,10 +483,11 @@ fn edit_mode_keeps_each_case_s_id() {
         Some(&DraftCase {
             id: Some(case_id("writes-a-file")),
             prompt: "Write poem.md as a haiku".to_owned(),
-            kind: DraftKind::Task { passes_when: None },
+            kind: DraftKind::judged(None),
         })
     );
-    // Written back, the case with its own graders keeps them byte for byte.
+    // Written back, the case with its own graders keeps them byte for byte, and the drafted
+    // task keeps its file.
     let inputs: Vec<SuiteFile<'_>> = files
         .iter()
         .map(|(path, bytes)| SuiteFile {
@@ -319,42 +500,43 @@ fn edit_mode_keeps_each_case_s_id() {
         "evals/writes-a-file/graders/exists.md".to_owned(),
         b"---\ntype: file_exists\npath: poem.md\n---\n".to_vec()
     )));
+    assert!(saved.contains(&(
+        "evals/review-notes-md/fixtures/notes.md".to_owned(),
+        b"# Notes\n".to_vec()
+    )));
 }
 
-/// A failed draft says why and leaves the tabs to fill by hand, starting from one empty case;
-/// drafting again keeps what was written.
+/// A failed draft says why, with Try again and Write your own cases, and no list until the
+/// person opens it; drafting again keeps what was written.
 #[test]
-fn a_failed_draft_keeps_the_tabs_editable() {
+fn a_failed_draft_offers_try_again_and_writing_your_own() {
     let mut sheet = SheetModel::new("code-review", 1);
     assert!(sheet.read(Ok(None)));
-    sheet.drafted(Err("the claude command isn't installed".to_owned()));
-    assert_eq!(sheet.phase, SheetPhase::Editing);
-    assert!(sheet.shows_cases());
+    sheet.draft_again();
+    sheet.drafted(Err("Claude Code didn't answer within 3 minutes".to_owned()));
+    assert_eq!(sheet.phase, SheetPhase::Drafting);
+    assert!(!sheet.shows_cases());
+    assert!(sheet.offers_write_own());
     assert_eq!(
         sheet.problem.as_ref().map(SheetProblem::message).as_deref(),
-        Some(
-            "Couldn't draft cases: the claude command isn't installed. Write your own in the tabs below."
-        )
+        Some("Couldn't draft cases: Claude Code didn't answer within 3 minutes.")
     );
     assert!(sheet.problem.as_ref().is_some_and(SheetProblem::retries));
-    assert_eq!(sheet.subtitle(), None);
-    assert_eq!(sheet.cases.cases(CaseTab::Should).len(), 1);
+    assert_eq!(sheet.busy(Duration::ZERO), None);
+    assert_eq!(sheet.write_own(), Some((CaseSection::Should, 0)));
+    assert_eq!(sheet.problem, None, "the person chose to write their own");
+    assert!(sheet.shows_cases());
     assert!(!sheet.can_save());
     sheet
         .cases
-        .set_prompt(CaseTab::Should, 0, "Review my change");
+        .set_prompt(CaseSection::Should, 0, "Review my change");
     assert!(sheet.can_save());
     sheet.draft_again();
-    assert_eq!(sheet.busy(), Some(DRAFTING));
+    assert_eq!(sheet.phase, SheetPhase::Editing, "the list stays open");
     sheet.drafted(Ok(drafted()));
     assert_eq!(sheet.problem, None);
     assert_eq!(
-        sheet
-            .cases
-            .cases(CaseTab::Should)
-            .iter()
-            .map(|case| case.prompt.as_str())
-            .collect::<Vec<_>>(),
+        prompts(&sheet, CaseSection::Should),
         [
             "Review my change",
             "Review this diff",
@@ -374,7 +556,8 @@ fn a_failed_read_offers_try_again_and_no_cases() {
     );
     assert!(sheet.problem.as_ref().is_some_and(SheetProblem::retries));
     assert!(!sheet.shows_cases());
-    assert_eq!(sheet.busy(), None);
+    assert!(!sheet.offers_write_own());
+    assert_eq!(sheet.busy(Duration::ZERO), None);
 }
 
 #[test]
@@ -383,29 +566,26 @@ fn drafted_cases_keep_their_kinds() {
     assert_eq!(cases.drafts(), drafted());
 }
 
-/// Drafts by answering `answer`, recording what it was asked.
+/// Drafts by answering `answer` (or never, with `None`), recording what it was asked.
 struct FakeDrafter {
-    answer: DraftResult,
-    asked: Rc<RefCell<Vec<(String, String)>>>,
+    answer: Option<DraftResult>,
+    asked: Rc<RefCell<Vec<DraftSource>>>,
 }
 
 impl EvalDrafter for FakeDrafter {
-    fn draft(
-        &self,
-        name: String,
-        description: String,
-        _: Arc<AtomicBool>,
-        _: &App,
-    ) -> Task<DraftResult> {
-        self.asked.borrow_mut().push((name, description));
-        Task::ready(self.answer.clone())
+    fn draft(&self, source: DraftSource, _: Arc<AtomicBool>, cx: &App) -> Task<DraftResult> {
+        self.asked.borrow_mut().push(source);
+        match &self.answer {
+            Some(answer) => Task::ready(answer.clone()),
+            None => cx.background_spawn(std::future::pending()),
+        }
     }
 }
 
 fn install_drafter(
-    answer: DraftResult,
+    answer: Option<DraftResult>,
     cx: &mut VisualTestContext,
-) -> Rc<RefCell<Vec<(String, String)>>> {
+) -> Rc<RefCell<Vec<DraftSource>>> {
     let asked = Rc::new(RefCell::new(Vec::new()));
     let drafter = FakeDrafter {
         answer,
@@ -431,7 +611,9 @@ fn untested_overview() -> EvalOverview {
                     .unwrap_or_else(|error| panic!("{error:?}")),
                 1,
             )),
+            quality: Vec::new(),
         }],
+        loads: std::collections::BTreeMap::new(),
         trial_stats: engine::eval_estimate::TrialStats::default(),
         context: engine::eval_reuse::RunContext::default(),
     }
@@ -474,78 +656,192 @@ fn open_sheet(
     (view, sheet)
 }
 
+/// What code-review's head gives a draft: its `SKILL.md` body and that the model may load it.
+fn draft_source() -> DraftSource {
+    DraftSource {
+        name: "code-review".to_owned(),
+        slug: "code-review".to_owned(),
+        description: "Reviews a diff for bugs before it is merged.".to_owned(),
+        body: "# Code review\n\nRead the diff, then list each bug with its line.\n".to_owned(),
+        invocation: SkillInvocation::ModelOrUser,
+    }
+}
+
 fn source() -> SheetSource {
     SheetSource::for_test(
-        "Reviews a diff for bugs before it is merged.",
+        draft_source(),
         vec![("SKILL.md".to_owned(), b"# Code review\n".to_vec())],
     )
 }
 
-/// The picker's skill opens a sheet that drafts from its description and shows the drafted
-/// cases, each with its own remove button.
+/// The picker's skill opens a sheet that drafts from its `SKILL.md` and shows the drafted
+/// cases in one list, each with its own remove button.
 #[gpui::test]
-fn the_sheet_drafts_from_the_description(cx: &mut gpui::TestAppContext) {
+fn the_sheet_drafts_from_skill_md_into_one_list(cx: &mut gpui::TestAppContext) {
     let (shell, cx) = root_shell_window(cx);
-    let asked = install_drafter(Ok(drafted()), cx);
+    let asked = install_drafter(Some(Ok(drafted())), cx);
     let (_, sheet) = open_sheet(&shell, source(), cx);
-    assert_eq!(
-        *asked.borrow(),
-        [(
-            "code-review".to_owned(),
-            "Reviews a diff for bugs before it is merged.".to_owned()
-        )]
-    );
+    assert_eq!(*asked.borrow(), [draft_source()]);
     assert_eq!(sheet.read_with(cx, |sheet, _| sheet.model.save_count()), 4);
     cx.update(|window, _| {
         assert_eq!(
-            rendered_node(window, "eval-sheet-panel").label(),
-            Some("Should trigger · 2")
+            CaseSection::ALL.map(|section| rendered_node(
+                window,
+                format!("eval-sheet-section-{}", section.index())
+            )
+            .label()
+            .map(str::to_owned)),
+            [
+                Some("Should load the skill, 2".to_owned()),
+                Some("Shouldn't load it, 1".to_owned()),
+                Some("Tasks, 1".to_owned()),
+            ],
+            "every section shows at once"
         );
         assert_eq!(
             rendered_node(window, "eval-sheet-remove-0-1").label(),
-            Some(remove_label(1).as_str())
+            Some(remove_label(CaseSection::Should, 1).as_str())
+        );
+        assert_eq!(
+            rendered_node(window, "eval-sheet-files-0").label(),
+            Some("notes.md"),
+            "a task shows the files it starts from"
         );
     });
     let remove = cx.update(|window, _| rendered_node(window, "eval-sheet-remove-0-0"));
     cx.simulate_click(remove.bounds().center(), gpui::Modifiers::none());
     settle(cx);
     assert_eq!(
-        sheet.read_with(cx, |sheet, _| sheet.model.tab_label(CaseTab::Should)),
-        "Should trigger · 1"
+        sheet.read_with(cx, |sheet, _| sheet
+            .model
+            .section_label(CaseSection::Should)),
+        "Should load the skill, 1"
     );
 }
 
-/// A failed draft shows its alert with Try again over tabs still to fill by hand.
+/// While drafting, the elapsed time shows after 5 s and "Taking longer than usual." after a
+/// minute, on the executor's clock, under a steady accessible name a screen reader announces
+/// once; Write your own cases opens the list meanwhile.
 #[gpui::test]
-fn a_failed_draft_shows_its_alert_over_editable_tabs(cx: &mut gpui::TestAppContext) {
+fn drafting_counts_its_time_and_the_list_can_open_meanwhile(cx: &mut gpui::TestAppContext) {
     let (shell, cx) = root_shell_window(cx);
-    install_drafter(Err("the claude command isn't installed".to_owned()), cx);
+    install_drafter(None, cx);
     let (_, sheet) = open_sheet(&shell, source(), cx);
-    let message = sheet.read_with(cx, |sheet, _| {
-        sheet.model.problem.as_ref().map(SheetProblem::message)
+    // What the line is announced as, and what it shows.
+    let busy = |cx: &mut VisualTestContext| {
+        let label = cx.update(|window, _| {
+            rendered_node(window, "eval-sheet-busy")
+                .label()
+                .map(str::to_owned)
+        });
+        let shown = sheet.read_with(cx, |sheet, cx| sheet.model.busy(sheet.draft_elapsed(cx)));
+        (label, shown)
+    };
+    let announced = Some(DRAFTING.to_owned());
+    assert_eq!(busy(cx), (announced.clone(), Some(DRAFTING.to_owned())));
+    cx.executor().advance_clock(Duration::from_secs(24));
+    settle(cx);
+    assert_eq!(
+        busy(cx),
+        (
+            announced.clone(),
+            Some("Drafting cases from SKILL.md · 0:24".to_owned())
+        )
+    );
+    cx.update(|window, _| {
+        assert_eq!(
+            rendered_node(window, "eval-sheet-drafting-note").label(),
+            Some("Usually under a minute.")
+        );
     });
+    cx.executor().advance_clock(Duration::from_secs(48));
+    settle(cx);
+    assert_eq!(
+        busy(cx),
+        (
+            announced,
+            Some("Drafting cases from SKILL.md · 1:12".to_owned())
+        )
+    );
+    cx.update(|window, _| {
+        assert_eq!(
+            rendered_node(window, "eval-sheet-drafting-note").label(),
+            Some(TAKING_LONGER)
+        );
+    });
+    let write_own = cx.update(|window, _| rendered_node(window, "eval-sheet-write-own"));
+    cx.simulate_click(write_own.bounds().center(), gpui::Modifiers::none());
+    settle(cx);
+    assert!(sheet.read_with(cx, |sheet, _| sheet.model.shows_cases()));
+    cx.update(|window, _| {
+        assert_eq!(
+            rendered_node(window, "eval-sheet-remove-0-0").label(),
+            Some("Remove should-load case 1"),
+            "one case to write in"
+        );
+    });
+    assert!(busy(cx).1.is_some(), "the draft goes on over the list");
+}
+
+/// A failed draft shows its alert with Try again and Write your own cases, and no list.
+#[gpui::test]
+fn a_failed_draft_offers_try_again_and_writing_your_own_cases(cx: &mut gpui::TestAppContext) {
+    let (shell, cx) = root_shell_window(cx);
+    install_drafter(
+        Some(Err("Claude Code didn't answer within 3 minutes".to_owned())),
+        cx,
+    );
+    let (_, sheet) = open_sheet(&shell, source(), cx);
     cx.update(|window, _| {
         assert_eq!(
             rendered_node(window, "eval-sheet-problem").label(),
-            message.as_deref()
+            Some("Couldn't draft cases: Claude Code didn't answer within 3 minutes.")
         );
         assert_eq!(
             rendered_node(window, "eval-sheet-retry").label(),
             Some("Try again")
         );
         assert_eq!(
-            rendered_node(window, "eval-sheet-remove-0-0").label(),
-            Some("Remove case 1"),
-            "one empty case to start from"
+            rendered_node(window, "eval-sheet-write-own").label(),
+            Some("Write your own cases")
         );
     });
+    assert!(!sheet.read_with(cx, |sheet, _| sheet.model.shows_cases()));
+}
+
+/// Save with a new task lacking its Passes when keeps the sheet open and says so under it.
+#[gpui::test]
+fn save_says_a_task_needs_its_passes_when(cx: &mut gpui::TestAppContext) {
+    let (shell, cx) = root_shell_window(cx);
+    install_drafter(
+        Some(Ok(vec![draft(
+            "Summarise main.py",
+            DraftKind::judged(None),
+        )])),
+        cx,
+    );
+    let (view, sheet) = open_sheet(&shell, source(), cx);
+    sheet.update(cx, |sheet, cx| sheet.save(AfterSave::Close, cx));
+    settle(cx);
+    cx.update(|window, _| {
+        assert_eq!(
+            rendered_node(window, "eval-sheet-passes-when-empty-0").label(),
+            Some(PASSES_WHEN_EMPTY)
+        );
+    });
+    assert_eq!(
+        sheet.read_with(cx, |sheet, _| sheet.model.phase),
+        SheetPhase::Editing,
+        "nothing was submitted"
+    );
+    assert!(view.read_with(cx, |view, _| view.sheet().is_some()));
 }
 
 /// Save without an open Library keeps the sheet open with its edits and says why.
 #[gpui::test]
 fn a_save_that_can_t_start_keeps_the_sheet_and_its_edits(cx: &mut gpui::TestAppContext) {
     let (shell, cx) = root_shell_window(cx);
-    install_drafter(Ok(drafted()), cx);
+    install_drafter(Some(Ok(drafted())), cx);
     let (view, sheet) = open_sheet(&shell, source(), cx);
     sheet.update(cx, |sheet, cx| sheet.save(AfterSave::Close, cx));
     settle(cx);
@@ -697,7 +993,7 @@ fn the_sheet_s_models_start_from_the_eval_s_and_save_exactly_the_ticked() {
 fn the_sheet_saves_the_models_changed_in_it(cx: &mut gpui::TestAppContext) {
     use domain::harness::HarnessId::{ClaudeCode, Codex};
     let (shell, cx) = root_shell_window(cx);
-    install_drafter(Ok(drafted()), cx);
+    install_drafter(Some(Ok(drafted())), cx);
     cx.update(|_, cx| {
         drop(desktop_app::preference_writer::set_eval_setup_with(
             eval_setup(&[(ClaudeCode, "sonnet"), (Codex, "gpt-5-codex")]),
@@ -710,11 +1006,7 @@ fn the_sheet_saves_the_models_changed_in_it(cx: &mut gpui::TestAppContext) {
         "evals/config.toml".to_owned(),
         b"[models]\nclaude-code = \"sonnet\"\ncodex = \"gpt-5-codex\"\n".to_vec(),
     ));
-    let (_, sheet) = open_sheet(
-        &shell,
-        SheetSource::for_test("Reviews a diff for bugs before it is merged.", files),
-        cx,
-    );
+    let (_, sheet) = open_sheet(&shell, SheetSource::for_test(draft_source(), files), cx);
     assert!(
         sheet.read_with(cx, |sheet, _| !sheet.model.can_save()),
         "nothing changed yet"
@@ -858,7 +1150,7 @@ fn save_and_run_quick_check(
         )
         .unwrap_or_else(|error| panic!("{error}"));
     let (shell, cx) = open_library(cx, &library);
-    install_drafter(Ok(drafted()), cx);
+    install_drafter(Some(Ok(drafted())), cx);
     cx.update(|_, cx| {
         desktop_app::eval_harnesses::EvalHarnesses::install_fixed(
             vec![(HarnessId::ClaudeCode, "2.1.330")],
@@ -896,6 +1188,7 @@ fn save_and_run_quick_check(
                         engine::eval_estimate::Parallelism::ONE_PER_HARNESS,
                         engine::eval_estimate::TrialStats::default(),
                     ),
+                    domain::eval_run::EvalTrigger::Manual,
                     cx,
                 );
             });

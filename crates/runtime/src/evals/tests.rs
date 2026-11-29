@@ -306,7 +306,14 @@ fn drafting_runs_on_the_given_model() -> TestResult {
     )?;
     let environment = EvalEnvironment::with_harnesses(vec![claude], folder.path().join("s"));
     let cancel = AtomicBool::new(false);
-    let drafted = draft_cases(&environment, &model("opus"), "haiku", "Haiku.", &cancel)?;
+    let source = domain::eval_drafting::DraftSource {
+        name: "Haiku".to_owned(),
+        slug: "haiku".to_owned(),
+        description: "Haiku.".to_owned(),
+        body: "Count syllables.".to_owned(),
+        invocation: domain::eval_drafting::SkillInvocation::ModelOrUser,
+    };
+    let drafted = draft_cases(&environment, &model("opus"), &source, &cancel)?;
     assert_eq!(
         drafted
             .iter()
@@ -315,7 +322,7 @@ fn drafting_runs_on_the_given_model() -> TestResult {
         ["Write a haiku."]
     );
     assert!(
-        draft_cases(&environment, &model("haiku"), "haiku", "Haiku.", &cancel).is_err(),
+        draft_cases(&environment, &model("haiku"), &source, &cancel).is_err(),
         "the stand-in answers only on opus"
     );
     Ok(())
@@ -677,7 +684,12 @@ fn the_desktop_counts_what_the_plan_runs() -> TestResult {
     let setup = fake_claude(fixture.folder.path(), &printing(&[INIT, LOAD, RESULT]))?;
     let environment =
         EvalEnvironment::with_harnesses(vec![setup], fixture.folder.path().join("scratch"));
-    let overview = read_overview(&fixture.runtime, &BTreeMap::new(), &RunContext::default())?;
+    let overview = read_overview(
+        &fixture.runtime,
+        &BTreeMap::new(),
+        &RunContext::default(),
+        0,
+    )?;
     let card = &overview.skills[0];
     let start = engine::eval_checks::manual_run(
         card,
@@ -882,7 +894,12 @@ fn committed_results_are_read_and_anything_else_is_skipped() {
 fn the_overview_reads_a_head_once_while_it_stays_the_head() -> TestResult {
     use std::sync::atomic::{AtomicUsize, Ordering};
     let fixture = library()?;
-    let overview = read_overview(&fixture.runtime, &BTreeMap::new(), &RunContext::default())?;
+    let overview = read_overview(
+        &fixture.runtime,
+        &BTreeMap::new(),
+        &RunContext::default(),
+        0,
+    )?;
     assert_eq!(overview.skills.len(), 1);
     assert_eq!(overview.skills[0].suite_error, None);
     assert_eq!(overview.skills[0].cases.len(), 1);
@@ -895,7 +912,12 @@ fn the_overview_reads_a_head_once_while_it_stays_the_head() -> TestResult {
     });
     assert_eq!(reads.load(Ordering::SeqCst), 0);
     assert!(held.is_ok_and(|head| head.suite.is_some()));
-    let again = read_overview(&fixture.runtime, &BTreeMap::new(), &RunContext::default())?;
+    let again = read_overview(
+        &fixture.runtime,
+        &BTreeMap::new(),
+        &RunContext::default(),
+        0,
+    )?;
     assert_eq!(again.skills[0].cases.len(), 1);
 
     // A new head is read, and the one it replaced is forgotten.
@@ -935,7 +957,12 @@ fn the_overview_reads_a_head_once_while_it_stays_the_head() -> TestResult {
     else {
         return Err("the save answered with another result".into());
     };
-    let moved = read_overview(&fixture.runtime, &BTreeMap::new(), &RunContext::default())?;
+    let moved = read_overview(
+        &fixture.runtime,
+        &BTreeMap::new(),
+        &RunContext::default(),
+        0,
+    )?;
     assert_eq!(moved.skills[0].cases.len(), 2);
     // The new head and its baseline (the head it replaced) are held; the first version, no
     // longer either, is forgotten.
@@ -948,6 +975,56 @@ fn the_overview_reads_a_head_once_while_it_stays_the_head() -> TestResult {
             .collect::<BTreeSet<_>>(),
         BTreeSet::from([&*head_revision_id, &fixture.head])
     );
+    Ok(())
+}
+
+/// A skill with no eval has its head read too, so the picker knows which Quality checks it
+/// fails; the Library's loads come with the overview (none recorded here).
+#[test]
+fn the_overview_reads_an_untested_skills_quality() -> TestResult {
+    let fixture = library()?;
+    let CommandResult::Mutation {
+        outcome: MutationOutcome::Resource { resource_id },
+        ..
+    } = execute(
+        &fixture.runtime,
+        LibraryCommand::Mutate {
+            generation: generation(&fixture.runtime)?,
+            mutation: LibraryMutation::CreateResource {
+                input: CreateResourceInput {
+                    name: "limerick-writer".to_owned(),
+                    description: "Writes limericks.".to_owned(),
+                    kind: ResourceKind::Skill,
+                    content: "# Limericks\n".to_owned(),
+                    tags: Vec::new(),
+                    invocation_policy: InvocationPolicy::default(),
+                },
+                project_id: None,
+                idempotency_key: None,
+            },
+        },
+    )?
+    else {
+        return Err("the create answered with another result".into());
+    };
+    let overview = read_overview(
+        &fixture.runtime,
+        &BTreeMap::new(),
+        &RunContext::default(),
+        0,
+    )?;
+    let untested = overview
+        .untested
+        .iter()
+        .find(|skill| skill.resource_id == resource_id)
+        .ok_or("the new skill has no eval")?;
+    let says_when = untested
+        .quality
+        .iter()
+        .find(|result| result.check == engine::eval_scoring::QualityCheck::SaysWhen)
+        .ok_or("its Quality checks were read")?;
+    assert!(!says_when.passed, "its description doesn't say when");
+    assert_eq!(overview.loads, BTreeMap::new());
     Ok(())
 }
 
@@ -1072,7 +1149,12 @@ fn a_run_left_running_reads_as_interrupted_with_its_trials() -> TestResult {
             }),
         },
     )?;
-    let overview = read_overview(&fixture.runtime, &BTreeMap::new(), &RunContext::default())?;
+    let overview = read_overview(
+        &fixture.runtime,
+        &BTreeMap::new(),
+        &RunContext::default(),
+        0,
+    )?;
     let latest = overview.skills[0]
         .latest_run
         .clone()
@@ -1291,7 +1373,7 @@ fn a_run_reuses_stored_results_and_runs_only_what_changed() -> TestResult {
             )],
         )
     };
-    let overview = read_overview(&fixture.runtime, &BTreeMap::new(), &probed("2.1.330"))?;
+    let overview = read_overview(&fixture.runtime, &BTreeMap::new(), &probed("2.1.330"), 0)?;
     let card = &overview.skills[0];
     let manual = engine::eval_checks::manual_run(
         card,
@@ -1353,7 +1435,7 @@ fn a_run_reuses_stored_results_and_runs_only_what_changed() -> TestResult {
             no_skill("writes")
         ]
     );
-    let overview = read_overview(&fixture.runtime, &BTreeMap::new(), &probed("2.1.331"))?;
+    let overview = read_overview(&fixture.runtime, &BTreeMap::new(), &probed("2.1.331"), 0)?;
     assert_eq!(
         overview.skills[0]
             .stale
@@ -1364,6 +1446,171 @@ fn a_run_reuses_stored_results_and_runs_only_what_changed() -> TestResult {
             ))
             .collect::<Vec<_>>(),
         [("2.1.330", "2.1.331")]
+    );
+    Ok(())
+}
+
+/// A before-update check asks the update what the head passes: the head's eval on both
+/// versions, never the update's own `evals/`, which run after it, alone, as their own run. And
+/// the "hang passes" regression: an update whose trials never finish (here each stops
+/// mid-turn) leaves nothing graded against the head, yet the check is Unfinished and its
+/// follow-up holds the update instead of applying it.
+#[test]
+fn a_before_update_check_runs_the_head_s_cases_on_the_update_and_a_hang_never_applies() -> TestResult
+{
+    let fixture = library()?;
+    let head_revision = save_suite(&fixture, &two_cases("Write haiku.md"))?;
+    let head = from_revision(read_revision(
+        &fixture.runtime,
+        &fixture.resource_id,
+        &head_revision,
+    )?)?;
+    let file = |path: &str, content: &str| domain::upstream::UpstreamFile {
+        path: path.to_owned(),
+        content: content.as_bytes().to_vec(),
+        executable: false,
+    };
+    let incoming = eval_runner::arm::from_upstream(
+        &fixture.resource_id,
+        "haiku-writer",
+        "the-update",
+        &[
+            file(
+                "SKILL.md",
+                "---\nname: haiku-writer\ndescription: Writes haiku in 5-7-5 form. Use when the user asks for a haiku.\n---\n\n# Haiku\n\nThis update never-finishes.\n",
+            ),
+            file("evals/own/prompt.md", "Write a limerick."),
+            file(
+                "evals/own/graders/replies.md",
+                "---\ntype: regex\npattern: ok\n---\n",
+            ),
+        ],
+    )?;
+    let update = incoming.arm.arm();
+    let head_digest = head
+        .suite
+        .as_ref()
+        .ok_or("the head has an eval")?
+        .digest()
+        .clone();
+    let own_digest = incoming
+        .suite
+        .as_ref()
+        .ok_or("the update carries its own cases")?
+        .digest()
+        .clone();
+
+    let (suite, arms) = update_check(head, incoming.clone());
+    let suite = suite.ok_or("the check has cases")?;
+    assert_eq!(
+        suite.digest(),
+        &head_digest,
+        "the head's eval, not the update's"
+    );
+    assert_eq!(
+        arms.iter().map(ArmInput::arm).collect::<Vec<_>>(),
+        [Arm::Revision(head_revision.clone()), update.clone()]
+    );
+    let (own, own_arms) = own_cases(incoming).ok_or("the update's own cases run after")?;
+    assert_eq!(own.digest(), &own_digest);
+    assert_eq!(
+        own_arms.iter().map(ArmInput::arm).collect::<Vec<_>>(),
+        [update.clone()],
+        "the update alone"
+    );
+
+    // The head answers; the update starts its turn and never finishes it. A trial runs in its
+    // workspace, beside the home its skill is delivered to.
+    let reply =
+        r#"{"type":"assistant","message":{"id":"m1","content":[{"type":"text","text":"ok"}]}}"#;
+    let script = format!(
+        "if grep -rqs never-finishes ../home; then\n{}\nexit 1\nfi\n{}",
+        printing(&[INIT]),
+        printing(&[INIT, reply, RESULT])
+    );
+    let environment = EvalEnvironment::with_harnesses(
+        vec![fake_claude(fixture.folder.path(), &script)?],
+        fixture.folder.path().join("scratch"),
+    );
+    let writes = CaseId::try_new("writes")?;
+    let start = EvalRunStart {
+        harnesses: vec![HarnessId::ClaudeCode],
+        trigger: EvalTrigger::BeforeUpdate,
+        cases: vec![writes.clone()],
+        subject: RunSubject::IncomingUpdate,
+        ..start_on(&fixture, &head_revision, None)
+    };
+    let options = run_options(
+        &start,
+        &eval_setup(),
+        start.cases.clone(),
+        engine::eval_run::RunDepth::QuickCheck,
+    );
+    let plan = plan_arms(
+        suite,
+        arms,
+        &options,
+        &engine::eval_run::RunCells::All,
+        None,
+        &[],
+        &environment,
+    )?;
+    let outcome = run(
+        &plan,
+        &environment,
+        SignedOutRuns::Pause,
+        &AtomicBool::new(false),
+        &mut |_| {},
+    );
+    let unfinished = TrialOutcome::Fail {
+        failed: vec![domain::eval_result::GraderFailure {
+            check: engine::eval_ending::UNFINISHED_CHECK.to_owned(),
+            observed: "stopped with exit code 1".to_owned(),
+        }],
+    };
+    // The first pass moved the case, but one case can't flip Task's answer, so no confirm
+    // trials follow (adaptive confirm): one trial each, and the update's never finishes.
+    let outcomes_of = |arm: &Arm| -> Vec<TrialOutcome> {
+        outcome
+            .report
+            .trials
+            .iter()
+            .filter(|trial| trial.arm == *arm)
+            .map(|trial| trial.outcome.clone())
+            .collect()
+    };
+    assert!(
+        outcome
+            .report
+            .trials
+            .iter()
+            .all(|trial| trial.case_id == writes),
+        "only the head's regression case"
+    );
+    assert_eq!(
+        outcomes_of(&Arm::Revision(head_revision)),
+        vec![TrialOutcome::Pass; 1]
+    );
+    assert_eq!(outcomes_of(&update), vec![unfinished; 1]);
+    let check = plan.check(&outcome.report);
+    assert_eq!(
+        check,
+        CheckResult::Unfinished(engine::eval_checks::UnfinishedTrials {
+            count: 1,
+            how: engine::eval_checks::HowUnfinished::Stopped,
+        })
+    );
+    assert_eq!(
+        check.follow_up(
+            RunSubject::IncomingUpdate,
+            outcome.status,
+            &fixture.resource_id
+        ),
+        Some(LibraryMutation::SetUpstreamUpdates {
+            resource_id: fixture.resource_id.clone(),
+            updates: engine::upstream::FollowUpdates::Unfinished,
+        }),
+        "the update waits"
     );
     Ok(())
 }

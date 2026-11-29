@@ -596,12 +596,8 @@ fn import_skill_creator(
                     })
                 })
                 .collect::<Result<Vec<_>, SuiteReadError>>()?;
-            let graders = vec![
-                Grader::SkillLoaded {
-                    expect: TriggerExpectation::ShouldLoad,
-                },
-                says_something()?,
-            ];
+            // Whether the skill loaded is an indicator beside a task, never one of its graders.
+            let graders = vec![says_something()?];
             build_case(id, prompt.to_owned(), graders, fixtures, Vec::new(), None)
         })
         .collect()
@@ -833,11 +829,50 @@ pub struct DraftCase {
 pub enum DraftKind {
     ShouldLoad,
     ShouldNotLoad,
-    /// A task: the skill should load, and the reply should meet `passes_when` (model-judged)
-    /// or, without one, say something.
+    /// A task: the reply should meet `passes_when` (model-judged) or, without one, say
+    /// something, and the files it leaves should pass every one of `checks`. It starts from
+    /// `fixtures`, copied into the trial workspace.
     Task {
         passes_when: Option<String>,
+        fixtures: Vec<CaseFixture>,
+        checks: Vec<FileCheck>,
     },
+}
+
+impl DraftKind {
+    /// A task judged on `passes_when` alone, with no files.
+    #[must_use]
+    pub const fn judged(passes_when: Option<String>) -> Self {
+        Self::Task {
+            passes_when,
+            fixtures: Vec::new(),
+            checks: Vec::new(),
+        }
+    }
+}
+
+/// A check a drafted task's result passes on the files the trial leaves.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum FileCheck {
+    /// The file exists.
+    Exists(WorkspacePath),
+    /// Some file's text matches the pattern.
+    Matches(RegexPattern),
+}
+
+impl FileCheck {
+    /// The grader it is saved as.
+    #[must_use]
+    pub fn grader(&self) -> Grader {
+        match self {
+            Self::Exists(path) => Grader::FileExists { path: path.clone() },
+            Self::Matches(pattern) => Grader::Regex {
+                target: RegexTarget::Files,
+                pattern: pattern.clone(),
+                expect: MatchExpectation::Matches,
+            },
+        }
+    }
 }
 
 impl DraftCase {
@@ -853,7 +888,7 @@ impl DraftCase {
                     expect: TriggerExpectation::ShouldNotLoad,
                 } => DraftKind::ShouldNotLoad,
                 CaseKind::Trigger { .. } => DraftKind::ShouldLoad,
-                CaseKind::Task { .. } => DraftKind::Task { passes_when: None },
+                CaseKind::Task { .. } => DraftKind::judged(None),
             },
         }
     }
@@ -875,7 +910,7 @@ fn imported_case_unchanged(case: &EvalCase, draft: &DraftCase) -> bool {
         (CaseKind::Trigger { expect }, DraftKind::ShouldLoad) => {
             *expect != TriggerExpectation::ShouldNotLoad
         }
-        (CaseKind::Task { graders }, DraftKind::Task { passes_when }) => {
+        (CaseKind::Task { graders }, DraftKind::Task { passes_when, .. }) => {
             passes_when.as_deref().is_none_or(|sentence| {
                 graders.iter().any(
                     |grader| matches!(grader, Grader::Judge { criterion } if criterion == sentence),
@@ -960,32 +995,39 @@ pub fn suite_files(
         }
         let case_id = CaseId::try_new(id.clone())?;
         taken.push(id);
-        let kind = match &draft.kind {
-            DraftKind::ShouldLoad => CaseKind::Trigger {
-                expect: TriggerExpectation::ShouldLoad,
-            },
-            DraftKind::ShouldNotLoad => CaseKind::Trigger {
-                expect: TriggerExpectation::ShouldNotLoad,
-            },
-            DraftKind::Task { passes_when } => CaseKind::Task {
-                graders: vec![
-                    Grader::SkillLoaded {
-                        expect: TriggerExpectation::ShouldLoad,
+        let (kind, fixtures) = match &draft.kind {
+            DraftKind::ShouldLoad => (
+                CaseKind::Trigger {
+                    expect: TriggerExpectation::ShouldLoad,
+                },
+                Vec::new(),
+            ),
+            DraftKind::ShouldNotLoad => (
+                CaseKind::Trigger {
+                    expect: TriggerExpectation::ShouldNotLoad,
+                },
+                Vec::new(),
+            ),
+            DraftKind::Task {
+                passes_when,
+                fixtures,
+                checks,
+            } => {
+                let mut graders = vec![match passes_when {
+                    None => says_something()?,
+                    Some(criterion) => Grader::Judge {
+                        criterion: criterion.clone(),
                     },
-                    match passes_when {
-                        None => says_something()?,
-                        Some(criterion) => Grader::Judge {
-                            criterion: criterion.clone(),
-                        },
-                    },
-                ],
-            },
+                }];
+                graders.extend(checks.iter().map(FileCheck::grader));
+                (CaseKind::Task { graders }, fixtures.clone())
+            }
         };
         files.extend(native_files(&EvalCase {
             id: case_id,
             prompt: prompt.to_owned(),
             kind,
-            fixtures: Vec::new(),
+            fixtures,
             stand_ins: Vec::new(),
             split: CaseSplit::Tuning,
         }));
@@ -1606,6 +1648,21 @@ mod tests {
                     prompt: "Write a haiku to poem.md".to_owned(),
                     kind: DraftKind::Task {
                         passes_when: Some("poem.md holds a haiku".to_owned()),
+                        fixtures: vec![CaseFixture {
+                            path: WorkspacePath::try_new("notes/rain.md")
+                                .unwrap_or_else(|error| panic!("{error}")),
+                            content: b"It rained all day.\n".to_vec(),
+                        }],
+                        checks: vec![
+                            FileCheck::Exists(
+                                WorkspacePath::try_new("poem.md")
+                                    .unwrap_or_else(|error| panic!("{error}")),
+                            ),
+                            FileCheck::Matches(
+                                RegexPattern::try_new("(?i)rain")
+                                    .unwrap_or_else(|error| panic!("{error}")),
+                            ),
+                        ],
                     },
                 },
                 DraftCase {
@@ -1649,6 +1706,25 @@ mod tests {
             )
             .unwrap_or_else(|| panic!("the new task"));
         assert!(task.is_model_judged());
+        // The drafted task starts from its file and passes on its file checks too.
+        assert_eq!(
+            task.fixtures
+                .iter()
+                .map(|fixture| (fixture.path.as_str(), fixture.content.as_slice()))
+                .collect::<Vec<_>>(),
+            [("notes/rain.md", b"It rained all day.\n".as_slice())]
+        );
+        let CaseKind::Task { graders } = &task.kind else {
+            panic!("a task");
+        };
+        assert_eq!(
+            graders.iter().map(Grader::describe).collect::<Vec<_>>(),
+            [
+                "(model-judged) poem.md holds a haiku".to_owned(),
+                "`poem.md` exists".to_owned(),
+                "the files matches /(?i)rain/".to_owned(),
+            ]
+        );
     }
 
     fn inputs<'a>(files: &'a [(&'a str, &'a str)]) -> Vec<SuiteFile<'a>> {

@@ -494,6 +494,84 @@ fn a_due_check_starts_once_whatever_shows(cx: &mut TestAppContext) {
     assert!(runs.read_with(cx, |runs, _| runs.current().is_none()));
 }
 
+/// A before-update check whose update's trials never finished holds the update (it waits for
+/// the person, and no check starts on its own); Run check again forgets the started check, so
+/// it runs again once the update is held for it again.
+#[gpui::test]
+fn an_unfinished_check_holds_the_update_until_it_is_checked_again(cx: &mut TestAppContext) {
+    use engine::upstream::{FollowUpdates, PauseReason};
+    let library = Rc::new(FakeLibrary::default());
+    let (library_changed, watch) = async_channel::bounded(1);
+    *library.changes.borrow_mut() = Some(watch);
+    let waiting = |reason| {
+        let mut overview = overview(EvalChecks {
+            before_update: CheckSwitch::On,
+            ..EvalChecks::default()
+        });
+        overview.skills[0].update_waiting = Some(reason);
+        overview
+    };
+    *library.overview.borrow_mut() = Some(waiting(PauseReason::Checking));
+    let ends = library.queue_run("check-1");
+    let (runs, _) = eval_runs(&library, cx);
+    assert_eq!(
+        library
+            .started
+            .borrow()
+            .iter()
+            .map(|start| start.subject)
+            .collect::<Vec<_>>(),
+        [RunSubject::IncomingUpdate]
+    );
+
+    let _ = ends
+        .events
+        .try_send(EvalRunEvent::Finished(Ok(EvalRunFinished {
+            status: EvalRunStatus::Done,
+            trials: 6,
+            check: CheckResult::Unfinished(engine::eval_checks::UnfinishedTrials {
+                count: 3,
+                how: engine::eval_checks::HowUnfinished::TimedOut,
+            }),
+            subject: RunSubject::IncomingUpdate,
+            took: TOOK,
+        })));
+    drop(ends);
+    cx.run_until_parked();
+    assert_eq!(
+        *library.submitted.borrow(),
+        [LibraryMutation::SetUpstreamUpdates {
+            resource_id: resource(),
+            updates: FollowUpdates::Unfinished,
+        }],
+        "the update waits"
+    );
+    *library.overview.borrow_mut() = Some(waiting(PauseReason::Unfinished));
+    let _ = library_changed.try_send(());
+    cx.run_until_parked();
+    assert_eq!(
+        library.started.borrow().len(),
+        1,
+        "nothing starts on its own"
+    );
+
+    // Run check again: the update is held for its check again, and the check runs.
+    let _again = library.queue_run("check-2");
+    runs.update(cx, |runs, _| runs.check_again(&resource()));
+    *library.overview.borrow_mut() = Some(waiting(PauseReason::Checking));
+    let _ = library_changed.try_send(());
+    cx.run_until_parked();
+    assert_eq!(
+        library
+            .started
+            .borrow()
+            .iter()
+            .map(|start| start.subject)
+            .collect::<Vec<_>>(),
+        [RunSubject::IncomingUpdate, RunSubject::IncomingUpdate]
+    );
+}
+
 #[gpui::test]
 fn stop_cancels_the_run_even_while_it_is_planned(cx: &mut TestAppContext) {
     let library = Rc::new(FakeLibrary::default());

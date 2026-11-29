@@ -81,9 +81,12 @@ pub struct McpTrialRequest<'a> {
 /// What one MCP trial measured. Counts and the final answer only, never the transcript.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct McpTrialRun {
-    /// Why the trial says nothing about the server (a crash, the deadline, a login failure),
-    /// or `None` when it finished and can be graded.
+    /// Why the trial says nothing about the server (a crash or the deadline before the harness
+    /// started, a login failure), or `None` when it can be graded.
     pub infrastructure: Option<InfrastructureReason>,
+    /// Why a trial that started didn't finish ("didn't finish within 300 s"): it counts as
+    /// failed, so a hang never passes.
+    pub unfinished: Option<String>,
     /// The agent's last message.
     pub answer: String,
     /// Calls to the server's tools.
@@ -102,6 +105,7 @@ pub struct McpTrialRun {
 pub fn run_mcp_trial(request: &McpTrialRequest<'_>, cancel: &AtomicBool) -> McpTrialRun {
     let refused = |detail: String| McpTrialRun {
         infrastructure: Some(InfrastructureReason::Setup { detail }),
+        unfinished: None,
         answer: String::new(),
         tool_calls: 0,
         tool_errors: 0,
@@ -146,11 +150,19 @@ pub fn run_mcp_trial(request: &McpTrialRequest<'_>, cancel: &AtomicBool) -> McpT
         errors: tool_errors,
         ..
     } = run.server_tool_calls.unwrap_or_default();
+    let unfinished = match &run.outcome {
+        TrialOutcome::Fail { failed } => failed
+            .iter()
+            .find(|failure| failure.check == engine::eval_ending::UNFINISHED_CHECK)
+            .map(|failure| failure.observed.clone()),
+        _ => None,
+    };
     McpTrialRun {
         infrastructure: match run.outcome {
             TrialOutcome::Infrastructure { reason } => Some(reason),
             TrialOutcome::Pass | TrialOutcome::Fail { .. } => None,
         },
+        unfinished,
         answer: last_message(&run.events).to_owned(),
         tool_calls,
         tool_errors,

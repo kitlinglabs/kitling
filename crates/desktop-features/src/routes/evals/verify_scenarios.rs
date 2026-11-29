@@ -26,60 +26,103 @@ fn native(role: gpui::Role, name: &str) -> Query {
 fn test_plan_sheet(id: &str) -> Result<Scenario, InvalidScenarioId> {
     Ok(Scenario::new(ScenarioRoute::Evals, id, fixture())?
         .act(Act::Click(button("Add eval")))
-        .act(Act::Click(button("Test Plan"))))
+        .act(Act::Click(button("Test Plan, Not used this month"))))
 }
 
-/// The sheet's scenarios: drafted (each tab), drafting, a failed draft, the cases a saved eval
-/// opens with, and what the saved eval's next run takes.
+/// The sheet's scenarios: the drafted cases in one list, drafting, a failed draft, a task
+/// without its Passes when, the cases a saved eval opens with, and what the saved eval's next
+/// run takes.
 fn sheet_scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
     Ok(vec![
-        // Drafted: the cases that should load the skill, each with its remove button.
-        test_plan_sheet("sheet-drafted")?
+        // Review (E4): one list whose sections are named by their grader, no tabs; the tasks
+        // (Passes when, Files) sit further down the list; the footer offers Save and Save and
+        // run quick check.
+        test_plan_sheet("sheet-review")?
             .expect(Expectation::Present(native(
                 gpui::Role::Dialog,
                 "Eval for Test Plan",
             )))
-            .expect(Expectation::Present(
-                Query::role(RoleName::Tab).named("Should trigger · 5"),
-            ))
-            .expect(Expectation::Present(button("Remove case 5")))
+            .expect(Expectation::Present(native(
+                gpui::Role::Label,
+                "Drafted from SKILL.md. Edit or remove any before saving.",
+            )))
+            .expect(Expectation::Present(native(
+                gpui::Role::Group,
+                "Should load the skill, 5",
+            )))
+            .expect(Expectation::Present(native(
+                gpui::Role::Group,
+                "Shouldn't load it, 5",
+            )))
+            .expect(Expectation::Present(button("Remove should-load case 5")))
+            .expect(Expectation::Present(button(
+                "Add a case that should load the skill",
+            )))
             .expect(Expectation::Present(button("Save 13 cases")))
             .expect(Expectation::Present(button("Save and run quick check"))),
-        test_plan_sheet("sheet-shouldnt-trigger")?
-            .act(Act::Click(
-                Query::role(RoleName::Tab).named("Shouldn't trigger · 5"),
-            ))
-            .expect(Expectation::Present(native(
-                gpui::Role::TabPanel,
-                "Shouldn't trigger · 5",
-            ))),
-        // Tasks: each prompt over its one judged sentence.
-        test_plan_sheet("sheet-tasks")?
-            .act(Act::Click(Query::role(RoleName::Tab).named("Tasks · 3")))
-            .expect(Expectation::Present(
-                Query::role(RoleName::Textbox).named("Task 3 passes when"),
-            ))
-            .expect(Expectation::Present(button("Add a task"))),
-        // While drafting: one live status, Cancel, and no Save.
+        // Drafting (E3), 24 s in: the elapsed time (shown; the line keeps its steady name so a
+        // screen reader announces it once), how long it usually takes on the drafting model,
+        // Write your own cases, Cancel, and no Save.
         test_plan_sheet("sheet-drafting")?
             .fault(ReadFault::draft_eval(FaultAnswer::Hold))
+            .act(Act::WaitMs(24_000))
             .expect(Expectation::Present(native(
                 gpui::Role::Status,
-                "Drafting cases from the description…",
+                "Drafting cases from SKILL.md…",
             )))
+            .expect(Expectation::Present(native(
+                gpui::Role::Label,
+                "Usually under a minute, on Claude Code · haiku.",
+            )))
+            .expect(Expectation::Present(button("Write your own cases")))
             .expect(Expectation::Present(button("Cancel")))
             .expect(Expectation::Absent(button("Save 13 cases"))),
-        // A failed draft: why, Try again, and a case to write by hand.
+        // A failed draft: why, Try again and Write your own cases; no list until asked for.
         test_plan_sheet("sheet-draft-failed")?
             .fault(ReadFault::draft_eval(FaultAnswer::Fail))
             .expect(Expectation::Present(native(
                 gpui::Role::Alert,
-                "Couldn't draft cases: failed (a verify fault). Write your own in the tabs below.",
+                "Couldn't draft cases: failed (a verify fault).",
             )))
             .expect(Expectation::Present(button("Try again")))
-            .expect(Expectation::Present(
-                Query::role(RoleName::Textbox).named("Case 1"),
+            .expect(Expectation::Present(button("Write your own cases")))
+            .expect(Expectation::Absent(
+                Query::role(RoleName::Textbox).named("Should-load case 1"),
             )),
+        // Write your own cases while the draft goes on: the list opens with a case to write,
+        // and the drafting line stays.
+        test_plan_sheet("sheet-write-own")?
+            .fault(ReadFault::draft_eval(FaultAnswer::Hold))
+            .act(Act::Click(button("Write your own cases")))
+            .expect(Expectation::Present(native(
+                gpui::Role::Status,
+                "Drafting cases from SKILL.md…",
+            )))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Textbox).named("Should-load case 1"),
+            ))
+            .expect(Expectation::Present(button("Add a task")))
+            .expect(Expectation::Absent(button("Write your own cases"))),
+        // A task written without its Passes when: Save says what it needs under the task.
+        test_plan_sheet("sheet-passes-when-empty")?
+            .fault(ReadFault::draft_eval(FaultAnswer::Hold))
+            .act(Act::Click(button("Write your own cases")))
+            .act(Act::Click(button("Add a task")))
+            .act(Act::Type {
+                target: Query::role(RoleName::Textbox).named("Task 1 prompt"),
+                text: "Summarise main.py".to_owned(),
+            })
+            .act(Act::Click(button("Save 1 case")))
+            .expect(Expectation::Present(Query::name(
+                "Say what a good result does.",
+            )))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Textbox).named("Task 1 passes when"),
+            ))
+            .expect(Expectation::Present(native(
+                gpui::Role::Dialog,
+                "Eval for Test Plan",
+            ))),
         // Saved, the skill has cases: Edit eval opens them as they are, with nothing to save yet.
         test_plan_sheet("sheet-edit")?
             .act(Act::Click(button("Save 13 cases")))
@@ -88,9 +131,10 @@ fn sheet_scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
                 gpui::Role::Dialog,
                 "Eval for Test Plan",
             )))
-            .expect(Expectation::Present(
-                Query::role(RoleName::Tab).named("Should trigger · 5"),
-            ))
+            .expect(Expectation::Present(native(
+                gpui::Role::Group,
+                "Should load the skill, 5",
+            )))
             .expect(Expectation::Disabled(button("Save 13 cases"))),
         // Saved, the footer says what the next run takes: trials, time and tokens, where it
         // runs, and which model an unmeasured model's figures came from.
@@ -218,18 +262,26 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
             .expect(Expectation::Present(
                 Query::role(RoleName::Native(gpui::Role::Group)).named("Why it couldn't finish"),
             )),
-        // A tested skill shows its score, its breakdown and, opened, its tests.
+        // A tested skill shows its score, Triggers and Task under it, Quality as advice with its
+        // checks one click away and, opened, its tests.
         Scenario::new(ScenarioRoute::Evals, "tested-skill", fixture())?
             .act(Act::Click(
                 Query::role(RoleName::Native(gpui::Role::ListBoxOption))
-                    .named("Code Review, 94 Great, First run"),
+                    .named("Code Review, 100 Great, First run"),
             ))
             .expect(Expectation::Present(
                 Query::role(RoleName::Heading).named("Code Review"),
             ))
             .expect(Expectation::Present(
+                Query::role(RoleName::Native(gpui::Role::Group)).named("Triggers"),
+            ))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Native(gpui::Role::Group)).named("Task"),
+            ))
+            .expect(Expectation::Present(
                 Query::role(RoleName::Native(gpui::Role::Group)).named("Quality"),
             ))
+            .expect(Expectation::Present(button("See checks")))
             .act(Act::Click(
                 Query::role(RoleName::Button).named("All cases"),
             ))
@@ -242,7 +294,7 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         Scenario::new(ScenarioRoute::Evals, "finished-took", fixture())?
             .act(Act::Click(
                 Query::role(RoleName::Native(gpui::Role::ListBoxOption))
-                    .named("Code Review, 94 Great, First run"),
+                    .named("Code Review, 100 Great, First run"),
             ))
             .expect(Expectation::Present(
                 Query::role(RoleName::Native(gpui::Role::Label))
@@ -275,6 +327,84 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
                 Query::role(RoleName::Native(gpui::Role::Label))
                     .named("Took 9 min · 130k tokens"),
             )),
+        // A version worse than the one before (E10, Worse): one verdict naming the measure that
+        // decided it, what it ran on, the Triggers row, the score's single kind, and Go back /
+        // Keep. Seven of ten trigger cases fell, so Triggers is worse by its test.
+        Scenario::new(ScenarioRoute::Evals, "worse", Seed::EvalsWorse)?
+            .act(Act::Click(
+                Query::role(RoleName::Native(gpui::Role::ListBoxOption))
+                    .named("Test Plan, 70 Needs work, Down 23 from v2"),
+            ))
+            .expect(Expectation::Present(native(
+                gpui::Role::Status,
+                "Worse than v2. Triggers 21 of 30, down from 28.",
+            )))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Native(gpui::Role::Label)).named("v3 · Claude Code, haiku"),
+            ))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Native(gpui::Role::Label))
+                    .named("Score from triggers only."),
+            ))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Native(gpui::Role::Group)).named("Triggers"),
+            ))
+            .expect(Expectation::Present(button("Go back to v2")))
+            .expect(Expectation::Present(button("Keep v3"))),
+        // An update whose before-update check couldn't finish (E12): it waits for the person,
+        // says how many trials timed out and why that holds it, with Run check again and Use
+        // the update anyway.
+        Scenario::new(
+            ScenarioRoute::Evals,
+            "update-couldnt-finish",
+            Seed::EvalsUpdateUnfinished,
+        )?
+        .act(Act::Click(
+            Query::role(RoleName::Native(gpui::Role::ListBoxOption))
+                .named("Release notes, 100 Great, Update waits: 3 trials timed out"),
+        ))
+        .expect(Expectation::Present(Query::name(
+            "Update waits: 3 trials timed out. A trial that never finishes counts as failed, so the update doesn't apply on its own.",
+        )))
+        .expect(Expectation::Present(button("Run check again")))
+        .expect(Expectation::Present(button("Use the update anyway"))),
+        // An update whose before-update check moved a case down without a certain answer
+        // (E12): it waits for the person, with See cases and Use the update anyway.
+        Scenario::new(
+            ScenarioRoute::Evals,
+            "update-too-close",
+            Seed::EvalsUpdateTooClose,
+        )?
+        .act(Act::Click(
+            Query::role(RoleName::Native(gpui::Role::ListBoxOption))
+                .named("Release notes, 100 Great, Update waits: too close to call"),
+        ))
+        .expect(Expectation::Present(Query::name(
+            "Update waits: too close to call",
+        )))
+        .expect(Expectation::Present(button("See cases")))
+        .expect(Expectation::Present(button("Use the update anyway"))),
+        // Kitling's own run after a save says which version it checks and how long is left
+        // (E11).
+        Scenario::new(ScenarioRoute::Evals, "check-running", Seed::EvalsCheckRunning)?
+            .expect(Expectation::Present(
+                Query::role(RoleName::Native(gpui::Role::ListBoxOption))
+                    .named("Commit Message, Checking v1 · 4 min left"),
+            )),
+        // Turning an automatic run on asks once what each run does and costs (E11).
+        Scenario::new(ScenarioRoute::Evals, "automatic-run-on", fixture())?
+            .act(Act::Click(
+                Query::role(RoleName::Native(gpui::Role::ListBoxOption))
+                    .named("Commit Message, 83 Good, First run"),
+            ))
+            .act(Act::Click(
+                Query::role(RoleName::Checkbox).named("After each save"),
+            ))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Native(gpui::Role::Heading)).named("Run after each save"),
+            ))
+            .expect(Expectation::Present(button("Cancel")))
+            .expect(Expectation::Present(button("Turn on"))),
         // A run stopped by a quit (or the person) reads the same after relaunch: how far it got,
         // its counts so far, no score, and Finish run for the trials it is missing.
         Scenario::new(ScenarioRoute::Evals, "stopped", fixture())?
@@ -295,7 +425,7 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         Scenario::new(ScenarioRoute::Evals, "by-harness", fixture())?
             .act(Act::Click(
                 Query::role(RoleName::Native(gpui::Role::ListBoxOption))
-                    .named("Commit Message, 79 Good, First run"),
+                    .named("Commit Message, 83 Good, First run"),
             ))
             .expect(Expectation::Present(
                 Query::role(RoleName::Native(gpui::Role::Group)).named("By harness"),
@@ -309,10 +439,10 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         Scenario::new(ScenarioRoute::Evals, "see-a-try", fixture())?
             .act(Act::Click(
                 Query::role(RoleName::Native(gpui::Role::ListBoxOption))
-                    .named("Commit Message, 79 Good, First run"),
+                    .named("Commit Message, 83 Good, First run"),
             ))
             .act(Act::Click(
-                Query::role(RoleName::Button).named("See a trial of follows conventional commits"),
+                Query::role(RoleName::Button).named("See trials of follows conventional commits"),
             ))
             .expect(Expectation::Present(
                 Query::role(RoleName::Native(gpui::Role::Dialog))
@@ -329,46 +459,74 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         Scenario::new(ScenarioRoute::Evals, "keyboard", fixture())?
             .act(Act::Click(
                 Query::role(RoleName::Native(gpui::Role::ListBoxOption))
-                    .named("Commit Message, 79 Good, First run"),
+                    .named("Commit Message, 83 Good, First run"),
             ))
             .act(Act::keys("up"))
             .expect(Expectation::Present(
                 Query::role(RoleName::Heading).named("Code Review"),
             )),
-        // No skill has an eval: the page is the picker.
+        // No skill has an eval: the page is the picker, timed by the estimate.
         Scenario::new(ScenarioRoute::Evals, "picker", Seed::NoEvalRuns)?
             .expect(Expectation::Present(
                 Query::role(RoleName::Heading).named("No skills have evals yet"),
             ))
+            .expect(Expectation::Present(Query::name(
+                "Pick a skill. Kitling drafts its cases, you check them, and a quick check gives \
+                 a first result in about 10 minutes.",
+            )))
             .expect(Expectation::Present(
                 Query::role(RoleName::Textbox).named("Search skills"),
             ))
-            .expect(Expectation::Present(button("Code Review"))),
-        // The search narrows the picker by name.
+            .expect(Expectation::Present(button(
+                "Code Review, Used 27 times this week, Doesn't say when to use it",
+            ))),
+        // The search narrows both groups by name.
         Scenario::new(ScenarioRoute::Evals, "picker-search", Seed::NoEvalRuns)?
             .act(Act::Type {
                 target: Query::role(RoleName::Textbox).named("Search skills"),
                 text: "sql".to_owned(),
             })
-            .expect(Expectation::Present(button("SQL Review")))
-            .expect(Expectation::Absent(button("Code Review"))),
-        // The list header's Add eval offers the skills whose version has no cases: those never
-        // run (Test Plan) and those listed whose current version has none (the fixture's Code
-        // Review ran an earlier one), which their own page offers Add eval for too.
+            .expect(Expectation::Present(button(
+                "SQL Review, Used 9 times this week, Doesn't say when to use it",
+            )))
+            .expect(Expectation::Absent(button(
+                "Code Review, Used 27 times this week, Doesn't say when to use it",
+            )))
+            .expect(Expectation::Absent(native(gpui::Role::Group, "All skills"))),
+        // Suggested: the three most used skills that fail a Quality check, each with its usage
+        // and the check it fails; All skills: the rest by name, with their usage.
+        Scenario::new(ScenarioRoute::Evals, "picker-suggested", Seed::NoEvalRuns)?
+            .expect(Expectation::Present(native(gpui::Role::Group, "Suggested")))
+            .expect(Expectation::Present(button(
+                "Commit Message, Used 41 times this week, Doesn't say when to use it",
+            )))
+            .expect(Expectation::Present(native(gpui::Role::Group, "All skills")))
+            .expect(Expectation::Present(button(
+                "API Design, Not used this month",
+            )))
+            .expect(Expectation::Present(button(
+                "Release Notes, Used 2 times this month",
+            ))),
+        // The list header's Add eval offers the same rows: the skills whose version has no
+        // cases, those never run (Test Plan) and those listed whose current version has none
+        // (the fixture's Code Review ran an earlier one), which their own page offers Add eval
+        // for too. The fixture records no loads, so nothing is suggested.
         Scenario::new(ScenarioRoute::Evals, "add-eval-picker", fixture())?
             .act(Act::Click(button("Add eval")))
             .expect(Expectation::Present(native(
-                gpui::Role::List,
+                gpui::Role::Group,
                 "Skills without an eval",
             )))
-            .expect(Expectation::Present(button("Test Plan")))
-            .expect(Expectation::Present(button("Code Review"))),
+            .expect(Expectation::Present(native(gpui::Role::Group, "All skills")))
+            .expect(Expectation::Absent(native(gpui::Role::Group, "Suggested")))
+            .expect(Expectation::Present(button("Test Plan, Not used this month")))
+            .expect(Expectation::Present(button("Code Review, Not used this month"))),
         // A head an agent's run tested says who started it and what it spent, under where it
         // ran.
         Scenario::new(ScenarioRoute::Evals, "agent-run", Seed::AgentEvals)?
             .act(Act::Click(
                 Query::role(RoleName::Native(gpui::Role::ListBoxOption))
-                    .named("Code Review, 94 Great, First run"),
+                    .named("Code Review, 100 Great, First run"),
             ))
             .expect(Expectation::Present(Query::name(
                 "Started by Claude · 600k tokens.",

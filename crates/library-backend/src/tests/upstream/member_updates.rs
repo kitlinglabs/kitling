@@ -491,6 +491,30 @@ fn a_held_update_waits_for_its_check_and_a_regressed_one_never_applies()
         FollowState::UpdateWaiting(WaitingBecause::Paused(PauseReason::Regressed))
     );
 
+    // Run check again holds it for the check, which then couldn't finish, then moved down too
+    // close to call: it still waits each time, and Run check again holds it for the check.
+    for (updates, waits) in [
+        (FollowUpdates::HeldForCheck, PauseReason::Checking),
+        (FollowUpdates::Unfinished, PauseReason::Unfinished),
+        (FollowUpdates::HeldForCheck, PauseReason::Checking),
+        (FollowUpdates::TooClose, PauseReason::TooClose),
+        (FollowUpdates::HeldForCheck, PauseReason::Checking),
+    ] {
+        mutate(
+            &fixture,
+            LibraryMutation::SetUpstreamUpdates {
+                resource_id: notes.clone(),
+                updates,
+            },
+        )?;
+        assert_eq!(
+            updates_of(&fixture, &source_id, &notes)?,
+            FollowState::UpdateWaiting(WaitingBecause::Paused(waits)),
+            "{updates:?}"
+        );
+        assert_eq!(revision_ids(&fixture, &notes)?, head, "it never applies");
+    }
+
     mutate(
         &fixture,
         LibraryMutation::UseSourceVersion {

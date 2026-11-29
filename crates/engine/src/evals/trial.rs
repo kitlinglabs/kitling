@@ -4,7 +4,7 @@
 //! which harness ran. Grading is pure: it reads the events, the final workspace and the stand-in
 //! log, and decides the [`TrialOutcome`].
 
-use domain::eval_result::{Arm, GraderFailure, InfrastructureReason, TrialMetrics, TrialOutcome};
+use domain::eval_result::{GraderFailure, InfrastructureReason, TrialMetrics, TrialOutcome};
 use domain::eval_run::TryStepKind;
 use domain::eval_suite::{
     CaseKind, EvalCase, Grader, MatchExpectation, RegexTarget, TriggerExpectation,
@@ -294,15 +294,17 @@ pub fn try_steps(events: &[TrialEvent]) -> Vec<TryStep> {
         .collect()
 }
 
-/// Grades one trial of `case`.
+/// Grades one trial of `case`, the same way in every arm.
 ///
 /// A harness error is an infrastructure failure, never a failed grader. A trigger case passes
-/// when the skill loaded exactly as expected. A task case passes when every grader does; in the
-/// no-skill arm, skill-loaded graders are indicators and are skipped. A model judge without a
-/// verdict never passes: the trial fails if another grader did, and otherwise counts neither
-/// way.
+/// when the skill loaded exactly as expected. A task case passes when every grader does; a
+/// skill-loaded grader on a task (older stored suites have them) never decides it: whether the
+/// skill loaded is shown beside the task as an indicator ([`TrialObservation::skill_loaded`]).
+/// A model judge that hasn't run yet leaves the trial waiting on it ([`awaits_judge`]); a judge
+/// that couldn't decide fails its grader with [`JUDGE_UNDECIDED`], so the trial counts as not
+/// passed and is counted apart ([`judge_undecided`]).
 #[must_use]
-pub fn grade(case: &EvalCase, arm: &Arm, observation: &TrialObservation) -> TrialOutcome {
+pub fn grade(case: &EvalCase, observation: &TrialObservation) -> TrialOutcome {
     if let Some(message) = observation.harness_error() {
         return TrialOutcome::Infrastructure {
             reason: InfrastructureReason::HarnessError {
@@ -316,7 +318,7 @@ pub fn grade(case: &EvalCase, arm: &Arm, observation: &TrialObservation) -> Tria
         }
         CaseKind::Task { graders } => graders
             .iter()
-            .filter(|grader| !arm.is_no_skill() || !matches!(grader, Grader::SkillLoaded { .. }))
+            .filter(|grader| !matches!(grader, Grader::SkillLoaded { .. }))
             .map(|grader| check(grader, observation))
             .collect(),
     };
@@ -338,6 +340,17 @@ pub fn grade(case: &EvalCase, arm: &Arm, observation: &TrialObservation) -> Tria
         },
         (true, None) => TrialOutcome::Pass,
     }
+}
+
+/// What a judge grader observed when the judge couldn't decide: the trial counts as not passed.
+pub const JUDGE_UNDECIDED: &str = "the judge couldn't decide";
+
+/// Whether `outcome` failed because a model judge couldn't decide, so it is counted apart
+/// ("2 trials the judge couldn't decide").
+#[must_use]
+pub fn judge_undecided(outcome: &TrialOutcome) -> bool {
+    matches!(outcome, TrialOutcome::Fail { failed }
+        if failed.iter().any(|failure| failure.observed == JUDGE_UNDECIDED))
 }
 
 /// Whether a trial [`grade`]d before any model judge ran waits only on its judges: every other
@@ -429,7 +442,8 @@ fn check(grader: &Grader, observation: &TrialObservation) -> Check {
         {
             Some(JudgeVerdict::Pass) => Check::Passed,
             Some(JudgeVerdict::Fail { reason }) => fail(reason.clone()),
-            Some(JudgeVerdict::Unknown) | None => Check::NotJudged {
+            Some(JudgeVerdict::Unknown) => fail(JUDGE_UNDECIDED.to_owned()),
+            None => Check::NotJudged {
                 criterion: criterion.clone(),
             },
         },
@@ -462,16 +476,6 @@ fn check(grader: &Grader, observation: &TrialObservation) -> Check {
 mod tests {
     use super::*;
     use domain::eval_suite::{CaseId, CaseSplit, RegexPattern, WorkspacePath};
-    use domain::identifiers::RevisionId;
-
-    /// The arm with the skill delivered.
-    fn with_skill() -> Arm {
-        Arm::Revision(
-            RevisionId::try_new(format!("sha256:{}", "a".repeat(64)))
-                .unwrap_or_else(|error| panic!("{error:?}: valid")),
-        )
-    }
-
     fn pattern(source: &str) -> RegexPattern {
         RegexPattern::try_new(source).unwrap_or_else(|error| panic!("{error:?}: valid"))
     }
@@ -516,12 +520,11 @@ mod tests {
             ..TrialObservation::default()
         };
         assert_eq!(
-            grade(&task, &with_skill(), &judged(JudgeVerdict::Pass)),
+            grade(&task, &judged(JudgeVerdict::Pass)),
             TrialOutcome::Pass
         );
         let TrialOutcome::Fail { failed } = grade(
             &task,
-            &with_skill(),
             &judged(JudgeVerdict::Fail {
                 reason: "it was curt".to_owned(),
             }),
@@ -533,7 +536,7 @@ mod tests {
     }
 
     #[test]
-    fn an_unknown_or_missing_judge_verdict_counts_neither_way() {
+    fn an_undecided_judge_counts_as_not_passed_and_a_judge_not_yet_run_waits() {
         let judge = Grader::Judge {
             criterion: "is polite".to_owned(),
         };
@@ -544,26 +547,33 @@ mod tests {
         let only_judge = case(CaseKind::Task {
             graders: vec![judge.clone()],
         });
-        for judgements in [unknown.clone(), Vec::new()] {
-            let outcome = grade(
-                &only_judge,
-                &with_skill(),
-                &TrialObservation {
-                    judgements,
-                    ..TrialObservation::default()
-                },
-            );
-            assert_eq!(
-                outcome,
-                TrialOutcome::Infrastructure {
-                    reason: InfrastructureReason::NotJudged {
-                        criterion: "is polite".to_owned()
-                    }
+        let observed = |judgements| TrialObservation {
+            judgements,
+            ..TrialObservation::default()
+        };
+        let undecided = grade(&only_judge, &observed(unknown.clone()));
+        assert_eq!(
+            undecided,
+            TrialOutcome::Fail {
+                failed: vec![GraderFailure {
+                    check: "(model-judged) is polite".to_owned(),
+                    observed: JUDGE_UNDECIDED.to_owned(),
+                }]
+            }
+        );
+        assert!(judge_undecided(&undecided));
+        let waiting = grade(&only_judge, &observed(Vec::new()));
+        assert_eq!(
+            waiting,
+            TrialOutcome::Infrastructure {
+                reason: InfrastructureReason::NotJudged {
+                    criterion: "is polite".to_owned()
                 }
-            );
-        }
+            }
+        );
+        assert!(awaits_judge(&waiting) && !judge_undecided(&waiting));
 
-        // Another grader's failure still fails the trial.
+        // Another grader's failure fails the trial too; the judge's is still counted apart.
         let with_file = case(CaseKind::Task {
             graders: vec![
                 judge,
@@ -573,19 +583,12 @@ mod tests {
                 },
             ],
         });
-        let outcome = grade(
-            &with_file,
-            &with_skill(),
-            &TrialObservation {
-                judgements: unknown,
-                ..TrialObservation::default()
-            },
-        );
+        let outcome = grade(&with_file, &observed(unknown));
         let TrialOutcome::Fail { failed } = outcome else {
             panic!("the missing file fails the trial: {outcome:?}");
         };
-        assert_eq!(failed.len(), 1);
-        assert_eq!(failed[0].check, "`poem.md` exists");
+        assert_eq!(failed.len(), 2);
+        assert_eq!(failed[1].check, "`poem.md` exists");
     }
 
     #[test]
@@ -607,7 +610,7 @@ mod tests {
                 pattern: Some(pattern("cargo")),
             }],
         });
-        let TrialOutcome::Fail { failed } = grade(&task, &with_skill(), &observation) else {
+        let TrialOutcome::Fail { failed } = grade(&task, &observation) else {
             panic!("no command matched");
         };
         assert_eq!(failed[0].observed, "1 commands ran; none matched");
@@ -622,10 +625,8 @@ mod tests {
             command: "ls".to_owned(),
             exit_code: Some(0),
         }]);
-        assert_eq!(grade(&any, &with_skill(), &ran), TrialOutcome::Pass);
-        let TrialOutcome::Fail { failed } =
-            grade(&any, &with_skill(), &TrialObservation::default())
-        else {
+        assert_eq!(grade(&any, &ran), TrialOutcome::Pass);
+        let TrialOutcome::Fail { failed } = grade(&any, &TrialObservation::default()) else {
             panic!("no command ran");
         };
         assert_eq!(failed[0].check, "a command runs");
@@ -697,20 +698,14 @@ mod tests {
         });
         let with_load = observe(vec![loaded(), TrialEvent::TurnEnded]);
         let without = observe(vec![TrialEvent::TurnEnded]);
-        assert_eq!(
-            grade(&should, &with_skill(), &with_load),
-            TrialOutcome::Pass
-        );
+        assert_eq!(grade(&should, &with_load), TrialOutcome::Pass);
         assert!(matches!(
-            grade(&should, &with_skill(), &without),
+            grade(&should, &without),
             TrialOutcome::Fail { .. }
         ));
-        assert_eq!(
-            grade(&should_not, &with_skill(), &without),
-            TrialOutcome::Pass
-        );
+        assert_eq!(grade(&should_not, &without), TrialOutcome::Pass);
         assert!(matches!(
-            grade(&should_not, &with_skill(), &with_load),
+            grade(&should_not, &with_load),
             TrialOutcome::Fail { .. }
         ));
     }
@@ -722,7 +717,6 @@ mod tests {
         });
         let outcome = grade(
             &should,
-            &with_skill(),
             &observe(vec![TrialEvent::HarnessError {
                 message: "Not logged in".to_owned(),
             }]),
@@ -776,25 +770,21 @@ mod tests {
             }],
             judgements: Vec::new(),
         };
-        assert_eq!(grade(&task, &with_skill(), &passing), TrialOutcome::Pass);
+        assert_eq!(grade(&task, &passing), TrialOutcome::Pass);
         let metrics = passing.metrics(5);
         assert_eq!((metrics.commands, metrics.duration_ms), (1, 5));
 
-        let TrialOutcome::Fail { failed } =
-            grade(&task, &with_skill(), &TrialObservation::default())
-        else {
-            panic!("an empty trial fails every grader");
+        let TrialOutcome::Fail { failed } = grade(&task, &TrialObservation::default()) else {
+            panic!("an empty trial fails every grader but the skill-loaded one");
         };
-        assert_eq!(failed.len(), 5);
+        assert_eq!(failed.len(), 4);
 
-        // In the no-skill arm the skill-loaded grader is an indicator, not a failure.
+        // In every arm the skill-loaded grader is an indicator, never a failure.
         let without_load = TrialObservation {
             events: passing.events[1..].to_vec(),
             ..passing
         };
-        assert_eq!(
-            grade(&task, &Arm::NoSkill, &without_load),
-            TrialOutcome::Pass
-        );
+        assert!(!without_load.skill_loaded());
+        assert_eq!(grade(&task, &without_load), TrialOutcome::Pass);
     }
 }

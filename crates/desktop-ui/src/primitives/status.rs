@@ -90,7 +90,8 @@ pub fn status_line(
     icon: impl Into<Icon>,
     cx: &App,
 ) -> impl IntoElement {
-    line(id, label.into(), tone, icon.into().size_3(), cx)
+    let label = label.into();
+    line(id, label.clone(), label, tone, icon.into().size_3(), cx)
 }
 
 /// A status line for work in flight: an animated spinner and a muted label, announced by its
@@ -100,7 +101,33 @@ pub fn busy_line(
     label: impl Into<SharedString>,
     cx: &App,
 ) -> impl IntoElement {
-    line(id, label.into(), Tone::Neutral, Spinner::new().xsmall(), cx)
+    let label = label.into();
+    line(
+        id,
+        label.clone(),
+        label,
+        Tone::Neutral,
+        Spinner::new().xsmall(),
+        cx,
+    )
+}
+
+/// A busy line whose shown words move on while it goes ("Drafting · 0:24") under a steady
+/// `label`: the live region announces `label` once, not every time the shown words change.
+pub fn ticking_busy_line(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    shown: impl Into<SharedString>,
+    cx: &App,
+) -> impl IntoElement {
+    line(
+        id,
+        label.into(),
+        shown.into(),
+        Tone::Neutral,
+        Spinner::new().xsmall(),
+        cx,
+    )
 }
 
 /// A status line with no mark, for a status that is neither good nor bad news ("First run"):
@@ -124,9 +151,12 @@ pub fn plain_status_line(
         .child(label)
 }
 
+/// A status line announced by `label`, showing `shown` (the same words, except on a line whose
+/// shown words tick).
 fn line(
     id: impl Into<ElementId>,
     label: SharedString,
+    shown: SharedString,
     tone: Tone,
     lead: impl IntoElement,
     cx: &App,
@@ -136,7 +166,7 @@ fn line(
         .test_support()
         .role(Role::Status)
         .aria_live(Live::Polite)
-        .aria_label(label.clone())
+        .aria_label(label)
         .child(
             h_flex()
                 .gap_1()
@@ -144,7 +174,7 @@ fn line(
                 .text_color(tone.text_color(cx))
                 .child(lead)
                 // Shrinkable, so a long label wraps inside a narrow container.
-                .child(div().min_w_0().child(label)),
+                .child(div().min_w_0().child(shown)),
         )
 }
 

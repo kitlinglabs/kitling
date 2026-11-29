@@ -388,6 +388,27 @@ pub trait LibraryBackend: Send {
         operation: &OperationContext,
     ) -> Result<OperationResult<crate::eval_estimate::TrialStats>, Self::Error>;
 
+    /// How many times each Resource was seen loaded in the 7 and the 30 days up to `now_ms`;
+    /// a Resource with no load in the 30 days is left out.
+    ///
+    /// # Errors
+    ///
+    /// Returns the Adapter error when activity cannot be read.
+    fn read_recent_loads(
+        &mut self,
+        library: &LibraryId,
+        now_ms: i64,
+        operation: &OperationContext,
+    ) -> Result<
+        OperationResult<
+            std::collections::BTreeMap<
+                domain::identifiers::ResourceId,
+                crate::eval_overview::RecentLoads,
+            >,
+        >,
+        Self::Error,
+    >;
+
     /// The models each harness's recorded sessions ran on, recent first, and the harness with
     /// the most sessions started at or after `since_ms`.
     ///

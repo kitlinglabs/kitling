@@ -165,10 +165,11 @@ pub(in crate::routes::evals) fn live_run(codex: bool) -> desktop_app::eval_runs:
     live
 }
 
-/// `live` shown as the person's run on `card`'s skill, in runs no Library backs.
+/// `live` shown as a run on `card`'s skill that `trigger` started, in runs no Library backs.
 pub(in crate::routes::evals) fn shown(
     card: &EvalSkillCard,
     live: desktop_app::eval_runs::LiveRun,
+    trigger: domain::eval_run::EvalTrigger,
     cx: &mut gpui::TestAppContext,
 ) -> gpui::Entity<desktop_app::eval_runs::EvalRuns> {
     use gpui::AppContext as _;
@@ -184,6 +185,7 @@ pub(in crate::routes::evals) fn shown(
                 domain::eval_run::EvalRunId::try_new("run-1")
                     .unwrap_or_else(|error| panic!("{error:?}")),
                 live,
+                trigger,
                 cx,
             );
             runs
@@ -201,7 +203,7 @@ fn read_run(
 ) -> (Option<(RunningStrip, Vec<TryModel>)>, String, SidebarRun) {
     use crate::routes::evals::evals_presenters::tests::{card, summary};
     let card = card(summary(Some(86), None, Vec::new()), false);
-    let runs = shown(&card, live, cx);
+    let runs = shown(&card, live, domain::eval_run::EvalTrigger::Manual, cx);
     runs.update(cx, |runs, cx| runs.show_paused(pause, now_ms, cx));
     runs.read_with(cx, |runs, _| {
         let run = runs
@@ -209,7 +211,7 @@ fn read_run(
             .unwrap_or_else(|| panic!("the shown run is current"));
         (
             running_strip(&card, run, now_ms, utc(), 2),
-            running_row(run, now_ms, utc()),
+            running_row(run, None, now_ms, utc()),
             sidebar_run(run, now_ms, utc()),
         )
     })

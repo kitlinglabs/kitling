@@ -2970,7 +2970,10 @@ fn mcp_eval_runs_live_in_the_app_and_every_eval_tool_conforms() -> TestResult {
             "#!/bin/sh\n",
             "case \"$*\" in *--json-schema*) printf '%s\\n' '{\"type\":\"result\",",
             "\"structured_output\":{\"should\":[\"Write a haiku about tea.\"],",
-            "\"should_not\":[],\"tasks\":[]}}'; exit 0;; esac\n",
+            "\"should_not\":[],\"tasks\":[{\"prompt\":\"Write poem.md from notes.md\",",
+            "\"passes_when\":\"poem.md holds a haiku\",",
+            "\"fixtures\":[{\"path\":\"notes.md\",\"content\":\"rain\"}],",
+            "\"checks\":[{\"kind\":\"file_exists\",\"path\":\"poem.md\"}]}]}}'; exit 0;; esac\n",
             "printf '%s\\n' '{\"type\":\"system\",\"subtype\":\"init\",\"model\":\"haiku\"}'\n",
             "printf '%s\\n' '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,",
             "\"result\":\"ok\",\"usage\":{\"input_tokens\":10,\"output_tokens\":5}}'\n",
@@ -3132,7 +3135,19 @@ fn mcp_eval_runs_live_in_the_app_and_every_eval_tool_conforms() -> TestResult {
     let saved = check("eval_suite_save", &reply(&later, 7)["result"])?;
     assert_eq!(saved["added"], json!(["fix-my-build"]), "{saved}");
     let drafted = check("eval_cases_draft", &reply(&later, 8)["result"])?;
-    assert_eq!(drafted["cases"][0]["prompt"], "Write a haiku about tea.");
+    // haiku-writer is user-only (model invocation off), so no drafted case should load it; the
+    // drafted task comes with its fixture and file check.
+    assert_eq!(
+        drafted["cases"],
+        json!([{
+            "prompt": "Write poem.md from notes.md",
+            "kind": "task",
+            "passes_when": "poem.md holds a haiku",
+            "fixtures": [{ "path": "notes.md", "content": "rain" }],
+            "checks": [{ "kind": "file_exists", "path": "poem.md" }],
+        }]),
+        "{drafted}"
+    );
     let hidden = reply(&later, 9)["result"].clone();
     assert_eq!(hidden["isError"], true, "{hidden}");
     assert_eq!(hidden["structuredContent"]["error"]["code"], "not_found");

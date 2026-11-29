@@ -94,6 +94,7 @@ fn overview_of(cards: Vec<EvalSkillCard>) -> EvalOverview {
     EvalOverview {
         skills: cards,
         untested: Vec::new(),
+        loads: std::collections::BTreeMap::new(),
         trial_stats: engine::eval_estimate::TrialStats::default(),
         context: engine::eval_reuse::RunContext::default(),
     }
@@ -209,6 +210,28 @@ fn a_read_keeps_the_selection_or_moves_it_to_the_first_row(cx: &mut gpui::TestAp
     assert_eq!(
         page(&view, cx).selected().map(ResourceId::as_str),
         Some("alpha")
+    );
+}
+
+/// Opening a listed skill's sheet selects that skill, so the page behind the sheet is the
+/// skill it is for.
+#[gpui::test]
+fn opening_a_sheet_selects_its_skill(cx: &mut gpui::TestAppContext) {
+    let (shell, cx) = crate::test_harness::root_shell_window(cx);
+    let view = show_evals(&shell, cx);
+    view.update(cx, |view, cx| {
+        view.show_overview_for_test(three_skills(), 0, cx);
+    });
+    assert_eq!(selected(&view, cx).as_deref(), Some("alpha"));
+    view.update_in(cx, |view, window, cx| {
+        view.open_sheet(&resource("gamma"), window, cx);
+    });
+    settle(cx);
+    assert!(view.read_with(cx, |view, _| view.sheet().is_some()));
+    assert_eq!(selected(&view, cx).as_deref(), Some("gamma"));
+    assert_eq!(
+        page(&view, cx).selected().map(ResourceId::as_str),
+        Some("gamma")
     );
 }
 
@@ -727,7 +750,12 @@ fn run_n_trials_starts_the_chosen_run(cx: &mut gpui::TestAppContext) {
 fn see_a_trial_opens_a_failure_while_the_run_goes(cx: &mut gpui::TestAppContext) {
     use crate::routes::evals::run_strip::tests::{live_run, shown};
     let skill = two_harness_skill();
-    let runs = shown(&skill, live_run(false), cx);
+    let runs = shown(
+        &skill,
+        live_run(false),
+        domain::eval_run::EvalTrigger::Manual,
+        cx,
+    );
     let (shell, cx) = shell_window(cx);
     set_up(cx);
     let view = show_evals(&shell, cx);
@@ -786,6 +814,7 @@ fn automatic_runs_notify_only_on_a_regression() {
     });
     let results = [
         ended(CheckResult::Regressed),
+        ended(CheckResult::TooCloseDown { newly_failing: 1 }),
         ended(CheckResult::NoRegression),
         ended(CheckResult::NotCompared),
         failed,
@@ -796,7 +825,11 @@ fn automatic_runs_notify_only_on_a_regression() {
             .map(|result| notifies(trigger, result))
             .collect::<Vec<_>>()
     };
-    assert_eq!(said(EvalTrigger::Manual), [true, true, true, true]);
-    assert_eq!(said(EvalTrigger::OnSave), [true, false, false, false]);
-    assert_eq!(said(EvalTrigger::BeforeUpdate), [true, false, false, false]);
+    assert_eq!(said(EvalTrigger::Manual), [true, true, true, true, true]);
+    // A measure that moved down too close to call asks the person, like a regression.
+    assert_eq!(said(EvalTrigger::OnSave), [true, true, false, false, false]);
+    assert_eq!(
+        said(EvalTrigger::BeforeUpdate),
+        [true, true, false, false, false]
+    );
 }

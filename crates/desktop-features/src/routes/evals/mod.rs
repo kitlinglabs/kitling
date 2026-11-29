@@ -18,3 +18,4 @@ mod run_popover_tests;
 pub(crate) mod run_strip;
 #[cfg(any(test, feature = "test-support", feature = "verify"))]
 pub(crate) mod verify_scenarios;
+pub(crate) mod waiting_update;

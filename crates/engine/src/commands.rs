@@ -408,6 +408,9 @@ library_commands! {
         /// Reads every skill's measured trials (infrastructure failures left out), grouped by
         /// harness, model and kind of trial: what run estimates are made from.
         ReadEvalTrialStats {} => InteractiveRead, EvalTrialStats;
+        /// Reads how many times each Resource was seen loaded in the 7 and the 30 days up to
+        /// `now_ms` (Unix milliseconds): the Evals picker's usage lines and suggestions.
+        ReadRecentLoads { now_ms: i64 } => InteractiveRead, RecentLoads;
         /// Reads the models each harness's sessions ran on, recent first, and the harness with
         /// the most sessions started at or after `since_ms` (Unix milliseconds).
         ReadHarnessModelsSeen { since_ms: i64 } => InteractiveRead, HarnessModelsSeen;
@@ -521,6 +524,13 @@ library_commands! {
         AgentEvalSpendRecorded {};
         /// Every skill's measured trials, grouped.
         EvalTrialStats { stats: crate::eval_estimate::TrialStats };
+        /// Each Resource's loads in the last 7 and 30 days; none for a Resource not loaded.
+        RecentLoads {
+            loads: std::collections::BTreeMap<
+                domain::identifiers::ResourceId,
+                crate::eval_overview::RecentLoads,
+            >,
+        };
         /// The models each harness's sessions ran on, and the harness used most.
         HarnessModelsSeen { seen: crate::insights::models_seen::HarnessModelsSeen };
         /// One trial's transcript bytes, when kept.
@@ -1066,6 +1076,10 @@ fn execute_application<B: LibraryBackend>(
                 ExecutionResult::EvalTrialStats { stats }
             })
         }
+        LibraryCommand::ReadRecentLoads { now_ms, .. } => completed(
+            backend.read_recent_loads(library, now_ms, operation),
+            |loads| ExecutionResult::RecentLoads { loads },
+        ),
         LibraryCommand::ReadHarnessModelsSeen { since_ms, .. } => completed(
             backend.read_harness_models_seen(library, since_ms, operation),
             |seen| ExecutionResult::HarnessModelsSeen { seen },

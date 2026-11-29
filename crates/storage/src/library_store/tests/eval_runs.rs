@@ -1455,3 +1455,49 @@ fn stored_results_hold_the_newest_trial_of_each_cell_by_what_was_delivered()
     assert!(stored.iter().all(|latest| latest.resource_id == skill));
     Ok(())
 }
+
+/// Recent loads count each Resource's activity in the 7 and the 30 days up to `now_ms`, both
+/// ends included, and leave out a Resource with no load in the 30 days.
+#[test]
+fn recent_loads_count_each_resources_loads_this_week_and_this_month()
+-> Result<(), Box<dyn std::error::Error>> {
+    use engine::eval_overview::RecentLoads;
+    use std::collections::BTreeMap;
+    const DAY: i64 = 24 * 60 * 60 * 1_000;
+    let root = tempdir()?;
+    let haiku = create_test_resource(root.path(), skill_input("Haiku", "# Haiku\n"))?;
+    let other = create_test_resource(root.path(), skill_input("Other", "# Other\n"))?;
+    let old = create_test_resource(root.path(), skill_input("Old", "# Old\n"))?;
+    let now = 40 * DAY;
+    let mut store = LibraryStore::open(root.path())?;
+    assert_eq!(store.recent_loads(now)?, BTreeMap::new());
+    let events = [
+        (&haiku.id, now),
+        (&haiku.id, now - 7 * DAY),
+        (&haiku.id, now - 7 * DAY - 1),
+        (&haiku.id, now - 30 * DAY),
+        (&haiku.id, now - 30 * DAY - 1),
+        (&haiku.id, now + 1),
+        (&other.id, now - 10 * DAY),
+        (&old.id, now - 31 * DAY),
+    ]
+    .iter()
+    .enumerate()
+    .map(|(index, (resource, at))| activity_event(resource, &format!("load-{index}"), *at, None))
+    .collect::<Vec<_>>();
+    store.record_activity_events(&events, None)?;
+    assert_eq!(
+        store.recent_loads(now)?,
+        BTreeMap::from([
+            (
+                ResourceId::try_new(haiku.id.clone())?,
+                RecentLoads { week: 2, month: 4 },
+            ),
+            (
+                ResourceId::try_new(other.id.clone())?,
+                RecentLoads { week: 0, month: 1 },
+            ),
+        ])
+    );
+    Ok(())
+}

@@ -18,11 +18,13 @@ yet, the inspector, and Run / Stop (⌘R, ⌘.), which runs the head against the
 The Add eval sheet is built: with no skill having an eval the page is a picker of the skills
 without one (also the list header's Add eval popover, the inspector's Add eval / Edit eval, and a
 skill's More actions → Add eval / Edit eval in the Library); the sheet drafts cases from the
-description with Claude Code (`runtime::evals::draft_cases`, run by `desktop_app::eval_drafts`
-on a thread of its own; the verify sandbox answers fixed cases), or opens the cases a skill has,
-in Should trigger / Shouldn't trigger / Tasks tabs, and Save writes them as a new version
-(`SaveEvalSuite`). A task takes one model-judged "Passes when" sentence; a saved task with other
-graders keeps them as written.
+skill's `SKILL.md` and invocation policy with Claude Code (`runtime::evals::draft_cases`, run by
+`desktop_app::eval_drafts` on a thread of its own; the verify sandbox answers fixed cases), with
+the elapsed time and Write your own cases while it drafts, or opens the cases a skill has, in one
+list (Should load the skill / Shouldn't load it / Tasks), and Save writes them as a new version
+(`SaveEvalSuite`). A task takes one model-judged "Passes when" sentence (Save refuses an empty
+one) and drafted tasks bring their files and file checks; a saved task with other graders keeps
+them as written.
 
 Changed from the plan: storage changed `schema.sql` in place (no migration before the first
 release); Claude Code trials keep the user's configuration folder and isolate by flags, because
@@ -413,17 +415,25 @@ it. Grading stays deterministic, and the eval never reaches a real service.
 
 ## Scoring
 
-Modelled on Tessl's skill card (Quality, Impact with uplift, Security, versioned). It's built
-from parts Kitling already has or measures itself, and it runs locally.
+Modelled on Tessl's skill card (Quality, Impact with uplift, Security, versioned), with the
+score taken from the two things an eval measures: whether the skill loads when it should, and
+whether it does the task once loaded (decided 2026-11-28; see
+[Engine: results](#engine-results) 6). It's built from parts Kitling already has or measures
+itself, and it runs locally.
 
 | Part | What it measures | Source | Cost |
 |---|---|---|---|
-| **Quality** (0–100%) | Share of 10 file checks passed | Deterministic, from the Revision's files | None; runs on every save |
-| **Impact** (0–100%) | Mean over tests of the share of tries that passed, across every harness tested | Eval runs | Tokens |
-| **Uplift** (×) | Impact ÷ Impact of the same tests with nothing delivered (the `NoSkill` arm) | Eval runs | Tokens, run once per suite digest |
+| **Triggers** (0–100%) | Share of trigger trials that were right (loaded when it should, stayed out when it shouldn't), pooled over trigger cases and harnesses: "27 of 30 right" | Eval runs | Tokens |
+| **Task** (0–100%) | Share of task trials that passed, pooled over task cases and harnesses: "8 of 9 trials" | Eval runs | Tokens |
+| **Uplift** (×) | Task ÷ Task of the same cases with nothing delivered (the `NoSkill` arm) | Eval runs | Tokens, run once per suite digest |
+| **Quality** (0–100%) | Share of 10 file checks passed: advice beside the score, never in it | Deterministic, from the Revision's files | None; runs on every save |
 | **Security** | None / Low / Medium / High | Trust flags (`crates/domain/src/trust.rs`) | None |
-| **Score** (0–100) | `round(0.7 × Impact + 0.3 × Quality)` | The two above | — |
+| **Score** (0–100) | `round(0.5 × Triggers + 0.5 × Task)`, from the exact shares (27 of 30 and 8 of 9 make 89) | Triggers and Task | — |
 
+- **One kind of case scores on that kind.** An eval with only trigger cases (or only tasks)
+  scores on that measure alone and says so: "Score from triggers only."
+- **Quality is advice.** The page shows "8 of 10 checks" with See checks beside the score;
+  following best practice no longer moves the number.
 - **The 10 Quality checks** (`crates/engine/src/insights/skill_quality.rs`, a pure function over
   the Revision):
   1. The name is lowercase words joined by hyphens.
@@ -453,8 +463,8 @@ from parts Kitling already has or measures itself, and it runs locally.
 
   | Band | Range | Meaning | Tint |
   |---|---|---|---|
-  | Great | 90+ | Passes almost every test and follows best practices | strong `success` |
-  | Good | 75–89 | Works most of the time; a test or check to fix | light `success` |
+  | Great | 90+ | Loads when it should and passes almost every task | strong `success` |
+  | Good | 75–89 | Works most of the time; a case to fix | light `success` |
   | Needs work | 50–74 | Fails often | `warning` |
   | Poor | under 50 | Rarely helps | `danger` |
 
@@ -469,15 +479,17 @@ from parts Kitling already has or measures itself, and it runs locally.
 - **Without tests,** a skill shows Quality only and no score: "Quality 80%. Run the 14 tests for
   a score."
 - **Uplift edge cases:**
-  - Without-skill Impact of 0 shows "New ability" instead of a ratio.
+  - Without-skill Task of 0 shows "New ability" instead of a ratio.
   - Below 1× reads "Makes results worse" (SkillsBench found 16 of 84 tasks got worse with a
     skill).
-- **The score keeps the statistics.** "Down 11 from v5" appears only when the per-test rules in
-  [Statistics](#statistics) find a real regression. Otherwise the change reads "Too close to
-  call" even if the number moved. The score is a summary; the per-test intervals decide.
-- **Weights are named constants** (`IMPACT_WEIGHT = 70`, `QUALITY_WEIGHT = 30`) with their
-  rationale. Changing them changes every stored score, so scores are computed when read, never
-  stored.
+- **The score keeps the statistics.** "Down 11 from v5" appears only when a measure's test
+  finds it worse: Triggers and Task are each compared with the baseline over all their cases,
+  paired by case, with an exact sign test ([Engine: results](#engine-results) 5). Otherwise the
+  change reads "Same" or "Too close to call" even if the number moved. The score is a summary;
+  the measures' tests decide, and per-case changes only explain them.
+- **Weights are named constants** (`TRIGGERS_WEIGHT = 50`, `TASK_WEIGHT = 50`) with their
+  rationale: a skill that never loads helps no one, and neither does one that loads and fails.
+  Changing them changes every stored score, so scores are computed when read, never stored.
 
 ## Teams: decided now, built later
 
@@ -641,7 +653,10 @@ cases**, the ones the previous Revision passed every time, so they're cheaper th
 - **Before an update applies.** For a followed skill with this check on, the incoming Revision is
   evaluated *before* it becomes the head. The runner doesn't need it to be the head.
   - While the check runs, the update waits as **Checking**.
-  - **Pass or Changed-not-certain:** the update applies as it does today.
+  - **Pass, or a measure that only moved up:** the update applies as it does today. A measure
+    that moved down but is too close to call keeps it waiting for the person
+    (`PauseReason::TooClose`, with See cases / Use the update anyway; on save, Go back / Keep),
+    because updates stay safe (decided 2026-11-29).
   - **Regressed:** the update doesn't apply. The skill pauses with a new
     `PauseReason::Regressed`, and the Revision is kept so the user can open the comparison and
     choose **Use the update anyway**.

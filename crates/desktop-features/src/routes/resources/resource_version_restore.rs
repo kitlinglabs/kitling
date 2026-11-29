@@ -60,6 +60,7 @@ pub(crate) fn restore_notice(name: &str, after: AfterRestore, attempt_by: Option
 /// Failure copy for the changes this file submits besides Use this version.
 const RESUME_FAILED: &str = "Couldn't resume updates. Try again.";
 const USE_UPDATE_FAILED: &str = "Couldn't use the update. Try again.";
+const RUN_CHECK_AGAIN_FAILED: &str = "Couldn't run the check again. Try again.";
 const UNDO_FAILED: &str = "Couldn't undo. Try again.";
 
 /// What a change this file submits says when it changes nothing.
@@ -502,6 +503,36 @@ impl ResourceRoute {
         self.submit_follow_change(
             LibraryMutation::UseSourceVersion { resource_id },
             FollowFailure::Says(USE_UPDATE_FAILED),
+            |_, _, _, _| {},
+            window,
+            cx,
+        );
+    }
+
+    /// The update-check card's Run check again: `resource_id`'s update waits for its check
+    /// again, and the check starts as any due check does once that lands.
+    pub(crate) fn run_eval_check_again(
+        &self,
+        resource_id: ResourceId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let runs = self
+            .library
+            .read(cx)
+            .sources()
+            .read(cx)
+            .eval_runs()
+            .cloned();
+        if let Some(runs) = runs {
+            runs.update(cx, |runs, _| runs.check_again(&resource_id));
+        }
+        self.submit_follow_change(
+            LibraryMutation::SetUpstreamUpdates {
+                resource_id,
+                updates: FollowUpdates::HeldForCheck,
+            },
+            FollowFailure::Says(RUN_CHECK_AGAIN_FAILED),
             |_, _, _, _| {},
             window,
             cx,

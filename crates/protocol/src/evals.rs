@@ -7,7 +7,8 @@
 //! `kitling` process, so a later request from a new process finds the run.
 
 use domain::eval_run::EvalRunId;
-use domain::eval_suite::CaseId;
+use domain::eval_suite::{CaseFixture, CaseId};
+use domain::eval_suite_reader::{DraftCase, DraftKind, FileCheck};
 use domain::harness::HarnessId;
 use domain::identifiers::RevisionId;
 use serde::{Deserialize, Serialize};
@@ -19,6 +20,15 @@ pub const MAX_EVAL_WAIT_SECONDS: u32 = 50;
 
 /// The most trials per case and version a request may ask for.
 pub const MAX_EVAL_TRIALS: u32 = 10;
+
+/// The most fixtures one task case an `eval_suite_save` adds may carry.
+pub const MAX_CASE_FIXTURES: usize = 20;
+
+/// The most bytes of one fixture's `content` an `eval_suite_save` takes.
+pub const MAX_FIXTURE_BYTES: usize = 64 * 1024;
+
+/// The most file checks one task case an `eval_suite_save` adds may carry.
+pub const MAX_CASE_CHECKS: usize = 20;
 
 /// What a planned or started run tests: a skill, the version under test, where, and how much.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
@@ -48,8 +58,94 @@ pub enum EvalCaseKind {
     ShouldLoad,
     /// The skill should not load for this prompt.
     ShouldNotLoad,
-    /// A task: the skill loads and the reply meets `passes_when` (model-judged).
+    /// A task: the skill loads and the reply meets `passes_when` (model-judged), starting from
+    /// its `fixtures` and leaving files that pass its `checks`.
     Task,
+}
+
+/// A file a task case starts from, copied into the trial workspace before the harness starts.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct EvalFixtureDto {
+    /// Relative to the workspace, never leaving it.
+    pub path: String,
+    /// The file's text, at most [`MAX_FIXTURE_BYTES`].
+    pub content: String,
+}
+
+impl From<&CaseFixture> for EvalFixtureDto {
+    fn from(fixture: &CaseFixture) -> Self {
+        Self {
+            path: fixture.path.as_str().to_owned(),
+            content: String::from_utf8_lossy(&fixture.content).into_owned(),
+        }
+    }
+}
+
+/// A check on the files a task trial leaves.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum EvalFileCheckDto {
+    /// The file at `path` (relative to the workspace) exists.
+    FileExists { path: String },
+    /// Some file's text matches `pattern` (Rust `regex` syntax, unanchored).
+    FilesMatch { pattern: String },
+}
+
+impl From<&FileCheck> for EvalFileCheckDto {
+    fn from(check: &FileCheck) -> Self {
+        match check {
+            FileCheck::Exists(path) => Self::FileExists {
+                path: path.as_str().to_owned(),
+            },
+            FileCheck::Matches(pattern) => Self::FilesMatch {
+                pattern: pattern.as_str().to_owned(),
+            },
+        }
+    }
+}
+
+/// One case `eval_cases_draft` drafted: what `eval_suite_save` takes to add it.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct EvalDraftedCaseDto {
+    pub prompt: String,
+    pub kind: EvalCaseKind,
+    /// A task's pass criterion, when it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub passes_when: Option<String>,
+    /// A task's starting files; none for a should_load or should_not_load case.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fixtures: Vec<EvalFixtureDto>,
+    /// A task's checks on the files it leaves; none for a should_load or should_not_load case.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub checks: Vec<EvalFileCheckDto>,
+}
+
+impl From<&DraftCase> for EvalDraftedCaseDto {
+    fn from(case: &DraftCase) -> Self {
+        let trigger = |kind| Self {
+            prompt: case.prompt.clone(),
+            kind,
+            passes_when: None,
+            fixtures: Vec::new(),
+            checks: Vec::new(),
+        };
+        match &case.kind {
+            DraftKind::ShouldLoad => trigger(EvalCaseKind::ShouldLoad),
+            DraftKind::ShouldNotLoad => trigger(EvalCaseKind::ShouldNotLoad),
+            DraftKind::Task {
+                passes_when,
+                fixtures,
+                checks,
+            } => Self {
+                prompt: case.prompt.clone(),
+                kind: EvalCaseKind::Task,
+                passes_when: passes_when.clone(),
+                fixtures: fixtures.iter().map(EvalFixtureDto::from).collect(),
+                checks: checks.iter().map(EvalFileCheckDto::from).collect(),
+            },
+        }
+    }
 }
 
 /// One case an `eval_suite_save` adds (no `id`) or changes (`id`: its prompt only).
@@ -64,6 +160,12 @@ pub struct EvalCaseInput {
     /// A task's pass criterion, one sentence a model judges.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub passes_when: Option<String>,
+    /// A new task's starting files, at most [`MAX_CASE_FIXTURES`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fixtures: Vec<EvalFixtureDto>,
+    /// A new task's checks on the files it leaves, at most [`MAX_CASE_CHECKS`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub checks: Vec<EvalFileCheckDto>,
     /// Asks for the case to be held out; only the user marks held-out cases.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub held_out: bool,
@@ -331,16 +433,21 @@ pub struct OldNewDto<T> {
     pub new: T,
 }
 
-/// The candidate's impact, the only side impact is measured for.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct ImpactPctDto {
-    pub new: Option<u32>,
+/// One measure of the score (Triggers or Task): the share of graded trials that passed, and
+/// how it moved by its own test.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct EvalMeasureDto {
+    pub pct: OldNewDto<Option<u32>>,
+    /// `same`, `better`, `worse` or `too_close`; `null` when the versions weren't compared.
+    pub change: Option<String>,
 }
 
-/// The parts a run's score is built from.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+/// The parts a run's score is built from: Triggers and Task, half each. Quality is advice
+/// beside the score, never part of it.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct EvalScorePartsDto {
-    pub impact_pct: ImpactPctDto,
+    pub triggers: EvalMeasureDto,
+    pub task: EvalMeasureDto,
     pub quality_pct: OldNewDto<Option<u32>>,
 }
 

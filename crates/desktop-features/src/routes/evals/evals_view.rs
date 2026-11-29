@@ -25,7 +25,7 @@ use domain::eval_run::EvalTrigger;
 use domain::harness::HarnessId;
 use domain::identifiers::{ResourceId, RevisionId};
 use engine::errors::FailureClass;
-use engine::eval_checks::{CheckResult, before_update_follows};
+use engine::eval_checks::before_update_follows;
 use engine::eval_overview::{EvalOverview, EvalSkillCard};
 use engine::eval_records::CheckSwitch;
 use engine::eval_records::EvalChecks;
@@ -42,8 +42,9 @@ use super::eval_setup_view::{EvalSetupEvent, EvalSetupView};
 use super::eval_sheet::{AfterSave, title as sheet_title};
 use super::eval_sheet_view::{EVAL_SHEET_WIDTH, EvalSheet, EvalSheetEvent, SheetTarget};
 use super::evals_presenters::{
-    EvalsPage, PageRuns, change_failed, check_failed, evals_page, finish_notice,
-    finish_notification, follow_up_failed, read_failed, saved_notice,
+    AutomaticRunAsk, CheckKind, EvalsPage, PageRuns, automatic_run_ask, change_failed,
+    check_failed, evals_page, finish_notice, finish_notification, follow_up_failed, read_failed,
+    saved_notice,
 };
 use super::run_popover::{
     PopoverAction, QueueAhead, RunChoices, RunPopover, RunSetup, run_popover,
@@ -90,13 +91,6 @@ pub(crate) enum EvalsViewEvent {
     ReturnToLibrary,
 }
 
-/// One of the person's per-skill checks.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum CheckKind {
-    OnSave,
-    BeforeUpdate,
-}
-
 /// Which of the inspector's disclosures are open.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(super) struct Disclosures {
@@ -104,6 +98,8 @@ pub(super) struct Disclosures {
     pub(super) tests: bool,
     /// The unreadable eval's raw error, under its callout.
     pub(super) details: bool,
+    /// The Quality checks to fix, under the Quality row's See checks.
+    pub(super) checks: bool,
 }
 
 pub(crate) struct EvalsView {
@@ -170,6 +166,11 @@ pub(crate) struct EvalsView {
     pub(super) run_popover: Option<OpenRunPopover>,
     /// The popover body's focus: it takes focus when the popover opens.
     pub(super) run_popover_focus: FocusHandle,
+    /// Switching an automatic run on asks once, in a popover, what each run does and costs
+    /// (E11): what it asks while open.
+    pub(super) asking: Option<AutomaticRunAsk>,
+    /// The ask's body: it takes focus when the popover opens.
+    pub(super) ask_focus: FocusHandle,
     /// The skill whose last run a harness refused for its model: Change model beside the
     /// notice reopens the popover on that harness.
     pub(super) refused: Option<(ResourceId, ModelRefusal)>,
@@ -255,6 +256,8 @@ impl EvalsView {
             probe_task: None,
             run_popover: None,
             run_popover_focus: cx.focus_handle(),
+            asking: None,
+            ask_focus: cx.focus_handle(),
             refused: None,
             quick_check_after_save: None,
             _subscriptions: vec![session],
@@ -377,7 +380,7 @@ impl EvalsView {
         let context = runtime::evals::run_context(setup.as_ref(), &self.probed);
         let generation = self.generation;
         let now_ms = crate::features::relative_time::now_ms(cx);
-        let read = handle.read_eval_overview(self.baselines.clone(), context, cx);
+        let read = handle.read_eval_overview(self.baselines.clone(), context, now_ms, cx);
         self.read_task = Some(cx.spawn(async move |this, cx| {
             let result = read.await;
             let _ = this.update(cx, |view, cx| view.receive(generation, now_ms, result, cx));
@@ -518,6 +521,7 @@ impl EvalsView {
     pub(super) fn select(&mut self, resource_id: ResourceId, cx: &mut Context<Self>) {
         if self.selected.as_ref() != Some(&resource_id) {
             self.viewer = None;
+            self.asking = None;
             self.selected = Some(resource_id);
             self.derive_page(cx);
         }
@@ -807,8 +811,15 @@ impl EvalsView {
         self.sheet_when_read = Some((resource_id, window.window_handle()));
     }
 
+    /// The Library's See cases on a skill's held update: the page selects `resource_id` with
+    /// All cases open, as the callout's See cases does.
+    pub(crate) fn see_cases(&mut self, resource_id: ResourceId, cx: &mut Context<Self>) {
+        self.select(resource_id, cx);
+        self.open.tests = true;
+    }
+
     /// Opens the Add eval sheet for `resource_id`: it drafts cases for a skill without any, or
-    /// opens the cases it has.
+    /// opens the cases it has. The page behind it selects that skill.
     pub(crate) fn open_sheet(
         &mut self,
         resource_id: &ResourceId,
@@ -822,6 +833,7 @@ impl EvalsView {
             return;
         };
         self.picker_open = false;
+        self.select(resource_id.clone(), cx);
         let title: SharedString = sheet_title(&target.name).into();
         let library = self.library.clone();
         let handle = self.request_handle.clone();
@@ -1068,6 +1080,44 @@ impl EvalsView {
         .detach();
     }
 
+    /// The person ticked `check`, which is off: ask once what each run does and costs before
+    /// it is switched on (E11). Before evals are set up there is nothing to say yet, so it goes
+    /// on to Set up evals as switching it on does.
+    pub(super) fn ask_automatic_run(&mut self, check: CheckKind, cx: &mut Context<Self>) {
+        if !preference_writer::evals_set_up(cx) {
+            self.set_check(check, CheckSwitch::On, cx);
+            return;
+        }
+        let Some(overview) = self.overview.as_deref() else {
+            return;
+        };
+        let Some(card) = self.selected_card() else {
+            return;
+        };
+        self.asking = Some(automatic_run_ask(
+            card,
+            check,
+            &self.setup_models,
+            &overview.trial_stats,
+        ));
+        cx.notify();
+    }
+
+    /// Turn on in the ask: the automatic run it asked about is switched on.
+    pub(super) fn turn_on_automatic_run(&mut self, cx: &mut Context<Self>) {
+        if let Some(ask) = self.asking.take() {
+            self.set_check(ask.check, CheckSwitch::On, cx);
+        }
+        cx.notify();
+    }
+
+    /// Cancel, Escape or a click outside the ask: nothing changes.
+    pub(super) fn cancel_automatic_run(&mut self, cx: &mut Context<Self>) {
+        if self.asking.take().is_some() {
+            cx.notify();
+        }
+    }
+
     /// Turns one of the selected skill's checks on or off. Turning on the before-update check
     /// holds the skill's updates until each is tested; turning it off lets them apply again.
     /// Switched on before evals are set up, it shows Set up evals and is written after it saves.
@@ -1199,7 +1249,8 @@ impl EvalsView {
         .detach();
     }
 
-    /// Applies an update the check found worse, as the person chose.
+    /// Applies an update the check found worse, or whose check couldn't finish, as the person
+    /// chose.
     pub(super) fn use_update_anyway(&mut self, cx: &mut Context<Self>) {
         if let Some(card) = self.selected_card() {
             let mutation = LibraryMutation::UseSourceVersion {
@@ -1207,6 +1258,24 @@ impl EvalsView {
             };
             self.submit(mutation, cx);
         }
+    }
+
+    /// Runs the waiting update's check again after it couldn't finish: the update is held for
+    /// its check again, and the check starts as any due check does once that lands.
+    pub(super) fn run_check_again(&mut self, cx: &mut Context<Self>) {
+        let Some(resource_id) = self.selected_card().map(|card| card.resource_id.clone()) else {
+            return;
+        };
+        if let Some((runs, _)) = &self.runs {
+            runs.update(cx, |runs, _| runs.check_again(&resource_id));
+        }
+        self.submit(
+            LibraryMutation::SetUpstreamUpdates {
+                resource_id,
+                updates: engine::upstream::FollowUpdates::HeldForCheck,
+            },
+            cx,
+        );
     }
 
     /// Compares the selected skill with `revision` instead of the version before.
@@ -1265,7 +1334,8 @@ impl EvalsView {
 
 /// Whether a run started by `trigger` that ended as `finished` posts a notification (when
 /// Kitling isn't frontmost): the person's own run always; an automatic check (on save, before
-/// an update) only when it found a regression.
+/// an update) only when the person must act on it: a regression, or a measure that moved down
+/// too close to call ([`engine::eval_checks::CheckResult::asks_the_person`]).
 #[must_use]
 pub(super) fn notifies(
     trigger: EvalTrigger,
@@ -1273,7 +1343,7 @@ pub(super) fn notifies(
 ) -> bool {
     match trigger {
         EvalTrigger::OnSave | EvalTrigger::BeforeUpdate => {
-            matches!(finished, Ok(run) if run.check == CheckResult::Regressed)
+            matches!(finished, Ok(run) if run.check.asks_the_person())
         }
         EvalTrigger::Manual | EvalTrigger::Agent => true,
     }

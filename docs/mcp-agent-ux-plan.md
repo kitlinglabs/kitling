@@ -590,7 +590,9 @@ per-run dollar budget.
 
 **Status (2026-11-23): built** (`eval_results`, `eval_trial`). A result leads with `verdict`
 (`better`, `worse`, `same`, `too_close`, `tradeoff`, or `not_compared`/`not_comparable`) and
-`check`, then `score { old, new }`, `parts` (impact; quality old → new), `tokens_per_task` and
+`check`, then `score { old, new }`, `parts` (`triggers` and `task`, each `pct` old → new with its
+own `change` by the per-measure test; quality old → new, advice outside the score),
+`tokens_per_task` and
 `idle_tokens` old → new, `tuning_verdict`, `cases` (each tuning case per harness: kind,
 `baseline`/`candidate` as "2 of 3", change `improved`/`regressed`/`unchanged`/`too_close`, and
 failing trials with their `trial_id`, the failed grader and the reason), `held_out`,
@@ -636,12 +638,25 @@ the actor's origin (`ChangedByAgent`). `eval_cases_draft` wraps `runtime::evals:
 checks the budget and records one trial's estimate as spend (a drafting question reports no
 usage); nothing is saved.
 
+**Status (2026-11-29): task files.** A drafted task carries the files it starts from and checks
+on the files it leaves, in the words drafting uses: `fixtures: [{path, content}]` and
+`checks: [{kind: "file_exists", path} | {kind: "files_match", pattern}]` (both omitted when
+empty, so a should-load or shouldn't-load case has neither). `eval_suite_save` takes a drafted
+case back as it came: a new task's fixtures are written under `evals/<case>/fixtures/` and its
+checks as graders after the judged sentence. Paths must stay inside the workspace and patterns
+compile (Rust `regex`); a task takes at most 20 fixtures of 64 KiB of text each and 20 checks
+(`protocol::evals::MAX_CASE_FIXTURES`, `MAX_FIXTURE_BYTES`, `MAX_CASE_CHECKS`). An invalid one,
+a duplicate fixture path, or fixtures or checks on a trigger case or on a case with `id` (which
+changes only its prompt) are refused with `usage` naming the field, as
+`cases[1].fixtures[0].path: …`.
+
 - `eval_suite_get { skill }`: the tuning cases and the held-out count.
 - `eval_cases_draft { skill }`: the existing `runtime::evals::draft_cases` (Claude Code with no
-  tools), so an agent starting on a skill with no evals has cases to begin from. It spends, so
-  it counts against 5.4.
-- `eval_suite_save`: the limits in 5.3. A new suite with no cases at all needs the user to mark
-  which cases are held out before an agent can run it, so the agent never writes its own exam.
+  tools, from the skill's SKILL.md), so an agent starting on a skill with no evals has cases to
+  begin from, tasks with their fixtures and checks. It spends, so it counts against 5.4.
+- `eval_suite_save`: the limits in 5.3 and the task file limits above. A new suite with no cases
+  at all needs the user to mark which cases are held out before an agent can run it, so the
+  agent never writes its own exam.
 
 ### 5.7 What the user sees
 

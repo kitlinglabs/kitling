@@ -194,6 +194,62 @@ fn of(kind: &str) -> Value {
     json!({ "type": kind })
 }
 
+/// A task case's `fixtures`: `[{path, content}]`, as eval_cases_draft drafts them and
+/// eval_suite_save takes them.
+fn fixtures(description: &str) -> Value {
+    json!({
+        "type": "array",
+        "maxItems": protocol::evals::MAX_CASE_FIXTURES,
+        "description": format!(
+            "{description}; each path relative to the workspace, at most {} bytes of text",
+            protocol::evals::MAX_FIXTURE_BYTES
+        ),
+        "items": {
+            "type": "object",
+            "properties": {
+                "path": string("Relative to the workspace, never leaving it"),
+                "content": string("The file's text")
+            },
+            "required": ["path", "content"],
+            "additionalProperties": false
+        }
+    })
+}
+
+/// A task case's `checks`: `{kind: file_exists, path}` or `{kind: files_match, pattern}`.
+fn file_checks(description: &str) -> Value {
+    json!({
+        "type": "array",
+        "maxItems": protocol::evals::MAX_CASE_CHECKS,
+        "description": description,
+        "items": {
+            "oneOf": [
+                {
+                    "type": "object",
+                    "properties": {
+                        "kind": { "const": "file_exists" },
+                        "path": string("The file the task should leave, relative to the workspace")
+                    },
+                    "required": ["kind", "path"],
+                    "additionalProperties": false
+                },
+                {
+                    "type": "object",
+                    "properties": {
+                        "kind": { "const": "files_match" },
+                        "pattern": string(
+                            "A regular expression (Rust regex syntax, unanchored) some file's \
+                             text should match"
+                        )
+                    },
+                    "required": ["kind", "pattern"],
+                    "additionalProperties": false
+                }
+            ]
+        }
+    })
+}
+
 /// `waiting_for_you`: what the reply left for the user to decide in Kitling, each entry with a
 /// link that opens it there when the app has a place for it.
 fn waiting_for_you() -> Value {
@@ -948,7 +1004,7 @@ fn tools() -> Vec<Value> {
                     ),
                     (
                         "check",
-                        json!({ "type": "string", "enum": ["no_regression", "regressed", "not_compared"] }),
+                        json!({ "type": "string", "enum": ["no_regression", "regressed", "too_close_down", "unfinished", "not_compared"] }),
                     ),
                     ("tuning_verdict", of("string")),
                     ("comparable_with_previous_run", of("boolean")),
@@ -1029,8 +1085,9 @@ fn tools() -> Vec<Value> {
             title: "Add or change a skill's eval cases",
             effect: Effect::Save,
             description: "Add tuning cases to a skill's evals, or change or remove cases you \
-                added, as a new published version of the skill. A case without id is added; \
-                one with id changes that case's prompt. Changing or removing a case you didn't \
+                added, as a new published version of the skill. A case without id is added (a \
+                task with its fixtures and checks, as eval_cases_draft drafts them); one with id \
+                changes that case's prompt. Changing or removing a case you didn't \
                 add, and holding a case out, are the user's: they wait for the user \
                 (waiting_for_you) and nothing of them changes. A skill whose every case an \
                 agent wrote can't be run by an agent until the user holds some out. if_match \
@@ -1059,6 +1116,14 @@ fn tools() -> Vec<Value> {
                                 "passes_when": string(
                                     "A task's pass criterion, one sentence a model judges"
                                 ),
+                                "fixtures": fixtures(
+                                    "A new task's starting files, copied into the trial's empty \
+                                     workspace (as eval_cases_draft drafted them)"
+                                ),
+                                "checks": file_checks(
+                                    "A new task's checks on the files it leaves, each one more \
+                                     grader next to passes_when"
+                                ),
                                 "held_out": boolean("Ask the user to add it as a held-out case")
                             },
                             "required": ["prompt"],
@@ -1085,18 +1150,38 @@ fn tools() -> Vec<Value> {
             name: "eval_cases_draft",
             title: "Draft eval cases for a skill",
             effect: Effect::Spend,
-            description: "Draft eval cases for a skill that has none, from its description, with \
+            description: "Draft eval cases for a skill that has none, from its SKILL.md, with \
                 Claude Code: prompts it should and shouldn't load for, and tasks with a pass \
-                criterion. Nothing is saved: add the ones worth keeping with eval_suite_save. It \
-                takes a minute or two, needs Set up evals in Kitling, and counts against the \
-                user's eval budget.",
+                criterion, the files they start from (fixtures) and checks on the files they \
+                leave. Nothing is saved: pass the cases worth keeping, as they are or edited, to \
+                eval_suite_save. It takes a minute or two, needs Set up evals in Kitling, and \
+                counts against the user's eval budget.",
             required: &["slug_or_id"],
             properties: vec![("slug_or_id", string("The skill, by slug or id"))],
             output: output(
                 &["skill", "cases"],
                 &[
                     ("skill", of("string")),
-                    ("cases", of("array")),
+                    (
+                        "cases",
+                        json!({
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "prompt": of("string"),
+                                    "kind": {
+                                        "type": "string",
+                                        "enum": ["should_load", "should_not_load", "task"]
+                                    },
+                                    "passes_when": of("string"),
+                                    "fixtures": fixtures("A task's starting files"),
+                                    "checks": file_checks("A task's checks on the files it leaves")
+                                },
+                                "required": ["prompt", "kind"]
+                            }
+                        }),
+                    ),
                     ("spent_tokens", of("integer")),
                     ("next", of("string")),
                 ],

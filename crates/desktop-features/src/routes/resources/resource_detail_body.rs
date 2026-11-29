@@ -3,7 +3,9 @@
 //! source editor.
 
 use super::description::{ResourceDescriptionSnapshot, render_resource_description, section_label};
-use super::facts::{FactsStrip, render_follow_banner, render_request_banner};
+use super::facts::{
+    FactsStrip, render_follow_banner, render_request_banner, render_update_check_banner,
+};
 use super::{ResourceDetailEvent, ResourceDetailView, emit_on_click};
 use crate::routes::resources::resource_inspector::{ResourceContentKind, ResourceInspectorView};
 use crate::routes::resources::resource_presenters::{
@@ -37,6 +39,9 @@ pub(super) struct DetailSummary {
     pub(super) request_banner: Option<crate::routes::library::request_presenters::RequestBanner>,
     /// Why the source's updates wait, with the way on; at most one.
     pub(super) follow_banner: Option<FollowBanner>,
+    /// The skill's update waits on its eval check: what the check does or found, shown instead
+    /// of the follow banner.
+    pub(super) check_banner: Option<crate::routes::evals::waiting_update::UpdateCheckBanner>,
     /// "3 versions · changed 2m ago", once read.
     pub(super) versions: Option<String>,
     /// The marketplaces the Skill was added to, one row each, under Versions.
@@ -66,9 +71,12 @@ pub(super) struct DetailSummary {
 
 impl DetailSummary {
     fn render(self, inspector: Entity<ResourceInspectorView>, cx: &App) -> Vec<AnyElement> {
-        let banner = match (self.request_banner, self.follow_banner) {
-            (Some(request), _) => Some(render_request_banner(request, &self.view, cx)),
-            (None, follow) => follow.map(|banner| render_follow_banner(banner, &self.view, cx)),
+        let banner = match (self.request_banner, self.check_banner, self.follow_banner) {
+            (Some(request), _, _) => Some(render_request_banner(request, &self.view, cx)),
+            (None, Some(check), _) => Some(render_update_check_banner(check, &self.view, cx)),
+            (None, None, follow) => {
+                follow.map(|banner| render_follow_banner(banner, &self.view, cx))
+            }
         };
         banner
             .into_iter()

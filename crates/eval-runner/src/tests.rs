@@ -237,9 +237,10 @@ fn no_load_passes_a_should_not_load_case_and_a_dash_prompt_stays_a_prompt()
     Ok(())
 }
 
-/// A crash, a sign-out, and a timeout before the harness started are infrastructure; so is a
-/// task trial's timeout. A trigger trial that started and then timed out is graded: it didn't
-/// load the skill in time, which is its answer (a should-load case fails, a shouldn't passes).
+/// A crash, a sign-out, and a timeout before the harness started are infrastructure. A trigger
+/// trial that started and then timed out is graded: it didn't load the skill in time, which is
+/// its answer (a should-load case fails, a shouldn't passes). A task trial that started and
+/// timed out fails with why: a hang never passes.
 #[test]
 fn crash_timeout_and_login_are_infrastructure() -> Result<(), Box<dyn std::error::Error>> {
     let fixture = skill_with(&[
@@ -316,8 +317,13 @@ fn crash_timeout_and_login_are_infrastructure() -> Result<(), Box<dyn std::error
             Duration::from_millis(500),
             &never
         )?,
-        timed_out,
-        "a task trial's timeout is infrastructure"
+        TrialOutcome::Fail {
+            failed: vec![domain::eval_result::GraderFailure {
+                check: engine::eval_ending::UNFINISHED_CHECK.to_owned(),
+                observed: "didn't finish within 0 s".to_owned(),
+            }]
+        },
+        "a started task trial's timeout fails"
     );
 
     let logged_out = fake_harness(fixture.folder.path(), &printing(&[INIT, NOT_LOGGED_IN]))?;
@@ -1698,7 +1704,7 @@ fn an_mcp_trial_counts_the_servers_calls_and_errors_and_names_only_that_server()
 }
 
 #[test]
-fn an_mcp_trial_past_its_deadline_is_infrastructure_and_leaves_nothing()
+fn an_mcp_trial_past_its_deadline_fails_as_unfinished_and_leaves_nothing()
 -> Result<(), Box<dyn std::error::Error>> {
     let folder = TempDir::new()?;
     let scratch = folder.path().join("scratch");
@@ -1711,10 +1717,8 @@ fn an_mcp_trial_past_its_deadline_is_infrastructure_and_leaves_nothing()
         Duration::from_millis(500),
     );
     assert!(started.elapsed() < Duration::from_secs(10));
-    assert_eq!(
-        run.infrastructure,
-        Some(InfrastructureReason::TimedOut { seconds: 0 })
-    );
+    assert_eq!(run.infrastructure, None);
+    assert_eq!(run.unfinished.as_deref(), Some("didn't finish within 0 s"));
     assert_eq!(fs::read_dir(&scratch)?.count(), 0);
     Ok(())
 }

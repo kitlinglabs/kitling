@@ -84,8 +84,52 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         share()?,
         open_archive()?,
         select_many()?,
+        update_check()?,
     ]
     .concat())
+}
+
+/// A word only the seeded Release notes' description holds, so a search lists it alone, apart
+/// from the fixture's own Release Notes. Rows sharing a name are told apart by their random
+/// id, so the one row the search leaves is clicked by its role.
+const SEEDED_RELEASE_NOTES: &str = "Writes";
+
+/// The details' card while a skill's update waits on its eval check (docs/evals-plan.md, E12).
+fn update_check() -> Result<Vec<Scenario>, InvalidScenarioId> {
+    let card = |name: &str| Query {
+        id: Some("resource-update-check-banner".to_owned()),
+        ..Query::role(RoleName::Native(gpui::Role::Status)).named(name)
+    };
+    Ok(vec![
+        // The check goes: its row and card say so, with what it runs and the time left.
+        Scenario::new(
+            ScenarioRoute::Resources,
+            "update-waits-check",
+            Seed::EvalsUpdateChecking,
+        )?
+        .act(Act::Type {
+            target: search_box(),
+            text: SEEDED_RELEASE_NOTES.to_owned(),
+        })
+        .act(Act::Click(Query::role(RoleName::Listitem)))
+        .expect(Expectation::Present(card(
+            "Update to v2 waits for its check. Running the 3 cases v1 passed every time, in \
+             Claude Code, haiku. About 4 min left.",
+        ))),
+        // The check found it too close to call: See cases and Use the update anyway.
+        Scenario::new(
+            ScenarioRoute::Resources,
+            "update-check-too-close",
+            Seed::EvalsUpdateTooClose,
+        )?
+        .act(Act::Type {
+            target: search_box(),
+            text: SEEDED_RELEASE_NOTES.to_owned(),
+        })
+        .act(Act::Click(Query::role(RoleName::Listitem)))
+        .expect(Expectation::Present(button("See cases")))
+        .expect(Expectation::Present(button("Use the update anyway"))),
+    ])
 }
 
 /// Select on the toolbar, then Code Review's row and SQL Review's checkbox.
@@ -1045,7 +1089,7 @@ fn details_and_views() -> Result<Vec<Scenario>, InvalidScenarioId> {
             .act(Act::Click(button("Use this version")))
             .expect(Expectation::Absent(button(ATTEMPTS_ROW)))
             .expect(Expectation::Present(Query::name(
-                "Changed by Claude · Better on evals (0 to 70), just now, current version",
+                "Changed by Claude · Better on evals (0 to 100), just now, current version",
             ))),
         // New resource opens its form, one type of four chosen, under its title's heading.
         Scenario::new(ScenarioRoute::Resources, "new", fixture())?

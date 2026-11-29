@@ -1,12 +1,15 @@
 //! Every word `kitling eval` prints about a score: the engine classifies, this module words it
 //! for the terminal and the JSON report.
 
+use std::fmt::Write as _;
+
 use domain::eval_result::CaseCounts;
 use engine::eval_scoring::{
-    MAX_IDLE_TOKENS, MAX_SKILL_LINES, QualityCheck, ScoreBand, SecurityLevel, Uplift,
+    MAX_IDLE_TOKENS, MAX_SKILL_LINES, PassRate, QualityCheck, ScoreBand, ScoreFrom, SecurityLevel,
+    Uplift,
 };
-use engine::eval_statistics::{CaseChange, Interval};
-use engine::eval_summary::{Rating, SummaryStatus};
+use engine::eval_statistics::{CaseChange, Interval, Measure, MeasureChange};
+use engine::eval_summary::{MeasureSummary, Rating, SummaryStatus};
 
 /// Said instead of the band when the skill makes results worse.
 const MAKES_RESULTS_WORSE: &str = "Makes results worse";
@@ -88,6 +91,53 @@ pub const fn change(change: CaseChange) -> Option<&'static str> {
         CaseChange::ChangedNotCertain { .. } => Some("too close to call"),
         CaseChange::NotEnoughData => Some("not enough data"),
         CaseChange::NoBaseline => None,
+    }
+}
+
+/// A measure's name: "Triggers" or "Task".
+pub const fn measure(measure: Measure) -> &'static str {
+    match measure {
+        Measure::Triggers => "Triggers",
+        Measure::Task => "Task",
+    }
+}
+
+/// How a measure moved by its test.
+pub const fn measure_change(change: MeasureChange) -> &'static str {
+    match change {
+        MeasureChange::Same => "same",
+        MeasureChange::Better => "better",
+        MeasureChange::Worse => "worse",
+        MeasureChange::TooClose => "too close to call",
+    }
+}
+
+/// "27 of 30".
+pub fn rate(rate: PassRate) -> String {
+    format!("{} of {}", rate.passes(), rate.tries())
+}
+
+/// One measure: "Triggers 27 of 30 (90%)", then against the baseline when compared: ", was 28
+/// of 30, worse".
+pub fn measure_line(summary: &MeasureSummary) -> String {
+    let mut line = format!(
+        "{} {} ({}%)",
+        measure(summary.measure),
+        rate(summary.head),
+        summary.head.pct()
+    );
+    if let (Some(before), Some(change)) = (summary.baseline, summary.change) {
+        let _ = write!(line, ", was {}, {}", rate(before), measure_change(change));
+    }
+    line
+}
+
+/// What the score is built from, when only one kind of case was graded.
+pub const fn score_from(from: ScoreFrom) -> Option<&'static str> {
+    match from {
+        ScoreFrom::Both => None,
+        ScoreFrom::TriggersOnly => Some("Score from triggers only."),
+        ScoreFrom::TaskOnly => Some("Score from tasks only."),
     }
 }
 

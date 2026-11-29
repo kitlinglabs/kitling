@@ -274,6 +274,12 @@ pub enum PauseReason {
     Checking,
     /// The incoming version tested worse than the one in use; it waits for the user.
     Regressed,
+    /// The incoming version's check couldn't finish (its trials timed out or stopped); a trial
+    /// that never finishes counts as failed, so it waits for the user.
+    Unfinished,
+    /// The incoming version's check moved a measure down without a certain answer ("too close
+    /// to call"): updates stay safe, so it waits for the user.
+    TooClose,
 }
 
 impl PauseReason {
@@ -285,6 +291,8 @@ impl PauseReason {
             Self::Chosen => "chosen",
             Self::Checking => "checking",
             Self::Regressed => "regressed",
+            Self::Unfinished => "unfinished",
+            Self::TooClose => "too_close",
         }
     }
 
@@ -296,6 +304,8 @@ impl PauseReason {
             "chosen" => Some(Self::Chosen),
             "checking" => Some(Self::Checking),
             "regressed" => Some(Self::Regressed),
+            "unfinished" => Some(Self::Unfinished),
+            "too_close" => Some(Self::TooClose),
             _ => None,
         }
     }
@@ -315,6 +325,11 @@ pub enum FollowUpdates {
     HeldForCheck,
     /// The incoming version tested worse: it waits (`PauseReason::Regressed`).
     Regressed,
+    /// The incoming version's check couldn't finish: it waits (`PauseReason::Unfinished`).
+    Unfinished,
+    /// The incoming version's check moved down, too close to call: it waits
+    /// (`PauseReason::TooClose`).
+    TooClose,
 }
 
 /// What a member's Library copy is to its source, which decides what an update does to it.

@@ -5,7 +5,7 @@
 use domain::identifiers::{ResourceId, UpstreamSourceId};
 use domain::upstream::UpstreamSourceKind;
 use engine::upstream::{UpdateCheckErrorKind, UpstreamSourceStatus};
-use gpui::{Context, Task};
+use gpui::{Context, Entity, Subscription, Task};
 use std::collections::{BTreeMap, HashMap};
 
 /// How the list last loaded.
@@ -168,12 +168,32 @@ pub(crate) struct SourcesState {
     /// Discover finds a skill the Library has with no source it follows (adopted from a harness
     /// folder, or written here): "In your Library".
     skills: HashMap<String, ResourceId>,
+    /// The Library's eval runs, followed so a row and the details say when a skill's update
+    /// waits on its check, and for how long (docs/evals-plan.md, E12).
+    eval_runs: Option<(Entity<desktop_app::eval_runs::EvalRuns>, Subscription)>,
 }
 
 impl SourcesState {
     /// Every source, oldest first.
     pub(crate) fn statuses(&self) -> &[UpstreamSourceStatus] {
         &self.statuses
+    }
+
+    /// Follows the Library's eval runs: a check starting, moving on or ending redraws the rows
+    /// and details that observe the sources.
+    pub(crate) fn follow_eval_runs(
+        &mut self,
+        runs: Entity<desktop_app::eval_runs::EvalRuns>,
+        cx: &mut Context<Self>,
+    ) {
+        let observed = cx.observe(&runs, |_, _, cx| cx.notify());
+        self.eval_runs = Some((runs, observed));
+        cx.notify();
+    }
+
+    /// The Library's eval runs, once followed.
+    pub(crate) fn eval_runs(&self) -> Option<&Entity<desktop_app::eval_runs::EvalRuns>> {
+        self.eval_runs.as_ref().map(|(runs, _)| runs)
     }
 
     /// Changes whenever [`Self::statuses`] does.
@@ -411,8 +431,14 @@ impl SourcesState {
 
     /// A Resource's row line about its source: "From plugin grepika" for a plugin member, then
     /// "Updates paused" or "Update available" when its updates wait, in words rather than a
-    /// mark. `None` for a Resource that follows no source, or a git member following as usual.
-    pub(crate) fn row_line(&self, resource_id: &ResourceId) -> Option<String> {
+    /// mark, or `update_check` instead when its update waits on its eval check ("Update waits:
+    /// checking · about 4 min"). `None` for a Resource that follows no source, or a git member
+    /// following as usual.
+    pub(crate) fn row_line(
+        &self,
+        resource_id: &ResourceId,
+        update_check: Option<String>,
+    ) -> Option<String> {
         use crate::routes::resources::resource_presenters::{UPDATE_AVAILABLE, UPDATES_PAUSED};
         let marker = self
             .for_resource(resource_id)
@@ -421,10 +447,11 @@ impl SourcesState {
                 engine::upstream::FollowState::Following => None,
                 engine::upstream::FollowState::Paused(_) => Some(UPDATES_PAUSED),
                 engine::upstream::FollowState::UpdateWaiting(_) => Some(UPDATE_AVAILABLE),
-            });
+            })
+            .map(|marker| update_check.unwrap_or_else(|| marker.to_owned()));
         match (self.plugin_line(resource_id), marker) {
             (Some(plugin), Some(marker)) => Some(format!("{plugin} · {marker}")),
-            (plugin, marker) => plugin.or_else(|| marker.map(str::to_owned)),
+            (plugin, marker) => plugin.or(marker),
         }
     }
 
@@ -1040,7 +1067,7 @@ pub(crate) mod tests {
         let mut git = status(None);
         let member = git.members[0].resource_id.clone();
         let line = |status: &UpstreamSourceStatus| {
-            SourcesState::with_statuses(vec![status.clone()]).row_line(&member)
+            SourcesState::with_statuses(vec![status.clone()]).row_line(&member, None)
         };
         assert_eq!(line(&git), None);
         git.members[0].updates = FollowState::Paused(PauseReason::WentBack);

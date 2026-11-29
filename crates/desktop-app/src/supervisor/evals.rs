@@ -46,18 +46,20 @@ pub struct StartedEvalRun {
 }
 
 impl LibraryRequestHandle {
-    /// Reads everything the Evals page shows, with what a next run runs on (`context`).
+    /// Reads everything the Evals page shows, with what a next run runs on (`context`) and the
+    /// Library's loads up to `now_ms`.
     pub fn read_eval_overview(
         &self,
         baselines: BTreeMap<ResourceId, RevisionId>,
         context: engine::eval_reuse::RunContext,
+        now_ms: i64,
         cx: &App,
     ) -> Task<Result<EvalOverview, SupervisorRequestError>> {
         let Some(runtime) = self.handle.registered_runtime(&self.library) else {
             return SupervisorRequestError::not_open();
         };
         cx.background_spawn(async move {
-            runtime::evals::read_overview(&runtime, &baselines, &context)
+            runtime::evals::read_overview(&runtime, &baselines, &context, now_ms)
                 .map_err(|error| SupervisorRequestError::Failed(error.to_string()))
         })
     }

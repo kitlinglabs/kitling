@@ -272,9 +272,20 @@ impl ResourceCollectionView {
     }
 
     /// "From plugin release-tools" when `row`'s Resource came from a marketplace plugin, then
-    /// "Updates paused" or "Update available" when its source's updates wait.
+    /// "Updates paused" or "Update available" when its source's updates wait, or why its update
+    /// waits on its eval check and for how long ("Update waits: checking · about 4 min", E12).
     fn plugin_line(&self, row: &ResourceListEntry, cx: &App) -> Option<String> {
-        self.library.read(cx).sources().read(cx).row_line(&row.id)
+        let sources = self.library.read(cx).sources().read(cx);
+        let update_check = sources.eval_runs().and_then(|runs| {
+            let runs = runs.read(cx);
+            crate::routes::evals::waiting_update::library_row(
+                runs.waiting_update(&row.id)?,
+                runs.run_of(&row.id),
+                crate::features::relative_time::now_ms(cx),
+                crate::features::relative_time::zone(cx),
+            )
+        });
+        sources.row_line(&row.id, update_check)
     }
 
     /// Whether `row`'s Resource waits for a yes on more tools: its "Wants more tools" marker.

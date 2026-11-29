@@ -604,6 +604,13 @@ impl KitlingDesktop {
                 });
                 self.show_evals(&crate::actions::ShowEvals, window, cx);
             }
+            ResourceRouteEvent::SeeEvalCases(resource_id) => {
+                let resource_id = resource_id.clone();
+                self.evals_view(window, cx).update(cx, |view, cx| {
+                    view.see_cases(resource_id, cx);
+                });
+                self.show_evals(&crate::actions::ShowEvals, window, cx);
+            }
             ResourceRouteEvent::OpenResource(resource_id) => {
                 let target = GlobalSearchTarget::LibraryResource(resource_id.clone());
                 self.open_global_search_target(target, window, cx);

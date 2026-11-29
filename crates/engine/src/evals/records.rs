@@ -67,6 +67,22 @@ pub struct EvalTrialRecord {
     pub judge_model: Option<String>,
 }
 
+impl EvalTrialRecord {
+    /// Whether the skill loaded in it, read from its try steps.
+    #[must_use]
+    pub fn skill_load(&self) -> crate::eval_summary::SkillLoad {
+        if self
+            .steps
+            .iter()
+            .any(|step| step.kind == domain::eval_run::TryStepKind::SkillLoaded)
+        {
+            crate::eval_summary::SkillLoad::Loaded
+        } else {
+            crate::eval_summary::SkillLoad::NotLoaded
+        }
+    }
+}
+
 /// A trial's raw transcript: the bytes to keep when a run is recorded, and whether the Library
 /// still holds them when it is read back. Transcripts are read one at a time, never with a run.
 #[derive(Clone, Debug, Eq, PartialEq)]

@@ -13,17 +13,21 @@ use domain::eval_run::{EvalRunStatus, TryStepKind};
 use domain::eval_suite::{CaseId, TrialKind};
 use domain::harness::HarnessId;
 use domain::identifiers::{ResourceId, RevisionId};
-use engine::eval_checks::finish_run;
-use engine::eval_estimate::TrialStats;
+use engine::eval_checks::{HowUnfinished, UnfinishedTrials, finish_run};
+use engine::eval_estimate::{self, CaseShape, PlannedWork, RunArms, TrialStats, WithoutSkill};
 use engine::eval_overview::{
-    EvalOverview, EvalSkillCard, LatestRunState, RunTook, TryComparison, TryView,
+    EvalOverview, EvalSkillCard, LatestRunState, RecentLoads, RunTook, TryComparison, TryView,
 };
+use engine::eval_run::RunDepth;
 use engine::eval_scoring::{
-    IMPACT_WEIGHT, MAX_IDLE_TOKENS, MAX_SKILL_LINES, QUALITY_WEIGHT, QualityCheck, SCORE_BAND_GOOD,
-    SCORE_BAND_GREAT, SCORE_BAND_NEEDS_WORK, ScoreBand, SecurityLevel, Uplift,
+    MAX_IDLE_TOKENS, MAX_SKILL_LINES, QualityCheck, QualityResult, SCORE_BAND_GOOD,
+    SCORE_BAND_GREAT, SCORE_BAND_NEEDS_WORK, ScoreBand, ScoreFrom, SecurityLevel, TASK_WEIGHT,
+    TRIGGERS_WEIGHT, Uplift,
 };
-use engine::eval_statistics::{CaseChange, ChangeVerdict, Interval, wilson};
-use engine::eval_summary::{Rating, SummaryStatus};
+use engine::eval_statistics::{
+    CaseChange, ChangeVerdict, Interval, Measure, MeasureChange, NotComparable, wilson,
+};
+use engine::eval_summary::{Comparison, Rating, SummaryStatus};
 use gpui::SharedString;
 use runtime::evals::{EvalRunFailure, EvalRunFailureKind, EvalRunFinished, SkippedHarness};
 
@@ -46,12 +50,14 @@ pub(super) const EMPTY_TITLE: &str = "No skills have evals yet";
 /// No skill at all to add an eval to.
 pub(super) const EMPTY_DESCRIPTION: &str =
     "Add a skill to your Library, then Kitling drafts an eval for it here.";
-/// The empty state's line over the picker.
-pub(super) const PICKER_DESCRIPTION: &str = "Pick a skill. Kitling drafts an eval from its \
-     description, and you check its cases before anything runs.";
 pub(super) const SEARCH_SKILLS: &str = "Search skills";
-/// The picker's list's accessible name.
+/// The header picker's accessible name.
 pub(super) const PICKER_LABEL: &str = "Skills without an eval";
+/// The picker's group of up to [`MAX_SUGGESTED`] skills worth an eval first; its heading and
+/// accessible name.
+pub(super) const PICKER_SUGGESTED: &str = "Suggested";
+/// The picker's group of every other skill, by name; its heading and accessible name.
+pub(super) const PICKER_ALL: &str = "All skills";
 pub(super) const NO_MATCHING_SKILL: &str = "No skill without an eval matches.";
 /// Under the header picker: why a skill with an eval is missing from it.
 pub(super) const PICKER_NOTE: &str =
@@ -64,11 +70,26 @@ pub(super) const STOP: &str = "Stop";
 pub(super) const OPEN_IN_LIBRARY: &str = "Open in Library";
 pub(super) const TRANSCRIPTS_NOTE: &str = "Transcripts stay on this Mac.";
 pub(super) const SEE_A_TRY: &str = "See a trial";
-pub(super) const CHECKS: &str = "Checks";
-/// The checks sit in the inspector's footer line, so each says what it does in a few words.
-pub(super) const CHECK_ON_SAVE: &str = "Run eval after each save";
-pub(super) const CHECK_BEFORE_UPDATE: &str = "Run eval before updates apply";
+/// What failed's button on a result: opens the case's trials.
+pub(super) const SEE_TRIALS: &str = "See trials";
+/// The Quality row's button: opens the checks to fix.
+pub(super) const SEE_CHECKS: &str = "See checks";
+/// The heading over a result's failing cases.
+pub(super) const WHAT_FAILED: &str = "What failed";
+/// The inspector footer's group of runs Kitling starts on its own (E11); "Checks" collided
+/// with Quality checks.
+pub(super) const AUTOMATIC_RUNS: &str = "Automatic runs";
+/// Each automatic run sits after [`AUTOMATIC_RUNS`] in the footer line, so it says when it
+/// runs in a few words.
+pub(super) const CHECK_ON_SAVE: &str = "After each save";
+pub(super) const CHECK_BEFORE_UPDATE: &str = "Before updates apply";
+/// The button in the popover switching an automatic run on asks with.
+pub(super) const TURN_ON: &str = "Turn on";
 pub(super) const USE_UPDATE_ANYWAY: &str = "Use the update anyway";
+pub(super) const RUN_CHECK_AGAIN: &str = "Run check again";
+/// Under "Update waits: 3 trials timed out." (E12, couldn't finish).
+pub(super) const UNFINISHED_COUNTS_AS_FAILED: &str =
+    "A trial that never finishes counts as failed, so the update doesn't apply on its own.";
 pub(super) const PREVIOUS_TRY: &str = "Previous trial";
 pub(super) const NEXT_TRY: &str = "Next trial";
 pub(super) const CLOSE: &str = "Close";
@@ -90,7 +111,8 @@ pub(super) const BY_HARNESS: &str = "By harness";
 pub(super) const ALL_TESTS: &str = "All cases";
 pub(super) const QUALITY_CHECKS_TO_FIX: &str = "Quality checks to fix";
 pub(super) const QUALITY: &str = "Quality";
-pub(super) const IMPACT: &str = "Impact";
+pub(super) const TRIGGERS: &str = "Triggers";
+pub(super) const TASK: &str = "Task";
 pub(super) const SECURITY: &str = "Security";
 pub(super) const VERSIONS: &str = "Versions";
 pub(super) const COMMITTED: &str = "Committed";
@@ -111,11 +133,13 @@ pub(super) fn band_key() -> String {
 /// How the score works, from the weights the engine uses.
 pub(super) fn how_score_works() -> String {
     format!(
-        "{}. Score = {IMPACT_WEIGHT}% Impact + {QUALITY_WEIGHT}% Quality. Impact is the share of \
-         trials that passed, averaged over every case and harness. Quality is the share of {} file \
-         checks passed. Security sits beside the score and is never averaged in. A change is \
-         called worse only when a case's results differ beyond chance; otherwise it's too close \
-         to call.",
+        "{}. Score = {TRIGGERS_WEIGHT}% Triggers + {TASK_WEIGHT}% Task. Triggers is the share of \
+         trigger trials that loaded the skill when they should and left it alone when they \
+         shouldn't; Task is the share of task trials that passed. An eval with only one kind \
+         of case scores on that kind. Quality, the share of {} file checks passed, is advice \
+         beside the score, and Security sits beside it too; neither is averaged in. A change \
+         is called better or worse only when Triggers or Task, across all its cases, moved \
+         beyond chance.",
         band_key(),
         QualityCheck::ALL.len()
     )
@@ -189,6 +213,23 @@ pub(super) const fn check_fix_hint(check: QualityCheck) -> &'static str {
         QualityCheck::LinksResolve => "Fix or remove links to files the skill doesn't have.",
         QualityCheck::HasExample => "Add a short worked example or code block.",
         QualityCheck::LowIdleCost => "Shorten the name and description; they load every session.",
+    }
+}
+
+/// A failed Quality check in a few words, as the picker gives it as a reason to add an eval
+/// first: "Doesn't say when to use it".
+pub(super) fn check_failure(check: QualityCheck) -> String {
+    match check {
+        QualityCheck::NameFormat => "Name isn't lowercase words joined by hyphens".to_owned(),
+        QualityCheck::SaysWhat => "Doesn't say what it does".to_owned(),
+        QualityCheck::SaysWhen => "Doesn't say when to use it".to_owned(),
+        QualityCheck::DescriptionFits => "Description is too long for some AI harnesses".to_owned(),
+        QualityCheck::ThirdPerson => "Description isn't in the third person".to_owned(),
+        QualityCheck::ShortEnough => format!("SKILL.md is over {MAX_SKILL_LINES} lines"),
+        QualityCheck::DetailInReferences => "Long detail isn't in linked files".to_owned(),
+        QualityCheck::LinksResolve => "Links to a file it doesn't have".to_owned(),
+        QualityCheck::HasExample => "No worked example".to_owned(),
+        QualityCheck::LowIdleCost => format!("Idle cost is over {MAX_IDLE_TOKENS} tokens"),
     }
 }
 
@@ -368,6 +409,10 @@ pub(super) fn status(card: &EvalSkillCard) -> String {
         Some(engine::upstream::PauseReason::Regressed) => {
             return "Update would be worse".to_owned();
         }
+        Some(engine::upstream::PauseReason::Unfinished) => {
+            return update_waits_unfinished(card.update_check_unfinished);
+        }
+        Some(engine::upstream::PauseReason::TooClose) => return UPDATE_WAITS_TOO_CLOSE.to_owned(),
         Some(engine::upstream::PauseReason::Checking) => return "Checking an update".to_owned(),
         _ => {}
     }
@@ -402,6 +447,12 @@ pub(super) enum StatusKind {
 pub(super) fn status_kind(card: &EvalSkillCard) -> StatusKind {
     if (card.suite_error.is_some() && !card.from_source)
         || (card.summary.scored.is_none() && card.summary.infrastructure_failures > 0)
+        || matches!(
+            card.update_waiting,
+            Some(
+                engine::upstream::PauseReason::Unfinished | engine::upstream::PauseReason::TooClose
+            )
+        )
     {
         return StatusKind::Problem;
     }
@@ -509,18 +560,20 @@ pub(super) fn headline(card: &EvalSkillCard) -> String {
             )
         };
     }
-    // The tile beside it shows the score and band; the headline says why.
-    let changes = card.summary.change_counts();
+    // The tile beside it shows the score and band; the headline gives the one verdict, with
+    // the measures that decided it.
     let baseline = baseline_label(card);
     match card.summary.comparison.verdict() {
-        Some(ChangeVerdict::Worse) => {
-            format!("{} got worse than in {baseline}.", tests(changes.worse))
-        }
-        Some(ChangeVerdict::Better) => {
-            format!("{} got better than in {baseline}.", tests(changes.better))
-        }
+        Some(ChangeVerdict::Worse) => format!(
+            "Worse than {baseline}.{}",
+            measures_that(card, MeasureChange::Worse)
+        ),
+        Some(ChangeVerdict::Better) => format!(
+            "Better than {baseline}.{}",
+            measures_that(card, MeasureChange::Better)
+        ),
         Some(ChangeVerdict::Tradeoff(cost)) => format!(
-            "Scores {} {}, and uses {}% {} tokens per task.",
+            "Tradeoff with {baseline}. Scores {} {}, and uses {}% {} tokens per task.",
             cost.score_delta.unsigned_abs(),
             if cost.score_delta < 0 {
                 "lower"
@@ -535,9 +588,9 @@ pub(super) fn headline(card: &EvalSkillCard) -> String {
             },
         ),
         Some(ChangeVerdict::TooClose) => {
-            format!("Results moved since {baseline}, but not beyond chance. Run more to be sure.")
+            format!("Too close to call against {baseline}: results moved, but not beyond chance.")
         }
-        Some(ChangeVerdict::Same) => "Every case passed as often as before.".to_owned(),
+        Some(ChangeVerdict::Same) => format!("Same as {baseline}."),
         None => {
             let passed = card
                 .summary
@@ -553,6 +606,115 @@ pub(super) fn headline(card: &EvalSkillCard) -> String {
     }
 }
 
+/// " Triggers 21 of 30, down from 28." for each measure that moved `which` way.
+fn measures_that(card: &EvalSkillCard, which: MeasureChange) -> String {
+    card.summary
+        .measures
+        .iter()
+        .filter(|measure| measure.change == Some(which))
+        .filter_map(|measure| {
+            let before = measure.baseline?;
+            let direction = if which == MeasureChange::Worse {
+                "down"
+            } else {
+                "up"
+            };
+            let was = if before.tries() == measure.head.tries() {
+                before.passes().to_string()
+            } else {
+                format!("{} of {}", before.passes(), before.tries())
+            };
+            Some(format!(
+                " {} {} of {}, {direction} from {was}.",
+                measure_name(measure.measure),
+                measure.head.passes(),
+                measure.head.tries()
+            ))
+        })
+        .collect()
+}
+
+/// A measure's name on the page: "Triggers" or "Task".
+const fn measure_name(measure: Measure) -> &'static str {
+    match measure {
+        Measure::Triggers => TRIGGERS,
+        Measure::Task => TASK,
+    }
+}
+
+/// Whether the headline says the result's verdict ("Same as v2."), so no status line repeats
+/// it: a scored result compared with its baseline, with no update waiting and no "Makes results
+/// worse" to say first.
+fn verdict_in_headline(card: &EvalSkillCard) -> bool {
+    card.suite_error.is_none()
+        && card.summary.scored.is_some()
+        && !is_quick_check(card)
+        && stopped_run(card).is_none()
+        && matches!(card.summary.comparison, Comparison::Compared(_))
+        && card.update_waiting.is_none()
+        && !card.summary.uplift.is_some_and(Uplift::makes_worse)
+}
+
+/// What a scored result ran: "v3 · Claude Code, sonnet"; on another model than the baseline's,
+/// "On opus · v3 · not compared with sonnet runs". `None` for a quick check (its own label says
+/// so), a stopped run, or no score.
+pub(super) fn result_label(card: &EvalSkillCard) -> Option<String> {
+    if card.summary.scored.is_none() || is_quick_check(card) || stopped_run(card).is_some() {
+        return None;
+    }
+    let version = card.head.as_ref().map(|(_, number)| format!("v{number}"));
+    if card.summary.comparison == Comparison::NotComparable(NotComparable::OtherModel)
+        && let Some((ran, before)) = card.ran_on.iter().find_map(|ran| {
+            card.previous_ran_on
+                .iter()
+                .find(|before| before.harness == ran.harness && before.model != ran.model)
+                .map(|before| (ran, before))
+        })
+    {
+        let mut label = format!("On {}", ran.model);
+        if let Some(version) = &version {
+            let _ = write!(label, " · {version}");
+        }
+        let _ = write!(label, " · not compared with {} runs", before.model);
+        return Some(label);
+    }
+    let mut parts: Vec<String> = version.into_iter().collect();
+    parts.extend(
+        card.ran_on
+            .iter()
+            .map(|ran| format!("{}, {}", display_name(ran.harness), ran.model)),
+    );
+    (!parts.is_empty()).then(|| parts.join(" · "))
+}
+
+/// What a scored result is built from when it isn't both kinds: "Score from triggers only."
+pub(super) fn score_from(card: &EvalSkillCard) -> Option<&'static str> {
+    match card.summary.scored?.from {
+        ScoreFrom::Both => None,
+        ScoreFrom::TriggersOnly => Some("Score from triggers only."),
+        ScoreFrom::TaskOnly => Some("Score from tasks only."),
+    }
+}
+
+/// The head's trials that never finished, which count as failed: "2 trials timed out and count
+/// as failed."
+pub(super) fn unfinished_line(card: &EvalSkillCard) -> Option<String> {
+    let UnfinishedTrials { count, how } = card.summary.unfinished?;
+    let (trials, count_as) = if count == 1 {
+        ("trial", "counts")
+    } else {
+        ("trials", "count")
+    };
+    Some(match how {
+        HowUnfinished::TimedOut => {
+            format!("{count} {trials} timed out and {count_as} as failed.")
+        }
+        HowUnfinished::Stopped => {
+            format!("{count} {trials} didn't finish and {count_as} as failed.")
+        }
+    })
+}
+
 fn tests(count: usize) -> String {
     if count == 1 {
         "1 case".to_owned()
@@ -561,28 +723,65 @@ fn tests(count: usize) -> String {
     }
 }
 
-/// The Quality row's value.
+/// The Quality row's value: checks passed, as advice beside the score.
 pub(super) fn quality_value(card: &EvalSkillCard) -> String {
     // No facts (the files don't make a skill) is not all passing. Facts read from the skill's
     // files stay true while only its eval can't be read.
     if card.quality.is_empty() {
         return "Not measured".to_owned();
     }
-    let failed = card.quality.iter().filter(|result| !result.passed).count();
-    match failed {
-        0 => format!("{}%, every check passes", card.summary.quality_pct),
-        // The checks to fix are listed by name right below, so the row gives only the share.
-        _ => format!("{}%", card.summary.quality_pct),
+    let passed = card.quality.iter().filter(|result| result.passed).count();
+    format!("{passed} of {} checks", card.quality.len())
+}
+
+/// "once" or "3 times".
+fn times(count: u32) -> String {
+    if count == 1 {
+        "once".to_owned()
+    } else {
+        format!("{count} times")
     }
 }
 
-/// The Impact row's value: the share, and uplift when the no-skill arm ran.
-pub(super) fn impact_value(card: &EvalSkillCard) -> Option<String> {
-    let impact = card.summary.scored?.impact_pct;
-    Some(card.summary.uplift.map_or_else(
-        || format!("{impact}% of trials passed"),
-        |uplift| format!("{impact}% · {}", uplift_words(uplift)),
-    ))
+/// The Triggers row's value: "27 of 30 right · loaded once when it shouldn't". `None` without
+/// graded trigger trials, or while a stopped run has no result.
+pub(super) fn triggers_value(card: &EvalSkillCard) -> Option<String> {
+    let triggers = card.summary.measure(Measure::Triggers)?;
+    let (mut missed, mut loaded) = (0, 0);
+    for case in &card.summary.cases {
+        let kind = card
+            .cases
+            .iter()
+            .find(|shape| shape.id == case.case_id)
+            .map(|shape| shape.kind);
+        match kind {
+            Some(TrialKind::ShouldLoad) => missed += case.counts.failures(),
+            Some(TrialKind::ShouldNotLoad) => loaded += case.counts.failures(),
+            Some(TrialKind::Task) | None => {}
+        }
+    }
+    let mut value = format!(
+        "{} of {} right",
+        triggers.head.passes(),
+        triggers.head.tries()
+    );
+    if missed > 0 {
+        let _ = write!(value, " · didn't load {} when it should", times(missed));
+    }
+    if loaded > 0 {
+        let _ = write!(value, " · loaded {} when it shouldn't", times(loaded));
+    }
+    Some(value)
+}
+
+/// The Task row's value: "8 of 9 trials · 2.4× with the skill".
+pub(super) fn task_value(card: &EvalSkillCard) -> Option<String> {
+    let task = card.summary.measure(Measure::Task)?;
+    let mut value = format!("{} of {} trials", task.head.passes(), task.head.tries());
+    if let Some(uplift) = card.summary.uplift {
+        let _ = write!(value, " · {}", uplift_words(uplift));
+    }
+    Some(value)
 }
 
 /// The Security row's value: a word, never "Safe".
@@ -667,9 +866,20 @@ pub(super) fn test_rows(card: &EvalSkillCard) -> Vec<TestRow> {
                     case.counts.infrastructure()
                 );
             }
-            let summary = change
+            let task = card
+                .cases
+                .iter()
+                .any(|shape| shape.id == case.case_id && shape.kind == TrialKind::Task);
+            if let Some(undecided) = judge_undecided(case.indicators.judge_undecided) {
+                let _ = write!(detail, " · {undecided}");
+            }
+            let mut summary = change
                 .as_ref()
                 .map_or_else(|| result.clone(), |change| format!("{result} · {change}"));
+            // Shown beside the task, never deciding it.
+            if let Some(loaded) = task.then(|| loaded_in(case.indicators)).flatten() {
+                let _ = write!(summary, " · {loaded}");
+            }
             TestRow {
                 label: format!("{name}, {summary}, {detail}"),
                 name,
@@ -980,9 +1190,10 @@ impl FailureGroup {
         format!("{}: {}", self.name, self.reasons.join(" "))
     }
 
-    /// See a trial's accessible name: "See a trial of follows conventional commits".
-    pub(super) fn see_a_try_label(&self) -> String {
-        format!("{SEE_A_TRY} of {}", self.name)
+    /// Its button's accessible name for `word`: "See trials of follows conventional commits",
+    /// or "See a trial of …" while a run goes.
+    pub(super) fn see_label(&self, word: &str) -> String {
+        format!("{word} of {}", self.name)
     }
 }
 
@@ -1248,8 +1459,27 @@ pub(super) fn harness_grid(card: &EvalSkillCard) -> Option<HarnessGrid> {
 /// The one notification a run that ends in the background posts (docs/evals-plan.md, E8),
 /// leading with the result, never "Run finished": "commit-message: triggers 9 of 10, task 2 of
 /// 3" over "Quick check on v3. Took 9 min.", or "frontend-design: 86, Good. Down 11 from v5."
-/// over "Standard on v6. Took 9 min.".
+/// over "Standard on v6. Took 9 min.". A before-update check that held its update says why
+/// (E12): "release-notes: the update didn't apply" over "v6 fails 2 cases v5 passed.".
 pub(super) fn finish_notification(card: &EvalSkillCard) -> (String, String) {
+    match card.update_waiting {
+        Some(engine::upstream::PauseReason::Regressed) => {
+            return (
+                format!("{}: the update didn't apply", card.name),
+                update_regressed(
+                    card.head.as_ref().map_or(0, |(_, number)| *number),
+                    card.update_check_failing,
+                ),
+            );
+        }
+        Some(engine::upstream::PauseReason::TooClose) => {
+            return (
+                format!("{}: the update didn't apply", card.name),
+                format!("Too close to call. {}", too_close_cases(card)),
+            );
+        }
+        _ => {}
+    }
     let on = card
         .head
         .as_ref()
@@ -1358,6 +1588,10 @@ pub(super) struct Callout {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum CalloutAction {
     UseUpdateAnyway,
+    /// Holds the waiting update for its check again, which runs it again.
+    RunCheckAgain,
+    /// Opens All cases, where the cases that now fail are marked.
+    SeeCases,
     /// "Go back to v5".
     GoBack(String),
     /// "Keep v6".
@@ -1368,14 +1602,79 @@ impl CalloutAction {
     pub(super) fn label(&self) -> &str {
         match self {
             Self::UseUpdateAnyway => USE_UPDATE_ANYWAY,
+            Self::RunCheckAgain => RUN_CHECK_AGAIN,
+            Self::SeeCases => SEE_CASES,
             Self::GoBack(label) | Self::Keep(label) => label,
         }
     }
 }
 
+/// A waiting update whose check moved a measure down without a certain answer: the row's
+/// status and the callout's title. Updates stay safe, so it waits for the person.
+pub(super) const UPDATE_WAITS_TOO_CLOSE: &str = "Update waits: too close to call";
+/// The callout's button that opens the cases.
+pub(super) const SEE_CASES: &str = "See cases";
+
+/// Why a too-close update waits: "1 case v5 passed every time now fails." Without the count
+/// (the check is no longer the skill's newest run), it says the update scored lower.
+pub(super) fn too_close_cases(card: &EvalSkillCard) -> String {
+    too_close_line(card_version(card), card.update_check_failing)
+}
+
+/// "v5", or "this version" for a card with no head.
+fn card_version(card: &EvalSkillCard) -> String {
+    card.head.as_ref().map_or_else(
+        || "this version".to_owned(),
+        |(_, number)| format!("v{number}"),
+    )
+}
+
+/// [`too_close_cases`] for `failing` of the cases `version` passed every time.
+pub(super) fn too_close_line(version: String, failing: Option<u32>) -> String {
+    match failing {
+        Some(0) | None => format!(
+            "The update scored lower than {version}, but not beyond chance, so it doesn't \
+             apply on its own."
+        ),
+        Some(1) => format!("1 case {version} passed every time now fails."),
+        Some(count) => format!("{count} cases {version} passed every time now fail."),
+    }
+}
+
+/// Why an update its check found worse waits (E12): "v6 fails 2 cases v5 passed.", from the
+/// `failing` of the cases `head` (the version in use) passed every time; without a count, that
+/// it did worse.
+pub(super) fn update_regressed(head: u32, failing: Option<u32>) -> String {
+    let update = head + 1;
+    match failing {
+        Some(0) | None => format!("v{update} did worse than v{head}."),
+        Some(1) => format!("v{update} fails 1 case v{head} passed."),
+        Some(count) => format!("v{update} fails {count} cases v{head} passed."),
+    }
+}
+
+/// Under [`update_regressed`]: the held update never applied on its own.
+pub(super) const UPDATE_DIDNT_APPLY: &str = "The update didn't apply.";
+
+/// Why a waiting update's check couldn't finish (E12): "Update waits: 3 trials timed out", the
+/// row's status and the callout's title (the callout reads it as a sentence before
+/// [`UNFINISHED_COUNTS_AS_FAILED`]). Without the count (the check is no longer the skill's
+/// newest run), it says the check couldn't finish.
+pub(super) fn update_waits_unfinished(trials: Option<UnfinishedTrials>) -> String {
+    let Some(UnfinishedTrials { count, how }) = trials else {
+        return "Update waits: its check couldn't finish".to_owned();
+    };
+    let trials = if count == 1 { "trial" } else { "trials" };
+    match how {
+        HowUnfinished::TimedOut => format!("Update waits: {count} {trials} timed out"),
+        HowUnfinished::Stopped => format!("Update waits: {count} {trials} didn't finish"),
+    }
+}
+
 /// The callout for a skill that needs the person, in the order [`EvalSkillCard::needs_you`]
-/// weighs it: tests that can't be read, an update held as worse, then a version found worse.
-/// A run that couldn't finish has none: the headline says so and the reasons follow.
+/// weighs it: tests that can't be read, an update held as worse or whose check couldn't
+/// finish, then a version found worse. A run that couldn't finish has none: the headline says
+/// so and the reasons follow.
 pub(super) fn callout(card: &EvalSkillCard) -> Option<Callout> {
     if !card.needs_you() {
         return None;
@@ -1390,16 +1689,40 @@ pub(super) fn callout(card: &EvalSkillCard) -> Option<Callout> {
     }
     if card.update_waiting == Some(engine::upstream::PauseReason::Regressed) {
         return Some(Callout {
-            title: "The update would be worse".to_owned(),
-            message: "A case this version passes every time failed with the update, so it waits."
-                .to_owned(),
-            actions: vec![CalloutAction::UseUpdateAnyway],
+            title: update_regressed(
+                card.head.as_ref().map_or(0, |(_, number)| *number),
+                card.update_check_failing,
+            ),
+            message: UPDATE_DIDNT_APPLY.to_owned(),
+            actions: vec![CalloutAction::SeeCases, CalloutAction::UseUpdateAnyway],
+            details: None,
+        });
+    }
+    if card.update_waiting == Some(engine::upstream::PauseReason::Unfinished) {
+        return Some(Callout {
+            title: update_waits_unfinished(card.update_check_unfinished),
+            message: UNFINISHED_COUNTS_AS_FAILED.to_owned(),
+            actions: vec![CalloutAction::RunCheckAgain, CalloutAction::UseUpdateAnyway],
+            details: None,
+        });
+    }
+    if card.update_waiting == Some(engine::upstream::PauseReason::TooClose) {
+        return Some(Callout {
+            title: UPDATE_WAITS_TOO_CLOSE.to_owned(),
+            message: too_close_cases(card),
+            actions: vec![CalloutAction::SeeCases, CalloutAction::UseUpdateAnyway],
             details: None,
         });
     }
     card.summary.scored?;
+    // A version found worse, or one that moved down too close to call: the person decides.
+    let title = if card.summary.comparison.verdict() == Some(ChangeVerdict::TooClose) {
+        "Too close to call: did this change make it worse?"
+    } else {
+        "Did this change make it worse?"
+    };
     Some(Callout {
-        title: "Did this change make it worse?".to_owned(),
+        title: title.to_owned(),
         message: format!(
             "Compare the failing cases below with {}, then go back to it or keep this version.",
             baseline_label(card)
@@ -1455,8 +1778,14 @@ pub(super) struct RowGroup {
 /// The inspector's label/value rows under the headline.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct Breakdown {
+    /// "8 of 10 checks": advice beside the score.
     pub(super) quality: String,
-    pub(super) impact: Option<String>,
+    /// Whether the Quality row offers See checks: some check failed.
+    pub(super) see_checks: bool,
+    /// "27 of 30 right · loaded once when it shouldn't".
+    pub(super) triggers: Option<String>,
+    /// "8 of 9 trials · 2.4× with the skill".
+    pub(super) task: Option<String>,
     pub(super) security: &'static str,
     pub(super) security_kind: StatusKind,
     pub(super) versions: Option<String>,
@@ -1480,6 +1809,25 @@ pub(super) struct Tests {
     pub(super) rows: Vec<TestRow>,
     /// A harness mark says something only when more than one harness ran.
     pub(super) marks: bool,
+    /// "2 trials the judge couldn't decide", counted as not passed.
+    pub(super) undecided: Option<SharedString>,
+}
+
+/// Whether the skill loaded in a task's trials, beside it and never deciding it: "loaded in 2
+/// of 3"; `None` before a graded trial.
+pub(super) fn loaded_in(indicators: engine::eval_summary::CaseIndicators) -> Option<String> {
+    (indicators.graded > 0)
+        .then(|| format!("loaded in {} of {}", indicators.loaded, indicators.graded))
+}
+
+/// The trials a model judge couldn't decide, counted as not passed: "2 trials the judge
+/// couldn't decide"; `None` when there were none.
+pub(super) fn judge_undecided(count: u32) -> Option<String> {
+    match count {
+        0 => None,
+        1 => Some("1 trial the judge couldn't decide".to_owned()),
+        count => Some(format!("{count} trials the judge couldn't decide")),
+    }
 }
 
 /// One column of the try viewer: a version's try.
@@ -1516,6 +1864,95 @@ pub(super) struct Checks {
     pub(super) enabled: bool,
 }
 
+/// One of a skill's automatic runs.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum CheckKind {
+    /// After each save of the skill.
+    OnSave,
+    /// Before an update from its source applies.
+    BeforeUpdate,
+}
+
+/// What switching an automatic run on asks, once (E11): what each run does and costs.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct AutomaticRunAsk {
+    pub(super) check: CheckKind,
+    /// "Run after each save": the popover's title and accessible name.
+    pub(super) title: &'static str,
+    /// "Runs the cases v3 passed every time, as a quick check in Claude Code, sonnet."
+    pub(super) does: String,
+    /// "About 3 min and 40k tokens each time"; `None` when the eval has no case to run.
+    pub(super) costs: Option<String>,
+}
+
+/// What switching `check` on for `card` asks: an automatic run is a quick check of the cases
+/// the version in use passed every time (every case when none did), on the eval's models else
+/// `setup`'s, its baseline's trials reused, estimated from `stats`.
+pub(super) fn automatic_run_ask(
+    card: &EvalSkillCard,
+    check: CheckKind,
+    setup: &RunSetup,
+    stats: &TrialStats,
+) -> AutomaticRunAsk {
+    let version = card_version(card);
+    let cases = if card.head_regression_cases.is_empty() {
+        "every case".to_owned()
+    } else {
+        format!("the cases {version} passed every time")
+    };
+    let models = runtime::evals::run_models(&card.models, &setup.harnesses(), &setup.models);
+    let on = models
+        .iter()
+        .map(|(harness, model)| format!("{}, {model}", display_name(*harness)))
+        .collect::<Vec<_>>()
+        .join(" and ");
+    let (title, when) = match check {
+        CheckKind::OnSave => ("Run after each save", ""),
+        CheckKind::BeforeUpdate => ("Run before updates apply", " on each incoming update"),
+    };
+    let checked: Vec<CaseShape> = card
+        .cases
+        .iter()
+        .filter(|case| {
+            card.head_regression_cases.is_empty() || card.head_regression_cases.contains(&case.id)
+        })
+        .cloned()
+        .collect();
+    let harnesses: Vec<(HarnessId, Option<String>)> = models
+        .iter()
+        .map(|(harness, model)| (*harness, Some(model.clone())))
+        .collect();
+    // The version it compares with already ran: only the checked version's trials run.
+    let work = PlannedWork::new(
+        &harnesses,
+        RunArms {
+            versions: 1,
+            without_skill: WithoutSkill::Skipped,
+        },
+        &checked,
+        RunDepth::QuickCheck,
+    );
+    let estimate = eval_estimate::estimate(&work, stats, &card.resource_id, setup.parallelism);
+    let costs = (estimate.trials > 0).then(|| {
+        let time = (estimate.duration.low + estimate.duration.high) / 2;
+        let tokens = estimate.tokens.low.midpoint(estimate.tokens.high);
+        let time = rounded_duration(time);
+        let time = time
+            .strip_prefix("under ")
+            .map_or_else(|| format!("About {time}"), |under| format!("Under {under}"));
+        format!(
+            "{time} and {} tokens each time",
+            token_range(tokens, tokens)
+        )
+    });
+    AutomaticRunAsk {
+        check,
+        title,
+        does: format!("Runs {cases}{when}, as a quick check in {on}."),
+        costs,
+    }
+}
+
 /// The selected skill's inspector, every line already in words.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct Inspector {
@@ -1536,7 +1973,7 @@ pub(super) struct Inspector {
     pub(super) headline: SharedString,
     pub(super) callout: Option<Callout>,
     pub(super) breakdown: Breakdown,
-    /// "Why it isn't higher" or "Why it couldn't finish", and the failing tests.
+    /// "What failed" or "Why it couldn't finish", and the failing tests.
     pub(super) failures: Option<(&'static str, Vec<FailureGroup>)>,
     /// Offered only when the harnesses disagree on a test.
     pub(super) grid: Option<HarnessGrid>,
@@ -1560,6 +1997,13 @@ pub(super) struct Inspector {
     pub(super) queued: Option<QueuedLine>,
     /// A quick check's label, note and Run standard; `None` for any other result.
     pub(super) quick: Option<QuickCheck>,
+    /// What a scored result ran: "v3 · Claude Code, sonnet", or on another model "On opus · v3
+    /// · not compared with sonnet runs".
+    pub(super) result_label: Option<SharedString>,
+    /// "Score from triggers only." when the eval has one kind of case.
+    pub(super) score_from: Option<SharedString>,
+    /// "2 trials timed out and count as failed."
+    pub(super) unfinished: Option<SharedString>,
     pub(super) footer: Vec<FooterLine>,
     /// The failing tests' tries, then those of the run going (See a trial in its strip).
     pub(super) tries: Vec<TryModel>,
@@ -1610,6 +2054,31 @@ pub(super) const fn sheet_action(card: &EvalSkillCard) -> Option<SheetAction> {
 pub(super) struct PickerRow {
     pub(super) resource_id: ResourceId,
     pub(super) name: SharedString,
+    /// Under the name: "Used 41 times this week", and on a suggested row why it is suggested:
+    /// "Used 41 times this week · Doesn't say when to use it".
+    pub(super) line: SharedString,
+    /// Its accessible name: "commit-message, Used 41 times this week, Doesn't say when to use
+    /// it".
+    pub(super) label: SharedString,
+}
+
+/// The picker: a line over it, then the skills an eval can be added to in two groups,
+/// Suggested and All skills ([`picker_of`]). Shared, so the header's popover takes it uncopied.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(super) struct Picker {
+    /// "Pick a skill. Kitling drafts its cases, … in about 10 minutes."
+    pub(super) lead: SharedString,
+    /// Up to [`MAX_SUGGESTED`] skills, most used first.
+    pub(super) suggested: Vec<PickerRow>,
+    /// Every other skill, by name.
+    pub(super) all: Vec<PickerRow>,
+}
+
+impl Picker {
+    /// No skill to add an eval to.
+    pub(super) fn is_empty(&self) -> bool {
+        self.suggested.is_empty() && self.all.is_empty()
+    }
 }
 
 /// The picker's rows whose name holds `query`, ignoring case; every row for a blank query.
@@ -1618,6 +2087,197 @@ pub(super) fn matching_rows<'a>(rows: &'a [PickerRow], query: &str) -> Vec<&'a P
     rows.iter()
         .filter(|row| query.is_empty() || row.name.to_lowercase().contains(&query))
         .collect()
+}
+
+/// Most skills the picker suggests.
+pub(super) const MAX_SUGGESTED: usize = 3;
+
+/// The eval drafting writes (eval-runner `draft`), as the picker's lead line times it: 5
+/// prompts that should load the skill, 5 near misses, and 3 tasks judged once each.
+const DRAFTED_CASES: [(TrialKind, usize, u32); 3] = [
+    (TrialKind::ShouldLoad, 5, 0),
+    (TrialKind::ShouldNotLoad, 5, 0),
+    (TrialKind::Task, 3, 1),
+];
+
+/// The picker's lead line: what happens, and how long a quick check of a drafted eval takes
+/// on `setup`'s harnesses and models, estimated from `stats` as a run of `resource_id` (a
+/// skill without an eval, so in practice from the Library's trials or the defaults). The time
+/// is the middle of the estimate's range in whole minutes, from 10 minutes to the nearest 5 as
+/// every estimate rounds: "in about 10 minutes". Before evals are set up, nothing says what a
+/// run takes, so the line names no time.
+pub(super) fn picker_lead(
+    setup: &RunSetup,
+    stats: &TrialStats,
+    resource_id: &ResourceId,
+) -> String {
+    const LEAD: &str = "Pick a skill. Kitling drafts its cases, you check them, and a quick \
+                        check gives a first result";
+    if setup.models.is_empty() {
+        return format!("{LEAD}.");
+    }
+    let cases: Vec<CaseShape> = DRAFTED_CASES
+        .iter()
+        .flat_map(|&(kind, count, judge_calls)| std::iter::repeat_n((kind, judge_calls), count))
+        .enumerate()
+        .filter_map(|(index, (kind, judge_calls))| {
+            Some(CaseShape {
+                id: CaseId::try_new(format!("case-{}", index + 1)).ok()?,
+                kind,
+                judge_calls,
+            })
+        })
+        .collect();
+    let harnesses: Vec<(HarnessId, Option<String>)> = setup
+        .models
+        .iter()
+        .map(|(harness, model)| (*harness, Some(model.as_str().to_owned())))
+        .collect();
+    let work = PlannedWork::new(
+        &harnesses,
+        RunArms {
+            versions: 1,
+            without_skill: WithoutSkill::Skipped,
+        },
+        &cases,
+        RunDepth::QuickCheck,
+    );
+    let estimate = eval_estimate::estimate(&work, stats, resource_id, setup.parallelism);
+    let middle = (estimate.duration.low + estimate.duration.high) / 2;
+    let minutes = ((middle.as_secs() + 30) / 60).max(1);
+    let minutes = if minutes >= 10 {
+        (minutes + 2) / 5 * 5
+    } else {
+        minutes
+    };
+    if minutes == 1 {
+        format!("{LEAD} in about 1 minute.")
+    } else {
+        format!("{LEAD} in about {minutes} minutes.")
+    }
+}
+
+/// How often a skill was loaded lately: "Used 41 times this week", "Used once this week",
+/// "Used 3 times this month" (only before this week), or "Not used this month".
+pub(super) fn usage_line(loads: RecentLoads) -> String {
+    match loads {
+        RecentLoads { week: 1, .. } => "Used once this week".to_owned(),
+        RecentLoads { week: 2.., .. } => format!("Used {} times this week", loads.week),
+        RecentLoads { month: 0, .. } => "Not used this month".to_owned(),
+        RecentLoads { month: 1, .. } => "Used once this month".to_owned(),
+        RecentLoads { month, .. } => format!("Used {month} times this month"),
+    }
+}
+
+/// A skill an eval can be added to, before it is placed in a group.
+struct PickerSkill<'a> {
+    resource_id: &'a ResourceId,
+    name: &'a str,
+    loads: RecentLoads,
+    /// The first Quality check its head fails, in [`QualityCheck::ALL`] order.
+    failing: Option<QualityCheck>,
+}
+
+impl PickerSkill<'_> {
+    /// Its row, giving `failing` as the reason when there is one.
+    fn row(&self, reason: Option<QualityCheck>) -> PickerRow {
+        let usage = usage_line(self.loads);
+        let (line, label) = match reason {
+            Some(check) => {
+                let reason = check_failure(check);
+                (
+                    format!("{usage} · {reason}"),
+                    format!("{}, {usage}, {reason}", self.name),
+                )
+            }
+            None => (usage.clone(), format!("{}, {usage}", self.name)),
+        };
+        PickerRow {
+            resource_id: self.resource_id.clone(),
+            name: self.name.to_owned().into(),
+            line: line.into(),
+            label: label.into(),
+        }
+    }
+}
+
+/// The first of `quality` that failed, in [`QualityCheck::ALL`] order.
+fn first_failed(quality: &[QualityResult]) -> Option<QualityCheck> {
+    QualityCheck::ALL.into_iter().find(|check| {
+        quality
+            .iter()
+            .any(|result| result.check == *check && !result.passed)
+    })
+}
+
+/// The picker for `overview`, timed on `setup`: every skill without an eval that has a version
+/// to build on (and every listed skill whose version has no cases, as its page offers Add
+/// eval). Suggested holds up to [`MAX_SUGGESTED`] skills used this month: the most used (this
+/// week, then this month) that fail a Quality check, filled with the most used others when
+/// fewer do, shown most used first, each failing one with its first failed check as the
+/// reason. All skills holds the rest, by name, ignoring case.
+fn picker_of(overview: &EvalOverview, setup: &RunSetup) -> Picker {
+    let loads =
+        |resource_id: &ResourceId| overview.loads.get(resource_id).copied().unwrap_or_default();
+    let mut skills: Vec<PickerSkill<'_>> = overview
+        .untested
+        .iter()
+        .filter(|skill| skill.head.is_some())
+        .map(|skill| PickerSkill {
+            resource_id: &skill.resource_id,
+            name: &skill.name,
+            loads: loads(&skill.resource_id),
+            failing: first_failed(&skill.quality),
+        })
+        .chain(
+            overview
+                .skills
+                .iter()
+                .filter(|card| sheet_action(card) == Some(SheetAction::Add))
+                .map(|card| PickerSkill {
+                    resource_id: &card.resource_id,
+                    name: &card.name,
+                    loads: loads(&card.resource_id),
+                    failing: first_failed(&card.quality),
+                }),
+        )
+        .collect();
+    let Some(first) = skills.first() else {
+        return Picker::default();
+    };
+    let lead = picker_lead(setup, &overview.trial_stats, first.resource_id).into();
+    skills.sort_by_cached_key(|skill| {
+        (
+            std::cmp::Reverse(skill.loads.week),
+            std::cmp::Reverse(skill.loads.month),
+            skill.name.to_lowercase(),
+        )
+    });
+    let used = || skills.iter().filter(|skill| skill.loads.month > 0);
+    let mut chosen: Vec<&ResourceId> = used()
+        .filter(|skill| skill.failing.is_some())
+        .take(MAX_SUGGESTED)
+        .map(|skill| skill.resource_id)
+        .collect();
+    let room = MAX_SUGGESTED - chosen.len();
+    let fill: Vec<&ResourceId> = used()
+        .filter(|skill| skill.failing.is_none())
+        .take(room)
+        .map(|skill| skill.resource_id)
+        .collect();
+    chosen.extend(fill);
+    let (suggested, mut rest): (Vec<&PickerSkill<'_>>, Vec<&PickerSkill<'_>>) = skills
+        .iter()
+        .partition(|skill| chosen.contains(&skill.resource_id));
+    rest.sort_by_cached_key(|skill| skill.name.to_lowercase());
+    Picker {
+        lead,
+        suggested: suggested
+            .into_iter()
+            .map(|skill| skill.row(skill.failing))
+            .collect(),
+        all: rest.into_iter().map(|skill| skill.row(None)).collect(),
+    }
 }
 
 /// A queued run in the inspector: its line, and the button that takes it out of the queue.
@@ -1668,8 +2328,8 @@ impl PageRuns<'_> {
 pub(super) struct EvalsPage {
     pub(super) groups: Vec<RowGroup>,
     pub(super) inspector: Option<Inspector>,
-    /// The skills with no eval, by name; shared, so the header's popover takes them uncopied.
-    pub(super) picker: std::rc::Rc<[PickerRow]>,
+    /// The skills an eval can be added to; shared, so the header's popover takes them uncopied.
+    pub(super) picker: Rc<Picker>,
 }
 
 impl EvalsPage {
@@ -1703,20 +2363,25 @@ fn row(card: &EvalSkillCard, running: Option<&str>) -> EvalRow {
     }
 }
 
+/// The version an automatic `run` of `card` checks: the version a save made (the head), or the
+/// update waiting to become the next one; `None` for the person's or an agent's run.
+fn checked_version(card: &EvalSkillCard, run: &EvalRun) -> Option<u32> {
+    let (_, head) = card.head.as_ref()?;
+    match run.trigger {
+        domain::eval_run::EvalTrigger::OnSave => Some(*head),
+        domain::eval_run::EvalTrigger::BeforeUpdate => Some(head + 1),
+        domain::eval_run::EvalTrigger::Manual | domain::eval_run::EvalTrigger::Agent => None,
+    }
+}
+
 /// The list's groups in order, each sorted by name, empty groups left out; the skill `runs`
-/// has in flight or queued says so as of `now_ms`.
+/// has in flight or queued says so as of `now_ms`, an automatic run as the version it checks.
 fn row_groups(overview: &EvalOverview, runs: &PageRuns<'_>, now_ms: i64) -> Vec<RowGroup> {
-    let running = runs.current.map(|run| {
-        (
-            &run.resource_id,
-            run_strip::running_row(run, now_ms, runs.zone),
-        )
-    });
     let row_of = |card: &EvalSkillCard| {
-        let status = running
-            .as_ref()
-            .filter(|(resource_id, _)| **resource_id == card.resource_id)
-            .map(|(_, status)| status.clone())
+        let status = runs
+            .current
+            .filter(|run| run.resource_id == card.resource_id)
+            .map(|run| run_strip::running_row(run, checked_version(card, run), now_ms, runs.zone))
             .or_else(|| runs.starts_in(&card.resource_id).map(run_strip::queued_row));
         row(card, status.as_deref())
     };
@@ -1765,8 +2430,10 @@ fn footer(
 fn breakdown(card: &EvalSkillCard) -> Breakdown {
     Breakdown {
         quality: quality_value(card),
-        // A stopped run's partial pass rate isn't a result: its strip's counts say "so far".
-        impact: impact_value(card).filter(|_| stopped_run(card).is_none()),
+        see_checks: card.quality.iter().any(|result| !result.passed),
+        // A stopped run's partial pass rates aren't a result: its strip's counts say "so far".
+        triggers: triggers_value(card).filter(|_| stopped_run(card).is_none()),
+        task: task_value(card).filter(|_| stopped_run(card).is_none()),
         security: security_value(card),
         security_kind: security_kind(card.summary.security),
         versions: versions_value(card),
@@ -1817,10 +2484,8 @@ pub(super) fn inspector(
     });
     let failures = failure_groups(card);
     let failures = (!failures.is_empty()).then(|| {
-        let heading = if is_quick_check(card) {
-            "What failed"
-        } else if card.summary.scored.is_some() {
-            "Why it isn't higher"
+        let heading = if card.summary.scored.is_some() || is_quick_check(card) {
+            WHAT_FAILED
         } else {
             "Why it couldn't finish"
         };
@@ -1831,6 +2496,7 @@ pub(super) fn inspector(
         toggle: ALL_TESTS.into(),
         rows,
         marks: card.ran_on.len() > 1,
+        undecided: judge_undecided(card.summary.judge_undecided).map(Into::into),
     });
     Inspector {
         resource_id: card.resource_id.clone(),
@@ -1840,9 +2506,17 @@ pub(super) fn inspector(
         runnable: !card.cases.is_empty() && card.head.is_some(),
         sheet_action: sheet_action(card),
         tile: score_tile_model(card),
-        // A quick check's label and note say what the status would.
-        status: (stopped_run(card).is_none() && !is_quick_check(card)).then(|| status(card).into()),
+        // A quick check's label and note say what the status would; a compared result's
+        // headline says its verdict, and another model's label why it isn't compared.
+        status: (stopped_run(card).is_none()
+            && !is_quick_check(card)
+            && !verdict_in_headline(card)
+            && card.summary.comparison != Comparison::NotComparable(NotComparable::OtherModel))
+        .then(|| status(card).into()),
         quick: quick_check(card, setup, stats),
+        result_label: result_label(card).map(Into::into),
+        score_from: score_from(card).map(Into::into),
+        unfinished: unfinished_line(card).map(Into::into),
         kind: status_kind(card),
         headline: headline(card).into(),
         callout: callout(card),
@@ -1910,27 +2584,7 @@ pub(super) fn evals_page(
                 .iter()
                 .find(|card| card.resource_id == first.resource_id)
         });
-    let mut picker: Vec<PickerRow> = overview
-        .untested
-        .iter()
-        .filter(|skill| skill.head.is_some())
-        .map(|skill| PickerRow {
-            resource_id: skill.resource_id.clone(),
-            name: skill.name.clone().into(),
-        })
-        // A listed skill whose version has no cases takes an eval too, as its page offers.
-        .chain(
-            overview
-                .skills
-                .iter()
-                .filter(|card| sheet_action(card) == Some(SheetAction::Add))
-                .map(|card| PickerRow {
-                    resource_id: card.resource_id.clone(),
-                    name: card.name.clone().into(),
-                }),
-        )
-        .collect();
-    picker.sort_by_cached_key(|row| row.name.to_lowercase());
+    let picker = picker_of(overview, setup);
     EvalsPage {
         inspector: card.map(|card| inspector(card, now_ms, setup, &overview.trial_stats, runs)),
         groups,
@@ -1981,24 +2635,45 @@ pub(super) mod tests {
             .collect()
     }
 
+    /// A task-only summary: its Task measure pools `cases`, moving as `verdict` says.
     pub(in crate::routes::evals) fn summary(
         score: Option<u32>,
         verdict: Option<ChangeVerdict>,
         cases: Vec<CaseSummary>,
     ) -> EvalSummary {
+        let change = verdict.map(|verdict| match verdict {
+            ChangeVerdict::Better => MeasureChange::Better,
+            ChangeVerdict::Worse | ChangeVerdict::Tradeoff(_) => MeasureChange::Worse,
+            ChangeVerdict::Same => MeasureChange::Same,
+            ChangeVerdict::TooClose => MeasureChange::TooClose,
+        });
+        let measures = engine::eval_scoring::PassRate::pooled(cases.iter().map(|case| case.counts))
+            .map(|head| engine::eval_summary::MeasureSummary {
+                measure: Measure::Task,
+                head,
+                baseline: engine::eval_scoring::PassRate::pooled(
+                    cases.iter().filter_map(|case| case.baseline),
+                ),
+                change,
+            })
+            .into_iter()
+            .collect();
         EvalSummary {
             quality_pct: 90,
             security: SecurityLevel::None,
             scored: score.map(|score| Scored {
-                impact_pct: 87,
                 score,
+                from: ScoreFrom::Both,
             }),
             quick_check: false,
             uplift: None,
             baseline_score: Some(97),
             comparison: verdict.map_or(Comparison::NoBaseline, Comparison::Compared),
             cases,
+            measures,
             infrastructure_failures: 0,
+            judge_undecided: 0,
+            unfinished: None,
         }
     }
 
@@ -2019,6 +2694,7 @@ pub(super) mod tests {
             counts: counts(passes, 3),
             baseline: before.map(|passes| counts(passes, 3)),
             change,
+            indicators: engine::eval_summary::CaseIndicators::default(),
         }
     }
 
@@ -2048,6 +2724,7 @@ pub(super) mod tests {
                 version: "2.1.330".to_owned(),
                 model: "haiku".to_owned(),
             }],
+            previous_ran_on: Vec::new(),
             ran_at_ms: Some(0),
             failures: Vec::new(),
             versions: Vec::new(),
@@ -2061,6 +2738,8 @@ pub(super) mod tests {
             started_by_agent: None,
             took: None,
             latest_run: None,
+            update_check_unfinished: None,
+            update_check_failing: None,
             delivered: None,
             previous_delivered: None,
             run_on: BTreeMap::new(),
@@ -2163,7 +2842,7 @@ pub(super) mod tests {
             &PageRuns::idle(),
         );
         assert_eq!(
-            (shown.took, shown.tile, shown.status, shown.breakdown.impact),
+            (shown.took, shown.tile, shown.status, shown.breakdown.task),
             (None, None, None, None),
             "a stopped run neither took nor scored, and the strip says how far it got"
         );
@@ -2180,6 +2859,7 @@ pub(super) mod tests {
             counts: counts(passes, 1),
             baseline: None,
             change: CaseChange::NoBaseline,
+            indicators: engine::eval_summary::CaseIndicators::default(),
         };
         let mut quick = summary(None, None, vec![one("loads", 1), one("skips", 0)]);
         quick.cases.push(one("task-0", 1));
@@ -2299,8 +2979,8 @@ pub(super) mod tests {
             }]
         );
         assert_eq!(
-            failure_groups(&card)[0].see_a_try_label(),
-            "See a trial of asks for a haiku"
+            failure_groups(&card)[0].see_label(SEE_TRIALS),
+            "See trials of asks for a haiku"
         );
         card.ran_on.push(EvalRanOn {
             harness: HarnessId::Codex,
@@ -2332,7 +3012,7 @@ pub(super) mod tests {
         assert_eq!(status(&worse), "Down 11 from v5");
         assert_eq!(group_of(&worse), EvalGroup::NeedsYou);
         assert_eq!(status_kind(&worse), StatusKind::Worse);
-        assert_eq!(headline(&worse), "1 case got worse than in v5.");
+        assert_eq!(headline(&worse), "Worse than v5. Task 3 of 6, down from 6.");
         assert_eq!(
             row_label(&worse),
             "frontend-design, 86 Good, Down 11 from v5"
@@ -2358,7 +3038,193 @@ pub(super) mod tests {
         assert_eq!(rows[0].change.as_deref(), Some("was 3 of 3 · worse"));
         assert_eq!(rows[0].detail, "0–56% · failed 3 of 3");
         assert_eq!(versions_value(&worse).as_deref(), Some("v5 97 · v6 86"));
-        assert_eq!(quality_value(&worse), "90%");
+        assert_eq!(quality_value(&worse), "0 of 1 checks");
+    }
+
+    /// The result page (E10): what it ran on over one verdict line that names the measure that
+    /// decided it, Triggers and Task rows under the tile, Quality as checks, no status line
+    /// repeating the verdict, and the states it can be in.
+    #[test]
+    fn a_result_reads_its_measures_under_one_verdict() {
+        use engine::eval_scoring::PassRate;
+        use engine::eval_summary::MeasureSummary;
+        let rate = |passes, tries| PassRate::of(passes, tries).unwrap_or_else(|| panic!("graded"));
+        let mut same = card(
+            summary(Some(89), Some(ChangeVerdict::Same), Vec::new()),
+            true,
+        );
+        same.cases = vec![
+            engine::eval_estimate::CaseShape {
+                id: CaseId::try_new("loads").unwrap_or_else(|error| panic!("{error:?}")),
+                kind: TrialKind::ShouldLoad,
+                judge_calls: 0,
+            },
+            engine::eval_estimate::CaseShape {
+                id: CaseId::try_new("ignores").unwrap_or_else(|error| panic!("{error:?}")),
+                kind: TrialKind::ShouldNotLoad,
+                judge_calls: 0,
+            },
+        ];
+        same.summary.cases = vec![
+            case("loads", 3, Some(3), CaseChange::Same),
+            case("ignores", 2, Some(2), CaseChange::Same),
+        ];
+        same.summary.measures = vec![
+            MeasureSummary {
+                measure: Measure::Triggers,
+                head: rate(27, 30),
+                baseline: Some(rate(27, 30)),
+                change: Some(MeasureChange::Same),
+            },
+            MeasureSummary {
+                measure: Measure::Task,
+                head: rate(8, 9),
+                baseline: Some(rate(8, 9)),
+                change: Some(MeasureChange::Same),
+            },
+        ];
+        same.summary.uplift = Some(Uplift::Ratio { hundredths: 240 });
+        assert_eq!(
+            result_label(&same).as_deref(),
+            Some("v6 · Claude Code, haiku")
+        );
+        assert_eq!(headline(&same), "Same as v5.");
+        assert_eq!(
+            triggers_value(&same).as_deref(),
+            Some("27 of 30 right · loaded once when it shouldn't")
+        );
+        assert_eq!(
+            task_value(&same).as_deref(),
+            Some("8 of 9 trials · 2.4× with the skill")
+        );
+        assert_eq!(quality_value(&same), "0 of 1 checks");
+        assert_eq!(score_from(&same), None);
+        let shown = inspector(
+            &same,
+            0,
+            &RunSetup::default(),
+            &TrialStats::default(),
+            &PageRuns::idle(),
+        );
+        assert_eq!(shown.status, None, "the headline says the verdict once");
+        assert!(shown.breakdown.see_checks);
+        assert_eq!(
+            shown.result_label.as_deref(),
+            Some("v6 · Claude Code, haiku")
+        );
+
+        // Worse: the measure that decided it, with Go back and Keep.
+        let mut worse = same.clone();
+        worse.summary.comparison = Comparison::Compared(ChangeVerdict::Worse);
+        worse.summary.measures[0].head = rate(21, 30);
+        worse.summary.measures[0].baseline = Some(rate(28, 30));
+        worse.summary.measures[0].change = Some(MeasureChange::Worse);
+        assert_eq!(
+            headline(&worse),
+            "Worse than v5. Triggers 21 of 30, down from 28."
+        );
+        assert_eq!(
+            go_back_and_keep(&worse),
+            Some(("Go back to v5".to_owned(), "Keep v6".to_owned()))
+        );
+
+        // One kind of case: the score says what it's from.
+        let mut triggers_only = same.clone();
+        triggers_only.summary.scored = Some(Scored {
+            score: 90,
+            from: ScoreFrom::TriggersOnly,
+        });
+        assert_eq!(
+            score_from(&triggers_only),
+            Some("Score from triggers only.")
+        );
+
+        // Trials that never finished count as failed, and say so.
+        let mut timed_out = same.clone();
+        timed_out.summary.unfinished = Some(UnfinishedTrials {
+            count: 2,
+            how: HowUnfinished::TimedOut,
+        });
+        assert_eq!(
+            unfinished_line(&timed_out).as_deref(),
+            Some("2 trials timed out and count as failed.")
+        );
+        timed_out.summary.unfinished = Some(UnfinishedTrials {
+            count: 1,
+            how: HowUnfinished::Stopped,
+        });
+        assert_eq!(
+            unfinished_line(&timed_out).as_deref(),
+            Some("1 trial didn't finish and counts as failed.")
+        );
+
+        // On another model than the baseline's: not compared, and the label says why.
+        let mut other = same;
+        other.summary.comparison = Comparison::NotComparable(NotComparable::OtherModel);
+        other.ran_on[0].model = "opus".to_owned();
+        other.previous_ran_on = vec![EvalRanOn {
+            harness: HarnessId::ClaudeCode,
+            version: "2.1.330".to_owned(),
+            model: "sonnet".to_owned(),
+        }];
+        assert_eq!(
+            result_label(&other).as_deref(),
+            Some("On opus · v6 · not compared with sonnet runs")
+        );
+        let shown = inspector(
+            &other,
+            0,
+            &RunSetup::default(),
+            &TrialStats::default(),
+            &PageRuns::idle(),
+        );
+        assert_eq!(shown.status, None, "the label says why it isn't compared");
+    }
+
+    /// Whether the skill loaded sits beside a task, never deciding it; trials the judge
+    /// couldn't decide are counted and shown.
+    #[test]
+    fn a_task_reads_where_the_skill_loaded_and_the_judge_undecided_count() {
+        let indicators = engine::eval_summary::CaseIndicators {
+            loaded: 2,
+            graded: 3,
+            judge_undecided: 2,
+            ..engine::eval_summary::CaseIndicators::default()
+        };
+        let task = CaseSummary {
+            indicators,
+            ..case("writes", 1, None, CaseChange::NoBaseline)
+        };
+        let trigger = CaseSummary {
+            indicators,
+            ..case("asks", 3, None, CaseChange::NoBaseline)
+        };
+        let mut with = summary(Some(80), None, vec![trigger, task]);
+        with.judge_undecided = 2;
+        let mut card = card(with, false);
+        card.cases = [("asks", TrialKind::ShouldLoad), ("writes", TrialKind::Task)]
+            .into_iter()
+            .map(|(id, kind)| engine::eval_estimate::CaseShape {
+                id: CaseId::try_new(id).unwrap_or_else(|error| panic!("{error:?}")),
+                kind,
+                judge_calls: 0,
+            })
+            .collect();
+        let rows = test_rows(&card);
+        assert_eq!(rows[0].summary, "3 of 3");
+        assert_eq!(rows[1].summary, "1 of 3 · loaded in 2 of 3");
+        assert!(
+            rows[1]
+                .detail
+                .ends_with(" · 2 trials the judge couldn't decide"),
+            "{}",
+            rows[1].detail
+        );
+        assert_eq!(
+            judge_undecided(1).as_deref(),
+            Some("1 trial the judge couldn't decide")
+        );
+        assert_eq!(judge_undecided(0), None);
     }
 
     #[test]
@@ -2521,12 +3387,13 @@ pub(super) mod tests {
         );
         assert_eq!(
             how_score_works(),
-            "Out of 100 · Great 90+ · Good 75+ · Needs work 50+. Score = 70% Impact + 30% \
-             Quality. Impact is the share of trials that passed, averaged over every case and \
-             harness. Quality is the share of 10 file checks \
-             passed. Security sits beside the score and is never averaged in. A change is called \
-             worse only when a case's results differ beyond chance; otherwise it's too close to \
-             call."
+            "Out of 100 · Great 90+ · Good 75+ · Needs work 50+. Score = 50% Triggers + 50% \
+             Task. Triggers is the share of trigger trials that loaded the skill when they \
+             should and left it alone when they shouldn't; Task is the share of task trials that \
+             passed. An eval with only one kind of case scores on that kind. Quality, the share \
+             of 10 file checks passed, is advice beside the score, and Security sits beside it \
+             too; neither is averaged in. A change is called better or worse only when Triggers \
+             or Task, across all its cases, moved beyond chance."
         );
         assert_eq!(
             check_label(QualityCheck::ShortEnough),
@@ -2768,12 +3635,17 @@ pub(super) mod tests {
         );
         let mut held = worse.clone();
         held.update_waiting = Some(engine::upstream::PauseReason::Regressed);
+        held.update_check_failing = Some(2);
         assert_eq!(
-            callout_of(&held),
+            callout(&held).map(|callout| (callout.title, callout.message)),
             Some((
-                "The update would be worse".to_owned(),
-                vec![USE_UPDATE_ANYWAY.to_owned()]
+                "v7 fails 2 cases v6 passed.".to_owned(),
+                "The update didn't apply.".to_owned()
             ))
+        );
+        assert_eq!(
+            callout_of(&held).map(|(_, labels)| labels),
+            Some(vec![SEE_CASES.to_owned(), USE_UPDATE_ANYWAY.to_owned()])
         );
         let mut unreadable = held;
         unreadable.suite_error = Some(unreadable_suite());
@@ -2793,7 +3665,7 @@ pub(super) mod tests {
         );
         assert_eq!(
             quality_value(&unreadable),
-            "90%",
+            "0 of 1 checks",
             "Quality stays when the eval fails"
         );
         let mut unfinished = card(summary(None, None, Vec::new()), true);
@@ -2803,6 +3675,91 @@ pub(super) mod tests {
         let mut kept = worse;
         kept.checks.kept_revision = kept.head.as_ref().map(|(head, _)| head.clone());
         assert_eq!(callout(&kept), None);
+    }
+
+    /// Updates stay safe: a check that moved a measure down without a certain answer keeps the
+    /// update waiting (E12, too close to call), with See cases and Use the update anyway.
+    #[test]
+    fn an_update_too_close_to_call_waits_and_says_which_cases_now_fail() {
+        let mut waits = card(
+            summary(Some(86), Some(ChangeVerdict::Same), Vec::new()),
+            true,
+        );
+        waits.update_waiting = Some(engine::upstream::PauseReason::TooClose);
+        waits.update_check_failing = Some(1);
+        assert!(waits.needs_you());
+        let shown = callout(&waits).unwrap_or_else(|| panic!("the update waits for the person"));
+        assert_eq!(
+            format!("{}. {}", shown.title, shown.message),
+            "Update waits: too close to call. 1 case v6 passed every time now fails."
+        );
+        assert_eq!(
+            shown
+                .actions
+                .iter()
+                .map(CalloutAction::label)
+                .collect::<Vec<_>>(),
+            ["See cases", "Use the update anyway"]
+        );
+        assert_eq!(status(&waits), "Update waits: too close to call");
+        assert_eq!(status_kind(&waits), StatusKind::Problem);
+        waits.update_check_failing = Some(2);
+        assert_eq!(
+            too_close_cases(&waits),
+            "2 cases v6 passed every time now fail."
+        );
+        waits.update_check_failing = None;
+        assert_eq!(
+            too_close_cases(&waits),
+            "The update scored lower than v6, but not beyond chance, so it doesn't apply on its \
+             own."
+        );
+    }
+
+    /// E12 "Couldn't finish": an update whose check's trials never finished waits for the
+    /// person, says how many timed out and why that holds it, and offers Run check again and
+    /// Use the update anyway. The row says the same in a few words, as a problem.
+    #[test]
+    fn an_update_whose_check_couldnt_finish_waits_and_says_why() {
+        let mut waits = card(
+            summary(Some(86), Some(ChangeVerdict::Same), Vec::new()),
+            true,
+        );
+        waits.update_waiting = Some(engine::upstream::PauseReason::Unfinished);
+        waits.update_check_unfinished = Some(UnfinishedTrials {
+            count: 3,
+            how: HowUnfinished::TimedOut,
+        });
+        assert!(waits.needs_you());
+        let shown = callout(&waits).unwrap_or_else(|| panic!("the update waits for the person"));
+        // The callout reads its title and message as one sentence each.
+        assert_eq!(
+            format!("{}. {}", shown.title, shown.message),
+            "Update waits: 3 trials timed out. A trial that never finishes counts as failed, so \
+             the update doesn't apply on its own."
+        );
+        assert_eq!(
+            shown
+                .actions
+                .iter()
+                .map(CalloutAction::label)
+                .collect::<Vec<_>>(),
+            ["Run check again", "Use the update anyway"]
+        );
+        assert_eq!(status(&waits), "Update waits: 3 trials timed out");
+        assert_eq!(status_kind(&waits), StatusKind::Problem);
+        assert_eq!(
+            update_waits_unfinished(Some(UnfinishedTrials {
+                count: 1,
+                how: HowUnfinished::Stopped,
+            })),
+            "Update waits: 1 trial didn't finish"
+        );
+        assert_eq!(
+            update_waits_unfinished(None),
+            "Update waits: its check couldn't finish",
+            "the check is no longer the newest run"
+        );
     }
 
     /// While the eval can't be read its checks can't run, so they show but can't be turned on
@@ -2821,7 +3778,7 @@ pub(super) mod tests {
                 .checks
                 .enabled
         );
-        assert_eq!(quality_value(&unreadable), "90%");
+        assert_eq!(quality_value(&unreadable), "0 of 1 checks");
         assert_eq!(status(&unreadable), "Eval can't be read");
         let mut sourced = unreadable;
         sourced.from_source = true;
@@ -2877,8 +3834,10 @@ pub(super) mod tests {
                             1,
                         )
                     }),
+                    quality: Vec::new(),
                 })
                 .collect(),
+            loads: BTreeMap::new(),
             trial_stats: TrialStats::default(),
             context: engine::eval_reuse::RunContext::default(),
         };
@@ -2893,7 +3852,13 @@ pub(super) mod tests {
         let order: Vec<&str> = page.rows().map(|row| row.name.as_ref()).collect();
         assert_eq!(order, ["gamma", "Alpha", "beta", "zeta"]);
         assert_eq!(page.selected().map(ResourceId::as_str), Some("gamma"));
-        let picker: Vec<&str> = page.picker.iter().map(|row| row.name.as_ref()).collect();
+        assert_eq!(page.picker.suggested, [], "no skill was used this month");
+        let picker: Vec<&str> = page
+            .picker
+            .all
+            .iter()
+            .map(|row| row.name.as_ref())
+            .collect();
         assert_eq!(
             picker,
             ["Docx", "pdf", "seo-audit", "zeta"],
@@ -2901,7 +3866,7 @@ pub(super) mod tests {
              skill with no version has nothing to build on"
         );
         let matched = |query: &str| -> Vec<String> {
-            matching_rows(&page.picker, query)
+            matching_rows(&page.picker.all, query)
                 .iter()
                 .map(|row| row.name.to_string())
                 .collect()
@@ -2926,6 +3891,256 @@ pub(super) mod tests {
             ),
             EvalsPage::default()
         );
+    }
+
+    /// A skill without an eval whose head failed `failing` and passed every other check.
+    fn untested_skill(
+        name: &str,
+        failing: &[QualityCheck],
+    ) -> engine::eval_overview::UntestedSkill {
+        engine::eval_overview::UntestedSkill {
+            resource_id: ResourceId::try_new(name).unwrap_or_else(|error| panic!("{error:?}")),
+            name: name.to_owned(),
+            head: Some((
+                RevisionId::try_new(format!("sha256:{}", "c".repeat(64)))
+                    .unwrap_or_else(|error| panic!("{error:?}")),
+                1,
+            )),
+            quality: QualityCheck::ALL
+                .into_iter()
+                .map(|check| QualityResult {
+                    check,
+                    passed: !failing.contains(&check),
+                })
+                .collect(),
+        }
+    }
+
+    /// The picker for skills without an eval, each (name, loads this week and month, failed
+    /// checks), with Claude Code on haiku set up.
+    fn picker_for(skills: &[(&str, (u32, u32), &[QualityCheck])]) -> Picker {
+        let overview = EvalOverview {
+            untested: skills
+                .iter()
+                .map(|(name, _, failing)| untested_skill(name, failing))
+                .collect(),
+            loads: skills
+                .iter()
+                .filter(|(_, (_, month), _)| *month > 0)
+                .map(|(name, (week, month), _)| {
+                    (
+                        ResourceId::try_new(*name).unwrap_or_else(|error| panic!("{error:?}")),
+                        RecentLoads {
+                            week: *week,
+                            month: *month,
+                        },
+                    )
+                })
+                .collect(),
+            ..EvalOverview::default()
+        };
+        let claude = setup(&[(HarnessId::ClaudeCode, "haiku")]);
+        Rc::unwrap_or_clone(evals_page(&overview, None, 0, &claude, &PageRuns::idle()).picker)
+    }
+
+    fn lines(rows: &[PickerRow]) -> Vec<(&str, &str)> {
+        rows.iter()
+            .map(|row| (row.name.as_ref(), row.line.as_ref()))
+            .collect()
+    }
+
+    /// The lead line times a quick check of a drafted eval (5 + 5 + 3 cases) on the setup's
+    /// harnesses: the middle of the estimate's range, in whole minutes, to the nearest 5 from
+    /// 10. Before evals are set up it names no time.
+    #[test]
+    fn the_picker_lead_says_how_long_a_first_quick_check_takes() {
+        let skill = ResourceId::try_new("haiku").unwrap_or_else(|error| panic!("{error:?}"));
+        let claude = setup(&[(HarnessId::ClaudeCode, "haiku")]);
+        let none = TrialStats::default();
+        // Defaults: 580 s to 847.5 s, about 12 min in the middle.
+        assert_eq!(
+            picker_lead(&claude, &none, &skill),
+            "Pick a skill. Kitling drafts its cases, you check them, and a quick check gives a \
+             first result in about 10 minutes."
+        );
+        let four_at_once = RunSetup {
+            parallelism: engine::eval_estimate::Parallelism {
+                workers_per_harness: std::num::NonZeroU32::new(4)
+                    .unwrap_or_else(|| panic!("4 is not zero")),
+            },
+            ..setup(&[
+                (HarnessId::ClaudeCode, "haiku"),
+                (HarnessId::Codex, "gpt-5"),
+            ])
+        };
+        assert_eq!(
+            picker_lead(&four_at_once, &none, &skill),
+            "Pick a skill. Kitling drafts its cases, you check them, and a quick check gives a \
+             first result in about 3 minutes.",
+            "harnesses run side by side, four trials at once each"
+        );
+        let quick = TrialStats {
+            rows: [
+                TrialKind::ShouldLoad,
+                TrialKind::ShouldNotLoad,
+                TrialKind::Task,
+            ]
+            .into_iter()
+            .map(|kind| engine::eval_estimate::TrialStatsRow {
+                resource_id: ResourceId::try_new("other")
+                    .unwrap_or_else(|error| panic!("{error:?}")),
+                harness: HarnessId::ClaudeCode,
+                model: "haiku".to_owned(),
+                kind,
+                sums: engine::eval_estimate::TrialSums {
+                    trials: 10,
+                    duration_ms: 10_000,
+                    token_trials: 10,
+                    tokens: 10_000,
+                },
+            })
+            .collect(),
+        };
+        assert_eq!(
+            picker_lead(
+                &RunSetup {
+                    parallelism: four_at_once.parallelism,
+                    ..claude
+                },
+                &quick,
+                &skill
+            ),
+            "Pick a skill. Kitling drafts its cases, you check them, and a quick check gives a \
+             first result in about 1 minute.",
+            "measured in the Library; never under a minute"
+        );
+        assert_eq!(
+            picker_lead(&RunSetup::default(), &none, &skill),
+            "Pick a skill. Kitling drafts its cases, you check them, and a quick check gives a \
+             first result."
+        );
+    }
+
+    #[test]
+    fn usage_lines_say_how_often_a_skill_was_used_lately() {
+        let line = |week, month| usage_line(RecentLoads { week, month });
+        assert_eq!(line(41, 60), "Used 41 times this week");
+        assert_eq!(line(1, 4), "Used once this week");
+        assert_eq!(line(0, 7), "Used 7 times this month");
+        assert_eq!(line(0, 1), "Used once this month");
+        assert_eq!(line(0, 0), "Not used this month");
+    }
+
+    #[test]
+    fn a_failed_quality_check_reads_as_a_reason() {
+        assert_eq!(
+            QualityCheck::ALL.map(check_failure),
+            [
+                "Name isn't lowercase words joined by hyphens".to_owned(),
+                "Doesn't say what it does".to_owned(),
+                "Doesn't say when to use it".to_owned(),
+                "Description is too long for some AI harnesses".to_owned(),
+                "Description isn't in the third person".to_owned(),
+                format!("SKILL.md is over {MAX_SKILL_LINES} lines"),
+                "Long detail isn't in linked files".to_owned(),
+                "Links to a file it doesn't have".to_owned(),
+                "No worked example".to_owned(),
+                format!("Idle cost is over {MAX_IDLE_TOKENS} tokens"),
+            ]
+        );
+    }
+
+    /// Suggested: up to 3 skills used this month, the most used that fail a Quality check
+    /// first, filled with the most used others, shown most used first, each failing one with
+    /// its first failed check. All skills: the rest by name. Search filters both.
+    #[test]
+    fn the_picker_suggests_the_most_used_skills_that_fail_a_quality_check() {
+        let picker = picker_for(&[
+            ("api-design", (0, 0), &[QualityCheck::SaysWhen]),
+            ("agents-sdk", (3, 3), &[]),
+            (
+                "commit-message",
+                (41, 60),
+                &[QualityCheck::HasExample, QualityCheck::SaysWhen],
+            ),
+            ("sql-review", (9, 12), &[QualityCheck::HasExample]),
+            ("code-review", (27, 30), &[]),
+        ]);
+        assert_eq!(
+            lines(&picker.suggested),
+            [
+                (
+                    "commit-message",
+                    "Used 41 times this week · Doesn't say when to use it"
+                ),
+                ("code-review", "Used 27 times this week"),
+                ("sql-review", "Used 9 times this week · No worked example"),
+            ],
+            "two fail a check; the most used other fills the third place"
+        );
+        assert_eq!(
+            picker.suggested[0].label,
+            "commit-message, Used 41 times this week, Doesn't say when to use it"
+        );
+        assert_eq!(
+            lines(&picker.all),
+            [
+                ("agents-sdk", "Used 3 times this week"),
+                ("api-design", "Not used this month"),
+            ],
+            "a skill not used this month is never suggested, even when it fails a check"
+        );
+        assert_eq!(picker.all[1].label, "api-design, Not used this month");
+        assert_eq!(
+            picker.lead,
+            "Pick a skill. Kitling drafts its cases, you check them, and a quick check gives a \
+             first result in about 10 minutes."
+        );
+        let names = |rows: Vec<&PickerRow>| -> Vec<String> {
+            rows.iter().map(|row| row.name.to_string()).collect()
+        };
+        assert_eq!(
+            names(matching_rows(&picker.suggested, "REVIEW")),
+            ["code-review", "sql-review"]
+        );
+        assert_eq!(
+            names(matching_rows(&picker.all, "review")),
+            Vec::<String>::new()
+        );
+
+        let failing_first = picker_for(&[
+            ("most-used", (50, 50), &[]),
+            ("says-what", (5, 5), &[QualityCheck::SaysWhat]),
+            ("bad-name", (0, 9), &[QualityCheck::NameFormat]),
+            ("first-person", (0, 2), &[QualityCheck::ThirdPerson]),
+            ("no-example", (0, 1), &[QualityCheck::HasExample]),
+        ]);
+        assert_eq!(
+            lines(&failing_first.suggested),
+            [
+                (
+                    "says-what",
+                    "Used 5 times this week · Doesn't say what it does"
+                ),
+                (
+                    "bad-name",
+                    "Used 9 times this month · Name isn't lowercase words joined by hyphens"
+                ),
+                (
+                    "first-person",
+                    "Used 2 times this month · Description isn't in the third person"
+                ),
+            ],
+            "at most 3, failing a check before used more"
+        );
+        assert_eq!(
+            names(failing_first.all.iter().collect()),
+            ["most-used", "no-example"]
+        );
+
+        let unused = picker_for(&[("quiet", (0, 0), &[QualityCheck::SaysWhen])]);
+        assert_eq!(unused.suggested, []);
+        assert_eq!(lines(&unused.all), [("quiet", "Not used this month")]);
     }
 
     /// The inspector's footer and labels, read from the card once.
@@ -3185,5 +4400,94 @@ pub(super) mod tests {
                 cancel_label: format!("Cancel the queued run of {}", queued_card.name).into(),
             })
         );
+    }
+
+    /// Turning an automatic run on asks once what each run does and costs (E11): a quick check
+    /// of the cases the version in use passed every time, on the setup's models.
+    #[test]
+    fn turning_an_automatic_run_on_says_what_each_run_does_and_costs() {
+        let mut tested = card(summary(Some(86), None, Vec::new()), true);
+        tested.head_regression_cases = tested.cases.iter().map(|case| case.id.clone()).collect();
+        let claude = setup(&[(HarnessId::ClaudeCode, "sonnet")]);
+        let stats = TrialStats::default();
+        let on_save = automatic_run_ask(&tested, CheckKind::OnSave, &claude, &stats);
+        assert_eq!(on_save.title, "Run after each save");
+        assert_eq!(
+            on_save.does,
+            "Runs the cases v6 passed every time, as a quick check in Claude Code, sonnet."
+        );
+        assert_eq!(on_save.costs.as_deref(), Some(AUTOMATIC_RUN_COSTS));
+        let before = automatic_run_ask(&tested, CheckKind::BeforeUpdate, &claude, &stats);
+        assert_eq!(before.title, "Run before updates apply");
+        assert_eq!(
+            before.does,
+            "Runs the cases v6 passed every time on each incoming update, as a quick check in \
+             Claude Code, sonnet."
+        );
+        tested.head_regression_cases.clear();
+        assert_eq!(
+            automatic_run_ask(&tested, CheckKind::OnSave, &claude, &stats).does,
+            "Runs every case, as a quick check in Claude Code, sonnet."
+        );
+        assert_eq!(TURN_ON, "Turn on");
+    }
+
+    /// What [`automatic_run_ask`] estimates for [`card`]'s two cases with no trials timed yet.
+    const AUTOMATIC_RUN_COSTS: &str = "About 5 min and 75k tokens each time";
+
+    /// A run Kitling starts on its own says which version it checks: the save's (the head), or
+    /// the update's (the next one); the person's runs say Running.
+    #[gpui::test]
+    fn an_automatic_run_says_which_version_it_checks(cx: &mut gpui::TestAppContext) {
+        use crate::routes::evals::run_strip::tests::{live_run, shown};
+        use domain::eval_run::EvalTrigger;
+        let tested = card(summary(Some(86), None, Vec::new()), true);
+        let checked = |trigger, cx: &mut gpui::TestAppContext| {
+            let runs = shown(&tested, live_run(false), trigger, cx);
+            runs.read_with(cx, |runs, _| {
+                let run = runs.current().unwrap_or_else(|| panic!("a run is shown"));
+                let version = checked_version(&tested, run);
+                (
+                    version,
+                    crate::routes::evals::run_strip::running_row(
+                        run,
+                        version,
+                        4 * 60_000,
+                        chrono::FixedOffset::east_opt(0).unwrap_or_else(|| panic!("UTC")),
+                    ),
+                )
+            })
+        };
+        assert_eq!(
+            checked(EvalTrigger::OnSave, cx),
+            (Some(6), "Checking v6 · 4 min left".to_owned())
+        );
+        assert_eq!(
+            checked(EvalTrigger::BeforeUpdate, cx),
+            (Some(7), "Checking v7 · 4 min left".to_owned())
+        );
+        assert_eq!(
+            checked(EvalTrigger::Manual, cx),
+            (None, "Running · 4 min left".to_owned())
+        );
+    }
+
+    /// A before-update check that held its update says so in its one notification (E12).
+    #[test]
+    fn a_held_update_notifies_that_it_didnt_apply() {
+        let mut held = card(summary(Some(86), None, Vec::new()), true);
+        held.update_waiting = Some(engine::upstream::PauseReason::Regressed);
+        held.update_check_failing = Some(2);
+        assert_eq!(
+            finish_notification(&held),
+            (
+                "frontend-design: the update didn't apply".to_owned(),
+                "v7 fails 2 cases v6 passed.".to_owned()
+            )
+        );
+        held.update_waiting = Some(engine::upstream::PauseReason::TooClose);
+        let (title, body) = finish_notification(&held);
+        assert_eq!(title, "frontend-design: the update didn't apply");
+        assert!(body.starts_with("Too close to call. "), "{body}");
     }
 }

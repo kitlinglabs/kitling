@@ -36,7 +36,7 @@ pub enum HelperError {
     Folder(#[source] std::io::Error),
     #[error("couldn't start Claude Code: {0}")]
     Spawn(#[source] std::io::Error),
-    #[error("Claude Code didn't answer within {seconds}s")]
+    #[error("Claude Code didn't answer within {}", within(*seconds))]
     TimedOut { seconds: u64 },
     #[error("the question was cancelled")]
     Cancelled,
@@ -59,6 +59,15 @@ fn tail(stderr: &str) -> String {
     let trimmed = stderr.trim();
     let skip = trimmed.chars().count().saturating_sub(STDERR_TAIL_CHARS);
     trimmed.chars().skip(skip).collect()
+}
+
+/// "3 minutes", "1 minute", or "45 s" for a wait that isn't whole minutes.
+fn within(seconds: u64) -> String {
+    match (seconds / 60, seconds % 60) {
+        (1, 0) => "1 minute".to_owned(),
+        (minutes, 0) if minutes > 0 => format!("{minutes} minutes"),
+        _ => format!("{seconds} s"),
+    }
 }
 
 impl ClaudeHelper {
@@ -160,6 +169,22 @@ mod tests {
     use std::path::Path;
 
     use super::*;
+
+    #[test]
+    fn a_timeout_says_how_long_it_waited_in_words() {
+        assert_eq!(
+            HelperError::TimedOut { seconds: 180 }.to_string(),
+            "Claude Code didn't answer within 3 minutes"
+        );
+        assert_eq!(
+            HelperError::TimedOut { seconds: 60 }.to_string(),
+            "Claude Code didn't answer within 1 minute"
+        );
+        assert_eq!(
+            HelperError::TimedOut { seconds: 45 }.to_string(),
+            "Claude Code didn't answer within 45 s"
+        );
+    }
 
     /// A fake `claude` that records its arguments, then prints `answer`.
     fn fake_claude(folder: &Path, answer: &str) -> std::io::Result<ClaudeHelper> {

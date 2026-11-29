@@ -1230,15 +1230,31 @@ pub fn set_upstream_updates(
         FollowUpdates::Paused => {
             row.follow.paused.get_or_insert(PauseReason::Chosen);
         }
-        // A pause the user chose (or a version they went back to) stays theirs.
+        // A pause the user chose (or a version they went back to) stays theirs. A check's
+        // result held for the user goes back to checking (Run check again).
         FollowUpdates::HeldForCheck => {
-            if matches!(row.follow.paused, None | Some(PauseReason::Regressed)) {
+            if matches!(
+                row.follow.paused,
+                None | Some(
+                    PauseReason::Regressed | PauseReason::Unfinished | PauseReason::TooClose
+                )
+            ) {
                 row.follow.paused = Some(PauseReason::Checking);
             }
         }
         FollowUpdates::Regressed => {
             if matches!(row.follow.paused, None | Some(PauseReason::Checking)) {
                 row.follow.paused = Some(PauseReason::Regressed);
+            }
+        }
+        FollowUpdates::Unfinished => {
+            if matches!(row.follow.paused, None | Some(PauseReason::Checking)) {
+                row.follow.paused = Some(PauseReason::Unfinished);
+            }
+        }
+        FollowUpdates::TooClose => {
+            if matches!(row.follow.paused, None | Some(PauseReason::Checking)) {
+                row.follow.paused = Some(PauseReason::TooClose);
             }
         }
         FollowUpdates::Following => {
