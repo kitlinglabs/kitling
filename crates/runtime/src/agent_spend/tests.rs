@@ -146,17 +146,36 @@ fn spend_is_recorded_only_for_agents() -> TestResult {
 /// A skill with no earlier trials is estimated at the documented fallback per trial.
 #[test]
 fn a_skill_without_earlier_runs_is_estimated_at_the_fallback() -> TestResult {
+    use domain::eval_suite::{CaseId, TrialKind};
+    use domain::harness::HarnessId;
+    use engine::eval_estimate::{CaseShape, RunArms, WithoutSkill};
     let (_folder, runtime) = library()?;
-    let estimate = estimate(&runtime, &ResourceId::try_new("never-run")?, 12)?;
-    assert_eq!(
-        estimate,
-        SpendEstimate {
-            trials: 12,
-            tokens_per_trial: FALLBACK_TOKENS_PER_TRIAL,
-            from_earlier_runs: false,
-        }
+    let cases = (0..12)
+        .map(|index| {
+            Ok(CaseShape {
+                id: CaseId::try_new(format!("case-{index}"))?,
+                kind: TrialKind::ShouldLoad,
+                judge_calls: 0,
+            })
+        })
+        .collect::<Result<Vec<_>, domain::errors::ValidationError>>()?;
+    let work = PlannedWork::new(
+        &[(HarnessId::ClaudeCode, Some("haiku".to_owned()))],
+        RunArms {
+            versions: 1,
+            without_skill: WithoutSkill::Skipped,
+        },
+        &cases,
+        1,
     );
-    assert_eq!(estimate.tokens(), 12 * FALLBACK_TOKENS_PER_TRIAL);
+    let estimate = SpendEstimate::of(&estimate(
+        &runtime,
+        &ResourceId::try_new("never-run")?,
+        &work,
+    )?);
+    assert_eq!(estimate, SpendEstimate::at_fallback(12));
+    assert_eq!(estimate.tokens, 12 * FALLBACK_TOKENS_PER_TRIAL);
+    assert_eq!(estimate.tokens_per_trial(), FALLBACK_TOKENS_PER_TRIAL);
     Ok(())
 }
 
@@ -188,7 +207,11 @@ fn remaining_never_goes_below_zero() {
 #[test]
 fn the_budget_check_names_the_limit_a_run_goes_over() {
     let left = |tokens, usd_micros| SpendLeft { tokens, usd_micros };
-    let at = |trials| SpendEstimate::new(trials, Some(10_000));
+    let at = |trials: usize| SpendEstimate {
+        trials,
+        tokens: 10_000 * u64::try_from(trials).unwrap_or(u64::MAX),
+        from_earlier_runs: true,
+    };
     let cases = [
         // Fits the run and the day.
         (at(10), left(250_000, Some(1)), None),
@@ -215,7 +238,7 @@ fn the_budget_check_names_the_limit_a_run_goes_over() {
 /// and what is left.
 #[test]
 fn an_over_budget_run_waits_for_the_user() {
-    let estimate = SpendEstimate::new(3, None);
+    let estimate = SpendEstimate::at_fallback(3);
     let over = check_budget(
         &BUDGET,
         SpendLeft {

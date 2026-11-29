@@ -15,34 +15,12 @@ use serde_json::Value;
 
 use super::helper::{ClaudeHelper, HelperError};
 
-/// The model a judge runs on when the suite pins none for Claude Code.
-pub const DEFAULT_JUDGE_MODEL: &str = "haiku";
 /// How long a judge may take.
 const JUDGE_TIMEOUT: Duration = Duration::from_secs(120);
 /// The most of the trial's output a judge reads.
 const MAX_JUDGED_CHARS: usize = 16 * 1024;
 
 const SCHEMA: &str = r#"{"type":"object","properties":{"verdict":{"type":"string","enum":["pass","fail","unknown"]},"reason":{"type":"string"}},"required":["verdict","reason"]}"#;
-
-/// The judge for a run of `suite`: Claude Code, on the suite's pinned model or
-/// [`DEFAULT_JUDGE_MODEL`], when it is installed; `None` leaves `llm` graders ungraded.
-#[must_use]
-pub fn judge_setup(suite: &domain::eval_suite::EvalSuite, env: Env<'_>) -> Option<ClaudeHelper> {
-    let needs_judge = suite
-        .cases()
-        .iter()
-        .any(domain::eval_suite::EvalCase::is_model_judged);
-    if !needs_judge {
-        return None;
-    }
-    let model = suite
-        .pins()
-        .model_for(domain::harness::HarnessId::ClaudeCode)
-        .unwrap_or(DEFAULT_JUDGE_MODEL);
-    ClaudeHelper::probe(model, env)
-        .inspect_err(|error| tracing::warn!(%error, "no model judge: llm graders stay ungraded"))
-        .ok()
-}
 
 /// What the judge is shown: the last reply and the files the trial left, bounded.
 fn evidence(observation: &TrialObservation) -> String {

@@ -3,9 +3,9 @@
 //! ([`super::evals_presenters::EvalsPage`]); rendering formats nothing.
 
 use super::evals_presenters::{
-    self as copy, Callout, CalloutAction, EvalRow, EvalsPage, FailureGroup, HarnessGrid, Inspector,
-    PickerRow, RowGroup, ScoreTile, SheetAction, StatusKind, Tests, TryColumn, TryModel,
-    matching_rows,
+    self as copy, Callout, CalloutAction, EvalRow, EvalsPage, FailureGroup, FooterLine,
+    HarnessGrid, Inspector, PickerRow, RowGroup, ScoreTile, SheetAction, StatusKind, StoppedStrip,
+    Tests, TryColumn, TryModel, matching_rows,
 };
 use super::evals_view::{CheckKind, EVALS_CONTEXT, EvalsView, EvalsViewEvent, TRY_VIEWER_CONTEXT};
 use crate::actions::{
@@ -666,15 +666,20 @@ impl EvalsView {
             .into_any_element()
     }
 
-    /// The run in flight for the selected skill, or the last run's notice.
+    /// The run in flight for the selected skill, its stopped run, or the last run's notice.
     fn render_run_strip(&self, inspector: &Inspector, cx: &Context<Self>) -> Option<AnyElement> {
         let Some(run) = self
             .current_run(cx)
             .filter(|run| run.resource_id == inspector.resource_id)
         else {
+            if let Some(stopped) = &inspector.stopped {
+                return Some(self.render_stopped(stopped, cx));
+            }
+            // A finished run's "Took …" is already the line under its result.
             return self
                 .notice
                 .clone()
+                .filter(|notice| inspector.took.as_ref() != Some(notice))
                 .map(|notice| muted_line("evals-run-notice", notice, cx).into_any_element());
         };
         Some(
@@ -697,6 +702,33 @@ impl EvalsView {
         )
     }
 
+    /// A stopped run: how far it got, its counts so far, and Finish run.
+    fn render_stopped(&self, stopped: &StoppedStrip, cx: &Context<Self>) -> AnyElement {
+        v_flex()
+            .id("evals-run-stopped")
+            .gap_1()
+            .child(
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .flex_wrap()
+                    .child(text_line("evals-run-stopped-line", stopped.line.clone()))
+                    .child(
+                        app_button("evals-finish-run", ButtonRole::Primary)
+                            .label(stopped.finish.clone())
+                            .disabled(!self.can_run(cx))
+                            .on_click(cx.listener(|this, _, _, cx| this.finish_selected_run(cx))),
+                    ),
+            )
+            .children(
+                stopped
+                    .counts
+                    .clone()
+                    .map(|counts| muted_line("evals-run-stopped-counts", counts, cx)),
+            )
+            .into_any_element()
+    }
+
     fn render_headline(inspector: &Inspector, cx: &App) -> AnyElement {
         h_flex()
             .id("evals-headline")
@@ -713,12 +745,11 @@ impl EvalsView {
                     .flex_1()
                     .min_w_0()
                     .gap_1()
-                    .child(kind_status_line(
-                        "evals-status",
-                        inspector.status.clone(),
-                        inspector.kind,
-                        cx,
-                    ))
+                    .children(
+                        inspector.status.clone().map(|status| {
+                            kind_status_line("evals-status", status, inspector.kind, cx)
+                        }),
+                    )
                     .child(
                         div()
                             .id("evals-headline-text")
@@ -1118,7 +1149,7 @@ impl EvalsView {
             .into_any_element()
     }
 
-    fn render_footer(lines: &[SharedString], cx: &App) -> AnyElement {
+    fn render_footer(lines: &[FooterLine], cx: &App) -> AnyElement {
         v_flex()
             .id("evals-footer")
             .gap_1()
@@ -1126,10 +1157,31 @@ impl EvalsView {
             .border_t_1()
             .border_color(cx.theme().border)
             .children(
-                lines.iter().enumerate().map(|(index, line)| {
-                    muted_line(("evals-footer-line", index), line.clone(), cx)
-                }),
+                lines
+                    .iter()
+                    .enumerate()
+                    .map(|(index, line)| Self::render_footer_line(index, line, cx)),
             )
+            .into_any_element()
+    }
+
+    /// One footer line, read as one label. A line in parts wraps between its parts, each part
+    /// staying whole while it fits the width.
+    fn render_footer_line(index: usize, line: &FooterLine, cx: &App) -> AnyElement {
+        let id = ("evals-footer-line", index);
+        if let [whole] = line.parts.as_slice() {
+            return muted_line(id, whole.clone(), cx).into_any_element();
+        }
+        h_flex()
+            .id(id)
+            .test_support()
+            .role(Role::Label)
+            .aria_label(line.text.clone())
+            .flex_wrap()
+            .gap_x_1()
+            .text_sm()
+            .text_color(cx.theme().muted_foreground)
+            .children(line.parts.iter().map(|part| div().child(part.clone())))
             .into_any_element()
     }
 
@@ -1353,6 +1405,12 @@ impl EvalsView {
         );
         body.extend(
             inspector
+                .took
+                .clone()
+                .map(|took| muted_line("evals-took", took, cx).into_any_element()),
+        );
+        body.extend(
+            inspector
                 .grid
                 .as_ref()
                 .map(|grid| Self::render_grid(grid, cx)),
@@ -1436,6 +1494,10 @@ impl EvalsView {
             )
             .into_any_element();
         }
+        // Not set up: Set up evals comes first, whichever way the person came in.
+        if let Some((setup, _)) = &self.setup {
+            return setup.clone().into_any_element();
+        }
         let Some(page) = self.page.clone() else {
             if let Some(error) = self.error.clone() {
                 return v_flex()
@@ -1489,6 +1551,7 @@ impl EvalsView {
 
 impl Render for EvalsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_setup(cx);
         if self
             .page
             .as_ref()

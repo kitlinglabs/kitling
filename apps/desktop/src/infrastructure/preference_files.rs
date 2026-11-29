@@ -1,6 +1,7 @@
 //! The production preference port: the preference files in the per-user support directory and
 //! the login `LaunchAgent`, under whatever `HOME` the process has (the verify sandbox's own).
 
+use runtime::preferences::eval_setup::EvalSetup;
 use runtime::preferences::{
     AgentEvalSettings, AgentWritePolicy, PreferenceError, SetupPreferences, WindowFrame,
 };
@@ -34,6 +35,14 @@ impl PreferenceStore for PreferenceFiles {
 
     fn save_agent_eval_settings(&self, settings: AgentEvalSettings) -> Result<(), String> {
         runtime::preferences::save_agent_eval_settings(settings).map_err(|error| copy(&error))
+    }
+
+    fn load_eval_setup(&self) -> Option<EvalSetup> {
+        runtime::preferences::eval_setup::load_eval_setup()
+    }
+
+    fn save_eval_setup(&self, setup: &EvalSetup) -> Result<(), String> {
+        runtime::preferences::eval_setup::save_eval_setup(setup).map_err(|error| copy(&error))
     }
 
     fn load_daily_update_checks(&self) -> bool {

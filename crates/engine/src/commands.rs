@@ -363,8 +363,9 @@ library_commands! {
             resource_id: Option<ResourceId>,
             limit: usize,
         } => InteractiveRead, EvalRuns;
-        /// Reads each skill's newest recorded arm per (arm, harness), for the Evals overview.
-        ReadEvalLatestArms {} => InteractiveRead, EvalLatestArms;
+        /// Reads each skill's newest trials per (arm, harness, case) and its newest run, for the
+        /// Evals overview.
+        ReadEvalLatestResults {} => InteractiveRead, EvalLatestResults;
         /// Lists every skill for the Evals page, with their versions.
         ReadEvalSkills {} => InteractiveRead, EvalSkills;
         /// Reads one Revision with its verified bytes, to deliver into a trial home.
@@ -379,8 +380,16 @@ library_commands! {
             resource_id: ResourceId,
             checks: crate::eval_records::EvalChecks,
         } => SerializedWrite, EvalChecksRecorded;
-        /// Records one finished eval run and keeps its bounded transcripts.
-        RecordEvalRun { record: Box<crate::eval_records::EvalRunRecord> } => SerializedWrite, EvalRunRecorded;
+        /// Records a run as it starts (`running`), with the trials it plans.
+        BeginEvalRun { begin: Box<crate::eval_records::EvalRunBegin> } => SerializedWrite, EvalRunBegun;
+        /// Records one finished trial of a running run with its arm and bounded transcript,
+        /// releasing the transcripts of that cell's older runs.
+        RecordEvalTrial { trial: Box<crate::eval_records::EvalTrialWrite> } => SerializedWrite, EvalTrialRecorded;
+        /// Records how a running run ended; a run that recorded no trial is removed.
+        FinishEvalRun { end: crate::eval_records::EvalRunEnd } => SerializedWrite, EvalRunEnded;
+        /// Marks each of `runs` still `running` as `interrupted`: runs found running that no
+        /// eval lane runs, cut short by a quit or crash. One that recorded no trial is removed.
+        InterruptEvalRuns { runs: Vec<domain::eval_run::EvalRunId> } => SerializedWrite, EvalRunsInterrupted;
         /// Deletes every eval result and transcript; the user's check choices stay.
         ClearEvalResults {} => SerializedWrite, EvalResultsCleared;
         /// Reads what agent-started eval runs spent on one local day (`YYYY-MM-DD`), all agents
@@ -391,9 +400,12 @@ library_commands! {
         RecordAgentEvalSpend {
             entry: crate::eval_records::AgentEvalSpendEntry,
         } => SerializedWrite, AgentEvalSpendRecorded;
-        /// Reads the tokens one trial of `resource_id` used on average in its recent runs, or
-        /// `None` when no trial reported tokens.
-        ReadEvalTokensPerTrial { resource_id: ResourceId } => InteractiveRead, EvalTokensPerTrial;
+        /// Reads every skill's measured trials (infrastructure failures left out), grouped by
+        /// harness, model and kind of trial: what run estimates are made from.
+        ReadEvalTrialStats {} => InteractiveRead, EvalTrialStats;
+        /// Reads the models each harness's sessions ran on, recent first, and the harness with
+        /// the most sessions started at or after `since_ms` (Unix milliseconds).
+        ReadHarnessModelsSeen { since_ms: i64 } => InteractiveRead, HarnessModelsSeen;
         /// Reads one trial's kept transcript, or `None` when the Library no longer keeps it.
         ReadEvalTranscript {
             trial: crate::eval_records::TrialAddress,
@@ -484,18 +496,26 @@ library_commands! {
         EvalChecksRecorded {};
         /// Eval runs, newest first.
         EvalRuns { runs: Vec<crate::eval_records::EvalRunRecord> };
-        /// Each skill's newest recorded arm per (arm, harness).
-        EvalLatestArms { arms: Vec<crate::eval_records::LatestEvalArm> };
-        /// An eval run was recorded.
-        EvalRunRecorded { run_id: domain::eval_run::EvalRunId };
+        /// Each skill's newest trials per cell, and its newest run.
+        EvalLatestResults { results: crate::eval_records::LatestEvalResults };
+        /// A run was recorded as running.
+        EvalRunBegun { run_id: domain::eval_run::EvalRunId };
+        /// A trial was recorded.
+        EvalTrialRecorded {};
+        /// A run's end was recorded.
+        EvalRunEnded {};
+        /// Runs found still running were marked interrupted.
+        EvalRunsInterrupted { interrupted: usize };
         /// Eval results were cleared.
         EvalResultsCleared { removed: usize };
         /// What agent-started eval runs spent on one day.
         AgentEvalSpend { spent: crate::eval_records::AgentEvalSpend };
         /// An agent-started run's spend was recorded.
         AgentEvalSpendRecorded {};
-        /// Tokens per trial of one skill's recent runs, when any reported tokens.
-        EvalTokensPerTrial { tokens: Option<u64> };
+        /// Every skill's measured trials, grouped.
+        EvalTrialStats { stats: crate::eval_estimate::TrialStats };
+        /// The models each harness's sessions ran on, and the harness used most.
+        HarnessModelsSeen { seen: crate::insights::models_seen::HarnessModelsSeen };
         /// One trial's transcript bytes, when kept.
         EvalTranscript { transcript: Option<Vec<u8>> };
         /// A serialized mutation completed for the current generation.
@@ -953,11 +973,10 @@ fn execute_application<B: LibraryBackend>(
                 |runs| ExecutionResult::EvalRuns { runs },
             )
         }
-        LibraryCommand::ReadEvalLatestArms { .. } => {
-            completed(backend.read_eval_latest_arms(library, operation), |arms| {
-                ExecutionResult::EvalLatestArms { arms }
-            })
-        }
+        LibraryCommand::ReadEvalLatestResults { .. } => completed(
+            backend.read_eval_latest_results(library, operation),
+            |results| ExecutionResult::EvalLatestResults { results },
+        ),
         LibraryCommand::ReadEvalSkills { .. } => {
             completed(backend.read_eval_skills(library, operation), |skills| {
                 ExecutionResult::EvalSkills { skills }
@@ -987,17 +1006,37 @@ fn execute_application<B: LibraryBackend>(
             backend.set_eval_checks(library, &resource_id, &checks, operation),
             |()| ExecutionResult::EvalChecksRecorded {},
         ),
-        LibraryCommand::RecordEvalRun { record, .. } => {
-            // The one place a run is validated: storage writes what passes.
-            record
+        // Runs, trials and ends are validated here, once; storage checks each against its run.
+        LibraryCommand::BeginEvalRun { begin, .. } => {
+            begin
                 .validate()
                 .map_err(|error| ExecutionError::Invalid(error.to_string()))?;
-            let run_id = record.run_id.clone();
+            let run_id = begin.run_id.clone();
             completed(
-                backend.record_eval_run(library, &record, operation),
-                move |()| ExecutionResult::EvalRunRecorded { run_id },
+                backend.begin_eval_run(library, &begin, operation),
+                move |()| ExecutionResult::EvalRunBegun { run_id },
             )
         }
+        LibraryCommand::RecordEvalTrial { trial, .. } => {
+            trial
+                .validate()
+                .map_err(|error| ExecutionError::Invalid(error.to_string()))?;
+            completed(
+                backend.record_eval_trial(library, &trial, operation),
+                |()| ExecutionResult::EvalTrialRecorded {},
+            )
+        }
+        LibraryCommand::FinishEvalRun { end, .. } => {
+            end.validate()
+                .map_err(|error| ExecutionError::Invalid(error.to_string()))?;
+            completed(backend.finish_eval_run(library, &end, operation), |()| {
+                ExecutionResult::EvalRunEnded {}
+            })
+        }
+        LibraryCommand::InterruptEvalRuns { runs, .. } => completed(
+            backend.interrupt_eval_runs(library, &runs, operation),
+            |interrupted| ExecutionResult::EvalRunsInterrupted { interrupted },
+        ),
         LibraryCommand::ClearEvalResults { .. } => {
             completed(backend.clear_eval_results(library, operation), |removed| {
                 ExecutionResult::EvalResultsCleared { removed }
@@ -1011,9 +1050,14 @@ fn execute_application<B: LibraryBackend>(
             backend.record_agent_eval_spend(library, &entry, operation),
             |()| ExecutionResult::AgentEvalSpendRecorded {},
         ),
-        LibraryCommand::ReadEvalTokensPerTrial { resource_id, .. } => completed(
-            backend.read_eval_tokens_per_trial(library, &resource_id, operation),
-            |tokens| ExecutionResult::EvalTokensPerTrial { tokens },
+        LibraryCommand::ReadEvalTrialStats { .. } => {
+            completed(backend.read_eval_trial_stats(library, operation), |stats| {
+                ExecutionResult::EvalTrialStats { stats }
+            })
+        }
+        LibraryCommand::ReadHarnessModelsSeen { since_ms, .. } => completed(
+            backend.read_harness_models_seen(library, since_ms, operation),
+            |seen| ExecutionResult::HarnessModelsSeen { seen },
         ),
         LibraryCommand::ReadEvalTranscript { trial, .. } => completed(
             backend.read_eval_transcript(library, &trial, operation),

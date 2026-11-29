@@ -1,16 +1,33 @@
-//! Eval runs: recorded whole, read back exactly, transcripts kept only for the newest run of
-//! each case, and cleared without touching anything else.
+//! Eval runs: recorded as they go (begun, each trial, ended), read back exactly, transcripts
+//! kept only for the newest run of each case, interrupted when found still running, and
+//! cleared without touching anything else.
 
 use super::*;
 use domain::eval_result::{Arm, GraderFailure, TrialMetrics, TrialOutcome};
 use domain::eval_run::{EvalRunId, EvalRunStatus, EvalTrigger, TryStepKind};
-use domain::eval_suite::{CaseId, SuiteDigest};
+use domain::eval_suite::{CaseDigest, CaseId, DeliveredDigest, SuiteDigest, TrialKind};
 use domain::harness::HarnessId;
 use domain::revision::RevisionOrigin;
 use engine::eval_records::{EvalArmRecord, EvalRunRecord, EvalTrialRecord, Transcript};
 
 fn run_id(value: &str) -> EvalRunId {
     EvalRunId::try_new(value).unwrap_or_else(|error| panic!("{error:?}: valid run id"))
+}
+
+/// Records `run` as the runtime does, all at once: begun planning its trials, each trial, then
+/// its status.
+fn record(store: &mut LibraryStore, run: &EvalRunRecord) -> Result<(), LibraryError> {
+    let planned = run
+        .arms
+        .iter()
+        .flat_map(crate::library_store::evals::planned_of)
+        .collect();
+    store.record_whole_eval_run(run, planned)
+}
+
+fn case_digest() -> CaseDigest {
+    CaseDigest::try_new(format!("sha256:{}", "c".repeat(64)))
+        .unwrap_or_else(|error| panic!("{error:?}: valid case digest"))
 }
 
 fn run(resource_id: &ResourceId, run_id: &str, started_at_ms: i64) -> EvalRunRecord {
@@ -21,6 +38,7 @@ fn run(resource_id: &ResourceId, run_id: &str, started_at_ms: i64) -> EvalRunRec
     let trial = |trial_no: u32, outcome: TrialOutcome| EvalTrialRecord {
         case_id: CaseId::try_new("asks")
             .unwrap_or_else(|error| panic!("{error:?}: {}", "valid case id")),
+        kind: TrialKind::Task,
         trial_no,
         outcome,
         metrics: TrialMetrics {
@@ -35,6 +53,9 @@ fn run(resource_id: &ResourceId, run_id: &str, started_at_ms: i64) -> EvalRunRec
             text: "npm test".to_owned(),
             exit_code: Some(1),
         }],
+        case_digest: case_digest(),
+        model: Some("claude-haiku-4-5".to_owned()),
+        judge_model: None,
     };
     EvalRunRecord {
         run_id: self::run_id(run_id),
@@ -51,6 +72,7 @@ fn run(resource_id: &ResourceId, run_id: &str, started_at_ms: i64) -> EvalRunRec
             harness_version: "2.1.330".to_owned(),
             suite_digest: SuiteDigest::try_new(format!("sha256:{}", "b".repeat(64)))
                 .unwrap_or_else(|error| panic!("{error:?}: valid suite digest")),
+            delivered_digest: DeliveredDigest::nothing(),
             trials: vec![
                 trial(1, TrialOutcome::Pass),
                 trial(
@@ -79,7 +101,7 @@ fn an_agent_run_reads_back_with_the_agent_that_started_it() -> Result<(), Box<dy
         started_by: Some("agent:claude-code".to_owned()),
         ..run(&resource_id, "agent-run", 1_000)
     };
-    store.record_eval_run(&agent)?;
+    record(&mut store, &agent)?;
     let read = store.eval_runs(Some(&resource_id), 10)?;
     assert_eq!(
         read.iter()
@@ -99,7 +121,7 @@ fn eval_runs_round_trip_and_keep_only_the_newest_transcripts()
     let mut store = LibraryStore::open(root.path())?;
 
     let first = run(&resource_id, "run-1", 1_000);
-    store.record_eval_run(&first)?;
+    record(&mut store, &first)?;
     let read = store.eval_runs(Some(&resource_id), 10)?;
     assert_eq!(read.len(), 1);
     let arm = &read[0].arms[0];
@@ -125,7 +147,7 @@ fn eval_runs_round_trip_and_keep_only_the_newest_transcripts()
         Some(b"{\"trial\":1}\n".to_vec())
     );
 
-    store.record_eval_run(&run(&resource_id, "run-2", 2_000))?;
+    record(&mut store, &run(&resource_id, "run-2", 2_000))?;
     let read = store.eval_runs(Some(&resource_id), 10)?;
     assert_eq!(
         read.iter()
@@ -153,24 +175,197 @@ fn eval_runs_round_trip_and_keep_only_the_newest_transcripts()
     Ok(())
 }
 
+/// What `run`'s first arm stores for each of its trials.
+fn trial_write(
+    run: &EvalRunRecord,
+    trial: usize,
+    ended_at_ms: i64,
+) -> engine::eval_records::EvalTrialWrite {
+    let arm = &run.arms[0];
+    engine::eval_records::EvalTrialWrite {
+        run_id: run.run_id.clone(),
+        ended_at_ms,
+        arm: engine::eval_records::EvalArmKey {
+            arm: arm.arm.clone(),
+            harness: arm.harness,
+            model: arm.model.clone(),
+            harness_version: arm.harness_version.clone(),
+            suite_digest: arm.suite_digest.clone(),
+            delivered_digest: arm.delivered_digest.clone(),
+        },
+        trial: arm.trials[trial].clone(),
+    }
+}
+
+fn begin_of(run: &EvalRunRecord) -> engine::eval_records::EvalRunBegin {
+    engine::eval_records::EvalRunBegin {
+        run_id: run.run_id.clone(),
+        resource_id: run.resource_id.clone(),
+        started_at_ms: run.started_at_ms,
+        trigger: run.trigger,
+        started_by: run.started_by.clone(),
+        planned: crate::library_store::evals::planned_of(&run.arms[0]),
+    }
+}
+
 #[test]
-fn a_run_that_cannot_be_recorded_leaves_no_transcripts() -> Result<(), Box<dyn std::error::Error>> {
+fn a_run_is_recorded_as_it_goes_and_ends_once() -> Result<(), Box<dyn std::error::Error>> {
     let root = tempdir()?;
+    let resource = create_test_resource(root.path(), skill_input("Haiku", "# Haiku\n"))?;
+    let resource_id = ResourceId::try_new(resource.id.clone())?;
+    let mut store = LibraryStore::open(root.path())?;
+    let run = run(&resource_id, "run-1", 1_000);
+    store.begin_eval_run(&begin_of(&run))?;
+    let started = store.eval_latest_results()?;
+    assert_eq!(
+        (
+            started.runs[0].status,
+            started.runs[0].recorded,
+            started.runs[0].planned.len()
+        ),
+        (EvalRunStatus::Running, 0, 2),
+        "a run is recorded running before any trial ends"
+    );
+
+    store.record_eval_trial(&trial_write(&run, 0, 1_004))?;
+    let read = store.eval_runs(Some(&resource_id), 10)?;
+    assert_eq!(
+        (
+            read[0].status,
+            read[0].finished_at_ms,
+            read[0].arms[0].trials.len()
+        ),
+        (EvalRunStatus::Running, 1_004, 1),
+        "each trial is stored as it ends; a running run's finish is its newest trial's"
+    );
+    assert_eq!(read[0].arms[0].trials[0], {
+        let mut stored = run.arms[0].trials[0].clone();
+        stored.transcript = Transcript::Kept;
+        stored
+    });
+    assert_eq!(read[0].arms[0].delivered_digest, DeliveredDigest::nothing());
+
+    let end = |status| engine::eval_records::EvalRunEnd {
+        run_id: run.run_id.clone(),
+        finished_at_ms: 1_010,
+        status,
+    };
+    store.finish_eval_run(&end(EvalRunStatus::Cancelled))?;
+    let read = store.eval_runs(Some(&resource_id), 10)?;
+    assert_eq!(
+        (
+            read[0].status,
+            read[0].finished_at_ms,
+            read[0].arms[0].trials.len()
+        ),
+        (EvalRunStatus::Cancelled, 1_010, 1),
+        "a cancelled run keeps the trials it finished"
+    );
+    assert!(matches!(
+        store.finish_eval_run(&end(EvalRunStatus::Done)),
+        Err(LibraryError::Invalid(_))
+    ));
+    assert!(matches!(
+        store.record_eval_trial(&trial_write(&run, 1, 1_011)),
+        Err(LibraryError::Invalid(_))
+    ));
+    Ok(())
+}
+
+#[test]
+fn a_run_that_never_ended_is_interrupted_with_its_trials_and_an_empty_one_goes()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = tempdir()?;
+    let resource = create_test_resource(root.path(), skill_input("Haiku", "# Haiku\n"))?;
+    let resource_id = ResourceId::try_new(resource.id.clone())?;
+    let quit = run(&resource_id, "quit", 1_000);
+    let empty = run(&resource_id, "empty", 2_000);
+    let live = run(&resource_id, "live", 3_000);
+    {
+        let mut store = LibraryStore::open(root.path())?;
+        store.begin_eval_run(&begin_of(&quit))?;
+        store.record_eval_trial(&trial_write(&quit, 0, 1_001))?;
+        store.begin_eval_run(&begin_of(&empty))?;
+        store.begin_eval_run(&begin_of(&live))?;
+        store.record_eval_trial(&trial_write(&live, 0, 3_001))?;
+    }
+    // The app quit; it opens the Library again while running `live`, and finds the rest stale.
+    let mut store = LibraryStore::open(root.path())?;
+    let running = store.eval_latest_results()?.running;
+    assert_eq!(
+        running.iter().map(EvalRunId::as_str).collect::<Vec<_>>(),
+        ["empty", "live", "quit"]
+    );
+    let stale: Vec<EvalRunId> = running
+        .into_iter()
+        .filter(|run_id| *run_id != live.run_id)
+        .collect();
+    assert_eq!(store.interrupt_eval_runs(&stale)?, 1);
+    let statuses: Vec<(String, EvalRunStatus, usize)> = store
+        .eval_runs(Some(&resource_id), 10)?
+        .into_iter()
+        .map(|run| {
+            let trials = run.arms.iter().map(|arm| arm.trials.len()).sum();
+            (run.run_id.as_str().to_owned(), run.status, trials)
+        })
+        .collect();
+    assert_eq!(
+        statuses,
+        [
+            ("live".to_owned(), EvalRunStatus::Running, 1),
+            ("quit".to_owned(), EvalRunStatus::Interrupted, 1),
+        ],
+        "the empty run measured nothing and is gone"
+    );
+    let latest = store.eval_latest_results()?;
+    assert_eq!(
+        latest.arms.len(),
+        1,
+        "the live run is the newest of the cell"
+    );
+    assert_eq!(latest.running, std::slice::from_ref(&live.run_id));
+    assert_eq!(
+        store.interrupt_eval_runs(&stale)?,
+        0,
+        "an interrupted run stays so"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_trial_that_cannot_be_recorded_leaves_no_transcript() -> Result<(), Box<dyn std::error::Error>>
+{
+    let root = tempdir()?;
+    let resource = create_test_resource(root.path(), skill_input("Haiku", "# Haiku\n"))?;
+    let resource_id = ResourceId::try_new(resource.id.clone())?;
     let mut store = LibraryStore::open(root.path())?;
     let unknown = ResourceId::try_new("no-such-skill")?;
     assert!(
         matches!(
-            store.record_eval_run(&run(&unknown, "orphan", 1_000)),
+            store.begin_eval_run(&begin_of(&run(&unknown, "orphan", 1_000))),
             Err(LibraryError::Sqlite { .. })
         ),
         "a run of an unknown Resource is refused by its foreign key"
     );
-    assert!(store.eval_runs(None, 10)?.is_empty());
+    let run = run(&resource_id, "run-1", 1_000);
+    store.begin_eval_run(&begin_of(&run))?;
+    store.record_eval_trial(&trial_write(&run, 0, 1_001))?;
+    assert!(
+        matches!(
+            store.record_eval_trial(&trial_write(&run, 0, 1_002)),
+            Err(LibraryError::Sqlite { .. })
+        ),
+        "the same trial twice is refused by its key"
+    );
     assert_eq!(
         fs::read_dir(root.path().join("eval-transcripts"))?.count(),
-        0,
-        "the files written for it are removed"
+        1,
+        "the file written for the refused trial is removed"
     );
+    assert!(matches!(
+        store.record_eval_trial(&trial_write(&run, 1, 999)),
+        Err(LibraryError::Invalid(_))
+    ));
     Ok(())
 }
 
@@ -180,16 +375,16 @@ fn recording_a_run_sweeps_transcripts_no_trial_names() -> Result<(), Box<dyn std
     let resource = create_test_resource(root.path(), skill_input("Haiku", "# Haiku\n"))?;
     let resource_id = ResourceId::try_new(resource.id.clone())?;
     let mut store = LibraryStore::open(root.path())?;
-    store.record_eval_run(&run(&resource_id, "run-1", 1_000))?;
-    // A crash between writing a run's files and committing its rows leaves them behind.
+    record(&mut store, &run(&resource_id, "run-1", 1_000))?;
+    // A crash between writing a trial's file and committing its row leaves it behind.
     let folder = root.path().join("eval-transcripts");
-    fs::write(folder.join("crashed-0-0.jsonl"), b"{}\n")?;
-    store.record_eval_run(&run(&resource_id, "run-2", 2_000))?;
+    fs::write(folder.join("crashed-0.jsonl"), b"{}\n")?;
+    record(&mut store, &run(&resource_id, "run-2", 2_000))?;
     let mut left: Vec<String> = fs::read_dir(&folder)?
         .map(|entry| entry.map(|entry| entry.file_name().to_string_lossy().into_owned()))
         .collect::<Result<_, _>>()?;
     left.sort();
-    assert_eq!(left, ["run-2-0-0.jsonl", "run-2-0-1.jsonl"]);
+    assert_eq!(left, ["run-2-0.jsonl", "run-2-1.jsonl"]);
     Ok(())
 }
 
@@ -205,7 +400,7 @@ fn eval_skills_list_skills_with_runs_and_their_versions() -> Result<(), Box<dyn 
         "no suite and no runs: not listed"
     );
 
-    store.record_eval_run(&run(&resource_id, "run-1", 1_000))?;
+    record(&mut store, &run(&resource_id, "run-1", 1_000))?;
     let skills = store.eval_skills()?;
     assert_eq!(skills.len(), 1);
     assert!(!skills[0].has_suite);
@@ -347,6 +542,7 @@ fn arm_record(
                 EvalTrialRecord {
                     case_id: CaseId::try_new(*case)
                         .unwrap_or_else(|error| panic!("{error:?}: valid case id")),
+                    kind: TrialKind::Task,
                     trial_no,
                     outcome: if *passed {
                         TrialOutcome::Pass
@@ -376,6 +572,9 @@ fn arm_record(
                             exit_code: Some(i32::from(!*passed)),
                         },
                     ],
+                    case_digest: case_digest(),
+                    model: Some(format!("{}-model", harness.wire_value())),
+                    judge_model: None,
                 }
             })
         })
@@ -387,6 +586,7 @@ fn arm_record(
         harness_version: "1.0.0".to_owned(),
         suite_digest: SuiteDigest::try_new(format!("sha256:{}", "b".repeat(64)))
             .unwrap_or_else(|error| panic!("{error:?}: valid suite digest")),
+        delivered_digest: DeliveredDigest::nothing(),
         trials,
     }
 }
@@ -514,7 +714,7 @@ fn eval_runs_read_back_every_run_arm_and_trial_in_order() -> Result<(), Box<dyn 
     let (alpha, beta, runs) = several_runs(root.path())?;
     let mut store = LibraryStore::open(root.path())?;
     for run in &runs {
-        store.record_eval_run(run)?;
+        record(&mut store, run)?;
     }
     let newest_first: Vec<EvalRunRecord> = runs.iter().rev().map(as_read).collect();
     assert_eq!(store.eval_runs(None, 10)?, newest_first);
@@ -533,7 +733,7 @@ fn steps_are_stored_as_the_same_json() -> Result<(), Box<dyn std::error::Error>>
     let resource = create_test_resource(root.path(), skill_input("Haiku", "# Haiku\n"))?;
     let resource_id = ResourceId::try_new(resource.id.clone())?;
     let mut store = LibraryStore::open(root.path())?;
-    store.record_eval_run(&run(&resource_id, "run-1", 1_000))?;
+    record(&mut store, &run(&resource_id, "run-1", 1_000))?;
     let stored: String = store.connection.query_row(
         "SELECT steps_json FROM eval_trials WHERE run_id = 'run-1' AND trial_no = 1",
         [],
@@ -618,7 +818,7 @@ fn eval_skills_list_each_skill_with_its_versions_checks_and_waiting_update()
     let alpha_v2 = first_head(&alpha)?;
     let mut store = LibraryStore::open(root.path())?;
     for run in runs.iter().filter(|run| run.resource_id == beta) {
-        store.record_eval_run(run)?;
+        record(&mut store, run)?;
     }
     let alpha_checks = EvalChecks {
         on_save: CheckSwitch::On,
@@ -709,33 +909,39 @@ fn a_skill_keeps_its_card_however_many_newer_runs_other_skills_have()
         ))
     };
     let (quiet_head, busy_head) = (head(&quiet, &store)?, head(&busy, &store)?);
-    store.record_eval_run(&run_of(
-        &quiet,
-        "quiet-1",
-        1_000,
-        vec![arm_record(
-            quiet_head,
-            HarnessId::ClaudeCode,
-            &[("asks", &[true])],
-            false,
-        )],
-    ))?;
-    for index in 0..250 {
-        store.record_eval_run(&run_of(
-            &busy,
-            &format!("busy-{index}"),
-            2_000 + index,
+    record(
+        &mut store,
+        &run_of(
+            &quiet,
+            "quiet-1",
+            1_000,
             vec![arm_record(
-                busy_head.clone(),
+                quiet_head,
                 HarnessId::ClaudeCode,
-                &[("asks", &[false])],
+                &[("asks", &[true])],
                 false,
             )],
-        ))?;
+        ),
+    )?;
+    for index in 0..250 {
+        record(
+            &mut store,
+            &run_of(
+                &busy,
+                &format!("busy-{index}"),
+                2_000 + index,
+                vec![arm_record(
+                    busy_head.clone(),
+                    HarnessId::ClaudeCode,
+                    &[("asks", &[false])],
+                    false,
+                )],
+            ),
+        )?;
     }
     let overview = build_overview(
         &store.eval_skills()?,
-        &store.eval_latest_arms()?,
+        &store.eval_latest_results()?,
         &BTreeMap::new(),
         &BTreeMap::new(),
     );
@@ -765,7 +971,7 @@ fn the_newest_arms_build_the_same_overview_as_every_run() -> Result<(), Box<dyn 
     let (alpha, _, runs) = several_runs(root.path())?;
     let mut store = LibraryStore::open(root.path())?;
     for run in &runs {
-        store.record_eval_run(run)?;
+        record(&mut store, run)?;
     }
     // A later run of Alpha's head that finished first, so finish order isn't start order.
     let mut early = run_of(
@@ -780,7 +986,7 @@ fn the_newest_arms_build_the_same_overview_as_every_run() -> Result<(), Box<dyn 
         )],
     );
     early.finished_at_ms = 2_002;
-    store.record_eval_run(&early)?;
+    record(&mut store, &early)?;
     let every_arm: Vec<LatestEvalArm> = store
         .eval_runs(None, 10)?
         .into_iter()
@@ -789,12 +995,14 @@ fn the_newest_arms_build_the_same_overview_as_every_run() -> Result<(), Box<dyn 
                 resource_id: run.resource_id.clone(),
                 run_id: run.run_id.clone(),
                 started_by: run.started_by.clone(),
+                started_at_ms: run.started_at_ms,
                 finished_at_ms: run.finished_at_ms,
                 arm,
             })
         })
         .collect();
-    let latest = store.eval_latest_arms()?;
+    let results = store.eval_latest_results()?;
+    let latest = &results.arms;
     let (ra, rc) = (revision_id('a'), revision_id('c'));
     let mut chosen: Vec<(bool, &str, HarnessId, i64)> = latest
         .iter()
@@ -816,7 +1024,7 @@ fn the_newest_arms_build_the_same_overview_as_every_run() -> Result<(), Box<dyn 
             (true, ra.as_str(), HarnessId::ClaudeCode, 2_005),
             (true, ra.as_str(), HarnessId::Codex, 1_005),
         ],
-        "one per (skill, arm, harness), the newest to finish"
+        "the newest to finish per (skill, arm, harness, case)"
     );
     // Every arm the runs hold, as skills listing every Revision the arms name.
     let mut skills = store.eval_skills()?;
@@ -833,12 +1041,17 @@ fn the_newest_arms_build_the_same_overview_as_every_run() -> Result<(), Box<dyn 
         ];
     }
     let read = |arms: &[LatestEvalArm]| {
+        let results = engine::eval_records::LatestEvalResults {
+            arms: arms.to_vec(),
+            runs: results.runs.clone(),
+            running: Vec::new(),
+        };
         format!(
             "{:?}",
-            build_overview(&skills, arms, &BTreeMap::new(), &BTreeMap::new())
+            build_overview(&skills, &results, &BTreeMap::new(), &BTreeMap::new())
         )
     };
-    assert_eq!(read(&latest), read(&every_arm));
+    assert_eq!(read(latest), read(&every_arm));
     Ok(())
 }
 
@@ -852,17 +1065,20 @@ fn past_the_cap_the_oldest_runs_transcripts_are_released() -> Result<(), Box<dyn
     let head = Arm::Revision(revision_id('a'));
     // Each transcript is 4 bytes ("x-1\n"); different cases, so no run supersedes another.
     for (run, started, case) in [("old", 1_000, "x"), ("new", 2_000, "y")] {
-        store.record_eval_run(&run_of(
-            &resource_id,
-            run,
-            started,
-            vec![arm_record(
-                head.clone(),
-                HarnessId::ClaudeCode,
-                &[(case, &[true, true])],
-                true,
-            )],
-        ))?;
+        record(
+            &mut store,
+            &run_of(
+                &resource_id,
+                run,
+                started,
+                vec![arm_record(
+                    head.clone(),
+                    HarnessId::ClaudeCode,
+                    &[(case, &[true, true])],
+                    true,
+                )],
+            ),
+        )?;
     }
     super::super::evals::prune_over_cap(&store.connection, 10)?;
     let kept: Vec<(String, Vec<bool>)> = store
@@ -894,7 +1110,7 @@ fn an_unreadable_stored_step_fails_the_read() -> Result<(), Box<dyn std::error::
     let resource = create_test_resource(root.path(), skill_input("Haiku", "# Haiku\n"))?;
     let resource_id = ResourceId::try_new(resource.id.clone())?;
     let mut store = LibraryStore::open(root.path())?;
-    store.record_eval_run(&run(&resource_id, "run-1", 1_000))?;
+    record(&mut store, &run(&resource_id, "run-1", 1_000))?;
     store.connection.execute(
         "UPDATE eval_trials SET steps_json = '[{\"kind\":\"teleported\",\"text\":\"\"}]'
          WHERE trial_no = 2",
@@ -936,7 +1152,7 @@ fn eval_versions_skip_unpublished_attempts() -> Result<(), Box<dyn std::error::E
     )?;
     let kept = authoring.save_attempt(root.path(), input("# Kept\n"), &authored, "agent:codex")?;
     let mut store = LibraryStore::open(root.path())?;
-    store.record_eval_run(&run(&resource_id, "run-1", 1_000))?;
+    record(&mut store, &run(&resource_id, "run-1", 1_000))?;
     let versions = store.eval_skills()?.remove(0).versions;
     assert_eq!(
         versions
@@ -1053,17 +1269,19 @@ fn agent_eval_spend_refuses_a_bad_day_or_a_caller_that_is_not_an_agent()
     Ok(())
 }
 
-/// The per-trial estimate averages the skill's own trials that reported tokens, rounded up,
-/// leaving out infrastructure failures and other skills' runs.
+/// Trial stats sum each skill's measured trials per (harness, model, kind), leaving out
+/// infrastructure failures, with tokens summed over the trials that reported any.
 #[test]
-fn tokens_per_trial_average_the_skills_own_trials() -> Result<(), Box<dyn std::error::Error>> {
+fn trial_stats_sum_measured_trials_per_skill_harness_model_and_kind()
+-> Result<(), Box<dyn std::error::Error>> {
+    use engine::eval_estimate::{TrialStatsRow, TrialSums};
     let root = tempdir()?;
     let haiku = create_test_resource(root.path(), skill_input("Haiku", "# Haiku\n"))?;
     let other = create_test_resource(root.path(), skill_input("Other", "# Other\n"))?;
     let haiku = ResourceId::try_new(haiku.id.clone())?;
     let other = ResourceId::try_new(other.id.clone())?;
     let mut store = LibraryStore::open(root.path())?;
-    assert_eq!(store.eval_tokens_per_trial(&haiku)?, None);
+    assert_eq!(store.eval_trial_stats()?.rows, Vec::new());
 
     let mut first = run(&haiku, "run-1", 1_000);
     let trials = &mut first.arms[0].trials;
@@ -1078,15 +1296,55 @@ fn tokens_per_trial_average_the_skills_own_trials() -> Result<(), Box<dyn std::e
     trials.push(broken);
     let mut silent = trials[0].clone();
     silent.trial_no = 4;
+    silent.kind = TrialKind::ShouldLoad;
     silent.metrics.input_tokens = None;
     silent.metrics.output_tokens = None;
     trials.push(silent);
-    store.record_eval_run(&first)?;
+    record(&mut store, &first)?;
     let mut elsewhere = run(&other, "run-2", 2_000);
     elsewhere.arms[0].trials[0].metrics.input_tokens = Some(90_000);
-    store.record_eval_run(&elsewhere)?;
+    record(&mut store, &elsewhere)?;
 
-    // (100 + 20) and 201, rounded up.
-    assert_eq!(store.eval_tokens_per_trial(&haiku)?, Some(161));
+    let row = |resource_id: &ResourceId, kind, sums| TrialStatsRow {
+        resource_id: resource_id.clone(),
+        harness: HarnessId::ClaudeCode,
+        model: "haiku".to_owned(),
+        kind,
+        sums,
+    };
+    let mut want = vec![
+        row(
+            &haiku,
+            TrialKind::ShouldLoad,
+            TrialSums {
+                trials: 1,
+                duration_ms: 900,
+                token_trials: 0,
+                tokens: 0,
+            },
+        ),
+        row(
+            &haiku,
+            TrialKind::Task,
+            TrialSums {
+                trials: 2,
+                duration_ms: 1_800,
+                token_trials: 2,
+                tokens: 120 + 201,
+            },
+        ),
+        row(
+            &other,
+            TrialKind::Task,
+            TrialSums {
+                trials: 2,
+                duration_ms: 1_800,
+                token_trials: 2,
+                tokens: 90_020 + 120,
+            },
+        ),
+    ];
+    want.sort_by(|left, right| left.resource_id.as_str().cmp(right.resource_id.as_str()));
+    assert_eq!(store.eval_trial_stats()?.rows, want);
     Ok(())
 }

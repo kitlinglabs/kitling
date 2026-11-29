@@ -248,6 +248,7 @@ fn main() {
         desktop_app::diagnostics::event(desktop_app::diagnostics::Milestone::SupervisorRegistered);
         desktop_app::catalog::CatalogService::install(cx);
         desktop_app::eval_drafts::EvalDrafts::install(cx);
+        desktop_app::eval_harnesses::EvalHarnesses::install(cx);
         if let Some(error) = host_preference_error {
             tracing::warn!(error = %error, "failed to load Kitling host preferences");
         } else {

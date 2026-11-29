@@ -143,9 +143,15 @@ pub struct EvalArgs {
     /// An earlier version of the skill to compare with, as a folder.
     #[arg(long, value_name = "FOLDER")]
     pub baseline: Option<PathBuf>,
-    /// A harness to run in (repeatable); defaults to Claude Code.
+    /// A harness to run in (repeatable). Without it, the harnesses `--model` names, else Claude
+    /// Code.
     #[arg(long = "harness", value_name = "HARNESS", value_parser = parse_harness)]
     pub harnesses: Vec<HarnessId>,
+    /// The model a harness runs on when the eval names none for it in `evals/config.toml`
+    /// (`[models]`), as `claude-code=sonnet`, or a bare `sonnet` when one harness runs
+    /// (repeatable). A harness with neither isn't run: `kitling eval` refuses.
+    #[arg(long = "model", value_name = "[HARNESS=]MODEL", value_parser = parse_model)]
+    pub models: Vec<ModelChoice>,
     /// Trials per case per version.
     #[arg(
         long,
@@ -425,6 +431,29 @@ impl From<TargetScope> for Scope {
             TargetScope::Project => Self::Project,
         }
     }
+}
+
+/// One `--model`: a model for a named harness, or for the only harness that runs.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ModelChoice {
+    /// `None` for a bare model.
+    pub harness: Option<HarnessId>,
+    pub model: runtime::preferences::eval_setup::EvalModel,
+}
+
+fn parse_model(value: &str) -> Result<ModelChoice, String> {
+    let (harness, model) = match value.split_once('=') {
+        Some((harness, model)) => (
+            Some(HarnessId::built_in(harness).ok_or_else(|| {
+                format!("{harness} isn't a harness; use one such as claude-code=sonnet")
+            })?),
+            model,
+        ),
+        None => (None, value),
+    };
+    let model = runtime::preferences::eval_setup::EvalModel::new(model)
+        .map_err(|error| error.to_string())?;
+    Ok(ModelChoice { harness, model })
 }
 
 fn parse_harness(value: &str) -> Result<HarnessId, String> {

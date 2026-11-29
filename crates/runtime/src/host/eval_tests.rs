@@ -27,10 +27,21 @@ use tempfile::TempDir;
 use super::{Host, LaneDriver, TRANSCRIPTS_OFF};
 use crate::evals::EvalEnvironment;
 use crate::library::LibraryRuntime;
+use crate::preferences::eval_setup::{EvalModel, EvalSetup};
 use crate::preferences::{
     AgentEvalBudget, AgentEvalPolicy, AgentEvalSettings, AgentTranscriptPolicy, AgentWritePolicy,
     SpendLimit,
 };
+
+/// Evals set up in Claude Code on sonnet, drafted and judged on opus.
+fn eval_setup() -> EvalSetup {
+    let model = |value: &str| EvalModel::new(value).unwrap_or_else(|error| panic!("{error}"));
+    EvalSetup::new(
+        std::collections::BTreeMap::from([(HarnessId::ClaudeCode, model("sonnet"))]),
+        model("opus"),
+    )
+    .unwrap_or_else(|error| panic!("{error}"))
+}
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -227,6 +238,7 @@ fn host(fixture: &Fixture, body: &str, settings: AgentEvalSettings) -> TestResul
     Ok(Host::new(Arc::clone(&fixture.runtime), LaneDriver::Inline)
         .with_policy(|| AgentWritePolicy::On)
         .with_eval_settings(move || settings)
+        .with_eval_setup(|| Some(eval_setup()))
         .with_eval_environment(EvalEnvironment::with_harnesses(
             vec![setup],
             fixture.folder.path().join("scratch"),
@@ -356,6 +368,28 @@ fn an_attempt_runs_against_the_published_version_and_its_spend_is_recorded() -> 
     assert_eq!(plan["baseline_revision_id"], fixture.published.as_str());
     assert_eq!(plan["estimate"]["tokens"], 4 * 30_000);
     assert_eq!(plan["fits_budget"], true);
+    // The desktop counts the same start from the overview card alone, without probing.
+    let overview =
+        crate::evals::read_overview(&fixture.runtime, &std::collections::BTreeMap::new())?;
+    let card = &overview.skills[0];
+    let same_start = engine::eval_checks::EvalRunStart {
+        resource_id: fixture.resource_id.clone(),
+        head: RevisionId::try_new(attempt.clone())?,
+        baseline: Some(fixture.published.clone()),
+        harnesses: vec![HarnessId::ClaudeCode],
+        uplift: false,
+        trials: 1,
+        trigger: EvalTrigger::Agent,
+        cases: Vec::new(),
+        subject: engine::eval_checks::RunSubject::Head,
+        cells: engine::eval_run::RunCells::All,
+    };
+    let desktop = engine::eval_estimate::PlannedWork::of_start(
+        &same_start,
+        &card.cases,
+        &std::collections::BTreeMap::new(),
+    );
+    assert_eq!(plan["first_pass_trials"], desktop.trials());
 
     let run_id = start(&host, CLAUDE, Some(&attempt))?;
     let finished = ok(status(&host, CLAUDE, &run_id, 50, None))?;
@@ -994,13 +1028,70 @@ fn a_host_without_an_environment_starts_no_runs() -> TestResult {
     Ok(())
 }
 
+/// Nothing is drafted or run before Set up evals is saved in the app, and a run asks only for
+/// harnesses it set up (docs/evals-plan.md, "Agents over MCP and the CLI").
+#[test]
+fn drafts_and_runs_wait_for_set_up_evals() -> TestResult {
+    let fixture = sealed_library()?;
+    let not_set_up =
+        host(&fixture, &printing(&[INIT, LOAD, RESULT]), settings(false))?.with_eval_setup(|| None);
+    for request in [
+        Request::EvalPlan(run_fields(None)),
+        Request::EvalStart(run_fields(None)),
+        Request::EvalCasesDraft {
+            skill: "haiku-writer".to_owned(),
+        },
+    ] {
+        let refused = send(&not_set_up, CLAUDE, request);
+        assert_eq!(
+            code(&refused),
+            Some(ErrorCode::SetupRequired),
+            "{refused:?}"
+        );
+        assert_eq!(
+            refused.error.map(|error| error.message).as_deref(),
+            Some(super::evals::NOT_SET_UP)
+        );
+    }
+    let set_up = host(&fixture, &printing(&[INIT, LOAD, RESULT]), settings(false))?;
+    let codex = send(
+        &set_up,
+        CLAUDE,
+        Request::EvalPlan(EvalRunFields {
+            harnesses: vec![HarnessId::Codex],
+            ..run_fields(None)
+        }),
+    );
+    assert_eq!(code(&codex), Some(ErrorCode::SetupRequired), "{codex:?}");
+    assert_eq!(
+        codex.error.map(|error| error.message).as_deref(),
+        Some(
+            "Codex isn't set up for evals in Kitling; evals here run in Claude Code. Leave \
+             harnesses out to use those, or ask the user to add it in Kitling → Evals"
+        )
+    );
+    // Left out, the harnesses are the setup's.
+    let plan = ok(send(
+        &set_up,
+        CLAUDE,
+        Request::EvalPlan(EvalRunFields {
+            harnesses: Vec::new(),
+            ..run_fields(None)
+        }),
+    ))?;
+    assert_eq!(plan["harnesses"], json!(["claude-code"]));
+    Ok(())
+}
+
 /// Drafting asks Claude Code (its stand-in here) and saves nothing; it counts against the day's
 /// budget as one trial, since a drafting question reports no usage.
 #[test]
 fn drafted_cases_save_nothing_and_count_against_the_budget() -> TestResult {
     let fixture = sealed_library()?;
     let answer = r#"{"type":"result","structured_output":{"should":["Write a haiku about tea."],"should_not":["Fix my build."],"tasks":[{"prompt":"Write haiku.md","passes_when":"haiku.md holds a 5-7-5 haiku"}]}}"#;
-    let body = format!("case \"$*\" in *--json-schema*) printf '%s\\n' '{answer}';; esac");
+    // The stand-in answers only on Set up evals' drafting model.
+    let body =
+        format!("case \"$*\" in *'--model opus'*--json-schema*) printf '%s\\n' '{answer}';; esac");
     let host = host(&fixture, &body, settings(false))?;
     let drafted = ok(send(
         &host,
@@ -1023,7 +1114,7 @@ fn drafted_cases_save_nothing_and_count_against_the_budget() -> TestResult {
     );
     assert_eq!(
         crate::agent_spend::spent_today(&fixture.runtime, &noon())?.tokens,
-        crate::agent_spend::FALLBACK_TOKENS_PER_TRIAL
+        engine::eval_estimate::FALLBACK_TOKENS_PER_TRIAL
     );
     let suite = ok(send(
         &host,

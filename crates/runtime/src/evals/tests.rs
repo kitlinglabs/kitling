@@ -2,7 +2,7 @@
 //! or wall-clock wait. A run that must still be going when the test acts blocks its fake
 //! harness on a named pipe the test opens.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
@@ -183,7 +183,95 @@ fn start_of(fixture: &Fixture, baseline: Option<RevisionId>) -> EvalRunStart {
         trigger: EvalTrigger::Manual,
         cases: Vec::new(),
         subject: RunSubject::Head,
+        cells: engine::eval_run::RunCells::All,
     }
+}
+
+fn model(value: &str) -> EvalModel {
+    EvalModel::new(value).unwrap_or_else(|error| panic!("{error}"))
+}
+
+/// Evals set up in Claude Code on sonnet, drafted and judged on opus.
+fn eval_setup() -> EvalSetup {
+    EvalSetup::new(
+        BTreeMap::from([(HarnessId::ClaudeCode, model("sonnet"))]),
+        model("opus"),
+    )
+    .unwrap_or_else(|error| panic!("{error}"))
+}
+
+/// A trial runs on the eval's own model for its harness, else the setup's; the judge and
+/// drafting run on the setup's drafting model, never the trials' or the eval's.
+#[test]
+fn models_come_from_the_eval_then_the_setup_and_the_judge_from_the_setup() -> TestResult {
+    let folder = TempDir::new()?;
+    let files: Vec<(&str, &[u8])> = vec![
+        (
+            "evals/config.toml",
+            b"[models]\ncodex = \"o3\"\nclaude-code = \"haiku\"\n",
+        ),
+        ("evals/writes/prompt.md", b"Write haiku.md"),
+        (
+            "evals/writes/graders/judge.md",
+            b"---\ntype: llm\ncriteria: It is a haiku.\n---\n",
+        ),
+    ];
+    let views: Vec<domain::eval_suite_reader::SuiteFile<'_>> = files
+        .iter()
+        .map(|(path, content)| domain::eval_suite_reader::SuiteFile {
+            relative_path: path,
+            content,
+        })
+        .collect();
+    let pinned = domain::eval_suite_reader::read_suite(&views)?.ok_or("a suite")?;
+    let fallback = BTreeMap::from([
+        (HarnessId::ClaudeCode, model("sonnet")),
+        (HarnessId::Pi, model("gpt-5.5")),
+    ]);
+    assert_eq!(
+        run_models(
+            pinned.pins(),
+            &[HarnessId::ClaudeCode, HarnessId::Pi, HarnessId::Cursor],
+            &fallback
+        ),
+        BTreeMap::from([
+            (HarnessId::ClaudeCode, "haiku".to_owned()),
+            (HarnessId::Pi, "gpt-5.5".to_owned()),
+        ]),
+        "the eval's own model wins; a harness with neither runs on its default"
+    );
+    let claude = fake_claude(folder.path(), "exit 0")?;
+    let environment = EvalEnvironment::with_harnesses(vec![claude], folder.path().join("s"));
+    let judge = judge(&pinned, &model("opus"), &environment, &environment.lookup())
+        .ok_or("a model-judged case gets a judge")?;
+    assert_eq!(judge.model, "opus", "not the eval's Claude Code model");
+    Ok(())
+}
+
+/// Drafting asks Claude Code on the model it is given: Set up evals' drafting model.
+#[test]
+fn drafting_runs_on_the_given_model() -> TestResult {
+    let folder = TempDir::new()?;
+    let answer = r#"{"type":"result","structured_output":{"should":["Write a haiku."],"should_not":[],"tasks":[]}}"#;
+    let claude = fake_claude(
+        folder.path(),
+        &format!("case \"$*\" in *'--model opus'*) printf '%s\\n' '{answer}';; esac"),
+    )?;
+    let environment = EvalEnvironment::with_harnesses(vec![claude], folder.path().join("s"));
+    let cancel = AtomicBool::new(false);
+    let drafted = draft_cases(&environment, &model("opus"), "haiku", "Haiku.", &cancel)?;
+    assert_eq!(
+        drafted
+            .iter()
+            .map(|case| case.prompt.as_str())
+            .collect::<Vec<_>>(),
+        ["Write a haiku."]
+    );
+    assert!(
+        draft_cases(&environment, &model("haiku"), "haiku", "Haiku.", &cancel).is_err(),
+        "the stand-in answers only on opus"
+    );
+    Ok(())
 }
 
 fn events_until_finished(handle: &EvalRunHandle) -> Vec<EvalRunEvent> {
@@ -209,6 +297,21 @@ fn recorded(runtime: &LibraryRuntime, resource_id: &ResourceId) -> TestResult<Ve
     Ok(runs)
 }
 
+/// What a recorded run took, as its finish says: start to end, and every trial's tokens.
+fn took_of(run: &EvalRunRecord) -> RunTook {
+    RunTook {
+        duration_ms: u64::try_from(run.finished_at_ms - run.started_at_ms).unwrap_or(0),
+        tokens: run
+            .arms
+            .iter()
+            .map(|arm| {
+                let (input, output) = arm.tokens();
+                input + output
+            })
+            .sum(),
+    }
+}
+
 #[test]
 fn a_run_reports_each_trial_in_order_then_records_its_check() -> TestResult {
     let fixture = library()?;
@@ -218,6 +321,7 @@ fn a_run_reports_each_trial_in_order_then_records_its_check() -> TestResult {
     let plan = plan_library(
         &fixture.runtime,
         &start_of(&fixture, Some(fixture.first.clone())),
+        &eval_setup(),
         &environment,
     )?;
     // Codex isn't installed here: the plan says so instead of dropping it.
@@ -228,7 +332,7 @@ fn a_run_reports_each_trial_in_order_then_records_its_check() -> TestResult {
             .collect::<Vec<_>>(),
         [HarnessId::Codex]
     );
-    assert_eq!(plan.first_pass_trials, 2);
+    assert_eq!(plan.work.trials(), 2);
 
     let handle = start(Arc::clone(&fixture.runtime), plan, environment)?;
     let asks = CaseId::try_new("asks")?;
@@ -238,21 +342,37 @@ fn a_run_reports_each_trial_in_order_then_records_its_check() -> TestResult {
         harness: HarnessId::ClaudeCode,
         case_id: asks.clone(),
     };
+    let events = events_until_finished(&handle);
+    let runs = recorded(&fixture.runtime, &fixture.resource_id)?;
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    let started: Vec<&EvalRunEvent> = events
+        .iter()
+        .filter(|event| !matches!(event, EvalRunEvent::TrialFinished(_)))
+        .collect();
     assert_eq!(
-        events_until_finished(&handle),
+        started,
         [
-            trial(1),
-            trial(2),
-            EvalRunEvent::Finished(Ok(EvalRunFinished {
+            &trial(1),
+            &trial(2),
+            &EvalRunEvent::Finished(Ok(EvalRunFinished {
                 status: EvalRunStatus::Done,
                 trials: 2,
                 check: CheckResult::NoRegression,
                 subject: RunSubject::Head,
+                took: took_of(&runs[0]),
             })),
         ]
     );
-    let runs = recorded(&fixture.runtime, &fixture.resource_id)?;
-    assert_eq!(runs.len(), 1, "{runs:?}");
+    // Each trial is reported once stored, right after it started, in order.
+    let EvalRunEvent::TrialFinished(stored) = &events[1] else {
+        return Err(format!("{:?}", events[1]).into());
+    };
+    // A trigger trial stops once the skill loads, before the harness reports usage (S5).
+    assert_eq!(
+        (&stored.case_id, stored.harness, stored.kind, stored.tokens),
+        (&asks, HarnessId::ClaudeCode, TrialKind::ShouldLoad, None)
+    );
+    assert!(matches!(&events[3], EvalRunEvent::TrialFinished(_)));
     assert_eq!(runs[0].run_id, handle.run_id);
     assert_eq!(runs[0].status, EvalRunStatus::Done);
     // Storage returns arms in no particular order (by revision digest), so compare as a set.
@@ -276,6 +396,27 @@ fn a_run_reports_each_trial_in_order_then_records_its_check() -> TestResult {
     Ok(())
 }
 
+/// The desktop's estimate counts a run from the overview card, without probing: the same
+/// trials, judge calls and confirm bound per harness and model as the plan runs.
+#[test]
+fn the_desktop_counts_what_the_plan_runs() -> TestResult {
+    let fixture = library()?;
+    let setup = fake_claude(fixture.folder.path(), &printing(&[INIT, LOAD, RESULT]))?;
+    let environment =
+        EvalEnvironment::with_harnesses(vec![setup], fixture.folder.path().join("scratch"));
+    let overview = read_overview(&fixture.runtime, &BTreeMap::new())?;
+    let card = &overview.skills[0];
+    let start = engine::eval_checks::manual_run(card, &[HarnessId::ClaudeCode])
+        .ok_or("the skill has a head")?;
+    let plan = plan_library(&fixture.runtime, &start, &eval_setup(), &environment)?;
+    let models = run_models(&card.models, &start.harnesses, eval_setup().models());
+    assert_eq!(
+        engine::eval_estimate::PlannedWork::of_start(&start, &card.cases, &models),
+        plan.work
+    );
+    Ok(())
+}
+
 #[test]
 fn one_run_at_a_time_and_cancel_records_what_ran_as_cancelled() -> TestResult {
     let fixture = library()?;
@@ -291,7 +432,12 @@ fn one_run_at_a_time_and_cancel_records_what_ran_as_cancelled() -> TestResult {
     let environment =
         EvalEnvironment::with_harnesses(vec![setup], fixture.folder.path().join("scratch"));
     let start_run = |environment: &EvalEnvironment| -> Result<EvalRunHandle, EvalError> {
-        let plan = plan_library(&fixture.runtime, &start_of(&fixture, None), environment)?;
+        let plan = plan_library(
+            &fixture.runtime,
+            &start_of(&fixture, None),
+            &eval_setup(),
+            environment,
+        )?;
         start(Arc::clone(&fixture.runtime), plan, environment.clone())
     };
     let first = start_run(&environment)?;
@@ -310,6 +456,22 @@ fn one_run_at_a_time_and_cancel_records_what_ran_as_cancelled() -> TestResult {
 
     assert!(cancel(&fixture.runtime, &first.run_id));
     let events = events_until_finished(&first);
+    let runs = recorded(&fixture.runtime, &fixture.resource_id)?;
+    assert_eq!(
+        runs.iter()
+            .map(|run| (run.run_id.clone(), run.status))
+            .collect::<Vec<_>>(),
+        [(first.run_id, EvalRunStatus::Cancelled)]
+    );
+    assert_eq!(
+        runs[0]
+            .arms
+            .iter()
+            .map(|arm| arm.trials.len())
+            .sum::<usize>(),
+        1,
+        "exactly the trials that ended are stored"
+    );
     assert_eq!(
         events.last(),
         Some(&EvalRunEvent::Finished(Ok(EvalRunFinished {
@@ -317,14 +479,8 @@ fn one_run_at_a_time_and_cancel_records_what_ran_as_cancelled() -> TestResult {
             trials: 1,
             check: CheckResult::NotCompared,
             subject: RunSubject::Head,
+            took: took_of(&runs[0]),
         })))
-    );
-    let runs = recorded(&fixture.runtime, &fixture.resource_id)?;
-    assert_eq!(
-        runs.iter()
-            .map(|run| (run.run_id.clone(), run.status))
-            .collect::<Vec<_>>(),
-        [(first.run_id, EvalRunStatus::Cancelled)]
     );
     Ok(())
 }
@@ -339,7 +495,12 @@ fn closing_the_library_cancels_the_run() -> TestResult {
     )?;
     let environment =
         EvalEnvironment::with_harnesses(vec![setup], fixture.folder.path().join("scratch"));
-    let plan = plan_library(&fixture.runtime, &start_of(&fixture, None), &environment)?;
+    let plan = plan_library(
+        &fixture.runtime,
+        &start_of(&fixture, None),
+        &eval_setup(),
+        &environment,
+    )?;
     let handle = start(Arc::clone(&fixture.runtime), plan, environment)?;
     assert_eq!(fs::read_to_string(&started)?, "started\n");
     fixture.runtime.scheduler().close();
@@ -361,7 +522,12 @@ fn closing_the_library_cancels_the_run() -> TestResult {
 fn a_plan_names_why_it_cannot_run() -> TestResult {
     let fixture = library()?;
     let nothing = EvalEnvironment::with_harnesses(Vec::new(), fixture.folder.path().join("s"));
-    let no_harness = plan_library(&fixture.runtime, &start_of(&fixture, None), &nothing);
+    let no_harness = plan_library(
+        &fixture.runtime,
+        &start_of(&fixture, None),
+        &eval_setup(),
+        &nothing,
+    );
     assert!(
         matches!(&no_harness, Err(EvalError::NoHarness { skipped }) if skipped.len() == 2),
         "{:?}",
@@ -371,7 +537,7 @@ fn a_plan_names_why_it_cannot_run() -> TestResult {
         head: fixture.first.clone(),
         ..start_of(&fixture, None)
     };
-    let no_tests = plan_library(&fixture.runtime, &untested, &nothing);
+    let no_tests = plan_library(&fixture.runtime, &untested, &eval_setup(), &nothing);
     assert!(
         matches!(no_tests, Err(EvalError::NoTests)),
         "{:?}",
@@ -382,6 +548,7 @@ fn a_plan_names_why_it_cannot_run() -> TestResult {
         ..plan_library(
             &fixture.runtime,
             &start_of(&fixture, None),
+            &eval_setup(),
             &EvalEnvironment::with_harnesses(
                 vec![fake_claude(fixture.folder.path(), "exit 0")?],
                 fixture.folder.path().join("s"),
@@ -426,7 +593,7 @@ fn the_overview_reads_a_head_once_while_it_stays_the_head() -> TestResult {
     let overview = read_overview(&fixture.runtime, &BTreeMap::new())?;
     assert_eq!(overview.skills.len(), 1);
     assert_eq!(overview.skills[0].suite_error, None);
-    assert_eq!(overview.skills[0].case_count, 1);
+    assert_eq!(overview.skills[0].cases.len(), 1);
 
     // The head is held: the next overview asks the Library nothing for it.
     let reads = AtomicUsize::new(0);
@@ -437,7 +604,7 @@ fn the_overview_reads_a_head_once_while_it_stays_the_head() -> TestResult {
     assert_eq!(reads.load(Ordering::SeqCst), 0);
     assert!(held.is_ok_and(|head| head.suite.is_some()));
     let again = read_overview(&fixture.runtime, &BTreeMap::new())?;
-    assert_eq!(again.skills[0].case_count, 1);
+    assert_eq!(again.skills[0].cases.len(), 1);
 
     // A new head is read, and the one it replaced is forgotten.
     let CommandResult::Mutation {
@@ -477,7 +644,7 @@ fn the_overview_reads_a_head_once_while_it_stays_the_head() -> TestResult {
         return Err("the save answered with another result".into());
     };
     let moved = read_overview(&fixture.runtime, &BTreeMap::new())?;
-    assert_eq!(moved.skills[0].case_count, 2);
+    assert_eq!(moved.skills[0].cases.len(), 2);
     assert_eq!(
         fixture
             .runtime
@@ -530,24 +697,98 @@ fn out_of_bounds_eval_commands_fail_as_invalid_with_their_reason() -> TestResult
         )
     );
     assert_eq!(
-        refused(LibraryCommand::RecordEvalRun {
+        refused(LibraryCommand::FinishEvalRun {
             generation: generation(&fixture.runtime)?,
-            record: Box::new(EvalRunRecord {
-                run_id: domain::eval_run::EvalRunId::try_new("backwards")?,
-                resource_id: fixture.resource_id.clone(),
-                started_at_ms: 10,
+            end: engine::eval_records::EvalRunEnd {
+                run_id: domain::eval_run::EvalRunId::try_new("still")?,
                 finished_at_ms: 5,
-                trigger: EvalTrigger::Manual,
-                started_by: None,
-                status: EvalRunStatus::Done,
-                arms: Vec::new(),
-            }),
+                status: EvalRunStatus::Interrupted,
+            },
         })?,
         (
             FailureClass::Invalid,
-            "the run's times are out of order".to_owned()
+            "a run doesn't end as interrupted".to_owned()
         )
     );
+    Ok(())
+}
+
+/// A run the app was running when it quit reads as interrupted the next time the overview is
+/// read, its finished trials counting and the rest missing for Finish run.
+#[test]
+fn a_run_left_running_reads_as_interrupted_with_its_trials() -> TestResult {
+    let fixture = library()?;
+    let setup = fake_claude(fixture.folder.path(), &printing(&[INIT, LOAD, RESULT]))?;
+    let environment =
+        EvalEnvironment::with_harnesses(vec![setup], fixture.folder.path().join("scratch"));
+    let start = EvalRunStart {
+        trials: 2,
+        ..start_of(&fixture, None)
+    };
+    let plan = plan_library(&fixture.runtime, &start, &eval_setup(), &environment)?;
+    let planned = plan.planned_cells();
+    assert_eq!(planned.len(), 2);
+    // What a quit leaves: the run begun, one trial stored, no end.
+    let run_id = domain::eval_run::EvalRunId::try_new("quit")?;
+    execute(
+        &fixture.runtime,
+        LibraryCommand::BeginEvalRun {
+            generation: generation(&fixture.runtime)?,
+            begin: Box::new(EvalRunBegin {
+                run_id: run_id.clone(),
+                resource_id: fixture.resource_id.clone(),
+                started_at_ms: 1_000,
+                trigger: EvalTrigger::Manual,
+                started_by: None,
+                planned: planned.clone(),
+            }),
+        },
+    )?;
+    let suite_digest = plan.request.suite.digest().clone();
+    let case = plan.request.suite.cases()[0].clone();
+    execute(
+        &fixture.runtime,
+        LibraryCommand::RecordEvalTrial {
+            generation: generation(&fixture.runtime)?,
+            trial: Box::new(EvalTrialWrite {
+                run_id,
+                ended_at_ms: 1_010,
+                arm: EvalArmKey {
+                    arm: Arm::Revision(fixture.head.clone()),
+                    harness: HarnessId::ClaudeCode,
+                    model: "sonnet".to_owned(),
+                    harness_version: "2.1.330".to_owned(),
+                    suite_digest,
+                    delivered_digest: plan.request.arms[0].delivered_digest(),
+                },
+                trial: EvalTrialRecord {
+                    case_id: case.id.clone(),
+                    kind: TrialKind::of(&case),
+                    trial_no: 1,
+                    outcome: TrialOutcome::Pass,
+                    metrics: domain::eval_result::TrialMetrics::default(),
+                    transcript: Transcript::NotKept,
+                    steps: Vec::new(),
+                    case_digest: case.digest(),
+                    model: Some("claude-sonnet-4-5".to_owned()),
+                    judge_model: None,
+                },
+            }),
+        },
+    )?;
+    let overview = read_overview(&fixture.runtime, &BTreeMap::new())?;
+    let latest = overview.skills[0]
+        .latest_run
+        .clone()
+        .ok_or("the head has a latest run")?;
+    assert_eq!(
+        (latest.status, latest.finished, latest.planned),
+        (EvalRunStatus::Interrupted, 1, 2)
+    );
+    assert_eq!(latest.missing, planned[1..].to_vec());
+    assert!(overview.skills[0].head_tested, "its trial counts");
+    let runs = recorded(&fixture.runtime, &fixture.resource_id)?;
+    assert_eq!(runs[0].status, EvalRunStatus::Interrupted, "stored as such");
     Ok(())
 }
 

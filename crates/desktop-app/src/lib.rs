@@ -9,6 +9,7 @@ pub mod catalog;
 pub mod content_authoring;
 pub mod diagnostics;
 pub mod eval_drafts;
+pub mod eval_harnesses;
 pub mod eval_runs;
 pub mod github_connection;
 pub mod github_session;

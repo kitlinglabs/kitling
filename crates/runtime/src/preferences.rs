@@ -13,6 +13,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub mod eval_setup;
+
 const PREFERENCE_FILE_NAME: &str = "setup-preferences";
 const LAST_WORKSPACE_FILE_NAME: &str = "last-library";
 const AGENT_WRITES_FILE_NAME: &str = "agent-writes";

@@ -4,10 +4,10 @@
 //! The runtime runs the planned trials one at a time and fills an [`EvalRunReport`]; everything
 //! decided from the plan or the report is here, so it is tested without a harness.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use domain::eval_result::{Arm, CaseCounts, EvalResultV1, Provenance, TrialMetrics, TrialOutcome};
-use domain::eval_suite::{CaseId, EvalCase, SuiteDigest};
+use domain::eval_suite::{CaseDigest, CaseId, EvalCase, SuiteDigest};
 use domain::harness::HarnessId;
 
 use crate::eval_statistics::{CaseChange, ComparisonKey, classify_case};
@@ -24,9 +24,17 @@ pub struct TrialRecord {
     pub trial_no: u32,
     pub outcome: TrialOutcome,
     pub metrics: TrialMetrics,
+    /// The model results are keyed by: the one asked for, else the reported one, else
+    /// `default`.
     pub model: String,
+    /// The model the trial ran on: the one the harness reported, else the one asked for;
+    /// `None` when neither is known.
+    pub ran_on: Option<String>,
     pub harness_version: String,
-    pub transcript: Vec<u8>,
+    /// The case as it ran.
+    pub case_digest: CaseDigest,
+    /// The model that judged it, for a model-judged case.
+    pub judge_model: Option<String>,
     pub events: Vec<TrialEvent>,
 }
 
@@ -153,6 +161,28 @@ pub fn compared_arms(arms: &[Arm]) -> Option<(&Arm, &Arm)> {
     Some((revisions.next()?, revisions.next()?))
 }
 
+/// One trial a run plans: its arm, harness, case and number. What a stopped run is missing, and
+/// what a run of only some trials runs.
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct EvalCell {
+    pub arm: Arm,
+    pub harness: HarnessId,
+    pub case_id: CaseId,
+    /// 1-based within its (arm, harness, case).
+    pub trial_no: u32,
+}
+
+/// Which of its planned trials a run runs.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub enum RunCells {
+    /// Every trial the plan makes.
+    #[default]
+    All,
+    /// Only these, such as the trials a stopped run is missing (Finish run); a planned trial
+    /// not among them is skipped, and nothing else is added.
+    Only(BTreeSet<EvalCell>),
+}
+
 /// One trial to run.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PlannedTrial<'a> {
@@ -165,32 +195,53 @@ pub struct PlannedTrial<'a> {
     pub trial_no: u32,
 }
 
-/// The trials numbered `first..=last` of every case in every arm on `harnesses` harnesses.
+impl PlannedTrial<'_> {
+    /// The trial as a cell of a run of `arms` on `harnesses`.
+    #[must_use]
+    pub fn cell(&self, arms: &[Arm], harnesses: &[HarnessId]) -> EvalCell {
+        EvalCell {
+            arm: arms[self.arm].clone(),
+            harness: harnesses[self.harness],
+            case_id: self.case.id.clone(),
+            trial_no: self.trial_no,
+        }
+    }
+}
+
+/// The trials numbered `first..=last` of every case in every arm on `harnesses`, of those
+/// `cells` includes.
 ///
 /// They run harness by harness, so the run strip reads one harness at a time. A trigger case
 /// never runs without the skill: nothing can load there, so it says nothing.
 #[must_use]
 pub fn plan<'a>(
-    harnesses: usize,
+    harnesses: &[HarnessId],
     arms: &[Arm],
     cases: &[&'a EvalCase],
     first: u32,
     last: u32,
+    cells: &RunCells,
 ) -> Vec<PlannedTrial<'a>> {
     let mut planned = Vec::new();
-    for harness in 0..harnesses {
+    for harness in 0..harnesses.len() {
         for case in cases {
             for trial_no in first..=last {
                 for (index, arm) in arms.iter().enumerate() {
                     if *arm == Arm::NoSkill && case.trigger().is_some() {
                         continue;
                     }
-                    planned.push(PlannedTrial {
+                    let trial = PlannedTrial {
                         harness,
                         arm: index,
                         case,
                         trial_no,
-                    });
+                    };
+                    if let RunCells::Only(only) = cells
+                        && !only.contains(&trial.cell(arms, harnesses))
+                    {
+                        continue;
+                    }
+                    planned.push(trial);
                 }
             }
         }
@@ -300,8 +351,11 @@ mod tests {
                 ..TrialMetrics::default()
             },
             model: "haiku".to_owned(),
+            ran_on: Some("claude-haiku-4-5".to_owned()),
             harness_version: "2.1.330".to_owned(),
-            transcript: Vec::new(),
+            case_digest: CaseDigest::try_new(format!("sha256:{}", "c".repeat(64)))
+                .unwrap_or_else(|error| panic!("{error:?}: valid")),
+            judge_model: None,
             events: Vec::new(),
         }
     }
@@ -318,17 +372,24 @@ mod tests {
     fn a_plan_runs_harness_by_harness_and_never_a_trigger_case_without_the_skill() {
         let (asks, writes) = (trigger("asks"), task("writes"));
         let arms = [revision('a'), Arm::NoSkill];
-        let planned: Vec<(usize, usize, &str, u32)> = plan(2, &arms, &[&asks, &writes], 2, 3)
-            .into_iter()
-            .map(|trial| {
-                (
-                    trial.harness,
-                    trial.arm,
-                    trial.case.id.as_str(),
-                    trial.trial_no,
-                )
-            })
-            .collect();
+        let planned: Vec<(usize, usize, &str, u32)> = plan(
+            &[HarnessId::ClaudeCode, HarnessId::Codex],
+            &arms,
+            &[&asks, &writes],
+            2,
+            3,
+            &RunCells::All,
+        )
+        .into_iter()
+        .map(|trial| {
+            (
+                trial.harness,
+                trial.arm,
+                trial.case.id.as_str(),
+                trial.trial_no,
+            )
+        })
+        .collect();
         let mut expected = Vec::new();
         for harness in 0..2 {
             expected.extend([
@@ -341,6 +402,37 @@ mod tests {
             ]);
         }
         assert_eq!(planned, expected);
+    }
+
+    #[test]
+    fn a_plan_of_only_some_cells_runs_exactly_those_it_would_plan() {
+        let (asks, writes) = (trigger("asks"), task("writes"));
+        let (head, harnesses) = (revision('a'), [HarnessId::ClaudeCode, HarnessId::Codex]);
+        let arms = [head.clone(), Arm::NoSkill];
+        let cell = |arm: &Arm, harness, case: &str, trial_no| EvalCell {
+            arm: arm.clone(),
+            harness,
+            case_id: case_id(case),
+            trial_no,
+        };
+        let only = RunCells::Only(BTreeSet::from([
+            cell(&head, HarnessId::Codex, "asks", 3),
+            cell(&Arm::NoSkill, HarnessId::ClaudeCode, "writes", 1),
+            // Never planned: a trigger case without the skill, and a trial past the last.
+            cell(&Arm::NoSkill, HarnessId::Codex, "asks", 1),
+            cell(&head, HarnessId::Codex, "writes", 4),
+        ]));
+        let planned: Vec<EvalCell> = plan(&harnesses, &arms, &[&asks, &writes], 1, 3, &only)
+            .iter()
+            .map(|trial| trial.cell(&arms, &harnesses))
+            .collect();
+        assert_eq!(
+            planned,
+            [
+                cell(&Arm::NoSkill, HarnessId::ClaudeCode, "writes", 1),
+                cell(&head, HarnessId::Codex, "asks", 3),
+            ]
+        );
     }
 
     #[test]

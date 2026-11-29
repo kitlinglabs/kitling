@@ -94,6 +94,7 @@ fn overview_of(cards: Vec<EvalSkillCard>) -> EvalOverview {
     EvalOverview {
         skills: cards,
         untested: Vec::new(),
+        trial_stats: engine::eval_estimate::TrialStats::default(),
     }
 }
 
@@ -147,6 +148,7 @@ fn page(view: &Entity<EvalsView>, cx: &VisualTestContext) -> Rc<EvalsPage> {
 #[gpui::test]
 fn see_a_try_opens_the_failing_harness_s_tries(cx: &mut gpui::TestAppContext) {
     let (shell, cx) = shell_window(cx);
+    set_up(cx);
     let view = show_evals(&shell, cx);
     view.update(cx, |view, cx| {
         view.show_overview_for_test(overview_of(vec![two_harness_skill()]), 0, cx);
@@ -228,10 +230,122 @@ fn add_eval_from_the_library_selects_its_skill(cx: &mut gpui::TestAppContext) {
     );
 }
 
+/// Saves a setup (Claude Code on sonnet) without touching any store.
+fn set_up(cx: &mut VisualTestContext) {
+    use runtime::preferences::eval_setup::{EvalModel, EvalSetup};
+    let sonnet = EvalModel::new("sonnet").unwrap_or_else(|error| panic!("{error}"));
+    let setup = EvalSetup::new(
+        BTreeMap::from([(HarnessId::ClaudeCode, sonnet)]),
+        EvalModel::default_drafting(),
+    )
+    .unwrap_or_else(|error| panic!("{error}"));
+    cx.update(|_, cx| {
+        drop(preference_writer::set_eval_setup_with(
+            setup,
+            cx,
+            |_| Ok(()),
+        ));
+    });
+}
+
+fn setup_view(view: &Entity<EvalsView>, cx: &VisualTestContext) -> Option<Entity<EvalSetupView>> {
+    view.read_with(cx, |view, _| {
+        view.setup.as_ref().map(|(setup, _)| setup.clone())
+    })
+}
+
+/// Before evals are set up the page is Set up evals; Add eval from the Library waits for it,
+/// and its sheet opens once Save and continue saved a setup.
+#[gpui::test]
+fn add_eval_from_the_library_sets_up_evals_first(cx: &mut gpui::TestAppContext) {
+    let (shell, cx) = crate::test_harness::root_shell_window(cx);
+    cx.update(|_, cx| {
+        desktop_app::eval_harnesses::EvalHarnesses::install_fixed(
+            vec![(HarnessId::ClaudeCode, "2.1.330")],
+            cx,
+        );
+    });
+    let view = show_evals(&shell, cx);
+    view.update_in(cx, |view, window, _| {
+        view.add_eval_when_read(resource("gamma"), window);
+    });
+    view.update(cx, |view, cx| {
+        view.show_overview_for_test(three_skills(), 0, cx);
+    });
+    settle(cx);
+    assert!(
+        view.read_with(cx, |view, _| view.sheet().is_none()),
+        "the sheet waits"
+    );
+    let setup = setup_view(&view, cx).unwrap_or_else(|| panic!("Set up evals shows"));
+    // The only harness is ticked, with no model: Save and continue says so and saves nothing.
+    setup.update(cx, EvalSetupView::save);
+    assert!(!cx.update(|_, cx| preference_writer::evals_set_up(cx)));
+    let problems = setup.read_with(cx, |setup, _| match &setup.page {
+        super::super::eval_setup::SetupPage::Form(form) => form
+            .shown_problems(&|_| String::new())
+            .iter()
+            .map(super::super::eval_setup::SetupProblem::message)
+            .collect::<Vec<_>>(),
+        other => panic!("the form shows, not {other:?}"),
+    });
+    assert_eq!(problems, ["Choose a model for Claude Code."]);
+    setup.update_in(cx, |setup, window, cx| {
+        setup.pick(
+            super::super::eval_setup::ModelSlot::Harness(HarnessId::ClaudeCode),
+            super::super::eval_setup::ModelPick::Chosen("sonnet".to_owned()),
+            window,
+            cx,
+        );
+        setup.save(cx);
+    });
+    let saved = cx.update(|_, cx| preference_writer::current_eval_setup(cx).0);
+    assert_eq!(
+        saved
+            .as_ref()
+            .and_then(|setup| setup.model_for(HarnessId::ClaudeCode))
+            .map(runtime::preferences::eval_setup::EvalModel::as_str),
+        Some("sonnet")
+    );
+    assert!(setup_view(&view, cx).is_none(), "the page shows");
+    // The read after saving answers, and the held sheet opens.
+    view.update(cx, |view, cx| {
+        view.show_overview_for_test(three_skills(), 0, cx);
+    });
+    settle(cx);
+    assert!(view.read_with(cx, |view, _| view.sheet().is_some()));
+}
+
+/// Switching a check on before evals are set up shows Set up evals and holds the check; saving
+/// writes it.
+#[gpui::test]
+fn a_check_switched_on_before_setup_waits_for_it(cx: &mut gpui::TestAppContext) {
+    let (shell, cx) = shell_window(cx);
+    let view = show_evals(&shell, cx);
+    view.update(cx, |view, cx| {
+        view.show_overview_for_test(three_skills(), 0, cx);
+        view.set_check(CheckKind::OnSave, CheckSwitch::On, cx);
+    });
+    settle(cx);
+    let held = view.read_with(cx, |view, _| view.check_after_setup.clone());
+    assert_eq!(
+        held,
+        Some((resource("alpha"), CheckKind::OnSave, CheckSwitch::On))
+    );
+    assert!(setup_view(&view, cx).is_some(), "Set up evals shows");
+    set_up(cx);
+    view.update(cx, EvalsView::setup_saved);
+    assert_eq!(
+        view.read_with(cx, |view, _| view.check_after_setup.clone()),
+        None
+    );
+}
+
 /// Cancelling a sheet opened from the Library goes back to the Library, where the person was.
 #[gpui::test]
 fn cancelling_add_eval_from_the_library_goes_back(cx: &mut gpui::TestAppContext) {
     let (shell, cx) = crate::test_harness::root_shell_window(cx);
+    set_up(cx);
     let view = show_evals(&shell, cx);
     view.update_in(cx, |view, window, _| {
         view.add_eval_when_read(resource("gamma"), window);
@@ -316,6 +430,7 @@ fn move_try_stays_inside_the_test_s_tries(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn the_page_is_derived_per_read_not_per_frame(cx: &mut gpui::TestAppContext) {
     let (shell, cx) = shell_window(cx);
+    set_up(cx);
     let view = show_evals(&shell, cx);
     let overview = three_skills();
     view.update(cx, |view, cx| {
@@ -323,10 +438,7 @@ fn the_page_is_derived_per_read_not_per_frame(cx: &mut gpui::TestAppContext) {
     });
     settle(cx);
     let read = page(&view, cx);
-    assert_eq!(
-        *read,
-        evals_page(&overview, None, 0, EvalsView::harnesses())
-    );
+    assert_eq!(*read, evals_page(&overview, None, 0, &BTreeMap::new()));
     view.update(cx, |_, cx| cx.notify());
     settle(cx);
     assert!(
@@ -355,4 +467,100 @@ fn the_page_is_derived_per_read_not_per_frame(cx: &mut gpui::TestAppContext) {
             Some(true)
         );
     });
+}
+
+/// A Library that records each run it is asked to start and starts none.
+struct StartRecorder(Rc<std::cell::RefCell<Vec<engine::eval_checks::EvalRunStart>>>);
+
+impl desktop_app::eval_runs::EvalLibrary for StartRecorder {
+    fn read_overview(
+        &self,
+        _: &App,
+    ) -> Task<Result<EvalOverview, desktop_app::supervisor::SupervisorRequestError>> {
+        Task::ready(Err(
+            desktop_app::supervisor::SupervisorRequestError::Failed("no overview".to_owned()),
+        ))
+    }
+
+    fn start_run(
+        &self,
+        start: engine::eval_checks::EvalRunStart,
+        _: runtime::preferences::eval_setup::EvalSetup,
+        _: &App,
+    ) -> Task<Result<desktop_app::supervisor::evals::StartedEvalRun, EvalRunFailure>> {
+        self.0.borrow_mut().push(start);
+        Task::ready(Err(EvalRunFailure::stopped("recorded only")))
+    }
+
+    fn cancel_run(&self, _: &domain::eval_run::EvalRunId) -> bool {
+        false
+    }
+
+    fn submit(
+        &self,
+        _: engine::mutations::LibraryMutation,
+    ) -> Option<async_channel::Receiver<LibraryMutationUpdate>> {
+        None
+    }
+
+    fn watch_changes(&self) -> Option<async_channel::Receiver<()>> {
+        None
+    }
+
+    fn running_run(&self) -> Option<runtime::scheduling::eval_lane::RunningRun> {
+        None
+    }
+
+    fn watch_lane(&self) -> Option<async_channel::Receiver<()>> {
+        None
+    }
+}
+
+/// A stopped run shows how far it got, and Finish run starts exactly the trials it is missing.
+#[gpui::test]
+fn finish_run_starts_exactly_the_missing_trials(cx: &mut gpui::TestAppContext) {
+    use crate::routes::evals::evals_presenters::tests::{stopped, stopped_cells};
+    use domain::eval_run::EvalRunStatus;
+    use engine::eval_run::RunCells;
+
+    let (shell, cx) = shell_window(cx);
+    set_up(cx);
+    let view = show_evals(&shell, cx);
+    let started = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let library: Rc<dyn desktop_app::eval_runs::EvalLibrary> =
+        Rc::new(StartRecorder(started.clone()));
+    view.update(cx, |view, cx| {
+        let runs = cx.new(|cx| EvalRuns::new(library, cx));
+        view.follow_runs(runs, cx);
+        view.show_overview_for_test(
+            overview_of(vec![stopped(EvalRunStatus::Interrupted)]),
+            0,
+            cx,
+        );
+    });
+    settle(cx);
+    let finish = cx.update(|window, _| {
+        assert_eq!(
+            rendered_node(window, "evals-run-stopped-line").label(),
+            Some("Stopped at 7 of 13 trials.")
+        );
+        assert_eq!(
+            rendered_node(window, "evals-run-stopped-counts").label(),
+            Some("Triggers 5 of 6 so far · Task 1 of 1 so far")
+        );
+        rendered_node(window, "evals-finish-run")
+    });
+    assert_eq!(finish.label(), Some("Finish run · 6 trials"));
+    cx.simulate_click(finish.bounds().center(), gpui::Modifiers::none());
+    settle(cx);
+    let started = started.borrow();
+    assert_eq!(started.len(), 1, "one run starts");
+    assert_eq!(
+        started[0].cells,
+        RunCells::Only(stopped_cells().into_iter().collect())
+    );
+    assert_eq!(
+        Some(&started[0]),
+        engine::eval_checks::finish_run(&stopped(EvalRunStatus::Interrupted)).as_ref()
+    );
 }

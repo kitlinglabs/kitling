@@ -12,7 +12,7 @@ use std::{cmp::max, path::PathBuf};
 
 use domain::{harness::HarnessId, resource::ResourceKind};
 use engine::{
-    insights::activity::{ActivityObservation, SessionObservation, SessionOffer},
+    insights::activity::{ActivityObservation, SessionModel, SessionObservation, SessionOffer},
     usage::{
         HarnessUsageCatalog, UsageChangedPath, UsageCheckpoint, UsageCoverageReason,
         UsageEvidenceGateway, UsageFileScanState, UsageObservationBatch, UsageSourceCatalog,
@@ -293,7 +293,7 @@ fn observe_transcripts(
             ActivityLimits::default(),
         )?
     };
-    let (observations, sessions, offers) = batch_evidence(scan, &report);
+    let (observations, sessions, offers, models) = batch_evidence(scan, &report);
     if !scans_changed_files {
         cursor.continuation.clone_from(&report.continuation);
     }
@@ -337,6 +337,7 @@ fn observe_transcripts(
         observations,
         sessions,
         offers,
+        models,
         file_states,
         checkpoint: UsageCheckpoint {
             source: scan.source.key.clone(),
@@ -365,7 +366,7 @@ fn observing_since_ms(scan: &UsageSourceScan) -> i64 {
     )
 }
 
-/// A report's loads, sessions and offers as the observations storage records.
+/// A report's loads, sessions, offers and models as the observations storage records.
 fn batch_evidence(
     scan: &UsageSourceScan,
     report: &ActivityReport,
@@ -373,6 +374,7 @@ fn batch_evidence(
     Vec<ActivityObservation>,
     Vec<SessionObservation>,
     Vec<SessionOffer>,
+    Vec<SessionModel>,
 ) {
     let harness = scan.source.key.harness;
     let observations = report
@@ -440,7 +442,15 @@ fn batch_evidence(
             })
         })
         .collect();
-    (observations, sessions, offers)
+    let models = report
+        .models
+        .iter()
+        .map(|model| SessionModel {
+            session_key: session_key(&scan.source.key.source_id, &model.relative_path),
+            model: model.model.clone(),
+        })
+        .collect();
+    (observations, sessions, offers, models)
 }
 
 impl UsageEvidenceGateway for NativeUsageEvidenceGateway {
@@ -537,7 +547,7 @@ fn observe_opencode(
             UsageCoverageReason::SourceUnreadable,
         );
     };
-    let (observations, sessions, offers) = batch_evidence(scan, &found.report);
+    let (observations, sessions, offers, models) = batch_evidence(scan, &found.report);
     let coverage = if found.resume_from_ms.is_none() {
         UsageSourceCoverage::Complete {
             available_since_ms: Some(observing_since_ms),
@@ -559,6 +569,7 @@ fn observe_opencode(
         observations,
         sessions,
         offers,
+        models,
         file_states: Vec::new(),
         checkpoint: UsageCheckpoint {
             source: scan.source.key.clone(),
@@ -646,6 +657,7 @@ fn unavailable_batch(
         observations: Vec::new(),
         sessions: Vec::new(),
         offers: Vec::new(),
+        models: Vec::new(),
         file_states: Vec::new(),
         checkpoint: UsageCheckpoint {
             source: scan.source.key.clone(),
@@ -1566,6 +1578,67 @@ mod tests {
         assert!(records_offered_skills(CLAUDE_CODE_PROJECTS_JSONL_PARSER));
         assert!(records_offered_skills(CODEX_ROLLOUT_JSONL_PARSER));
         assert!(!records_offered_skills("unknown-parser"));
+        Ok(())
+    }
+
+    /// A Codex session's model becomes a session model keyed by the session's digest: the
+    /// model id crosses into the batch, the rollout's path and content do not.
+    #[test]
+    fn codex_turn_context_models_become_models_of_the_session()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let temporary = tempfile::tempdir()?;
+        let gateway = NativeUsageEvidenceGateway::for_harnesses(
+            HarnessEnvironment::for_home(temporary.path()),
+            supported_harnesses(),
+        );
+        let source = source_for(&gateway, HarnessId::Codex)?;
+        let root = source
+            .watch_roots
+            .first()
+            .cloned()
+            .ok_or("missing Codex usage root")?;
+        let relative = "2026/11/20/rollout-2026-11-20T10-00-00-019a.jsonl";
+        let rollout = root.join(relative);
+        fs::create_dir_all(rollout.parent().ok_or("missing rollout parent")?)?;
+        fs::write(
+            &rollout,
+            [
+                serde_json::json!({
+                    "timestamp": "2026-11-20T10:00:00Z",
+                    "type": "session_meta",
+                    "payload": {"timestamp": "2026-11-20T10:00:00Z", "source": "cli"}
+                }),
+                serde_json::json!({
+                    "timestamp": "2026-11-20T10:00:01Z",
+                    "type": "turn_context",
+                    "payload": {"turn_id": "turn-1", "cwd": "/private", "model": "gpt-5.5"}
+                }),
+            ]
+            .map(|record| record.to_string() + "\n")
+            .concat(),
+        )?;
+        let batch = gateway.observe(&UsageSourceScan {
+            source,
+            resources: Vec::new(),
+            checkpoint: None,
+            file_states: Vec::new(),
+            history_start_ms: None,
+            observed_at_ms: 2_000,
+            full_scan: true,
+            changed_paths: Vec::new(),
+        })?;
+
+        assert_eq!(
+            batch.models,
+            [SessionModel {
+                session_key: crate::fingerprint::sha256(format!(
+                    "{CODEX_USAGE_SOURCE_ID}\0{relative}"
+                )),
+                model: "gpt-5.5".to_owned(),
+            }]
+        );
+        assert_eq!(batch.sessions[0].session_key, batch.models[0].session_key);
+        assert_eq!(batch.validate(), Ok(()));
         Ok(())
     }
 

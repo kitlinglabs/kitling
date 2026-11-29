@@ -250,6 +250,8 @@ impl VerifyApp for KitlingVerify {
         }
         desktop_app::preference_writer::reload_dismissed_project_suggestions(cx);
         desktop_app::preference_writer::reload_agent_access(cx);
+        mount::install_eval_harnesses(frame.scenario.seed.eval_harnesses(), cx);
+        mount::seed_eval_setup(frame.scenario.seed.eval_setup(), cx)?;
         let plan = plan(frame)?;
         // Saved as the sandbox's theme preference (under its HOME), so the shell keeps it when
         // the window reports the system appearance; the app's own preference path applies it.
@@ -366,7 +368,7 @@ fn seed_data_dir(
         }
     }
     if frame.scenario.seed == Seed::NoEvalRuns {
-        storage::library_store::LibraryStore::open(frame.data_dir)?.clear_eval_results()?;
+        clear_evals(frame.data_dir)?;
     }
     if frame.scenario.seed == Seed::PicksFollowed {
         seed_followed_pick(frame.data_dir)?;
@@ -464,6 +466,8 @@ fn plan(
         | Seed::MoveBatchedReview
         | Seed::AgentConnected
         | Seed::NoEvalRuns
+        | Seed::EvalsNotSetUp
+        | Seed::EvalsNoHarness
         | Seed::UnreadableEvals
         | Seed::AgentEvals
         | Seed::AgentEvalRunning
@@ -656,6 +660,25 @@ fn bundle_digest(
     domain::identifiers::BundleDigest::of_manifest(&manifest)
 }
 
+/// [`Seed::NoEvalRuns`]: deletes every eval run and saves each skill with an eval (the
+/// fixture's API Design) without its cases, so no skill has an eval.
+fn clear_evals(library: &Path) -> Result<(), HookError> {
+    let mut store = storage::library_store::LibraryStore::open(library)?;
+    store.clear_eval_results()?;
+    for skill in store.eval_skills_including_untested()? {
+        if let (true, Some(head)) = (skill.has_suite, skill.head()) {
+            storage::authoring::ResourceAuthoring::default().save_eval_suite(
+                library,
+                &skill.resource_id,
+                &[],
+                &head.revision_id,
+                domain::revision::RevisionOrigin::EditedInKitling,
+            )?;
+        }
+    }
+    Ok(())
+}
+
 /// [`Seed::UnreadableEvals`]: Release notes from Kitling's catalog and the person's own Standup
 /// notes, each with an `evals/evals.json` Kitling can't read.
 fn seed_unreadable_evals(library: &Path) -> Result<(), HookError> {
@@ -846,18 +869,24 @@ fn seed_agent_evals(library: &Path) -> Result<(), HookError> {
     };
     let mut store = storage::library_store::LibraryStore::open(library)?;
     // The second attempt did better than the published version, the third worse.
-    store.record_eval_run(&run(
-        "seeded-agent-better",
-        30,
-        vec![arm(&head, false), arm(attempts[1].revision_id(), true)],
-    )?)?;
-    store.record_eval_run(&run(
-        "seeded-agent-worse",
-        20,
-        vec![arm(&head, true), arm(attempts[2].revision_id(), false)],
-    )?)?;
+    record_run(
+        &mut store,
+        &run(
+            "seeded-agent-better",
+            30,
+            vec![arm(&head, false), arm(attempts[1].revision_id(), true)],
+        )?,
+    )?;
+    record_run(
+        &mut store,
+        &run(
+            "seeded-agent-worse",
+            20,
+            vec![arm(&head, true), arm(attempts[2].revision_id(), false)],
+        )?,
+    )?;
     let published = run("seeded-agent-published", 2, vec![arm(&head, true)])?;
-    store.record_eval_run(&published)?;
+    record_run(&mut store, &published)?;
     store.record_agent_eval_spend(&AgentEvalSpendEntry {
         day: runtime::agent_spend::spend_day(&chrono::Local::now()),
         actor: AGENT.to_owned(),
@@ -867,6 +896,53 @@ fn seed_agent_evals(library: &Path) -> Result<(), HookError> {
             usd_micros: None,
         },
         recorded_at_ms: now,
+    })?;
+    Ok(())
+}
+
+/// Records `run` as a run records itself: begun planning its trials, each trial, then done.
+fn record_run(
+    store: &mut storage::library_store::LibraryStore,
+    run: &engine::eval_records::EvalRunRecord,
+) -> Result<(), HookError> {
+    use engine::eval_records::{EvalArmKey, EvalRunBegin, EvalRunEnd, EvalTrialWrite};
+    let cells = run.arms.iter().flat_map(|arm| {
+        arm.trials.iter().map(|trial| engine::eval_run::EvalCell {
+            arm: arm.arm.clone(),
+            harness: arm.harness,
+            case_id: trial.case_id.clone(),
+            trial_no: trial.trial_no,
+        })
+    });
+    store.begin_eval_run(&EvalRunBegin {
+        run_id: run.run_id.clone(),
+        resource_id: run.resource_id.clone(),
+        started_at_ms: run.started_at_ms,
+        trigger: run.trigger,
+        started_by: run.started_by.clone(),
+        planned: cells.collect(),
+    })?;
+    for arm in &run.arms {
+        for trial in &arm.trials {
+            store.record_eval_trial(&EvalTrialWrite {
+                run_id: run.run_id.clone(),
+                ended_at_ms: run.finished_at_ms,
+                arm: EvalArmKey {
+                    arm: arm.arm.clone(),
+                    harness: arm.harness,
+                    model: arm.model.clone(),
+                    harness_version: arm.harness_version.clone(),
+                    suite_digest: arm.suite_digest.clone(),
+                    delivered_digest: arm.delivered_digest.clone(),
+                },
+                trial: trial.clone(),
+            })?;
+        }
+    }
+    store.finish_eval_run(&EvalRunEnd {
+        run_id: run.run_id.clone(),
+        finished_at_ms: run.finished_at_ms,
+        status: run.status,
     })?;
     Ok(())
 }

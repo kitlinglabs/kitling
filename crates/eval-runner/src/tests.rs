@@ -2,6 +2,7 @@
 //! stream-json, so load, no load, crash, timeout and a login failure are all covered without a
 //! real harness or network.
 
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
@@ -349,6 +350,37 @@ fn the_child_environment_carries_no_app_secret() -> Result<(), Box<dyn std::erro
 }
 
 #[test]
+fn the_delivered_digest_ignores_evals_and_follows_every_delivered_file()
+-> Result<(), Box<dyn std::error::Error>> {
+    let digest = |extra: &[(&str, &str)]| -> Result<_, Box<dyn std::error::Error>> {
+        Ok(skill_with(extra)?.skill.arm.delivered_digest())
+    };
+    let base = digest(&[])?;
+    assert_eq!(
+        digest(&[
+            ("evals/more/prompt.md", "Write a haiku about snow."),
+            (
+                "evals/more/graders/loads.md",
+                "---\ntype: tool_used\ntool: Skill\n---\n",
+            ),
+        ])?,
+        base,
+        "a new case delivers the same files"
+    );
+    assert_ne!(
+        digest(&[("scripts/count.sh", "wc -w\n")])?,
+        base,
+        "a new delivered file changes it"
+    );
+    assert_eq!(
+        ArmInput::NoSkill.delivered_digest(),
+        domain::eval_suite::DeliveredDigest::nothing()
+    );
+    assert_ne!(ArmInput::NoSkill.delivered_digest(), base);
+    Ok(())
+}
+
+#[test]
 fn a_run_counts_every_case_and_records_counts_only() -> Result<(), Box<dyn std::error::Error>> {
     let fixture = skill()?;
     let setup = fake_harness(fixture.folder.path(), &printing(&[INIT, LOAD, RESULT]))?;
@@ -357,8 +389,10 @@ fn a_run_counts_every_case_and_records_counts_only() -> Result<(), Box<dyn std::
         suite: suite.clone(),
         arms: vec![fixture.skill.arm.clone(), ArmInput::NoSkill],
         harnesses: vec![setup],
+        models: BTreeMap::new(),
         cases: Vec::new(),
         trials: 2,
+        cells: engine::eval_run::RunCells::All,
         confirm: ConfirmChanged::No,
         timeout: Duration::from_secs(20),
         budget_usd: None,

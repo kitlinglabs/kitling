@@ -148,6 +148,8 @@ command = "claude"
 transport = { kind = "print", format = "claude-stream-json" }
 args = ["-p", "--output-format", "stream-json", "--verbose", "--setting-sources", "project", "--strict-mcp-config", "--no-session-persistence", "--permission-prompts", "none"]
 model_args = ["--model", "{model}"]
+# Aliases `--model` takes; each follows Anthropic's latest model of that family.
+model_aliases = ["sonnet", "opus", "haiku"]
 delivery_args = ["--plugin-dir", "{plugin}"]
 budget_args = ["--max-budget-usd", "{budget_usd}"]
 sandbox = ["--permission-mode", "acceptEdits", "--settings", "{\"sandbox\":{\"enabled\":true,\"autoAllowBashIfSandboxed\":true}}"]

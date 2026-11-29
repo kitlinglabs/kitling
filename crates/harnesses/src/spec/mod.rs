@@ -176,6 +176,11 @@ pub struct HeadlessSpec {
     /// Arguments that choose a model, with `{model}`; left out when no model is pinned.
     #[serde(default)]
     pub model_args: Vec<String>,
+    /// Model aliases the harness takes for `{model}`, in the order Set up evals offers them
+    /// (`sonnet`, `opus`, `haiku`). Empty: the harness documents none, so only model ids seen
+    /// in Usage or typed in are offered.
+    #[serde(default)]
+    pub model_aliases: Vec<String>,
     /// Arguments that name the workspace, with `{workspace}`.
     #[serde(default)]
     pub workspace_args: Vec<String>,

@@ -865,3 +865,120 @@ fn a_skill_call_naming_two_resources_counts_for_neither() -> Result<()> {
     assert!(report.events.is_empty());
     Ok(())
 }
+
+fn assistant_reply(uuid: &str, timestamp: &str, model: &str, text: &str) -> Value {
+    json!({
+        "type": "assistant",
+        "uuid": uuid,
+        "timestamp": timestamp,
+        "message": {
+            "id": format!("msg-{uuid}"),
+            "type": "message",
+            "role": "assistant",
+            "model": model,
+            "content": [{"type": "text", "text": text}],
+            "usage": {"input_tokens": 3, "output_tokens": 5}
+        }
+    })
+}
+
+fn models(report: &ActivityReport) -> Vec<(&str, &str)> {
+    report
+        .models
+        .iter()
+        .map(|model| (model.relative_path.as_str(), model.model.as_str()))
+        .collect()
+}
+
+/// A session's assistant records name the models it ran on: each id once, trimmed, without
+/// Claude Code's `<synthetic>` placeholder, a malformed id, a subagent's model, or anything the
+/// model said.
+#[test]
+fn a_session_names_the_models_its_assistant_records_ran_on() -> Result<()> {
+    let temporary = temporary()?;
+    write_session(
+        temporary.path(),
+        SESSION,
+        &[
+            assistant_reply("a0", "2026-11-19T10:00:00Z", "claude-3-old", "secret early"),
+            assistant_reply(
+                "a1",
+                "2026-11-20T10:00:00Z",
+                "claude-opus-4-1",
+                "secret reply",
+            ),
+            assistant_reply(
+                "a2",
+                "2026-11-20T10:01:00Z",
+                "claude-opus-4-1",
+                "secret again",
+            ),
+            assistant_reply(
+                "a3",
+                "2026-11-20T10:02:00Z",
+                " claude-sonnet-4-5 ",
+                "secret",
+            ),
+            assistant_reply("a4", "2026-11-20T10:03:00Z", "<synthetic>", "secret"),
+            assistant_reply("a5", "2026-11-20T10:04:00Z", "bad\u{7}model", "secret"),
+            assistant_reply("a6", "2026-11-20T10:05:00Z", &"m".repeat(257), "secret"),
+        ],
+    )?;
+    write_session(
+        temporary.path(),
+        "-Users-me-project/5b19752c/subagents/agent-1.jsonl",
+        &[assistant_reply(
+            "s1",
+            "2026-11-20T10:00:30Z",
+            "claude-haiku-4-5",
+            "secret subagent",
+        )],
+    )?;
+
+    // Records before the window name nothing.
+    let since_ms = chrono::DateTime::parse_from_rfc3339("2026-11-20T00:00:00Z")
+        .map(|time| time.timestamp_millis())
+        .ok();
+    let report = observe(temporary.path(), &[], since_ms)?;
+
+    assert_eq!(
+        models(&report),
+        [(SESSION, "claude-opus-4-1"), (SESSION, "claude-sonnet-4-5"),]
+    );
+    assert!(
+        !format!("{report:?}").contains("secret"),
+        "no reply text leaves the transcript: {report:?}"
+    );
+    Ok(())
+}
+
+/// A session records at most its bound of models, the first it names.
+#[test]
+fn a_session_keeps_at_most_its_bound_of_models() -> Result<()> {
+    let temporary = temporary()?;
+    let replies = (0..MAX_MODELS_PER_SESSION + 2)
+        .map(|index| {
+            assistant_reply(
+                &format!("a{index}"),
+                &format!("2026-11-20T10:{index:02}:00Z"),
+                &format!("model-{index:02}"),
+                "reply",
+            )
+        })
+        .collect::<Vec<_>>();
+    write_session(temporary.path(), SESSION, &replies)?;
+
+    let report = observe(temporary.path(), &[], None)?;
+
+    assert_eq!(
+        report
+            .models
+            .iter()
+            .map(|model| model.model.clone())
+            .collect::<Vec<_>>(),
+        (0..MAX_MODELS_PER_SESSION)
+            .map(|index| format!("model-{index:02}"))
+            .collect::<Vec<_>>()
+    );
+    Ok(())
+}

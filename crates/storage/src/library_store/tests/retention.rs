@@ -42,6 +42,10 @@ fn seed_history(store: &LibraryStore, resource_id: &str, live_path: &Path) -> ru
             params![session_key(key), resource_id],
         )?;
         store.connection.execute(
+            "INSERT INTO usage_session_models (session_key, model) VALUES (?1, 'gpt-5.5')",
+            params![session_key(key)],
+        )?;
+        store.connection.execute(
             "INSERT INTO usage_context_snapshots (day_start_ms, harness, idle_tokens)
              VALUES (?1, 'codex', 10)",
             params![at],
@@ -110,6 +114,7 @@ fn pruning_keeps_rows_inside_retention_and_open_operations() -> TestResult {
         "resource_activity_events",
         "usage_sessions",
         "usage_session_offers",
+        "usage_session_models",
         "usage_context_snapshots",
         "activity_observer_file_scans",
     ] {
@@ -377,8 +382,9 @@ fn abandoned_attempts_are_pruned_with_their_files_after_seven_days() -> TestResu
         params![resource.id.as_str()],
     )?;
     store.connection.execute(
-        "INSERT INTO eval_arm_runs (run_id, arm, harness, model, harness_version, suite_digest)
-         VALUES ('run-1', ?1, 'claude-code', 'model', '1.0', ?2)",
+        "INSERT INTO eval_arm_runs (run_id, arm, harness, model, harness_version, suite_digest,
+             delivered_digest)
+         VALUES ('run-1', ?1, 'claude-code', 'model', '1.0', ?2, ?2)",
         params![
             scored.revision_id().as_str(),
             format!("sha256:{}", "a".repeat(64))

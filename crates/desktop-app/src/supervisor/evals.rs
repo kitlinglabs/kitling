@@ -14,22 +14,20 @@ use super::proposals::execute_direct;
 use super::{LibraryRequestHandle, SupervisorRequestError};
 use async_channel::Receiver;
 use domain::eval_run::EvalRunId;
-use domain::harness::HarnessId;
 use domain::identifiers::{ResourceId, RevisionId};
 use engine::commands::{CommandResult, LibraryCommand};
 use engine::eval_checks::EvalRunStart;
 use engine::eval_overview::EvalOverview;
 use engine::eval_records::{EvalRevision, EvalRunRecord};
+use engine::insights::models_seen::HarnessModelsSeen;
 use engine::mutations::LibraryMutation;
 use gpui::{App, AppContext as _, Task};
 use runtime::evals::{
     EvalEnvironment, EvalRunEvent, EvalRunFailure, EvalRunFailureKind, SkippedHarness,
 };
 use runtime::outcomes::LibraryMutationUpdate;
+use runtime::preferences::eval_setup::EvalSetup;
 use runtime::scheduling::eval_lane::RunningRun;
-
-/// The harnesses a run uses when the person doesn't choose: those with a headless mode.
-pub const EVAL_HARNESSES: [HarnessId; 2] = [HarnessId::ClaudeCode, HarnessId::Codex];
 
 /// A run the Library started.
 pub struct StartedEvalRun {
@@ -58,11 +56,29 @@ impl LibraryRequestHandle {
         })
     }
 
+    /// What Usage saw of each AI harness: the models its sessions ran on, and the one used most
+    /// since `since_ms`; for Set up evals.
+    pub fn read_harness_models_seen(
+        &self,
+        since_ms: i64,
+        cx: &App,
+    ) -> Task<Result<HarnessModelsSeen, SupervisorRequestError>> {
+        let Some(runtime) = self.handle.registered_runtime(&self.library) else {
+            return SupervisorRequestError::not_open();
+        };
+        cx.background_spawn(async move {
+            runtime::evals::models_seen::harness_models_seen(&runtime, since_ms)
+                .map_err(|error| SupervisorRequestError::Failed(error.to_string()))
+        })
+    }
+
     /// Plans `start` off the foreground (reading its versions and probing its harnesses), then
-    /// starts it in the Library's eval lane, on a thread of its own.
+    /// starts it in the Library's eval lane, on a thread of its own. Each harness runs on the
+    /// eval's model for it, else `setup`'s.
     pub fn start_eval_run(
         &self,
         start: EvalRunStart,
+        setup: EvalSetup,
         cx: &App,
     ) -> Task<Result<StartedEvalRun, EvalRunFailure>> {
         let Some(runtime) = self.handle.registered_runtime(&self.library) else {
@@ -73,7 +89,7 @@ impl LibraryRequestHandle {
         };
         cx.background_spawn(async move {
             let environment = EvalEnvironment::of_process();
-            let plan = runtime::evals::plan_library(&runtime, &start, &environment)?;
+            let plan = runtime::evals::plan_library(&runtime, &start, &setup, &environment)?;
             let skipped = plan.skipped.clone();
             let handle = runtime::evals::start(runtime, plan, environment)?;
             Ok(StartedEvalRun {

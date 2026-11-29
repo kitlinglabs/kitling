@@ -469,3 +469,37 @@ fn loads_before_the_window_are_not_reported() -> Result<()> {
     assert_eq!(report.events[0].observed_at_ms, STARTED_MS + 30 * 60_000);
     Ok(())
 }
+
+/// A Pi session's assistant messages name the model that wrote them.
+#[test]
+fn a_session_names_the_models_its_assistant_messages_ran_on() -> Result<()> {
+    let temporary = temporary()?;
+    let root = temporary.path().join("sessions");
+    write_session(
+        &root,
+        SESSION,
+        &[
+            header(),
+            entry("a1", None, 1, &user_text("secret prompt")),
+            entry(
+                "a2",
+                Some("a1"),
+                2,
+                &tool_call("c1", "read", &json!({"path": "/tmp/secret.md"})),
+            ),
+        ],
+    )?;
+
+    let report = observe(&root, &[])?;
+
+    assert_eq!(
+        report
+            .models
+            .iter()
+            .map(|model| (model.relative_path.as_str(), model.model.as_str()))
+            .collect::<Vec<_>>(),
+        [(SESSION, "gpt-5.5")]
+    );
+    assert!(!format!("{report:?}").contains("secret"), "{report:?}");
+    Ok(())
+}

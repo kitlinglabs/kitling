@@ -74,7 +74,7 @@
 //! | 4 | `conflict` (precondition, stale generation, reused idempotency key) |
 //! | 5 | `busy` (queue full, locked, cancelled) |
 //! | 6 | `recovery_required` |
-//! | 7 | `approval_required`, `approval_denied` |
+//! | 7 | `approval_required`, `approval_denied`, `setup_required` |
 //! | 8 | `app_unavailable` |
 
 pub mod evals;

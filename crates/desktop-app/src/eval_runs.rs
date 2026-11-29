@@ -6,7 +6,8 @@
 //! the Library changes, whichever page shows and whether or not any shows. When a run ends it
 //! submits what the check decided (`CheckResult::follow_up`) and tells its observers. Quitting
 //! stops the run and waits, bounded, for its thread to end, so no harness child outlives the app.
-//! The Evals page only subscribes and renders.
+//! The Evals page only subscribes and renders. Nothing runs before Set up evals is saved: a run
+//! uses its harnesses and models, and no check starts without it.
 //!
 //! A run an agent started (docs/mcp-agent-ux-plan.md, 5.7) runs in this app's runtime too, but
 //! the protocol host starts it, not this object. It is followed from the Library's eval lane
@@ -29,9 +30,10 @@ use engine::mutations::LibraryMutation;
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, Subscription, Task};
 use runtime::evals::{EvalRunEvent, EvalRunFailure, EvalRunFinished, SkippedHarness};
 use runtime::outcomes::{LibraryMutationError, LibraryMutationUpdate};
+use runtime::preferences::eval_setup::EvalSetup;
 use runtime::scheduling::eval_lane::RunningRun;
 
-use crate::supervisor::evals::{EVAL_HARNESSES, StartedEvalRun};
+use crate::supervisor::evals::StartedEvalRun;
 use crate::supervisor::{LibraryRequestHandle, SupervisorRequestError};
 
 /// How long quitting waits for a stopped run's thread: it notices the stop within a poll and
@@ -47,6 +49,7 @@ pub trait EvalLibrary {
     fn start_run(
         &self,
         start: EvalRunStart,
+        setup: EvalSetup,
         cx: &App,
     ) -> Task<Result<StartedEvalRun, EvalRunFailure>>;
     /// Asks the run going to stop.
@@ -69,9 +72,10 @@ impl EvalLibrary for LibraryRequestHandle {
     fn start_run(
         &self,
         start: EvalRunStart,
+        setup: EvalSetup,
         cx: &App,
     ) -> Task<Result<StartedEvalRun, EvalRunFailure>> {
-        self.start_eval_run(start, cx)
+        self.start_eval_run(start, setup, cx)
     }
 
     fn cancel_run(&self, run_id: &EvalRunId) -> bool {
@@ -336,10 +340,13 @@ impl EvalRuns {
         self.run.as_ref()
     }
 
-    /// The harnesses a run uses, in order.
+    /// The harnesses a run uses, in order: the ones Set up evals chose; none before it is saved.
     #[must_use]
-    pub const fn harnesses() -> &'static [HarnessId] {
-        &EVAL_HARNESSES
+    pub fn harnesses(cx: &App) -> Vec<HarnessId> {
+        crate::preference_writer::current_eval_setup(cx)
+            .0
+            .map(|setup| setup.harnesses().collect())
+            .unwrap_or_default()
     }
 
     fn library_changed(&mut self, cx: &mut Context<Self>) {
@@ -371,8 +378,13 @@ impl EvalRuns {
         if self.run.is_some() {
             return;
         }
+        // Nothing runs before Set up evals is saved; the checks wait for it.
+        let harnesses = Self::harnesses(cx);
+        if harnesses.is_empty() {
+            return;
+        }
         for card in &overview.skills {
-            let Some(due) = due_check(card, Self::harnesses()) else {
+            let Some(due) = due_check(card, &harnesses) else {
                 continue;
             };
             if self
@@ -385,14 +397,18 @@ impl EvalRuns {
         }
     }
 
-    /// Starts `start` unless a run is going; `false` when one is.
+    /// Starts `start` on Set up evals' models unless a run is going; `false` when one is, or
+    /// evals aren't set up.
     pub fn start(&mut self, start: EvalRunStart, cx: &mut Context<Self>) -> bool {
         if self.run.is_some() {
             return false;
         }
+        let Some(setup) = crate::preference_writer::current_eval_setup(cx).0 else {
+            return false;
+        };
         let resource_id = start.resource_id.clone();
         let subject = start.subject;
-        let started = self.library.start_run(start, cx);
+        let started = self.library.start_run(start, setup, cx);
         let task = cx.spawn(async move |this, cx| {
             let started = match started.await {
                 Ok(started) => started,
@@ -441,6 +457,9 @@ impl EvalRuns {
                         let _ = this.update(cx, |runs, cx| runs.on_progress(progress, cx));
                     }
                     EvalRunEvent::Finished(finished) => result = finished,
+                    // Stored as it ends; the strip counts finished trials in S8, and the
+                    // overview reads them back once the run ends.
+                    EvalRunEvent::TrialFinished(_) => {}
                 }
             }
             let _ = this.update(cx, |runs, cx| runs.finish(result, subject, cx));

@@ -994,6 +994,117 @@ pub fn suite_files(
     Ok(files)
 }
 
+/// `files` (as [`suite_files`] wrote them) with `evals/config.toml` naming a model for each of
+/// `models`' harnesses the eval names none for, so every eval names its models.
+///
+/// See docs/evals-plan.md, "What the person chooses". A model the eval already names is kept,
+/// and so is the rest of `config.toml`, byte for byte: the new lines go into its `[models]`
+/// table, or before its first table when it names models at the top level.
+///
+/// # Errors
+///
+/// Returns an error when `config.toml` can't be read as TOML, or its models aren't a table.
+pub fn with_models(
+    mut files: Vec<(String, Vec<u8>)>,
+    models: &BTreeMap<HarnessId, String>,
+) -> Result<Vec<(String, Vec<u8>)>, SuiteReadError> {
+    const CONFIG: &str = "evals/config.toml";
+    let existing = files.iter().position(|(path, _)| path == CONFIG);
+    let config = existing
+        .and_then(|index| files.get(index))
+        .map_or_else(Vec::new, |(_, content)| content.clone());
+    let pins = read_pins(&config)?;
+    let lines: String = models
+        .iter()
+        .filter(|(harness, _)| pins.model_for(**harness).is_none())
+        .fold(String::new(), |mut lines, (harness, model)| {
+            use std::fmt::Write as _;
+            let _ = writeln!(
+                lines,
+                "{} = {}",
+                toml_key(harness.wire_value()),
+                toml::Value::String(model.clone())
+            );
+            lines
+        });
+    if lines.is_empty() {
+        return Ok(files);
+    }
+    let text = std::str::from_utf8(&config)
+        .map_err(|_| SuiteReadError::suite("evals/config.toml isn't UTF-8"))?;
+    let written = models_written(text, &lines).into_bytes();
+    // What was written reads back with every model: a config this can't extend is refused.
+    let read = read_pins(&written)?;
+    if models
+        .keys()
+        .any(|harness| read.model_for(*harness).is_none())
+    {
+        return Err(SuiteReadError::suite(
+            "evals/config.toml: Kitling couldn't add the eval's models to it",
+        ));
+    }
+    match existing.and_then(|index| files.get_mut(index)) {
+        Some((_, content)) => *content = written,
+        None => files.push((CONFIG.to_owned(), written)),
+    }
+    Ok(files)
+}
+
+/// `text` with `lines` added to its models: into `[models]` after its header, else, when it
+/// has no `[models]` table, as top-level keys before everything if it names models at the top
+/// level, else in a new `[models]` table at its end.
+fn models_written(text: &str, lines: &str) -> String {
+    let is_models_header = |line: &str| {
+        line.split('#')
+            .next()
+            .is_some_and(|line| line.trim() == "[models]")
+    };
+    let mut written = String::with_capacity(text.len() + lines.len() + 10);
+    let mut added = false;
+    for line in text.split_inclusive('\n') {
+        written.push_str(line);
+        if !added && is_models_header(line) {
+            if !line.ends_with('\n') {
+                written.push('\n');
+            }
+            written.push_str(lines);
+            added = true;
+        }
+    }
+    if added {
+        return written;
+    }
+    let top_level_models = text
+        .lines()
+        .map(|line| line.split('#').next().unwrap_or("").trim())
+        .take_while(|line| !line.starts_with('['))
+        .any(|line| !line.is_empty());
+    if top_level_models {
+        return format!("{lines}{text}");
+    }
+    let separator = if text.is_empty() || text.ends_with("\n\n") {
+        ""
+    } else if text.ends_with('\n') {
+        "\n"
+    } else {
+        "\n\n"
+    };
+    format!("{text}{separator}[models]\n{lines}")
+}
+
+/// `key` as a TOML key: bare when it can be, else quoted.
+fn toml_key(key: &str) -> String {
+    if !key.is_empty()
+        && key
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || matches!(character, '-' | '_'))
+    {
+        key.to_owned()
+    } else {
+        toml::Value::String(key.to_owned()).to_string()
+    }
+}
+
 /// Refuses `drafts` that change or drop one of the `imported` cases: they are kept in their own
 /// file, which this writer never rewrites.
 fn refuse_imported_changes(
@@ -1612,5 +1723,78 @@ mod tests {
                 .iter()
                 .any(|file| file.relative_path == "evals/opens-pr/case.yaml")
         );
+    }
+}
+
+#[cfg(test)]
+mod model_tests {
+    use super::*;
+
+    fn config_after(config: Option<&str>, models: &[(HarnessId, &str)]) -> Option<String> {
+        let mut files = vec![("evals/asks/prompt.md".to_owned(), b"Ask".to_vec())];
+        if let Some(config) = config {
+            files.push(("evals/config.toml".to_owned(), config.as_bytes().to_vec()));
+        }
+        let models = models
+            .iter()
+            .map(|(harness, model)| (*harness, (*model).to_owned()))
+            .collect();
+        let written = with_models(files, &models).unwrap_or_else(|error| panic!("{error:?}"));
+        assert_eq!(written[0].0, "evals/asks/prompt.md", "other files stay");
+        written
+            .iter()
+            .find(|(path, _)| path == "evals/config.toml")
+            .map(|(_, content)| String::from_utf8_lossy(content).into_owned())
+    }
+
+    /// Saving an eval writes a model for every set-up harness it names none for, and keeps the
+    /// rest of `config.toml` as it was.
+    #[test]
+    fn saving_names_a_model_for_every_set_up_harness() {
+        use HarnessId::{ClaudeCode, Codex};
+        let both = [(ClaudeCode, "sonnet"), (Codex, "gpt-5-codex")];
+        for (config, written) in [
+            (
+                None,
+                Some("[models]\nclaude-code = \"sonnet\"\ncodex = \"gpt-5-codex\"\n"),
+            ),
+            (
+                Some("# Our models\n[models] # pinned\ncodex = \"o3\"\n\n[notes]\nx = 1\n"),
+                Some(
+                    "# Our models\n[models] # pinned\nclaude-code = \"sonnet\"\ncodex = \"o3\"\n\n[notes]\nx = 1\n",
+                ),
+            ),
+            (
+                Some("codex = \"o3\"\n"),
+                Some("claude-code = \"sonnet\"\ncodex = \"o3\"\n"),
+            ),
+            (
+                Some("# Nothing yet"),
+                Some(
+                    "# Nothing yet\n\n[models]\nclaude-code = \"sonnet\"\ncodex = \"gpt-5-codex\"\n",
+                ),
+            ),
+            (
+                Some("[models]\nclaude-code = \"opus\"\ncodex = \"o3\"\n"),
+                Some("[models]\nclaude-code = \"opus\"\ncodex = \"o3\"\n"),
+            ),
+        ] {
+            assert_eq!(
+                config_after(config, &both).as_deref(),
+                written,
+                "{config:?}"
+            );
+        }
+        assert_eq!(config_after(None, &[]), None, "no models, no config");
+        let quoted = config_after(None, &[(ClaudeCode, "a\"b")]).unwrap_or_default();
+        let pins = read_pins(quoted.as_bytes()).unwrap_or_else(|error| panic!("{error:?}"));
+        assert_eq!(pins.model_for(ClaudeCode), Some("a\"b"));
+    }
+
+    #[test]
+    fn a_config_that_isnt_toml_is_refused() {
+        let files = vec![("evals/config.toml".to_owned(), b"[models".to_vec())];
+        let models = BTreeMap::from([(HarnessId::ClaudeCode, "sonnet".to_owned())]);
+        assert!(with_models(files, &models).is_err());
     }
 }

@@ -102,7 +102,7 @@ Failures set `ok: false` and `error: {"code", "message"}`; the message also goes
 | 4 | `conflict` (stale `--if-match`) |
 | 5 | `busy` (Library owned elsewhere, queue full) |
 | 6 | `recovery_required` |
-| 7 | `approval_required`, `approval_denied` |
+| 7 | `approval_required`, `approval_denied`, `setup_required` (Set up evals in the app first) |
 | 8 | `app_unavailable` |
 
 ## Agent write policy

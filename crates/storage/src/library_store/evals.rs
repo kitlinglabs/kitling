@@ -1,9 +1,12 @@
 //! Eval runs (docs/evals-plan.md, Storage): machine-local rows outside authority, never
 //! exported or synced, and bounded transcripts under the Library's data folder.
 //!
-//! A run is written whole, at its end, in one transaction. Only the last run's transcripts per
-//! (Resource, arm, harness, case) are kept, and the oldest go first past
-//! [`MAX_EVAL_TRANSCRIPT_BYTES`].
+//! A run is written as it goes: its row when it starts (`running`), each trial in one short
+//! transaction as it ends, and its status when it ends, so a stopped, crashed or quit run keeps
+//! its finished trials. A run found still `running` is marked `interrupted`
+//! ([`LibraryStore::interrupt_eval_runs`]). Only the newest transcript per (Resource, arm,
+//! harness, case) is kept, and the oldest go first past [`MAX_EVAL_TRANSCRIPT_BYTES`]. The
+//! columns a result is reused under are described in engine `eval_records` (Reuse key).
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::Write as _;
@@ -11,14 +14,16 @@ use std::path::{Path, PathBuf};
 
 use domain::eval_result::{Arm, TrialMetrics, TrialOutcome};
 use domain::eval_run::{EvalRunId, EvalRunStatus, EvalTrigger};
-use domain::eval_suite::{CaseId, SuiteDigest};
+use domain::eval_suite::{CaseDigest, CaseId, DeliveredDigest, SuiteDigest, TrialKind};
 use domain::harness::HarnessId;
 use domain::identifiers::{ResourceId, RevisionId};
+use engine::eval_estimate::{TrialStats, TrialStatsRow, TrialSums};
 use engine::eval_records::{
-    CheckSwitch, EvalArmRecord, EvalChecks, EvalRevision, EvalRunRecord, EvalSkill,
-    EvalTrialRecord, EvalVersion, LatestEvalArm, MAX_EVAL_TRANSCRIPT_BYTES, MAX_EVAL_VERSIONS,
-    Transcript,
+    CheckSwitch, EvalArmRecord, EvalChecks, EvalRevision, EvalRunBegin, EvalRunEnd, EvalRunRecord,
+    EvalSkill, EvalTrialRecord, EvalTrialWrite, EvalVersion, LatestEvalArm, LatestEvalResults,
+    LatestEvalRun, MAX_EVAL_TRANSCRIPT_BYTES, MAX_EVAL_VERSIONS, MAX_TRIALS_PER_RUN, Transcript,
 };
+use engine::eval_run::EvalCell;
 use engine::eval_trial::TryStep;
 use rusqlite::{OptionalExtension as _, params};
 
@@ -41,25 +46,34 @@ macro_rules! trial_columns {
     () => {
         "trial.run_id, trial.arm, trial.harness, trial.case_id, trial.trial_no,
          trial.outcome_json, trial.input_tokens, trial.output_tokens, trial.commands,
-         trial.duration_ms, trial.transcript_file IS NOT NULL, trial.steps_json"
+         trial.duration_ms, trial.transcript_file IS NOT NULL, trial.steps_json, trial.kind,
+         trial.case_digest, trial.model, trial.judge_model"
     };
 }
 
-/// Each skill's newest recorded arm per (arm, harness): the newest run to finish, then to
-/// start, then the greatest run id, as the overview always chose among equal finishes.
-macro_rules! latest_arms {
+/// The arm columns every read selects, in [`arm_row`]'s order.
+macro_rules! arm_columns {
+    () => {
+        "arm.run_id, arm.arm, arm.harness, arm.model, arm.harness_version, arm.suite_digest,
+         arm.delivered_digest"
+    };
+}
+
+/// Each skill's newest cell per (arm, harness, case): the run that recorded trials of it and
+/// is the newest to finish, then to start, then has the greatest run id, as the overview
+/// always chose among equal finishes. A running or interrupted run's finish is its newest
+/// trial's.
+macro_rules! latest_cells {
     () => {
         "WITH latest AS (
-             SELECT run_id, arm, harness, model, harness_version, suite_digest, resource_id,
-                    finished_at_ms, started_by
-             FROM (SELECT arm.run_id, arm.arm, arm.harness, arm.model, arm.harness_version,
-                          arm.suite_digest, run.resource_id, run.finished_at_ms,
-                          run.started_by,
+             SELECT run_id, arm, harness, case_id
+             FROM (SELECT cell.run_id, cell.arm, cell.harness, cell.case_id,
                           ROW_NUMBER() OVER (
-                              PARTITION BY run.resource_id, arm.arm, arm.harness
+                              PARTITION BY run.resource_id, cell.arm, cell.harness, cell.case_id
                               ORDER BY run.finished_at_ms DESC, run.started_at_ms DESC,
                                        run.run_id DESC) AS newest
-                   FROM eval_arm_runs AS arm JOIN eval_runs AS run ON run.run_id = arm.run_id)
+                   FROM (SELECT DISTINCT run_id, arm, harness, case_id FROM eval_trials) AS cell
+                   JOIN eval_runs AS run ON run.run_id = cell.run_id)
              WHERE newest = 1)"
     };
 }
@@ -83,82 +97,294 @@ impl LibraryStore {
         self.data_root.join(TRANSCRIPTS_FOLDER)
     }
 
-    /// Records a finished run, writes its transcripts, and prunes old ones. The run is
-    /// validated by the command that records it (`RecordEvalRun`); the schema's checks still
+    /// Records a run as it starts: `running`, with the trials it plans. The start is
+    /// validated by the command that records it (`BeginEvalRun`); the schema's checks still
     /// refuse rows out of bounds.
     ///
     /// # Errors
     ///
-    /// Returns a storage or filesystem error; nothing is recorded when the rows can't be, and
-    /// the transcripts written for them are removed.
-    pub fn record_eval_run(&mut self, record: &EvalRunRecord) -> Result<(), LibraryError> {
+    /// Returns a storage error, such as for a run id already recorded or an unknown Resource.
+    pub fn begin_eval_run(&mut self, begin: &EvalRunBegin) -> Result<(), LibraryError> {
+        self.connection
+            .execute(
+                "INSERT INTO eval_runs (run_id, resource_id, started_at_ms, finished_at_ms,
+                     trigger, status, started_by, planned_json)
+                 VALUES (?1, ?2, ?3, ?3, ?4, 'running', ?5, ?6)",
+                params![
+                    begin.run_id.as_str(),
+                    begin.resource_id.as_str(),
+                    begin.started_at_ms,
+                    begin.trigger.wire_value(),
+                    begin.started_by.as_deref(),
+                    planned_json(&begin.planned)?
+                ],
+            )
+            .map(|_| ())
+            .map_err(|source| sqlite_error("begin eval run", source))
+    }
+
+    /// Records one finished trial of a running run, with its arm and transcript, in one short
+    /// transaction; releases the transcripts older runs kept for the same (arm, harness, case)
+    /// and prunes past the cap. Released files go at the run's end.
+    ///
+    /// # Errors
+    ///
+    /// Returns not-found for an unknown run; invalid for a run that isn't running, a trial that
+    /// ended before its run started, or a run that already holds [`MAX_TRIALS_PER_RUN`]
+    /// trials; or a storage or filesystem error. Nothing is recorded then, and a transcript
+    /// written for it is removed.
+    pub fn record_eval_trial(&mut self, write: &EvalTrialWrite) -> Result<(), LibraryError> {
+        let (started_at_ms, status, recorded) = self.running_run(&write.run_id)?;
+        if status != EvalRunStatus::Running {
+            return Err(LibraryError::Invalid(format!(
+                "eval run {} is {}, not running",
+                write.run_id,
+                status.wire_value()
+            )));
+        }
+        if write.ended_at_ms < started_at_ms {
+            return Err(LibraryError::Invalid(
+                "the trial ended before its run started".to_owned(),
+            ));
+        }
+        if recorded >= MAX_TRIALS_PER_RUN {
+            return Err(LibraryError::Invalid(format!(
+                "eval run {} already has {MAX_TRIALS_PER_RUN} trials",
+                write.run_id
+            )));
+        }
         let root = self.transcripts_root();
         std::fs::create_dir_all(&root).map_err(|source| LibraryError::Write {
             path: root.clone(),
             source,
         })?;
-        // Files are written first, so a row never names a missing file. Each is new (a run id
-        // names its files), so when the transaction fails every file written is this run's
-        // and is removed; one left by a crash before the commit names no row and goes at the
-        // next sweep.
-        let mut written = Vec::new();
-        let recorded = write_transcripts(&root, record, &mut written)
-            .and_then(|files| self.commit_eval_run(record, &files));
-        if let Err(error) = recorded {
-            for path in &written {
-                let _ = std::fs::remove_file(path);
-            }
-            return Err(error);
+        // The file is written first, so a row never names a missing file. Its name is new (the
+        // run's id and the trial's place in it), so when the transaction fails it is removed;
+        // one left by a crash before the commit names no row and goes at the next sweep.
+        let file = match &write.trial.transcript {
+            Transcript::ToKeep(bytes) if !bytes.is_empty() => Some(write_transcript(
+                &root,
+                &format!("{}-{recorded}.jsonl", write.run_id),
+                bytes,
+            )?),
+            Transcript::ToKeep(_) | Transcript::Kept | Transcript::NotKept => None,
+        };
+        let committed = self.commit_eval_trial(write, file.as_ref());
+        if committed.is_err()
+            && let Some((name, _)) = &file
+        {
+            let _ = std::fs::remove_file(root.join(name));
         }
-        self.sweep_transcripts(&root);
-        Ok(())
+        committed
     }
 
-    fn commit_eval_run(
+    /// `run_id`'s start, status and how many trials it recorded.
+    fn running_run(&self, run_id: &EvalRunId) -> Result<(i64, EvalRunStatus, usize), LibraryError> {
+        let row = self
+            .connection
+            .prepare_cached(
+                "SELECT started_at_ms, status,
+                        (SELECT COUNT(*) FROM eval_trials WHERE eval_trials.run_id = run.run_id)
+                 FROM eval_runs AS run WHERE run_id = ?1",
+            )
+            .and_then(|mut statement| {
+                statement
+                    .query_row([run_id.as_str()], |row| {
+                        Ok((
+                            row.get::<_, i64>(0)?,
+                            row.get::<_, String>(1)?,
+                            row.get::<_, i64>(2)?,
+                        ))
+                    })
+                    .optional()
+            })
+            .map_err(|source| sqlite_error("read eval run", source))?;
+        let (started_at_ms, status, recorded) =
+            row.ok_or_else(|| LibraryError::NotFound(format!("eval run {run_id} was not found")))?;
+        let status =
+            EvalRunStatus::from_wire(&status).ok_or_else(|| invalid("eval status", &status))?;
+        Ok((
+            started_at_ms,
+            status,
+            usize::try_from(recorded).unwrap_or(usize::MAX),
+        ))
+    }
+
+    fn commit_eval_trial(
         &mut self,
-        record: &EvalRunRecord,
-        files: &TranscriptFiles,
+        write: &EvalTrialWrite,
+        file: Option<&(String, u64)>,
     ) -> Result<(), LibraryError> {
         let transaction = self
             .connection
             .transaction()
-            .map_err(|source| sqlite_error("begin eval run", source))?;
+            .map_err(|source| sqlite_error("begin eval trial", source))?;
+        let arm = &write.arm;
         transaction
-            .execute(
-                "INSERT INTO eval_runs
-                     (run_id, resource_id, started_at_ms, finished_at_ms, trigger, status, started_by)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                params![
-                    record.run_id.as_str(),
-                    record.resource_id.as_str(),
-                    record.started_at_ms,
-                    record.finished_at_ms,
-                    record.trigger.wire_value(),
-                    record.status.wire_value(),
-                    record.started_by.as_deref()
-                ],
+            .prepare_cached(
+                "INSERT INTO eval_arm_runs (run_id, arm, harness, model, harness_version,
+                     suite_digest, delivered_digest)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                 ON CONFLICT (run_id, arm, harness) DO NOTHING",
             )
-            .map_err(|source| sqlite_error("insert eval run", source))?;
-        insert_arms(&transaction, record, files)?;
+            .and_then(|mut statement| {
+                statement.execute(params![
+                    write.run_id.as_str(),
+                    arm.arm.wire_value(),
+                    arm.harness.wire_value(),
+                    arm.model,
+                    arm.harness_version,
+                    arm.suite_digest.as_str(),
+                    arm.delivered_digest.as_str()
+                ])
+            })
+            .map_err(|source| sqlite_error("insert eval arm", source))?;
+        let trial = &write.trial;
+        let outcome_json = serde_json::to_string(&trial.outcome)
+            .map_err(|error| LibraryError::Invalid(error.to_string()))?;
+        let steps_json = serde_json::to_string(&trial.steps)
+            .map_err(|error| LibraryError::Invalid(error.to_string()))?;
+        let stored = |value: u64| i64::try_from(value).unwrap_or(i64::MAX);
+        transaction
+            .prepare_cached(
+                "INSERT INTO eval_trials (run_id, arm, harness, case_id, trial_no, outcome,
+                     outcome_json, input_tokens, output_tokens, commands, duration_ms,
+                     transcript_file, transcript_bytes, steps_json, kind, case_digest, model,
+                     judge_model)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
+                         ?17, ?18)",
+            )
+            .and_then(|mut statement| {
+                statement.execute(params![
+                    write.run_id.as_str(),
+                    arm.arm.wire_value(),
+                    arm.harness.wire_value(),
+                    trial.case_id.as_str(),
+                    trial.trial_no,
+                    trial.outcome.wire_value(),
+                    outcome_json,
+                    trial.metrics.input_tokens.map(stored),
+                    trial.metrics.output_tokens.map(stored),
+                    trial.metrics.commands,
+                    stored(trial.metrics.duration_ms),
+                    file.map(|(name, _)| name.as_str()),
+                    file.map_or(0, |(_, bytes)| stored(*bytes)),
+                    steps_json,
+                    trial.kind.wire_value(),
+                    trial.case_digest.as_str(),
+                    trial.model.as_deref(),
+                    trial.judge_model.as_deref(),
+                ])
+            })
+            .map_err(|source| sqlite_error("insert eval trial", source))?;
+        transaction
+            .prepare_cached(
+                "UPDATE eval_runs SET finished_at_ms = MAX(finished_at_ms, ?2) WHERE run_id = ?1",
+            )
+            .and_then(|mut statement| {
+                statement.execute(params![write.run_id.as_str(), write.ended_at_ms])
+            })
+            .map_err(|source| sqlite_error("record eval trial time", source))?;
         // Only the newest transcript per (Resource, arm, harness, case) is kept.
         transaction
             .prepare_cached(
                 "UPDATE eval_trials SET transcript_file = NULL, transcript_bytes = 0
-                 WHERE transcript_file IS NOT NULL AND run_id <> ?2
-                   AND run_id IN (SELECT run_id FROM eval_runs WHERE resource_id = ?1)
-                   AND EXISTS (SELECT 1 FROM eval_trials AS newer
-                               WHERE newer.run_id = ?2 AND newer.arm = eval_trials.arm
-                                 AND newer.harness = eval_trials.harness
-                                 AND newer.case_id = eval_trials.case_id)",
+                 WHERE transcript_file IS NOT NULL AND run_id <> ?1
+                   AND arm = ?2 AND harness = ?3 AND case_id = ?4
+                   AND run_id IN (SELECT run_id FROM eval_runs
+                                  WHERE resource_id = (SELECT resource_id FROM eval_runs
+                                                       WHERE run_id = ?1))",
             )
             .and_then(|mut statement| {
-                statement.execute(params![record.resource_id.as_str(), record.run_id.as_str()])
+                statement.execute(params![
+                    write.run_id.as_str(),
+                    arm.arm.wire_value(),
+                    arm.harness.wire_value(),
+                    trial.case_id.as_str()
+                ])
             })
             .map_err(|source| sqlite_error("release superseded eval transcripts", source))?;
         prune_over_cap(&transaction, MAX_EVAL_TRANSCRIPT_BYTES)?;
         transaction
             .commit()
-            .map_err(|source| sqlite_error("commit eval run", source))
+            .map_err(|source| sqlite_error("commit eval trial", source))
+    }
+
+    /// Records how a running run ended, then removes the transcripts nothing names any more.
+    /// A run that recorded no trial is removed: it measured nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns not-found for an unknown run, invalid for one that isn't running or an end
+    /// before its start, or a storage error.
+    pub fn finish_eval_run(&mut self, end: &EvalRunEnd) -> Result<(), LibraryError> {
+        let (started_at_ms, status, recorded) = self.running_run(&end.run_id)?;
+        if status != EvalRunStatus::Running {
+            return Err(LibraryError::Invalid(format!(
+                "eval run {} is {}, not running",
+                end.run_id,
+                status.wire_value()
+            )));
+        }
+        if end.finished_at_ms < started_at_ms {
+            return Err(LibraryError::Invalid(
+                "the eval run ended before it started".to_owned(),
+            ));
+        }
+        let written = if recorded == 0 {
+            self.connection.execute(
+                "DELETE FROM eval_runs WHERE run_id = ?1",
+                [end.run_id.as_str()],
+            )
+        } else {
+            self.connection.execute(
+                "UPDATE eval_runs SET status = ?2, finished_at_ms = MAX(finished_at_ms, ?3)
+                 WHERE run_id = ?1",
+                params![
+                    end.run_id.as_str(),
+                    end.status.wire_value(),
+                    end.finished_at_ms
+                ],
+            )
+        };
+        written.map_err(|source| sqlite_error("finish eval run", source))?;
+        self.sweep_transcripts(&self.transcripts_root());
+        Ok(())
+    }
+
+    /// Marks each of `runs` still `running` as `interrupted`: the app that ran it quit or
+    /// crashed (the caller lists runs it found running that no eval lane runs). One that
+    /// recorded no trial is removed instead. Returns how many runs were marked.
+    ///
+    /// # Errors
+    ///
+    /// Returns a storage error.
+    pub fn interrupt_eval_runs(&mut self, runs: &[EvalRunId]) -> Result<usize, LibraryError> {
+        let runs = json_list(runs.iter().map(EvalRunId::as_str))?;
+        let transaction = self
+            .connection
+            .transaction()
+            .map_err(|source| sqlite_error("begin interrupting eval runs", source))?;
+        transaction
+            .execute(
+                "DELETE FROM eval_runs
+                 WHERE status = 'running' AND run_id IN (SELECT value FROM json_each(?1))
+                   AND NOT EXISTS (SELECT 1 FROM eval_trials
+                                   WHERE eval_trials.run_id = eval_runs.run_id)",
+                [&runs],
+            )
+            .map_err(|source| sqlite_error("remove empty eval runs", source))?;
+        let interrupted = transaction
+            .execute(
+                "UPDATE eval_runs SET status = 'interrupted'
+                 WHERE status = 'running' AND run_id IN (SELECT value FROM json_each(?1))",
+                [&runs],
+            )
+            .map_err(|source| sqlite_error("interrupt eval runs", source))?;
+        transaction
+            .commit()
+            .map_err(|source| sqlite_error("commit interrupted eval runs", source))?;
+        Ok(interrupted)
     }
 
     /// Removes every file in `root` that no trial names: the ones a newer run or the size cap
@@ -254,11 +480,12 @@ impl LibraryStore {
         let mut arms: HashMap<String, Vec<EvalArmRecord>> = HashMap::new();
         let rows = self
             .connection
-            .prepare_cached(
-                "SELECT run_id, arm, harness, model, harness_version, suite_digest
-                 FROM eval_arm_runs WHERE run_id IN (SELECT value FROM json_each(?1))
-                 ORDER BY run_id, harness, arm",
-            )
+            .prepare_cached(concat!(
+                "SELECT ",
+                arm_columns!(),
+                " FROM eval_arm_runs AS arm WHERE arm.run_id IN (SELECT value FROM json_each(?1))
+                 ORDER BY arm.run_id, arm.harness, arm.arm"
+            ))
             .and_then(|mut statement| {
                 statement
                     .query_map([&ids], arm_row)?
@@ -291,23 +518,24 @@ impl LibraryStore {
             .collect()
     }
 
-    /// Each skill's newest recorded arm per (arm, harness), with its trials: everything the
-    /// overview reads of the runs, however many other skills ran since. An arm whose harness
-    /// or suite digest no longer parses is left out, as the overview always skipped it.
+    /// Each skill's newest trials per (arm, harness, case), grouped by the run that recorded
+    /// them, and each skill's newest run: everything the overview reads of the runs, however
+    /// many other skills ran since. A partial run hides only the cells it ran. An arm whose
+    /// harness or digests no longer parse is left out, as the overview always skipped it.
     ///
     /// # Errors
     ///
     /// Returns a storage error, or an invalid-data error for a row that can't be read back.
-    pub fn eval_latest_arms(&self) -> Result<Vec<LatestEvalArm>, LibraryError> {
+    pub fn eval_latest_results(&self) -> Result<LatestEvalResults, LibraryError> {
         let mut trials = trials_by_arm(
             &self.connection,
             concat!(
-                latest_arms!(),
+                latest_cells!(),
                 " SELECT ",
                 trial_columns!(),
                 " FROM latest JOIN eval_trials AS trial
                    ON trial.run_id = latest.run_id AND trial.arm = latest.arm
-                  AND trial.harness = latest.harness
+                  AND trial.harness = latest.harness AND trial.case_id = latest.case_id
                  ORDER BY trial.run_id, trial.arm, trial.harness, trial.case_id, trial.trial_no"
             ),
             [],
@@ -315,38 +543,179 @@ impl LibraryStore {
         let rows = self
             .connection
             .prepare_cached(concat!(
-                latest_arms!(),
-                " SELECT run_id, arm, harness, model, harness_version, suite_digest,
-                         resource_id, finished_at_ms, started_by
-                  FROM latest ORDER BY resource_id, harness, arm"
+                latest_cells!(),
+                " SELECT ",
+                arm_columns!(),
+                ", run.resource_id, run.started_at_ms, run.finished_at_ms, run.started_by
+                  FROM (SELECT DISTINCT run_id, arm, harness FROM latest) AS cell
+                  JOIN eval_arm_runs AS arm
+                    ON arm.run_id = cell.run_id AND arm.arm = cell.arm
+                   AND arm.harness = cell.harness
+                  JOIN eval_runs AS run ON run.run_id = arm.run_id
+                  ORDER BY run.resource_id, arm.harness, arm.arm, run.finished_at_ms,
+                           arm.run_id"
             ))
             .and_then(|mut statement| {
                 statement
                     .query_map([], |row| {
                         Ok((
                             arm_row(row)?,
-                            row.get::<_, String>(6)?,
-                            row.get::<_, i64>(7)?,
-                            row.get::<_, Option<String>>(8)?,
+                            row.get::<_, String>(7)?,
+                            (row.get::<_, i64>(8)?, row.get::<_, i64>(9)?),
+                            row.get::<_, Option<String>>(10)?,
                         ))
                     })?
                     .collect::<Result<Vec<_>, _>>()
             })
             .map_err(|source| sqlite_error("read latest eval arms", source))?;
-        let mut latest = Vec::with_capacity(rows.len());
-        for (row, resource, finished_at_ms, started_by) in rows {
+        let mut arms = Vec::with_capacity(rows.len());
+        for (row, resource, (started_at_ms, finished_at_ms), started_by) in rows {
             let run_id = EvalRunId::try_new(row.run_id.clone()).map_err(validation)?;
             if let Some(arm) = arm_record(row, &mut trials)? {
-                latest.push(LatestEvalArm {
+                arms.push(LatestEvalArm {
                     resource_id: ResourceId::try_new(resource).map_err(validation)?,
                     run_id,
                     started_by,
+                    started_at_ms,
                     finished_at_ms,
                     arm,
                 });
             }
         }
-        Ok(latest)
+        Ok(LatestEvalResults {
+            arms,
+            runs: self.latest_eval_runs()?,
+            running: self.running_eval_runs()?,
+        })
+    }
+
+    /// Every run still recorded `running`.
+    fn running_eval_runs(&self) -> Result<Vec<EvalRunId>, LibraryError> {
+        let ids = self
+            .connection
+            .prepare_cached("SELECT run_id FROM eval_runs WHERE status = 'running' ORDER BY run_id")
+            .and_then(|mut statement| {
+                statement
+                    .query_map([], |row| row.get::<_, String>(0))?
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .map_err(|source| sqlite_error("read running eval runs", source))?;
+        ids.into_iter()
+            .map(|id| EvalRunId::try_new(id).map_err(validation))
+            .collect()
+    }
+
+    /// Each skill's newest run, by the same order its newest cells are chosen, with how many
+    /// trials it recorded and what it planned.
+    fn latest_eval_runs(&self) -> Result<Vec<LatestEvalRun>, LibraryError> {
+        let rows = self
+            .connection
+            .prepare_cached(
+                "SELECT run_id, resource_id, status, planned_json,
+                        (SELECT COUNT(*) FROM eval_trials WHERE eval_trials.run_id = run.run_id)
+                 FROM (SELECT run_id, resource_id, status, planned_json,
+                              ROW_NUMBER() OVER (
+                                  PARTITION BY resource_id
+                                  ORDER BY finished_at_ms DESC, started_at_ms DESC,
+                                           run_id DESC) AS newest
+                       FROM eval_runs) AS run
+                 WHERE newest = 1
+                 ORDER BY resource_id",
+            )
+            .and_then(|mut statement| {
+                statement
+                    .query_map([], |row| {
+                        Ok((
+                            row.get::<_, String>(0)?,
+                            row.get::<_, String>(1)?,
+                            row.get::<_, String>(2)?,
+                            row.get::<_, String>(3)?,
+                            row.get::<_, i64>(4)?,
+                        ))
+                    })?
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .map_err(|source| sqlite_error("read latest eval runs", source))?;
+        rows.into_iter()
+            .map(|(run_id, resource, status, planned, recorded)| {
+                Ok(LatestEvalRun {
+                    resource_id: ResourceId::try_new(resource).map_err(validation)?,
+                    run_id: EvalRunId::try_new(run_id).map_err(validation)?,
+                    status: EvalRunStatus::from_wire(&status)
+                        .ok_or_else(|| invalid("eval status", &status))?,
+                    recorded: u32::try_from(recorded).unwrap_or(u32::MAX),
+                    planned: planned_cells(&planned)?,
+                })
+            })
+            .collect()
+    }
+
+    /// Every skill's measured trials, summed per (skill, harness, model, kind of trial):
+    /// infrastructure failures are left out, and tokens are summed over the trials that
+    /// reported any.
+    ///
+    /// # Errors
+    ///
+    /// Returns a storage error, or an invalid-data error for a row that can't be read back.
+    pub fn eval_trial_stats(&self) -> Result<TrialStats, LibraryError> {
+        let rows = self
+            .connection
+            .prepare_cached(
+                "SELECT run.resource_id, trial.harness, arm.model, trial.kind, COUNT(*),
+                        SUM(trial.duration_ms),
+                        COUNT(CASE WHEN trial.input_tokens IS NOT NULL
+                                     OR trial.output_tokens IS NOT NULL THEN 1 END),
+                        SUM(COALESCE(trial.input_tokens, 0) + COALESCE(trial.output_tokens, 0))
+                 FROM eval_trials AS trial
+                 JOIN eval_arm_runs AS arm ON arm.run_id = trial.run_id AND arm.arm = trial.arm
+                     AND arm.harness = trial.harness
+                 JOIN eval_runs AS run ON run.run_id = trial.run_id
+                 WHERE trial.outcome != 'infrastructure'
+                 GROUP BY run.resource_id, trial.harness, arm.model, trial.kind
+                 ORDER BY run.resource_id, trial.harness, arm.model, trial.kind",
+            )
+            .and_then(|mut statement| {
+                statement
+                    .query_map([], |row| {
+                        Ok((
+                            row.get::<_, String>(0)?,
+                            row.get::<_, String>(1)?,
+                            row.get::<_, String>(2)?,
+                            row.get::<_, String>(3)?,
+                            [
+                                row.get::<_, i64>(4)?,
+                                row.get::<_, i64>(5)?,
+                                row.get::<_, i64>(6)?,
+                                row.get::<_, i64>(7)?,
+                            ],
+                        ))
+                    })?
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .map_err(|source| sqlite_error("read eval trial stats", source))?;
+        let count = |value: i64| u32::try_from(value).unwrap_or(u32::MAX);
+        let sum = |value: i64| u64::try_from(value).unwrap_or(0);
+        let mut stats = TrialStats::default();
+        for (resource, harness, model, kind, [trials, duration, token_trials, tokens]) in rows {
+            // A harness Kitling no longer knows estimates nothing, as its arms read nothing.
+            let Ok(harness) = HarnessId::parse(&harness) else {
+                continue;
+            };
+            stats.rows.push(TrialStatsRow {
+                resource_id: ResourceId::try_new(resource).map_err(validation)?,
+                harness,
+                kind: TrialKind::from_wire(&kind)
+                    .ok_or_else(|| invalid("eval trial kind", &kind))?,
+                model,
+                sums: TrialSums {
+                    trials: count(trials),
+                    duration_ms: sum(duration),
+                    token_trials: count(token_trials),
+                    tokens: sum(tokens),
+                },
+            });
+        }
+        Ok(stats)
     }
 
     /// The skills whose head Revision has `evals/` cases or that have runs, by name, each with
@@ -682,9 +1051,10 @@ struct ArmRow {
     model: String,
     harness_version: String,
     suite_digest: String,
+    delivered_digest: String,
 }
 
-/// The arm in a row's first six columns: run, arm, harness, model, harness version, digest.
+/// The arm in a row's first seven columns ([`arm_columns`]).
 fn arm_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ArmRow> {
     Ok(ArmRow {
         run_id: row.get(0)?,
@@ -693,21 +1063,23 @@ fn arm_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ArmRow> {
         model: row.get(3)?,
         harness_version: row.get(4)?,
         suite_digest: row.get(5)?,
+        delivered_digest: row.get(6)?,
     })
 }
 
 /// Trials keyed by their (run, arm, harness).
 type TrialsByArm = HashMap<(String, String, String), Vec<EvalTrialRecord>>;
 
-/// `row`'s arm with its trials, taken from `trials`; `None` when its harness or suite digest
-/// no longer parses.
+/// `row`'s arm with its trials, taken from `trials`; `None` when its harness or a digest no
+/// longer parses.
 fn arm_record(
     row: ArmRow,
     trials: &mut TrialsByArm,
 ) -> Result<Option<EvalArmRecord>, LibraryError> {
-    let (Ok(harness), Ok(suite_digest)) = (
+    let (Ok(harness), Ok(suite_digest), Ok(delivered_digest)) = (
         HarnessId::parse(&row.harness),
         SuiteDigest::try_new(row.suite_digest),
+        DeliveredDigest::try_new(row.delivered_digest),
     ) else {
         return Ok(None);
     };
@@ -721,6 +1093,7 @@ fn arm_record(
         model: row.model,
         harness_version: row.harness_version,
         suite_digest,
+        delivered_digest,
     }))
 }
 
@@ -742,17 +1115,21 @@ fn trials_by_arm(
                             row.get::<_, String>(1)?,
                             row.get::<_, String>(2)?,
                         ),
-                        (
-                            row.get::<_, String>(3)?,
-                            row.get::<_, u32>(4)?,
-                            row.get::<_, String>(5)?,
-                            row.get::<_, Option<i64>>(6)?,
-                            row.get::<_, Option<i64>>(7)?,
-                            row.get::<_, u32>(8)?,
-                            row.get::<_, i64>(9)?,
-                            row.get::<_, bool>(10)?,
-                            row.get::<_, String>(11)?,
-                        ),
+                        TrialRow {
+                            case_id: row.get(3)?,
+                            trial_no: row.get(4)?,
+                            outcome: row.get(5)?,
+                            input_tokens: row.get(6)?,
+                            output_tokens: row.get(7)?,
+                            commands: row.get(8)?,
+                            duration_ms: row.get(9)?,
+                            kept: row.get(10)?,
+                            steps: row.get(11)?,
+                            kind: row.get(12)?,
+                            case_digest: row.get(13)?,
+                            model: row.get(14)?,
+                            judge_model: row.get(15)?,
+                        },
                     ))
                 })?
                 .collect::<Result<Vec<_>, _>>()
@@ -765,151 +1142,127 @@ fn trials_by_arm(
     Ok(trials)
 }
 
-/// One stored trial row: case, trial number, outcome JSON, input and output tokens, commands,
-/// duration, whether its transcript is kept, and its steps' JSON.
-type TrialRow = (
-    String,
-    u32,
-    String,
-    Option<i64>,
-    Option<i64>,
-    u32,
-    i64,
-    bool,
-    String,
-);
+/// One stored trial row after its run, arm and harness, as [`trial_columns`] selects it.
+struct TrialRow {
+    case_id: String,
+    trial_no: u32,
+    /// The outcome's JSON.
+    outcome: String,
+    input_tokens: Option<i64>,
+    output_tokens: Option<i64>,
+    commands: u32,
+    duration_ms: i64,
+    /// Whether its transcript is kept.
+    kept: bool,
+    /// The steps' JSON.
+    steps: String,
+    kind: String,
+    case_digest: String,
+    model: Option<String>,
+    judge_model: Option<String>,
+}
 
-fn trial_record(
-    (case_id, trial_no, outcome, input, output, commands, duration, kept, steps): TrialRow,
-) -> Result<EvalTrialRecord, LibraryError> {
+fn trial_record(row: TrialRow) -> Result<EvalTrialRecord, LibraryError> {
     let tokens = |value: Option<i64>| value.and_then(|value| u64::try_from(value).ok());
     Ok(EvalTrialRecord {
-        case_id: CaseId::try_new(case_id).map_err(validation)?,
-        trial_no,
-        outcome: serde_json::from_str::<TrialOutcome>(&outcome)
+        case_id: CaseId::try_new(row.case_id).map_err(validation)?,
+        kind: TrialKind::from_wire(&row.kind)
+            .ok_or_else(|| invalid("eval trial kind", &row.kind))?,
+        trial_no: row.trial_no,
+        outcome: serde_json::from_str::<TrialOutcome>(&row.outcome)
             .map_err(|error| invalid("eval outcome", &error.to_string()))?,
         metrics: TrialMetrics {
-            input_tokens: tokens(input),
-            output_tokens: tokens(output),
-            commands,
-            duration_ms: u64::try_from(duration).unwrap_or(0),
+            input_tokens: tokens(row.input_tokens),
+            output_tokens: tokens(row.output_tokens),
+            commands: row.commands,
+            duration_ms: u64::try_from(row.duration_ms).unwrap_or(0),
         },
-        transcript: if kept {
+        transcript: if row.kept {
             Transcript::Kept
         } else {
             Transcript::NotKept
         },
-        steps: serde_json::from_str::<Vec<TryStep>>(&steps)
+        steps: serde_json::from_str::<Vec<TryStep>>(&row.steps)
             .map_err(|error| invalid("eval steps", &error.to_string()))?,
+        case_digest: CaseDigest::try_new(row.case_digest).map_err(validation)?,
+        model: row.model,
+        judge_model: row.judge_model,
     })
 }
 
-/// Each kept transcript's file name and size, by (arm, trial) index.
-type TranscriptFiles = BTreeMap<(usize, usize), (String, u64)>;
-
-/// Writes `record`'s transcripts under `root`, each to a new file, and pushes each path to
-/// `written` as it is created; returns each file's name and size by (arm, trial) index.
-fn write_transcripts(
+/// Writes `transcript` under `root` as `name`, a new file, durable with its directory entry
+/// before the row naming it commits, so a power loss never leaves a row naming an empty or
+/// missing file. Returns its name and size.
+fn write_transcript(
     root: &Path,
-    record: &EvalRunRecord,
-    written: &mut Vec<PathBuf>,
-) -> Result<TranscriptFiles, LibraryError> {
-    let mut files = BTreeMap::new();
-    for (arm_index, arm) in record.arms.iter().enumerate() {
-        for (trial_index, trial) in arm.trials.iter().enumerate() {
-            let Transcript::ToKeep(transcript) = &trial.transcript else {
-                continue;
-            };
-            if transcript.is_empty() {
-                continue;
-            }
-            let name = format!("{}-{arm_index}-{trial_index}.jsonl", record.run_id);
-            let path = root.join(&name);
-            let mut file = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&path)
-                .map_err(|source| LibraryError::Write {
-                    path: path.clone(),
-                    source,
-                })?;
-            written.push(path.clone());
-            file.write_all(transcript)
-                .and_then(|()| file.sync_all())
-                .map_err(|source| LibraryError::Write { path, source })?;
-            files.insert((arm_index, trial_index), (name, transcript.len() as u64));
-        }
-    }
-    // The run's row names these files: they and their directory entries are durable before it
-    // commits, so a power loss never leaves a row naming an empty or missing file.
-    if !files.is_empty() {
-        crate::durability::sync_directory(root).map_err(|source| LibraryError::Write {
-            path: root.to_path_buf(),
+    name: &str,
+    transcript: &[u8],
+) -> Result<(String, u64), LibraryError> {
+    let path = root.join(name);
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .map_err(|source| LibraryError::Write {
+            path: path.clone(),
             source,
         })?;
+    let written = file
+        .write_all(transcript)
+        .and_then(|()| file.sync_all())
+        .and_then(|()| crate::durability::sync_directory(root));
+    if let Err(source) = written {
+        let _ = std::fs::remove_file(&path);
+        return Err(LibraryError::Write { path, source });
     }
-    Ok(files)
+    Ok((name.to_owned(), transcript.len() as u64))
 }
 
-/// Inserts `record`'s arms and trials; `files` names each kept transcript by (arm, trial) index.
-fn insert_arms(
-    transaction: &rusqlite::Connection,
-    record: &EvalRunRecord,
-    files: &TranscriptFiles,
-) -> Result<(), LibraryError> {
-    let mut insert_arm = transaction
-        .prepare_cached(
-            "INSERT INTO eval_arm_runs (run_id, arm, harness, model, harness_version, suite_digest)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        )
-        .map_err(|source| sqlite_error("prepare eval arm insert", source))?;
-    let mut insert_trial = transaction
-        .prepare_cached(
-            "INSERT INTO eval_trials (run_id, arm, harness, case_id, trial_no, outcome,
-                 outcome_json, input_tokens, output_tokens, commands, duration_ms,
-                 transcript_file, transcript_bytes, steps_json)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
-        )
-        .map_err(|source| sqlite_error("prepare eval trial insert", source))?;
-    let stored = |value: u64| i64::try_from(value).unwrap_or(i64::MAX);
-    for (arm_index, arm) in record.arms.iter().enumerate() {
-        insert_arm
-            .execute(params![
-                record.run_id.as_str(),
-                arm.arm.wire_value(),
-                arm.harness.wire_value(),
-                arm.model,
-                arm.harness_version,
-                arm.suite_digest.as_str()
-            ])
-            .map_err(|source| sqlite_error("insert eval arm", source))?;
-        for (trial_index, trial) in arm.trials.iter().enumerate() {
-            let outcome_json = serde_json::to_string(&trial.outcome)
-                .map_err(|error| LibraryError::Invalid(error.to_string()))?;
-            let steps_json = serde_json::to_string(&trial.steps)
-                .map_err(|error| LibraryError::Invalid(error.to_string()))?;
-            let file = files.get(&(arm_index, trial_index));
-            insert_trial
-                .execute(params![
-                    record.run_id.as_str(),
-                    arm.arm.wire_value(),
-                    arm.harness.wire_value(),
-                    trial.case_id.as_str(),
-                    trial.trial_no,
-                    trial.outcome.wire_value(),
-                    outcome_json,
-                    trial.metrics.input_tokens.map(stored),
-                    trial.metrics.output_tokens.map(stored),
-                    trial.metrics.commands,
-                    stored(trial.metrics.duration_ms),
-                    file.map(|(name, _)| name.as_str()),
-                    file.map_or(0, |(_, bytes)| stored(*bytes)),
-                    steps_json,
-                ])
-                .map_err(|source| sqlite_error("insert eval trial", source))?;
-        }
+/// `planned` as stored: one `[arm, harness, case, [trial, ...]]` entry per (arm, harness,
+/// case), in that order.
+fn planned_json(planned: &[EvalCell]) -> Result<String, LibraryError> {
+    let mut grouped: BTreeMap<(&Arm, HarnessId, &CaseId), Vec<u32>> = BTreeMap::new();
+    for cell in planned {
+        grouped
+            .entry((&cell.arm, cell.harness, &cell.case_id))
+            .or_default()
+            .push(cell.trial_no);
     }
-    Ok(())
+    let entries: Vec<(&str, &str, &str, Vec<u32>)> = grouped
+        .into_iter()
+        .map(|((arm, harness, case_id), mut trials)| {
+            trials.sort_unstable();
+            (
+                arm.wire_value(),
+                harness.wire_value(),
+                case_id.as_str(),
+                trials,
+            )
+        })
+        .collect();
+    serde_json::to_string(&entries).map_err(|error| LibraryError::Invalid(error.to_string()))
+}
+
+/// The cells [`planned_json`] stored, ordered by arm, harness, case and trial. An entry whose
+/// harness Kitling no longer knows is left out, as its arms are.
+fn planned_cells(json: &str) -> Result<Vec<EvalCell>, LibraryError> {
+    let entries: Vec<(String, String, String, Vec<u32>)> =
+        serde_json::from_str(json).map_err(|error| invalid("eval plan", &error.to_string()))?;
+    let mut cells = Vec::new();
+    for (arm, harness, case_id, trials) in entries {
+        let Ok(harness) = HarnessId::parse(&harness) else {
+            continue;
+        };
+        let arm = Arm::parse(&arm).map_err(validation)?;
+        let case_id = CaseId::try_new(case_id).map_err(validation)?;
+        cells.extend(trials.into_iter().map(|trial_no| EvalCell {
+            arm: arm.clone(),
+            harness,
+            case_id: case_id.clone(),
+            trial_no,
+        }));
+    }
+    Ok(cells)
 }
 
 /// Releases the oldest transcripts past `cap` bytes ([`MAX_EVAL_TRANSCRIPT_BYTES`]): newest run
@@ -952,6 +1305,15 @@ pub struct FixtureEvalRun {
     pub harness_version: String,
     /// Each case's trials, in order: `pass`, `fail` or `infrastructure`.
     pub cases: BTreeMap<String, Vec<String>>,
+    /// Each case's kind of trial (`should-load`, `should-not-load` or `task`); a case left
+    /// out is a task.
+    #[serde(default)]
+    pub kinds: BTreeMap<String, TrialKind>,
+    /// A run interrupted after this many of its trials (cases in name order, each case's
+    /// trials in order): it planned them all, recorded these, and its app quit. `None`: it
+    /// finished.
+    #[serde(default, rename = "interruptedAfter")]
+    pub interrupted_after: Option<usize>,
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -984,6 +1346,7 @@ impl LibraryStore {
             .ok_or_else(|| LibraryError::Invalid(format!("no skill is named {}", run.resource)))?;
         let resource_id = ResourceId::try_new(resource_id).map_err(validation)?;
         let head = RevisionId::try_new(head).map_err(validation)?;
+        let digest = |text: &str| format!("sha256:{}", domain::digest::sha256_hex(text));
         let mut trials = Vec::new();
         for (case, outcomes) in &run.cases {
             for (trial, outcome) in outcomes.iter().enumerate() {
@@ -1007,6 +1370,7 @@ impl LibraryStore {
                 };
                 trials.push(EvalTrialRecord {
                     case_id: CaseId::try_new(case.as_str()).map_err(validation)?,
+                    kind: run.kinds.get(case).copied().unwrap_or(TrialKind::Task),
                     trial_no: u32::try_from(trial + 1).unwrap_or(u32::MAX),
                     outcome,
                     metrics: TrialMetrics {
@@ -1017,6 +1381,9 @@ impl LibraryStore {
                     },
                     transcript: Transcript::NotKept,
                     steps: fixture_steps(&run.resource, &outcome_word),
+                    case_digest: CaseDigest::try_new(digest(case)).map_err(validation)?,
+                    model: Some(run.model.clone()),
+                    judge_model: None,
                 });
             }
         }
@@ -1025,24 +1392,105 @@ impl LibraryStore {
         let run_id = EvalRunId::try_new(format!("fixture-run-{index}")).map_err(validation)?;
         let suite_digest =
             SuiteDigest::try_new(format!("sha256:{}", "0".repeat(64))).map_err(validation)?;
-        self.record_eval_run(&EvalRunRecord {
-            run_id,
-            resource_id,
-            started_at_ms,
-            finished_at_ms: started_at_ms + 180_000,
-            trigger: EvalTrigger::Manual,
-            started_by: None,
-            status: EvalRunStatus::Done,
-            arms: vec![EvalArmRecord {
-                arm: Arm::Revision(head),
-                harness: run.harness,
-                model: run.model.clone(),
-                harness_version: run.harness_version.clone(),
-                suite_digest,
-                trials,
-            }],
-        })
+        let mut arm = EvalArmRecord {
+            arm: Arm::Revision(head.clone()),
+            harness: run.harness,
+            model: run.model.clone(),
+            harness_version: run.harness_version.clone(),
+            suite_digest,
+            delivered_digest: DeliveredDigest::try_new(digest(head.as_str()))
+                .map_err(validation)?,
+            trials,
+        };
+        let planned = planned_of(&arm);
+        let status = match run.interrupted_after {
+            Some(recorded) => {
+                arm.trials.truncate(recorded);
+                EvalRunStatus::Interrupted
+            }
+            None => EvalRunStatus::Done,
+        };
+        self.record_whole_eval_run(
+            &EvalRunRecord {
+                run_id,
+                resource_id,
+                started_at_ms,
+                finished_at_ms: started_at_ms + 180_000,
+                trigger: EvalTrigger::Manual,
+                started_by: None,
+                status,
+                arms: vec![arm],
+            },
+            planned,
+        )
     }
+
+    /// Records `run` as a run records itself, all at once: its start planning `planned`, each
+    /// trial ending when the run finished, and its status (`running` left as it is,
+    /// `interrupted` as a later read finds it).
+    pub(crate) fn record_whole_eval_run(
+        &mut self,
+        run: &EvalRunRecord,
+        planned: Vec<EvalCell>,
+    ) -> Result<(), LibraryError> {
+        self.begin_eval_run(&EvalRunBegin {
+            run_id: run.run_id.clone(),
+            resource_id: run.resource_id.clone(),
+            started_at_ms: run.started_at_ms,
+            trigger: run.trigger,
+            started_by: run.started_by.clone(),
+            planned,
+        })?;
+        for arm in &run.arms {
+            for trial in &arm.trials {
+                self.record_eval_trial(&EvalTrialWrite {
+                    run_id: run.run_id.clone(),
+                    ended_at_ms: run.finished_at_ms,
+                    arm: engine::eval_records::EvalArmKey {
+                        arm: arm.arm.clone(),
+                        harness: arm.harness,
+                        model: arm.model.clone(),
+                        harness_version: arm.harness_version.clone(),
+                        suite_digest: arm.suite_digest.clone(),
+                        delivered_digest: arm.delivered_digest.clone(),
+                    },
+                    trial: trial.clone(),
+                })?;
+            }
+        }
+        match run.status {
+            EvalRunStatus::Running => Ok(()),
+            EvalRunStatus::Interrupted => self
+                .connection
+                .execute(
+                    "UPDATE eval_runs SET status = 'interrupted' WHERE run_id = ?1",
+                    [run.run_id.as_str()],
+                )
+                .map(|_| ())
+                .map_err(|source| sqlite_error("interrupt eval run", source)),
+            status @ (EvalRunStatus::Done | EvalRunStatus::Cancelled | EvalRunStatus::Failed) => {
+                self.finish_eval_run(&EvalRunEnd {
+                    run_id: run.run_id.clone(),
+                    finished_at_ms: run.finished_at_ms,
+                    status,
+                })
+            }
+        }
+    }
+}
+
+/// Every trial of `arm` as a planned cell.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn planned_of(arm: &EvalArmRecord) -> Vec<EvalCell> {
+    arm.trials
+        .iter()
+        .map(|trial| EvalCell {
+            arm: arm.arm.clone(),
+            harness: arm.harness,
+            case_id: trial.case_id.clone(),
+            trial_no: trial.trial_no,
+        })
+        .collect()
 }
 
 /// A fixture try's steps: a load and a reply when it passed, a reply alone when it didn't.

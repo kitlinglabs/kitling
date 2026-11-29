@@ -4,6 +4,7 @@ use crate::preferences::{
 };
 use async_channel::{Receiver, Sender};
 use gpui::{App, AppContext as _, Global, Subscription, Task};
+use runtime::preferences::eval_setup::EvalSetup;
 use runtime::preferences::{AgentEvalSettings, AgentWritePolicy, SetupPreferences, WindowFrame};
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -43,6 +44,7 @@ pub struct StoredPreferences {
     appearance_error: Option<String>,
     agent_writes: AgentWritePolicy,
     agent_evals: AgentEvalSettings,
+    eval_setup: Option<EvalSetup>,
     daily_update_checks: bool,
     setup: SetupPreferences,
     setup_error: Option<String>,
@@ -62,6 +64,7 @@ impl StoredPreferences {
             appearance_error,
             agent_writes: store.load_agent_write_policy(),
             agent_evals: store.load_agent_eval_settings(),
+            eval_setup: store.load_eval_setup(),
             daily_update_checks: store.load_daily_update_checks(),
             setup,
             setup_error,
@@ -83,21 +86,23 @@ impl StoredPreferences {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum PreferenceKind {
     Appearance(AppearancePreferences),
     AgentWrites(AgentWritePolicy),
     AgentEvals(AgentEvalSettings),
+    EvalSetup(Option<EvalSetup>),
     DailyUpdateChecks(bool),
     Setup(SetupPreferences),
 }
 
 impl PreferenceKind {
-    const fn key(self) -> WriteKey {
+    const fn key(&self) -> WriteKey {
         match self {
             Self::Appearance(_) => WriteKey::Appearance,
             Self::AgentWrites(_) => WriteKey::AgentWrites,
             Self::AgentEvals(_) => WriteKey::AgentEvals,
+            Self::EvalSetup(_) => WriteKey::EvalSetup,
             Self::DailyUpdateChecks(_) => WriteKey::DailyUpdateChecks,
             Self::Setup(_) => WriteKey::Setup,
         }
@@ -111,7 +116,7 @@ struct Slot<T> {
     error: Option<PreferenceError>,
 }
 
-impl<T: Copy> Slot<T> {
+impl<T: Clone> Slot<T> {
     const fn loaded(value: T, error: Option<PreferenceError>) -> Self {
         Self {
             value,
@@ -129,13 +134,15 @@ impl<T: Copy> Slot<T> {
     }
 
     fn current(&self) -> (T, Option<PreferenceError>) {
-        (self.value, self.error.clone())
+        (self.value.clone(), self.error.clone())
     }
 }
 
+/// Which preference a write carries and its generation; only the key is kept, so the value
+/// itself is never copied again.
 #[derive(Clone, Copy)]
 struct WriteRequest {
-    kind: PreferenceKind,
+    kind: WriteKey,
     generation: u64,
 }
 
@@ -146,6 +153,7 @@ enum WriteKey {
     Appearance,
     AgentWrites,
     AgentEvals,
+    EvalSetup,
     DailyUpdateChecks,
     Setup,
     DismissedSuggestions,
@@ -202,6 +210,7 @@ pub struct PreferenceWriter {
     appearance: Slot<AppearancePreferences>,
     agent_writes: Slot<AgentWritePolicy>,
     agent_evals: Slot<AgentEvalSettings>,
+    eval_setup: Slot<Option<EvalSetup>>,
     daily_update_checks: Slot<bool>,
     setup: Slot<SetupPreferences>,
     /// The setup preferences the preference file and the login item hold, as the last setup
@@ -231,28 +240,33 @@ impl PreferenceWriter {
             PreferenceKind::Appearance(value) => self.appearance.record(value),
             PreferenceKind::AgentWrites(value) => self.agent_writes.record(value),
             PreferenceKind::AgentEvals(value) => self.agent_evals.record(value),
+            PreferenceKind::EvalSetup(value) => self.eval_setup.record(value),
             PreferenceKind::DailyUpdateChecks(value) => self.daily_update_checks.record(value),
             PreferenceKind::Setup(value) => self.setup.record(value),
         }
     }
 
-    const fn generation(&self, kind: PreferenceKind) -> u64 {
-        match kind {
-            PreferenceKind::Appearance(_) => self.appearance.generation,
-            PreferenceKind::AgentWrites(_) => self.agent_writes.generation,
-            PreferenceKind::AgentEvals(_) => self.agent_evals.generation,
-            PreferenceKind::DailyUpdateChecks(_) => self.daily_update_checks.generation,
-            PreferenceKind::Setup(_) => self.setup.generation,
+    const fn generation(&self, key: WriteKey) -> u64 {
+        match key {
+            WriteKey::Appearance => self.appearance.generation,
+            WriteKey::AgentWrites => self.agent_writes.generation,
+            WriteKey::AgentEvals => self.agent_evals.generation,
+            WriteKey::EvalSetup => self.eval_setup.generation,
+            WriteKey::DailyUpdateChecks => self.daily_update_checks.generation,
+            WriteKey::Setup => self.setup.generation,
+            WriteKey::DismissedSuggestions | WriteKey::WindowFrame => 0,
         }
     }
 
-    const fn error_mut(&mut self, kind: PreferenceKind) -> &mut Option<PreferenceError> {
-        match kind {
-            PreferenceKind::Appearance(_) => &mut self.appearance.error,
-            PreferenceKind::AgentWrites(_) => &mut self.agent_writes.error,
-            PreferenceKind::AgentEvals(_) => &mut self.agent_evals.error,
-            PreferenceKind::DailyUpdateChecks(_) => &mut self.daily_update_checks.error,
-            PreferenceKind::Setup(_) => &mut self.setup.error,
+    const fn error_mut(&mut self, key: WriteKey) -> Option<&mut Option<PreferenceError>> {
+        match key {
+            WriteKey::Appearance => Some(&mut self.appearance.error),
+            WriteKey::AgentWrites => Some(&mut self.agent_writes.error),
+            WriteKey::AgentEvals => Some(&mut self.agent_evals.error),
+            WriteKey::EvalSetup => Some(&mut self.eval_setup.error),
+            WriteKey::DailyUpdateChecks => Some(&mut self.daily_update_checks.error),
+            WriteKey::Setup => Some(&mut self.setup.error),
+            WriteKey::DismissedSuggestions | WriteKey::WindowFrame => None,
         }
     }
 }
@@ -316,6 +330,7 @@ pub fn install(stored: StoredPreferences, cx: &mut App) {
         appearance_error,
         agent_writes,
         agent_evals,
+        eval_setup,
         daily_update_checks,
         setup,
         setup_error,
@@ -326,6 +341,7 @@ pub fn install(stored: StoredPreferences, cx: &mut App) {
         appearance: Slot::loaded(appearance, appearance_error.map(PreferenceError::Load)),
         agent_writes: Slot::loaded(agent_writes, None),
         agent_evals: Slot::loaded(agent_evals, None),
+        eval_setup: Slot::loaded(eval_setup, None),
         daily_update_checks: Slot::loaded(daily_update_checks, None),
         setup: Slot::loaded(setup, setup_error.map(PreferenceError::Load)),
         applied_setup: Arc::new(Mutex::new(setup)),
@@ -366,11 +382,12 @@ fn save_with(
     published: impl FnOnce(&mut App, u64, bool, &WriteResult) + 'static,
 ) -> (WriteRequest, Task<WriteResult>) {
     ensure_writer(cx);
+    let key = kind.key();
     let request = WriteRequest {
-        kind,
+        kind: key,
         generation: cx.global_mut::<PreferenceWriter>().record(kind),
     };
-    let receiver = queue_write(cx, kind.key(), persist);
+    let receiver = queue_write(cx, key, persist);
     let (publish, published_receiver) = async_channel::bounded(1);
     cx.spawn(async move |cx| {
         let Ok(result) = receiver.recv().await else {
@@ -378,8 +395,8 @@ fn save_with(
         };
         cx.update(|cx| {
             let current = is_current(request, cx);
-            if current {
-                *cx.global_mut::<PreferenceWriter>().error_mut(kind) = result.clone().err();
+            if current && let Some(error) = cx.global_mut::<PreferenceWriter>().error_mut(key) {
+                *error = result.clone().err();
             }
             published(cx, request.generation, current, &result);
         });
@@ -543,6 +560,42 @@ pub fn set_agent_evals_with(
     .1
 }
 
+/// Set up evals as desired, and its last failure to save; `None` until evals are set up.
+///
+/// The CLI host re-reads the stored file per request, so a saved setup applies to the next
+/// agent request.
+pub fn current_eval_setup(cx: &App) -> (Option<EvalSetup>, Option<PreferenceError>) {
+    cx.try_global::<PreferenceWriter>().map_or_else(
+        || (StoredPreferences::unset().eval_setup, None),
+        |writer| writer.eval_setup.current(),
+    )
+}
+
+/// Whether evals are set up, without copying the setup.
+pub fn evals_set_up(cx: &App) -> bool {
+    cx.try_global::<PreferenceWriter>()
+        .is_some_and(|writer| writer.eval_setup.value.is_some())
+}
+
+/// Saves Set up evals. It applies at once; the task resolves once it is stored.
+pub fn set_eval_setup(setup: EvalSetup, cx: &mut App) -> Task<WriteResult> {
+    let store = Host::get(cx).preferences;
+    set_eval_setup_with(setup, cx, move |setup| store.save_eval_setup(setup))
+}
+
+/// [`set_eval_setup`] with its own store write, for tests.
+pub fn set_eval_setup_with(
+    setup: EvalSetup,
+    cx: &mut App,
+    persist: impl FnOnce(&EvalSetup) -> Result<(), String> + Send + 'static,
+) -> Task<WriteResult> {
+    let saved = setup.clone();
+    save(cx, PreferenceKind::EvalSetup(Some(setup)), move || {
+        persist(&saved).map_err(PreferenceError::Save)
+    })
+    .1
+}
+
 /// The folders the user asked not to be suggested as Projects again.
 pub fn dismissed_project_suggestions(cx: &mut App) -> Vec<PathBuf> {
     ensure_writer(cx);
@@ -570,6 +623,15 @@ pub fn reload_agent_access(cx: &mut App) {
         let writer = cx.global_mut::<PreferenceWriter>();
         writer.agent_writes.record(store.load_agent_write_policy());
         writer.agent_evals.record(store.load_agent_eval_settings());
+    }
+}
+
+/// Reads Set up evals from the store again, for a verify frame that starts from a cleared (or
+/// seeded) store while the process keeps running.
+pub fn reload_eval_setup(cx: &mut App) {
+    if cx.has_global::<PreferenceWriter>() {
+        let setup = Host::get(cx).preferences.load_eval_setup();
+        cx.global_mut::<PreferenceWriter>().eval_setup.record(setup);
     }
 }
 
@@ -1027,6 +1089,61 @@ mod tests {
         });
     }
 
+    fn eval_setup() -> EvalSetup {
+        use runtime::preferences::eval_setup::EvalModel;
+        let model = |name: &str| {
+            EvalModel::new(name).unwrap_or_else(|error| panic!("model {name}: {error}"))
+        };
+        EvalSetup::new(
+            std::collections::BTreeMap::from([(
+                domain::harness::HarnessId::ClaudeCode,
+                model("sonnet"),
+            )]),
+            model("haiku"),
+        )
+        .unwrap_or_else(|error| panic!("setup: {error}"))
+    }
+
+    /// Saving Set up evals applies at once, before the write lands, and stores it once.
+    #[gpui::test]
+    fn saving_eval_setup_applies_at_once_and_persists_it(cx: &mut TestAppContext) {
+        let saved = Arc::new(Mutex::new(Vec::new()));
+        let written = cx.update(|cx| {
+            assert!(!evals_set_up(cx));
+            assert_eq!(current_eval_setup(cx), (None, None));
+            let record = recorder(&saved, Ok(()));
+            let written = set_eval_setup_with(eval_setup(), cx, move |setup| record(setup.clone()));
+            assert!(evals_set_up(cx));
+            assert_eq!(current_eval_setup(cx), (Some(eval_setup()), None));
+            written
+        });
+        cx.run_until_parked();
+        assert_eq!(cx.foreground_executor().block_test(written), Ok(()));
+        assert_eq!(taken(&saved), [eval_setup()]);
+    }
+
+    /// A failed write keeps the setup the person chose and says why it wasn't stored.
+    #[gpui::test]
+    fn a_failed_eval_setup_write_keeps_the_setup_and_reports_it(cx: &mut TestAppContext) {
+        let written =
+            cx.update(|cx| set_eval_setup_with(eval_setup(), cx, |_| Err("disk full".into())));
+        cx.run_until_parked();
+        assert_eq!(
+            cx.foreground_executor().block_test(written),
+            Err(PreferenceError::Save("disk full".into()))
+        );
+        cx.update(|cx| {
+            assert!(evals_set_up(cx));
+            assert_eq!(
+                current_eval_setup(cx),
+                (
+                    Some(eval_setup()),
+                    Some(PreferenceError::Save("disk full".into()))
+                )
+            );
+        });
+    }
+
     /// Two changes queued together persist in one write, which applies both to the supervisor.
     #[gpui::test]
     fn setup_changes_queued_together_persist_once_and_reach_the_supervisor(
@@ -1218,6 +1335,13 @@ mod tests {
             AgentEvalSettings::default()
         }
         fn save_agent_eval_settings(&self, _: AgentEvalSettings) -> Result<(), String> {
+            Ok(())
+        }
+        fn load_eval_setup(&self) -> Option<EvalSetup> {
+            self.loaded();
+            None
+        }
+        fn save_eval_setup(&self, _: &EvalSetup) -> Result<(), String> {
             Ok(())
         }
         fn load_daily_update_checks(&self) -> bool {

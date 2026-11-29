@@ -787,6 +787,7 @@ fn every_error_code_maps_to_its_documented_exit_status() {
         (ErrorCode::RecoveryRequired, 6),
         (ErrorCode::ApprovalRequired, 7),
         (ErrorCode::ApprovalDenied, 7),
+        (ErrorCode::SetupRequired, 7),
         (ErrorCode::AppUnavailable, 8),
     ] {
         assert_eq!(code.exit_code(), exit, "{code:?}");

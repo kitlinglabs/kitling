@@ -569,11 +569,12 @@ const fn is_interactive_read(command: &LibraryCommand) -> bool {
             | LibraryCommand::ReadResourceActivity { .. }
             | LibraryCommand::ReadUsageOverview { .. }
             | LibraryCommand::ReadEvalRuns { .. }
-            | LibraryCommand::ReadEvalLatestArms { .. }
+            | LibraryCommand::ReadEvalLatestResults { .. }
             | LibraryCommand::ReadEvalSkills { .. }
             | LibraryCommand::ReadEvalRevision { .. }
             | LibraryCommand::ReadEvalIncoming { .. }
             | LibraryCommand::ReadEvalTranscript { .. }
+            | LibraryCommand::ReadHarnessModelsSeen { .. }
             | LibraryCommand::ReadTargetArtifactPreview { .. }
             | LibraryCommand::PrepareInstallPlan { .. }
             | LibraryCommand::PrepareLinkedInstallPlan { .. }

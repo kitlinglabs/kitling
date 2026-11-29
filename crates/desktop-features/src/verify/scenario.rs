@@ -77,9 +77,15 @@ pub enum Seed {
     Resources { count: usize },
     /// A real Library opened through the supervisor. The only name is [`LIBRARY_FIXTURE`].
     Fixture(String),
-    /// The fixture Library with its eval runs cleared: no skill has an eval or a run, so the
+    /// The fixture Library with its eval runs and evals cleared: no skill has an eval or a run, so the
     /// Evals page is its picker.
     NoEvalRuns,
+    /// The fixture Library before evals are set up, on a Mac with Claude Code and Codex
+    /// installed: the Evals page is Set up evals. Every other seed starts set up (Claude Code
+    /// on sonnet).
+    EvalsNotSetUp,
+    /// [`Seed::EvalsNotSetUp`] on a Mac with no AI harness that can run evals.
+    EvalsNoHarness,
     /// The fixture Library with two more skills whose `evals/evals.json` Kitling can't read:
     /// Release notes, installed from Kitling's catalog (its source's own format), and the
     /// person's own Standup notes.
@@ -332,6 +338,24 @@ impl Seed {
                 | Self::ProjectFolderUnreadable
                 | Self::ProjectChangesToCommit
         )
+    }
+
+    /// Whether the frame starts with evals set up.
+    #[must_use]
+    pub const fn eval_setup(&self) -> super::mount::EvalSetupSeed {
+        match self {
+            Self::EvalsNotSetUp | Self::EvalsNoHarness => super::mount::EvalSetupSeed::NotSetUp,
+            _ => super::mount::EvalSetupSeed::SetUp,
+        }
+    }
+
+    /// Which AI harnesses Set up evals finds in the frame.
+    #[must_use]
+    pub const fn eval_harnesses(&self) -> super::mount::EvalHarnessesSeed {
+        match self {
+            Self::EvalsNoHarness => super::mount::EvalHarnessesSeed::None,
+            _ => super::mount::EvalHarnessesSeed::Installed,
+        }
     }
 }
 

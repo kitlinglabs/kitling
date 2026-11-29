@@ -298,6 +298,13 @@ CREATE TABLE usage_session_offers (
 CREATE INDEX usage_session_offers_resource_idx
     ON usage_session_offers (resource_id);
 
+CREATE TABLE usage_session_models (
+    session_key TEXT NOT NULL CHECK (length(CAST(session_key AS BLOB)) = 64),
+    model TEXT NOT NULL CHECK (length(CAST(model AS BLOB)) BETWEEN 1 AND 256),
+    PRIMARY KEY (session_key, model),
+    FOREIGN KEY (session_key) REFERENCES usage_sessions(session_key) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
+
 CREATE TABLE usage_first_seen (
     resource_id TEXT NOT NULL,
     harness TEXT NOT NULL CHECK (length(CAST(harness AS BLOB)) BETWEEN 1 AND 512),
@@ -854,20 +861,31 @@ CREATE INDEX operations_state_idx ON operations (state, updated_at_ms);
 -- Eval runs of a skill's suite (docs/evals-plan.md, Storage): machine-local rows outside
 -- authority, never exported or synced. Usage's Clear history leaves them alone; Clear eval
 -- results deletes them. Transcripts live under the Library's private data folder.
+--
+-- A run is written as it goes: its row when it starts (`running`), each trial as it ends, and
+-- its status when it ends. A run still `running` once its app quit or crashed is marked
+-- `interrupted` the next time the Library's results are read; its trials count.
 CREATE TABLE eval_runs (
     run_id TEXT PRIMARY KEY NOT NULL CHECK (length(CAST(run_id AS BLOB)) BETWEEN 1 AND 64),
     resource_id TEXT NOT NULL,
     started_at_ms INTEGER NOT NULL CHECK (started_at_ms >= 0),
+    -- When it ended; while running, or once interrupted, when its newest trial ended.
     finished_at_ms INTEGER NOT NULL CHECK (finished_at_ms >= started_at_ms),
     trigger TEXT NOT NULL CHECK (trigger IN ('manual', 'on-save', 'before-update', 'agent')),
-    status TEXT NOT NULL CHECK (status IN ('done', 'cancelled', 'failed')),
+    status TEXT NOT NULL CHECK (status IN ('running', 'done', 'cancelled', 'failed', 'interrupted')),
     -- The agent that started an `agent` run (`agent:<name>`), for "Started by Claude Code".
     started_by TEXT CHECK (started_by IS NULL OR length(CAST(started_by AS BLOB)) BETWEEN 1 AND 256),
+    -- The first pass's trials, written at the start: [[arm, harness, case, [trial, ...]], ...],
+    -- what a stopped run is missing (Finish run).
+    planned_json TEXT NOT NULL DEFAULT '[]' CHECK (length(CAST(planned_json AS BLOB)) <= 2097152),
     FOREIGN KEY (resource_id) REFERENCES resources(id) ON DELETE CASCADE
 ) STRICT;
 
 CREATE INDEX eval_runs_resource_idx ON eval_runs (resource_id, started_at_ms);
 
+-- One run's arm on one harness. With the trial's columns, it holds the key a result is reused
+-- under (engine `eval_records`, Reuse key): the delivered files' digest and harness version
+-- here, the case digest and models on each trial.
 CREATE TABLE eval_arm_runs (
     run_id TEXT NOT NULL,
     arm TEXT NOT NULL CHECK (length(CAST(arm AS BLOB)) BETWEEN 1 AND 128),
@@ -875,9 +893,15 @@ CREATE TABLE eval_arm_runs (
     model TEXT NOT NULL CHECK (length(CAST(model AS BLOB)) BETWEEN 1 AND 256),
     harness_version TEXT NOT NULL CHECK (length(CAST(harness_version AS BLOB)) BETWEEN 1 AND 64),
     suite_digest TEXT NOT NULL CHECK (length(CAST(suite_digest AS BLOB)) = 71),
+    -- What the arm delivered: the skill's files without `evals/` and the fields that shape
+    -- the delivered SKILL.md, or one fixed value for the run without the skill.
+    delivered_digest TEXT NOT NULL CHECK (length(CAST(delivered_digest AS BLOB)) = 71),
     PRIMARY KEY (run_id, arm, harness),
     FOREIGN KEY (run_id) REFERENCES eval_runs(run_id) ON DELETE CASCADE
 ) STRICT, WITHOUT ROWID;
+
+-- Reuse lookups: the arms that delivered the same files on a harness.
+CREATE INDEX eval_arm_runs_delivered_idx ON eval_arm_runs (harness, delivered_digest);
 
 CREATE TABLE eval_trials (
     run_id TEXT NOT NULL,
@@ -895,6 +919,14 @@ CREATE TABLE eval_trials (
     transcript_bytes INTEGER NOT NULL DEFAULT 0 CHECK (transcript_bytes >= 0),
     -- The try viewer's steps: [{"kind", "text", "exitCode"}], bounded by the engine.
     steps_json TEXT NOT NULL DEFAULT '[]' CHECK (length(CAST(steps_json AS BLOB)) <= 65536),
+    -- What kind of trial it was, for run estimates (docs/evals-plan.md, Estimating time and tokens).
+    kind TEXT NOT NULL CHECK (kind IN ('should-load', 'should-not-load', 'task')),
+    -- The case's own digest when it ran: the rest of the reuse key with the arm's.
+    case_digest TEXT NOT NULL CHECK (length(CAST(case_digest AS BLOB)) = 71),
+    -- The model the trial ran on (reported, else asked for); NULL when neither is known.
+    model TEXT CHECK (model IS NULL OR length(CAST(model AS BLOB)) BETWEEN 1 AND 256),
+    -- The model that judged a model-judged case; NULL otherwise.
+    judge_model TEXT CHECK (judge_model IS NULL OR length(CAST(judge_model AS BLOB)) BETWEEN 1 AND 256),
     PRIMARY KEY (run_id, arm, harness, case_id, trial_no),
     FOREIGN KEY (run_id, arm, harness) REFERENCES eval_arm_runs(run_id, arm, harness)
         ON DELETE CASCADE
@@ -903,6 +935,9 @@ CREATE TABLE eval_trials (
 -- The kept transcripts: releasing one by name, and finding which files no trial names.
 CREATE INDEX eval_trials_transcript_idx ON eval_trials (transcript_file)
     WHERE transcript_file IS NOT NULL;
+
+-- Reuse lookups: a case's stored trials on a harness, joined to their arm and run.
+CREATE INDEX eval_trials_case_idx ON eval_trials (harness, case_digest);
 
 -- What agent-started eval runs spent, per local day (docs/mcp-agent-ux-plan.md, 5.4). A run
 -- replaces its own row as it reports running totals. Not an eval result: Clear eval results

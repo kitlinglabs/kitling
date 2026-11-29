@@ -115,9 +115,11 @@ pub fn eval_message(
         ErrorCode::AppUnavailable if detail.starts_with("eval runs happen in the Kitling app") => {
             format!("{} Ask the user to open the Kitling app.", sentence(detail))
         }
-        ErrorCode::AppUnavailable | ErrorCode::Internal | ErrorCode::RecoveryRequired => {
-            message(arguments, error, data, None)
-        }
+        ErrorCode::AppUnavailable
+        | ErrorCode::Internal
+        | ErrorCode::RecoveryRequired
+        | ErrorCode::SetupRequired
+        | ErrorCode::Ambiguous => message(arguments, error, data, None),
         ErrorCode::ApprovalDenied if !detail.contains("Settings → Agents → ") => {
             message(arguments, error, data, None)
         }
@@ -125,7 +127,6 @@ pub fn eval_message(
             "{} It waits for the user in Kitling (see waiting_for_you); tell them what to allow.",
             sentence(detail)
         ),
-        ErrorCode::Ambiguous => message(arguments, error, data, None),
         _ => sentence(detail),
     }
 }
@@ -155,6 +156,10 @@ pub fn message(
         ErrorCode::ApprovalRequired => "Only the user can allow this, in the Kitling app; \
             agents cannot. Tell the user what you need allowed."
             .to_owned(),
+        ErrorCode::SetupRequired => format!(
+            "{} Only the user can do this, in the Kitling app; tell them what it needs.",
+            sentence(detail)
+        ),
         ErrorCode::Busy => "Kitling is busy with other work on this Library. Try again in a \
             moment."
             .to_owned(),

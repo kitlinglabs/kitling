@@ -426,6 +426,7 @@ fn untested_overview() -> EvalOverview {
                 1,
             )),
         }],
+        trial_stats: engine::eval_estimate::TrialStats::default(),
     }
 }
 
@@ -558,4 +559,47 @@ fn a_save_that_can_t_start_keeps_the_sheet_and_its_edits(cx: &mut gpui::TestAppC
         view.read_with(cx, |view, _| view.sheet().is_some()),
         "still open"
     );
+}
+
+/// Save writes Set up evals' model for each of its harnesses into `evals/config.toml`, keeping
+/// a model the eval already names.
+#[test]
+fn save_names_the_setup_models_in_the_eval() {
+    use domain::harness::HarnessId::{ClaudeCode, Codex};
+    use runtime::preferences::eval_setup::{EvalModel, EvalSetup};
+    use std::collections::BTreeMap;
+    let model = |name: &str| EvalModel::new(name).unwrap_or_else(|error| panic!("{error}"));
+    let setup = EvalSetup::new(
+        BTreeMap::from([(ClaudeCode, model("sonnet")), (Codex, model("gpt-5-codex"))]),
+        model("haiku"),
+    )
+    .unwrap_or_else(|error| panic!("{error}"));
+    let head = vec![(
+        "evals/config.toml".to_owned(),
+        b"[models]\ncodex = \"o3\"\n".to_vec(),
+    )];
+    let drafts = [draft("Review this diff", DraftKind::ShouldLoad)];
+    let files = super::eval_sheet_view::saved_files(&head, &drafts, Some(&setup))
+        .unwrap_or_else(|error| panic!("{error}"));
+    let suite = read_suite(
+        &files
+            .iter()
+            .map(|(path, content)| SuiteFile {
+                relative_path: path,
+                content,
+            })
+            .collect::<Vec<_>>(),
+    )
+    .unwrap_or_else(|error| panic!("{error}"))
+    .unwrap_or_else(|| panic!("the saved files hold an eval"));
+    assert_eq!(suite.pins().model_for(ClaudeCode), Some("sonnet"));
+    assert_eq!(
+        suite.pins().model_for(Codex),
+        Some("o3"),
+        "the eval's own model is kept"
+    );
+    // Not set up: nothing is added.
+    let files = super::eval_sheet_view::saved_files(&[], &drafts, None)
+        .unwrap_or_else(|error| panic!("{error}"));
+    assert!(files.iter().all(|(path, _)| path != "evals/config.toml"));
 }

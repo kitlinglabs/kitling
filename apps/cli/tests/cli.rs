@@ -2996,6 +2996,18 @@ fn mcp_eval_runs_live_in_the_app_and_every_eval_tool_conforms() -> TestResult {
                 transcripts: AgentTranscriptPolicy::On,
                 budget: AgentEvalBudget::DEFAULT,
             })
+            .with_eval_setup(|| {
+                use runtime::preferences::eval_setup::{EvalModel, EvalSetup};
+                let haiku = EvalModel::new("haiku").ok()?;
+                EvalSetup::new(
+                    std::collections::BTreeMap::from([(
+                        domain::harness::HarnessId::ClaudeCode,
+                        haiku.clone(),
+                    )]),
+                    haiku,
+                )
+                .ok()
+            })
             .with_eval_environment(runtime::evals::EvalEnvironment::with_harnesses(
                 vec![setup],
                 fixture.root().join("scratch"),

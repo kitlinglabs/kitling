@@ -3,8 +3,8 @@
 use super::{
     ActivityObserverCursor, ActivityObserverFileScan, MAX_ACTIVITY_CURSOR_BYTES,
     MAX_ACTIVITY_FILE_PATH_BYTES, MAX_ACTIVITY_FILE_SCANS, MAX_ACTIVITY_STRING_BYTES,
-    ResourceActivityEvent, ResourceTokenFootprint, UsageSessionOfferRecord, UsageSessionRecord,
-    sqlite_error, sqlite_integer,
+    ResourceActivityEvent, ResourceTokenFootprint, UsageSessionModelRecord,
+    UsageSessionOfferRecord, UsageSessionRecord, sqlite_error, sqlite_integer,
 };
 use crate::{LibraryError, validate_resource_id_shape};
 use rusqlite::{Transaction, params};
@@ -83,6 +83,11 @@ const USAGE_SESSION_KEY_BYTES: usize = 64;
 const MAX_USAGE_SESSION_OFFERS_PER_BATCH: usize =
     MAX_USAGE_SESSIONS_PER_BATCH * engine::insights::activity::MAX_OFFERED_PER_SESSION;
 
+/// Most models one activity batch may record: every session it read naming the engine's bound
+/// of models.
+const MAX_USAGE_SESSION_MODELS_PER_BATCH: usize =
+    MAX_USAGE_SESSIONS_PER_BATCH * engine::insights::activity::MAX_MODELS_PER_SESSION;
+
 fn is_usage_session_key(key: &str) -> bool {
     key.len() == USAGE_SESSION_KEY_BYTES
         && key
@@ -105,6 +110,29 @@ pub(super) fn validate_usage_session_offers(
             ));
         }
         validate_activity_string(&offer.resource_id, "offered Resource")?;
+    }
+    Ok(())
+}
+
+pub(super) fn validate_usage_session_models(
+    models: &[UsageSessionModelRecord],
+) -> Result<(), LibraryError> {
+    if models.len() > MAX_USAGE_SESSION_MODELS_PER_BATCH {
+        return Err(LibraryError::Invalid(
+            "activity model batch is too large".into(),
+        ));
+    }
+    for model in models {
+        if !is_usage_session_key(&model.session_key) {
+            return Err(LibraryError::Invalid(
+                "activity model session key is not a hex digest".into(),
+            ));
+        }
+        if engine::insights::activity::model_id(&model.model) != Some(model.model.as_str()) {
+            return Err(LibraryError::Invalid(
+                "activity model must be a short plain-text model id".into(),
+            ));
+        }
     }
     Ok(())
 }

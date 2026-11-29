@@ -601,15 +601,15 @@ impl LibraryBackend for SqliteLibraryBackend {
             .map(OperationResult::Completed)
     }
 
-    fn read_eval_latest_arms(
+    fn read_eval_latest_results(
         &mut self,
         _library: &LibraryId,
         operation: &OperationContext,
-    ) -> Result<OperationResult<Vec<engine::eval_records::LatestEvalArm>>, Self::Error> {
+    ) -> Result<OperationResult<engine::eval_records::LatestEvalResults>, Self::Error> {
         if operation.is_cancelled() {
             return Ok(OperationResult::Cancelled);
         }
-        self.with_index_store(|store| store.eval_latest_arms())
+        self.with_index_store(|store| store.eval_latest_results())
             .map(OperationResult::Completed)
     }
 
@@ -669,16 +669,55 @@ impl LibraryBackend for SqliteLibraryBackend {
             .map(OperationResult::Completed)
     }
 
-    fn record_eval_run(
+    fn begin_eval_run(
         &mut self,
         _library: &LibraryId,
-        record: &engine::eval_records::EvalRunRecord,
+        begin: &engine::eval_records::EvalRunBegin,
         operation: &OperationContext,
     ) -> Result<OperationResult<()>, Self::Error> {
         if operation.is_cancelled() {
             return Ok(OperationResult::Cancelled);
         }
-        self.with_index_store(|store| store.record_eval_run(record))
+        self.with_index_store(|store| store.begin_eval_run(begin))
+            .map(OperationResult::Completed)
+    }
+
+    fn record_eval_trial(
+        &mut self,
+        _library: &LibraryId,
+        trial: &engine::eval_records::EvalTrialWrite,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<()>, Self::Error> {
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        self.with_index_store(|store| store.record_eval_trial(trial))
+            .map(OperationResult::Completed)
+    }
+
+    fn finish_eval_run(
+        &mut self,
+        _library: &LibraryId,
+        end: &engine::eval_records::EvalRunEnd,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<()>, Self::Error> {
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        self.with_index_store(|store| store.finish_eval_run(end))
+            .map(OperationResult::Completed)
+    }
+
+    fn interrupt_eval_runs(
+        &mut self,
+        _library: &LibraryId,
+        runs: &[domain::eval_run::EvalRunId],
+        operation: &OperationContext,
+    ) -> Result<OperationResult<usize>, Self::Error> {
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        self.with_index_store(|store| store.interrupt_eval_runs(runs))
             .map(OperationResult::Completed)
     }
 
@@ -708,16 +747,29 @@ impl LibraryBackend for SqliteLibraryBackend {
             .map(OperationResult::Completed)
     }
 
-    fn read_eval_tokens_per_trial(
+    fn read_eval_trial_stats(
         &mut self,
         _library: &LibraryId,
-        resource_id: &domain::identifiers::ResourceId,
         operation: &OperationContext,
-    ) -> Result<OperationResult<Option<u64>>, Self::Error> {
+    ) -> Result<OperationResult<engine::eval_estimate::TrialStats>, Self::Error> {
         if operation.is_cancelled() {
             return Ok(OperationResult::Cancelled);
         }
-        self.with_index_store(|store| store.eval_tokens_per_trial(resource_id))
+        self.with_index_store(|store| store.eval_trial_stats())
+            .map(OperationResult::Completed)
+    }
+
+    fn read_harness_models_seen(
+        &mut self,
+        _library: &LibraryId,
+        since_ms: i64,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<engine::insights::models_seen::HarnessModelsSeen>, Self::Error>
+    {
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        self.with_index_store(|store| store.harness_models_seen(since_ms))
             .map(OperationResult::Completed)
     }
 

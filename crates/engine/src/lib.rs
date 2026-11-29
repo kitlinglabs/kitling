@@ -103,6 +103,8 @@ pub mod upstream;
 pub mod eval_checks;
 #[path = "evals/ending.rs"]
 pub mod eval_ending;
+#[path = "evals/estimate.rs"]
+pub mod eval_estimate;
 #[path = "evals/overview.rs"]
 pub mod eval_overview;
 #[path = "evals/records.rs"]

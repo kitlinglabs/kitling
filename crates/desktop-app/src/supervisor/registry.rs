@@ -445,9 +445,11 @@ impl LibraryRegistry {
             ProposalSource::new(cx, state.clone(), library.clone(), Arc::clone(&runtime));
         let preferences = crate::host::Host::get(cx).preferences;
         let eval_preferences = Arc::clone(&preferences);
+        let setup_preferences = Arc::clone(&preferences);
         let mut host = Host::new(Arc::clone(&runtime), LaneDriver::External)
             .with_policy(move || preferences.load_agent_write_policy())
             .with_eval_settings(move || eval_preferences.load_agent_eval_settings())
+            .with_eval_setup(move || setup_preferences.load_eval_setup())
             .with_draft_observer(observers.drafts)
             .with_agent_change_observer(observers.agent_changes);
         if let Some(git) = crate::supervisor::sources::GitService::get(cx) {

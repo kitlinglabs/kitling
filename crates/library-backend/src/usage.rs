@@ -23,7 +23,8 @@ use storage::{
     LibraryError,
     library_store::{
         ActivityObserverCursor, ActivityObserverFileScan, LibraryStore, ResourceActivityEvent,
-        ResourceTokenFootprint, UsageSessionOfferRecord, UsageSessionRecord,
+        ResourceTokenFootprint, UsageSessionModelRecord, UsageSessionOfferRecord,
+        UsageSessionRecord,
     },
 };
 
@@ -243,6 +244,14 @@ impl UsageRepository for SqliteLibraryBackend {
                 resource_id: offer.resource_id.as_str().to_owned(),
             })
             .collect::<Vec<_>>();
+        let models = batch
+            .models
+            .iter()
+            .map(|model| UsageSessionModelRecord {
+                session_key: model.session_key.clone(),
+                model: model.model.clone(),
+            })
+            .collect::<Vec<_>>();
         let cursor = ActivityObserverCursor {
             harness: batch.source.harness.wire_value().to_owned(),
             source_id: batch.source.source_id.as_str().to_owned(),
@@ -270,7 +279,14 @@ impl UsageRepository for SqliteLibraryBackend {
             })
             .collect::<Vec<_>>();
         self.with_index_store(|store| {
-            store.record_activity_batch(&events, &sessions, &offers, Some(&cursor), &file_scans)
+            store.record_activity_batch(
+                &events,
+                &sessions,
+                &offers,
+                &models,
+                Some(&cursor),
+                &file_scans,
+            )
         })
     }
 }

@@ -222,16 +222,17 @@ pub trait LibraryBackend: Send {
         operation: &OperationContext,
     ) -> Result<OperationResult<Vec<crate::eval_records::EvalRunRecord>>, Self::Error>;
 
-    /// Reads each skill's newest recorded arm per (arm, harness), with its trials.
+    /// Reads each skill's newest trials per (arm, harness, case), grouped by the run that
+    /// recorded them, and each skill's newest run.
     ///
     /// # Errors
     ///
     /// Returns the Adapter error when eval history cannot be read.
-    fn read_eval_latest_arms(
+    fn read_eval_latest_results(
         &mut self,
         library: &LibraryId,
         operation: &OperationContext,
-    ) -> Result<OperationResult<Vec<crate::eval_records::LatestEvalArm>>, Self::Error>;
+    ) -> Result<OperationResult<crate::eval_records::LatestEvalResults>, Self::Error>;
 
     /// Lists every skill, by name, each with whether its head Revision has `evals/` cases and
     /// whether it has runs.
@@ -284,18 +285,59 @@ pub trait LibraryBackend: Send {
         operation: &OperationContext,
     ) -> Result<OperationResult<()>, Self::Error>;
 
-    /// Records one finished eval run, writes its bounded transcripts, and prunes the oldest
-    /// past [`crate::eval_records::MAX_EVAL_TRANSCRIPT_BYTES`].
+    /// Records a run as it starts: `running`, with the trials it plans.
     ///
     /// # Errors
     ///
-    /// Returns the Adapter error when the run or its transcripts cannot be written.
-    fn record_eval_run(
+    /// Returns the Adapter error when the run cannot be written, such as an id already used.
+    fn begin_eval_run(
         &mut self,
         library: &LibraryId,
-        record: &crate::eval_records::EvalRunRecord,
+        begin: &crate::eval_records::EvalRunBegin,
         operation: &OperationContext,
     ) -> Result<OperationResult<()>, Self::Error>;
+
+    /// Records one finished trial of a running run and its bounded transcript, releasing the
+    /// transcripts of that cell's older runs and pruning the oldest past
+    /// [`crate::eval_records::MAX_EVAL_TRANSCRIPT_BYTES`].
+    ///
+    /// # Errors
+    ///
+    /// Returns the Adapter error when the trial or its transcript cannot be written, its run
+    /// isn't running, or the run already holds
+    /// [`crate::eval_records::MAX_TRIALS_PER_RUN`] trials.
+    fn record_eval_trial(
+        &mut self,
+        library: &LibraryId,
+        trial: &crate::eval_records::EvalTrialWrite,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<()>, Self::Error>;
+
+    /// Records how a running run ended; a run that recorded no trial is removed.
+    ///
+    /// # Errors
+    ///
+    /// Returns the Adapter error when the end cannot be written, its run isn't running, or it
+    /// ends before it started.
+    fn finish_eval_run(
+        &mut self,
+        library: &LibraryId,
+        end: &crate::eval_records::EvalRunEnd,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<()>, Self::Error>;
+
+    /// Marks each of `runs` still `running` as `interrupted`, returning how many; one that
+    /// recorded no trial is removed instead.
+    ///
+    /// # Errors
+    ///
+    /// Returns the Adapter error when the runs cannot be written.
+    fn interrupt_eval_runs(
+        &mut self,
+        library: &LibraryId,
+        runs: &[domain::eval_run::EvalRunId],
+        operation: &OperationContext,
+    ) -> Result<OperationResult<usize>, Self::Error>;
 
     /// What agent-started eval runs spent on `day` (`YYYY-MM-DD`), all agents together.
     ///
@@ -321,18 +363,30 @@ pub trait LibraryBackend: Send {
         operation: &OperationContext,
     ) -> Result<OperationResult<()>, Self::Error>;
 
-    /// The average tokens of one trial in `resource_id`'s recent runs, or `None` when none
-    /// reported tokens.
+    /// Every skill's measured trials, infrastructure failures left out, grouped by harness,
+    /// model and kind of trial.
     ///
     /// # Errors
     ///
     /// Returns the Adapter error when the trials cannot be read.
-    fn read_eval_tokens_per_trial(
+    fn read_eval_trial_stats(
         &mut self,
         library: &LibraryId,
-        resource_id: &ResourceId,
         operation: &OperationContext,
-    ) -> Result<OperationResult<Option<u64>>, Self::Error>;
+    ) -> Result<OperationResult<crate::eval_estimate::TrialStats>, Self::Error>;
+
+    /// The models each harness's recorded sessions ran on, recent first, and the harness with
+    /// the most sessions started at or after `since_ms`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the Adapter error when Usage sessions cannot be read.
+    fn read_harness_models_seen(
+        &mut self,
+        library: &LibraryId,
+        since_ms: i64,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<crate::insights::models_seen::HarnessModelsSeen>, Self::Error>;
 
     /// One trial's kept transcript, or `None` when the Library no longer keeps it.
     ///

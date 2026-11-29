@@ -6,6 +6,7 @@
 //! compares two versions and exits [`REGRESSION_EXIT_CODE`] when a case the baseline passed
 //! every time regressed, so a team's CI can decide what to do.
 
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::num::NonZeroU32;
@@ -14,6 +15,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use domain::eval_result::{Arm, CaseCounts, TrialOutcome};
+use domain::eval_suite::{EvalSuite, ModelPins};
 use domain::harness::HarnessId;
 use engine::eval_checks::{CheckResult, check_result};
 use engine::eval_overview::{EvalFailure, first_failures};
@@ -26,6 +28,7 @@ use eval_runner::probe::HarnessSetup;
 use eval_runner::runner::EvalProgress;
 use eval_runner::trial::ArmInput;
 use runtime::evals::{EvalEnvironment, EvalError, EvalRunOptions, EvalRunPlan};
+use runtime::preferences::eval_setup::{EvalModel, EvalSetup};
 
 use crate::args::EvalArgs;
 use crate::eval_words;
@@ -77,12 +80,21 @@ pub fn run(arguments: &EvalArgs, json: bool) -> i32 {
         },
         None => None,
     };
+    let judge_model = drafting_model();
+    let options = match options(
+        arguments,
+        current.suite.as_ref().map(EvalSuite::pins),
+        judge_model,
+    ) {
+        Ok(options) => options,
+        Err(refusal) => return fail(refusal),
+    };
     let environment = EvalEnvironment::of_process();
     let plan = match runtime::evals::plan_folder(
         &current,
         baseline.as_ref(),
         arguments.uplift,
-        &options(arguments),
+        &options,
         &environment,
     ) {
         Ok(plan) => plan,
@@ -118,7 +130,9 @@ pub fn run(arguments: &EvalArgs, json: bool) -> i32 {
             .join(", ")
     );
     let cancel = interrupt_flag();
-    let outcome = runtime::evals::run(&plan, &environment, &cancel, &mut print_progress);
+    let outcome = runtime::evals::run(&plan, &environment, &cancel, &mut |progress| {
+        print_progress(&progress);
+    });
     eprintln!("\r\x1b[2K");
     let report = &outcome.report;
     let summary = plan.summary(report);
@@ -162,7 +176,7 @@ fn print_skipped(skipped: &[runtime::evals::SkippedHarness]) {
 }
 
 /// Progress on stderr, one line rewritten in place.
-fn print_progress(progress: EvalProgress<'_>) {
+fn print_progress(progress: &EvalProgress<'_>) {
     match progress {
         EvalProgress::TrialStarted {
             number,
@@ -171,9 +185,9 @@ fn print_progress(progress: EvalProgress<'_>) {
             harness,
         } => eprint!(
             "\r\x1b[2KTry {number} of {total} · {} · {case_id}",
-            harnesses::spec::display_name(harness)
+            harnesses::spec::display_name(*harness)
         ),
-        EvalProgress::TrialFinished(record) => {
+        EvalProgress::TrialFinished { record, .. } => {
             if let TrialOutcome::Infrastructure { reason } = &record.outcome {
                 eprintln!("\r\x1b[2K{}: {reason}", record.case_id);
             }
@@ -181,19 +195,102 @@ fn print_progress(progress: EvalProgress<'_>) {
     }
 }
 
-/// The run's options from the arguments: Claude Code when no harness is named.
-fn options(arguments: &EvalArgs) -> EvalRunOptions {
-    EvalRunOptions {
-        harnesses: if arguments.harnesses.is_empty() {
-            vec![HarnessId::ClaudeCode]
-        } else {
-            arguments.harnesses.clone()
-        },
+/// Why `kitling eval` won't run on the harnesses and models it was given.
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum ModelRefusal {
+    /// A bare `--model` while several harnesses run.
+    #[error("--model {0} names no harness and several run: use --model <harness>=<model>")]
+    BareWithSeveral(String),
+    /// `--model` named a harness twice, or gave the only harness two models.
+    #[error("--model gives {} two models", display_name(*.0))]
+    Twice(HarnessId),
+    /// `--model` named a harness that doesn't run.
+    #[error("--model names {}, which doesn't run: add --harness {}", display_name(*.0), .0.wire_value())]
+    NotRunning(HarnessId),
+    /// A harness with neither a `--model` nor a model in the eval.
+    #[error(
+        "{} has no model: pass --model {}=<model>, or name one under [models] in evals/config.toml",
+        display_name(*.0),
+        .0.wire_value()
+    )]
+    NoModel(HarnessId),
+}
+
+fn display_name(harness: HarnessId) -> &'static str {
+    harnesses::spec::display_name(harness)
+}
+
+/// The model drafting and judging run on: the one Set up evals chose in the app on this Mac,
+/// else the default.
+fn drafting_model() -> EvalModel {
+    drafting_model_of(runtime::preferences::eval_setup::load_eval_setup().as_ref())
+}
+
+/// The model drafting and judging run on for `setup`; the default when evals aren't set up.
+fn drafting_model_of(setup: Option<&EvalSetup>) -> EvalModel {
+    setup.map_or_else(EvalModel::default_drafting, |setup| {
+        setup.drafting_model().clone()
+    })
+}
+
+/// The run's options from the arguments and the eval's own models (`pins`; `None` when the
+/// folder has no eval). The harnesses are `--harness`, else the ones `--model` names, else
+/// Claude Code; each needs a model from `--model` or the eval.
+///
+/// # Errors
+///
+/// Returns why the harnesses and models given can't run.
+fn options(
+    arguments: &EvalArgs,
+    pins: Option<&ModelPins>,
+    judge_model: EvalModel,
+) -> Result<EvalRunOptions, ModelRefusal> {
+    let named: Vec<HarnessId> = arguments
+        .models
+        .iter()
+        .filter_map(|choice| choice.harness)
+        .fold(Vec::new(), |mut named, harness| {
+            if !named.contains(&harness) {
+                named.push(harness);
+            }
+            named
+        });
+    let harnesses = if !arguments.harnesses.is_empty() {
+        arguments.harnesses.clone()
+    } else if named.is_empty() {
+        vec![HarnessId::ClaudeCode]
+    } else {
+        named
+    };
+    let mut models = BTreeMap::new();
+    for choice in &arguments.models {
+        let harness = match (choice.harness, harnesses.as_slice()) {
+            (Some(harness), _) if !harnesses.contains(&harness) => {
+                return Err(ModelRefusal::NotRunning(harness));
+            }
+            (Some(harness), _) | (None, &[harness]) => harness,
+            (None, _) => return Err(ModelRefusal::BareWithSeveral(choice.model.to_string())),
+        };
+        if models.insert(harness, choice.model.clone()).is_some() {
+            return Err(ModelRefusal::Twice(harness));
+        }
+    }
+    if let Some(pins) = pins
+        && let Some(&missing) = harnesses
+            .iter()
+            .find(|harness| !models.contains_key(harness) && pins.model_for(**harness).is_none())
+    {
+        return Err(ModelRefusal::NoModel(missing));
+    }
+    Ok(EvalRunOptions {
+        harnesses,
+        models,
+        judge_model,
         cases: arguments.cases.clone(),
         trials: NonZeroU32::new(arguments.trials).unwrap_or(NonZeroU32::MIN),
         timeout: Duration::from_secs(arguments.timeout),
         budget_usd: arguments.budget_usd.clone(),
-    }
+    })
 }
 
 /// The first failure per (harness, case) in the current arm.
@@ -395,10 +492,8 @@ fn draft(arguments: &EvalArgs, current: &SkillUnderEval) -> i32 {
     else {
         return fail("not a skill");
     };
-    let helper = match eval_runner::helper::ClaudeHelper::probe(
-        eval_runner::judge::DEFAULT_JUDGE_MODEL,
-        &lookup,
-    ) {
+    let helper = match eval_runner::helper::ClaudeHelper::probe(drafting_model().as_str(), &lookup)
+    {
         Ok(helper) => helper,
         Err(error) => return fail(format!("drafting needs Claude Code: {error}")),
     };
@@ -536,6 +631,115 @@ mod tests {
                 parse(&refused).map_err(|error| error.kind()).err(),
                 Some(clap::error::ErrorKind::ValueValidation),
                 "{refused:?}"
+            );
+        }
+    }
+
+    fn pins(pinned: &[(HarnessId, &str)]) -> ModelPins {
+        let mut pins = ModelPins::default();
+        for (harness, model) in pinned {
+            pins.pin(*harness, *model);
+        }
+        pins
+    }
+
+    fn models_of(
+        arguments: &[&str],
+        pinned: &[(HarnessId, &str)],
+    ) -> Result<Vec<(HarnessId, String)>, ModelRefusal> {
+        let parsed = parse(arguments).unwrap_or_else(|error| panic!("{error}"));
+        let options = options(&parsed, Some(&pins(pinned)), EvalModel::default_drafting())?;
+        Ok(options
+            .harnesses
+            .iter()
+            .map(|harness| {
+                let model = options.models.get(harness).map_or_else(
+                    || "(the eval's)".to_owned(),
+                    |model| model.as_str().to_owned(),
+                );
+                (*harness, model)
+            })
+            .collect())
+    }
+
+    /// `kitling eval` runs on `--harness` and `--model` or the eval's models, and refuses a
+    /// harness with neither (docs/evals-plan.md, "Agents over MCP and the CLI").
+    /// Drafting and judging run on Set up evals' drafting model, else haiku.
+    #[test]
+    fn drafting_runs_on_the_setup_drafting_model() {
+        let model = |name: &str| EvalModel::new(name).unwrap_or_else(|error| panic!("{error}"));
+        let setup = EvalSetup::new(
+            BTreeMap::from([(HarnessId::ClaudeCode, model("sonnet"))]),
+            model("opus"),
+        )
+        .unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(drafting_model_of(Some(&setup)), model("opus"));
+        assert_eq!(drafting_model_of(None), model("haiku"));
+    }
+
+    #[test]
+    fn a_run_needs_a_model_for_every_harness() {
+        use HarnessId::{ClaudeCode, Codex};
+        let claude = |model: &str| vec![(ClaudeCode, model.to_owned())];
+        assert_eq!(models_of(&["--model", "sonnet"], &[]), Ok(claude("sonnet")));
+        assert_eq!(
+            models_of(&["--model", "claude-code=opus"], &[]),
+            Ok(claude("opus"))
+        );
+        assert_eq!(
+            models_of(&["--model", "codex=gpt-5-codex"], &[]),
+            Ok(vec![(Codex, "gpt-5-codex".to_owned())])
+        );
+        assert_eq!(
+            models_of(&[], &[(ClaudeCode, "haiku")]),
+            Ok(claude("(the eval's)"))
+        );
+        assert_eq!(
+            models_of(&["--harness", "codex", "--model", "o3"], &[]),
+            Ok(vec![(Codex, "o3".to_owned())])
+        );
+        let both = ["--harness", "claude-code", "--harness", "codex"];
+        for (arguments, pinned, refusal) in [
+            (vec![], vec![], ModelRefusal::NoModel(ClaudeCode)),
+            (
+                [&both[..], &["--model", "claude-code=sonnet"]].concat(),
+                vec![],
+                ModelRefusal::NoModel(Codex),
+            ),
+            (
+                [&both[..], &["--model", "sonnet"]].concat(),
+                vec![(Codex, "o3")],
+                ModelRefusal::BareWithSeveral("sonnet".to_owned()),
+            ),
+            (
+                vec!["--harness", "claude-code", "--model", "codex=o3"],
+                vec![],
+                ModelRefusal::NotRunning(Codex),
+            ),
+            (
+                vec!["--model", "sonnet", "--model", "claude-code=opus"],
+                vec![],
+                ModelRefusal::Twice(ClaudeCode),
+            ),
+        ] {
+            assert_eq!(
+                models_of(&arguments, &pinned),
+                Err(refusal),
+                "{arguments:?}"
+            );
+        }
+        assert_eq!(
+            ModelRefusal::NoModel(Codex).to_string(),
+            "Codex has no model: pass --model codex=<model>, or name one under [models] in \
+             evals/config.toml"
+        );
+        for refused in ["not-a-harness=x", "claude-code= ", "two words"] {
+            assert_eq!(
+                parse(&["--model", refused])
+                    .map_err(|error| error.kind())
+                    .err(),
+                Some(clap::error::ErrorKind::ValueValidation),
+                "{refused}"
             );
         }
     }

@@ -6,19 +6,29 @@ use std::rc::Rc;
 
 use async_channel::{Receiver, Sender};
 use domain::eval_run::{EvalRunId, EvalRunStatus, EvalTrigger};
+use domain::harness::HarnessId;
 use domain::identifiers::{ResourceId, RevisionId};
 use engine::eval_checks::{CheckResult, EvalRunStart, RunSubject};
-use engine::eval_overview::{EvalOverview, build_overview};
+use engine::eval_estimate::CaseShape;
+use engine::eval_overview::{EvalOverview, RunTook, build_overview};
 use engine::eval_records::{CheckSwitch, EvalChecks, EvalSkill, EvalVersion};
 use engine::mutations::LibraryMutation;
 use gpui::{App, AppContext as _, Entity, Task, TestAppContext};
 use runtime::evals::{EvalRunEvent, EvalRunFailure, EvalRunFinished};
 use runtime::outcomes::{LibraryMutationError, LibraryMutationUpdate};
+use runtime::preferences::eval_setup::{EvalModel, EvalSetup};
 use runtime::scheduling::eval_lane::{RunLabel, RunningRun};
 
 use super::{EvalLibrary, EvalRuns, EvalRunsEvent};
+use crate::preference_writer::set_eval_setup_with;
 use crate::supervisor::SupervisorRequestError;
 use crate::supervisor::evals::StartedEvalRun;
+
+/// What a played run took: 9 minutes and 130k tokens.
+const TOOK: RunTook = RunTook {
+    duration_ms: 540_000,
+    tokens: 130_000,
+};
 
 /// The test's ends of one started run.
 struct RunEnds {
@@ -40,6 +50,8 @@ struct FakeLibrary {
     /// The run holding the eval lane, as the lane reports it.
     running: RefCell<Option<RunningRun>>,
     lane: RefCell<Option<Receiver<()>>>,
+    /// The setup each start ran on.
+    setups: RefCell<Vec<EvalSetup>>,
 }
 
 impl EvalLibrary for Rc<FakeLibrary> {
@@ -55,9 +67,11 @@ impl EvalLibrary for Rc<FakeLibrary> {
     fn start_run(
         &self,
         start: EvalRunStart,
+        setup: EvalSetup,
         _: &App,
     ) -> Task<Result<StartedEvalRun, EvalRunFailure>> {
         self.started.borrow_mut().push(start);
+        self.setups.borrow_mut().push(setup);
         Task::ready(
             self.runs
                 .borrow_mut()
@@ -146,11 +160,33 @@ fn overview(checks: EvalChecks) -> EvalOverview {
             },
         ],
     };
-    let mut overview = build_overview(&[skill], &[], &BTreeMap::new(), &BTreeMap::new());
+    let mut overview = build_overview(
+        &[skill],
+        &engine::eval_records::LatestEvalResults::default(),
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+    );
     for card in &mut overview.skills {
-        card.case_count = 1;
+        card.cases = vec![CaseShape {
+            id: domain::eval_suite::CaseId::try_new("asks")
+                .unwrap_or_else(|error| panic!("{error:?}")),
+            kind: domain::eval_suite::TrialKind::Task,
+            judge_calls: 0,
+        }];
     }
     overview
+}
+
+/// Evals set up in Claude Code on sonnet.
+fn setup() -> EvalSetup {
+    EvalSetup::new(
+        BTreeMap::from([(
+            HarnessId::ClaudeCode,
+            EvalModel::new("sonnet").unwrap_or_else(|error| panic!("{error}")),
+        )]),
+        EvalModel::default_drafting(),
+    )
+    .unwrap_or_else(|error| panic!("{error}"))
 }
 
 fn update_check() -> EvalRunStart {
@@ -158,16 +194,27 @@ fn update_check() -> EvalRunStart {
         resource_id: resource(),
         head: revision('b'),
         baseline: None,
-        harnesses: EvalRuns::harnesses().to_vec(),
+        harnesses: vec![HarnessId::ClaudeCode],
         uplift: false,
         trials: 3,
         trigger: EvalTrigger::BeforeUpdate,
         cases: Vec::new(),
         subject: RunSubject::IncomingUpdate,
+        cells: engine::eval_run::RunCells::All,
     }
 }
 
+/// The runs of `library`, with evals set up ([`setup`]).
 fn eval_runs(
+    library: &Rc<FakeLibrary>,
+    cx: &mut TestAppContext,
+) -> (Entity<EvalRuns>, Rc<RefCell<Vec<EvalRunsEvent>>>) {
+    cx.update(|cx| drop(set_eval_setup_with(setup(), cx, |_| Ok(()))));
+    unset_eval_runs(library, cx)
+}
+
+/// The runs of `library`, before evals are set up.
+fn unset_eval_runs(
     library: &Rc<FakeLibrary>,
     cx: &mut TestAppContext,
 ) -> (Entity<EvalRuns>, Rc<RefCell<Vec<EvalRunsEvent>>>) {
@@ -183,6 +230,41 @@ fn eval_runs(
     });
     cx.run_until_parked();
     (runs, events)
+}
+
+/// Nothing runs before Set up evals is saved: no due check, no run; after it, the check
+/// runs on the setup's harnesses and models.
+#[gpui::test]
+fn nothing_runs_until_evals_are_set_up(cx: &mut TestAppContext) {
+    let library = Rc::new(FakeLibrary::default());
+    let (library_changed, watch) = async_channel::bounded(1);
+    *library.changes.borrow_mut() = Some(watch);
+    *library.overview.borrow_mut() = Some(overview(EvalChecks {
+        on_save: CheckSwitch::On,
+        ..EvalChecks::default()
+    }));
+    let _ends = library.queue_run("run-1");
+    let (runs, _) = unset_eval_runs(&library, cx);
+    assert!(
+        library.started.borrow().is_empty(),
+        "a due check waits for setup"
+    );
+    assert!(!runs.update(cx, |runs, cx| runs.start(update_check(), cx)));
+    assert!(library.started.borrow().is_empty());
+    assert_eq!(cx.update(|cx| EvalRuns::harnesses(cx)), []);
+
+    cx.update(|cx| drop(set_eval_setup_with(setup(), cx, |_| Ok(()))));
+    let _ = library_changed.try_send(());
+    cx.run_until_parked();
+    let started = library.started.borrow().clone();
+    assert_eq!(
+        started
+            .iter()
+            .map(|start| (start.trigger, start.harnesses.clone()))
+            .collect::<Vec<_>>(),
+        [(EvalTrigger::OnSave, vec![HarnessId::ClaudeCode])]
+    );
+    assert_eq!(*library.setups.borrow(), [setup()]);
 }
 
 #[gpui::test]
@@ -204,6 +286,7 @@ fn a_finished_before_update_check_submits_its_follow_up(cx: &mut TestAppContext)
         trials: 6,
         check: CheckResult::NoRegression,
         subject: RunSubject::IncomingUpdate,
+        took: TOOK,
     };
     let _ = ends.events.try_send(EvalRunEvent::Finished(Ok(finished)));
     drop(ends);
@@ -246,6 +329,7 @@ fn a_failed_follow_up_is_reported_not_applied(cx: &mut TestAppContext) {
         trials: 6,
         check: CheckResult::NoRegression,
         subject: RunSubject::IncomingUpdate,
+        took: TOOK,
     };
     let _ = ends.events.try_send(EvalRunEvent::Finished(Ok(finished)));
     drop(ends);
@@ -292,6 +376,7 @@ fn a_due_check_starts_once_whatever_shows(cx: &mut TestAppContext) {
             trials: 2,
             check: CheckResult::NoRegression,
             subject: RunSubject::Head,
+            took: TOOK,
         })));
     drop(ends);
     cx.run_until_parked();

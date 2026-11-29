@@ -29,7 +29,7 @@ pub struct EvalRunFields {
     /// published version. An attempt is compared with the published version.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revision_id: Option<String>,
-    /// The harnesses to run on; every harness that can run trials when empty.
+    /// The harnesses to run on; the ones set up in Kitling (Set up evals) when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub harnesses: Vec<HarnessId>,
     /// Tuning cases to run; every case when empty. Held-out cases always run.

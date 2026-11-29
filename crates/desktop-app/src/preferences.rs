@@ -1,10 +1,11 @@
 //! The preference port.
 //!
-//! It stores the device's appearance, the agent write policy, the agent eval settings, Update
-//! automatically, the setup preferences, the folders not to suggest as Projects, the main
-//! window's frame, and the login item. The single ordered writer in
+//! It stores the device's appearance, the agent write policy, the agent eval settings, Set up
+//! evals, Update automatically, the setup preferences, the folders not to suggest as Projects,
+//! the main window's frame, and the login item. The single ordered writer in
 //! [`crate::preference_writer`] is the only caller.
 
+use runtime::preferences::eval_setup::EvalSetup;
 use runtime::preferences::{AgentEvalSettings, AgentWritePolicy, SetupPreferences, WindowFrame};
 use std::path::PathBuf;
 
@@ -61,6 +62,11 @@ pub trait PreferenceStore: Send + Sync {
     /// # Errors
     /// The message to show when the settings could not be saved.
     fn save_agent_eval_settings(&self, settings: AgentEvalSettings) -> Result<(), String>;
+    /// Set up evals; `None` when evals aren't set up (no file, or one that can't be read).
+    fn load_eval_setup(&self) -> Option<EvalSetup>;
+    /// # Errors
+    /// The message to show when the setup could not be saved.
+    fn save_eval_setup(&self, setup: &EvalSetup) -> Result<(), String>;
     /// "Update automatically" as stored.
     fn load_daily_update_checks(&self) -> bool;
     /// # Errors
@@ -114,6 +120,14 @@ impl PreferenceStore for InertPreferences {
     }
 
     fn save_agent_eval_settings(&self, _: AgentEvalSettings) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn load_eval_setup(&self) -> Option<EvalSetup> {
+        None
+    }
+
+    fn save_eval_setup(&self, _: &EvalSetup) -> Result<(), String> {
         Ok(())
     }
 

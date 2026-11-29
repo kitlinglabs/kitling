@@ -110,6 +110,8 @@ pub fn prepare_app(
     desktop_app::catalog::CatalogService::install_offline(cx);
     // Drafting an eval answers fixed cases: no Claude Code runs in the sandbox.
     desktop_app::eval_drafts::EvalDrafts::install_sandbox(cx);
+    // Set up evals finds Claude Code and Codex installed: no harness runs in the sandbox.
+    install_eval_harnesses(EvalHarnessesSeed::Installed, cx);
     // Relative times read a fixed instant, so a frame renders the same on every day.
     cx.set_global(crate::features::relative_time::PinnedClock(
         crate::features::relative_time::VERIFY_NOW_MS,
@@ -120,6 +122,69 @@ pub fn prepare_app(
     cx.set_prompt_builder(crate::shell::prompt::render_prompt);
     desktop_ui::theme::install(cx)?;
     cx.bind_keys(crate::keymap::app_key_bindings());
+    Ok(())
+}
+
+/// Which AI harnesses Set up evals finds in a frame.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum EvalHarnessesSeed {
+    /// Claude Code 2.1.330 and Codex 0.98.
+    Installed,
+    /// None that can run evals.
+    None,
+}
+
+/// Answers Set up evals' harness probe with `seed`'s harnesses, without running any.
+pub fn install_eval_harnesses(seed: EvalHarnessesSeed, cx: &mut App) {
+    use domain::harness::HarnessId;
+    let installed = match seed {
+        EvalHarnessesSeed::Installed => {
+            vec![
+                (HarnessId::ClaudeCode, "2.1.330"),
+                (HarnessId::Codex, "0.98"),
+            ]
+        }
+        EvalHarnessesSeed::None => Vec::new(),
+    };
+    desktop_app::eval_harnesses::EvalHarnesses::install_fixed(installed, cx);
+}
+
+/// Whether a frame starts with evals set up.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum EvalSetupSeed {
+    /// Set up to run in Claude Code on sonnet, drafted and judged on haiku.
+    SetUp,
+    /// Not set up: the Evals page is Set up evals.
+    NotSetUp,
+}
+
+/// Stores `seed`'s Set up evals in the frame's preferences and applies it.
+///
+/// # Errors
+///
+/// Returns the store's message when the setup can't be written.
+pub fn seed_eval_setup(seed: EvalSetupSeed, cx: &mut App) -> Result<(), String> {
+    use runtime::preferences::eval_setup::{EvalModel, EvalSetup};
+    // A frame's home starts pristine, so the stored setup is the one this frame seeds.
+    desktop_app::preference_writer::reload_eval_setup(cx);
+    if seed == EvalSetupSeed::SetUp {
+        let sonnet = EvalModel::new("sonnet").map_err(|error| error.to_string())?;
+        let setup = EvalSetup::new(
+            std::collections::BTreeMap::from([(domain::harness::HarnessId::ClaudeCode, sonnet)]),
+            EvalModel::default_drafting(),
+        )
+        .map_err(|error| error.to_string())?;
+        // Stored now, so the CLI host and a later frame read it; applied now, because the
+        // store of a scenario test keeps nothing.
+        desktop_app::host::Host::get(cx)
+            .preferences
+            .save_eval_setup(&setup)?;
+        drop(desktop_app::preference_writer::set_eval_setup_with(
+            setup,
+            cx,
+            |_| Ok(()),
+        ));
+    }
     Ok(())
 }
 

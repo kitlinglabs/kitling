@@ -173,6 +173,10 @@ pub const DEFAULT_ACTIVITY_MAX_DIRECTORY_ENTRIES: usize = 4_096;
 /// ([`engine::insights::activity::MAX_OFFERED_PER_SESSION`]).
 const MAX_OFFERED_PER_SESSION: usize = engine::insights::activity::MAX_OFFERED_PER_SESSION;
 
+/// Most models one session transcript may report: the engine's bound
+/// ([`engine::insights::activity::MAX_MODELS_PER_SESSION`]).
+const MAX_MODELS_PER_SESSION: usize = engine::insights::activity::MAX_MODELS_PER_SESSION;
+
 /// Most bytes of a transcript re-read from its start while no timestamped record has been read,
 /// so a session caught mid-write is still counted without re-reading an untimed log forever.
 const MAX_SESSION_START_REPLAY_BYTES: u64 = 64 * 1024;
@@ -292,6 +296,20 @@ pub struct ActivityOffer {
     pub resource_key: String,
 }
 
+/// One model a top-level session ran on, by the model id its records name, never what the model
+/// was sent or said.
+///
+/// Reported like [`ActivityOffer`]: for every session transcript a scan reads, from whatever
+/// bytes it read. Callers key it by the same session digest as [`ActivitySession`] and keep each
+/// pair once.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct ActivityModel {
+    /// Source-root-relative transcript path. Callers hash it; it is never persisted as is.
+    pub relative_path: String,
+    /// The model id ([`engine::insights::activity::model_id`]).
+    pub model: String,
+}
+
 /// Result of one bounded activity scan.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ActivityReport {
@@ -301,6 +319,8 @@ pub struct ActivityReport {
     pub sessions: Vec<ActivitySession>,
     /// Resources the sessions read by this scan offered, ordered by path then Resource.
     pub offers: Vec<ActivityOffer>,
+    /// Models the sessions read by this scan ran on, ordered by path then model.
+    pub models: Vec<ActivityModel>,
     /// Number of transcript files examined.
     pub files_scanned: usize,
     /// Number of bytes read from transcript files.
@@ -603,6 +623,7 @@ struct ActivityScan<'scan, 'resources> {
     sessions: Vec<ActivitySession>,
     session_paths: HashSet<String>,
     offers: BTreeSet<ActivityOffer>,
+    models: BTreeSet<ActivityModel>,
     line_buffer: Vec<u8>,
     file_cursors: Vec<ActivityFileCursor>,
     bytes_scanned: u64,
@@ -640,6 +661,7 @@ impl<'scan, 'resources> ActivityScan<'scan, 'resources> {
             sessions: Vec::new(),
             session_paths: HashSet::new(),
             offers: BTreeSet::new(),
+            models: BTreeSet::new(),
             line_buffer: Vec::with_capacity(8 * 1024),
             file_cursors: Vec::new(),
             bytes_scanned: 0,
@@ -670,6 +692,7 @@ impl<'scan, 'resources> ActivityScan<'scan, 'resources> {
             SessionStart::NotTracked
         };
         let mut offered = BTreeSet::new();
+        let mut models = BTreeSet::new();
         let Some((appended, session)) = self.collect_records(
             &mut reader,
             read_limit,
@@ -678,6 +701,7 @@ impl<'scan, 'resources> ActivityScan<'scan, 'resources> {
             metadata,
             session,
             &mut offered,
+            &mut models,
         ) else {
             // An undated Cursor transcript cannot be placed in any window.
             return Ok(RolloutFileScan {
@@ -704,6 +728,11 @@ impl<'scan, 'resources> ActivityScan<'scan, 'resources> {
                 .extend(offered.into_iter().map(|resource_key| ActivityOffer {
                     relative_path: relative.clone(),
                     resource_key: resource_key.to_owned(),
+                }));
+            self.models
+                .extend(models.into_iter().map(|model| ActivityModel {
+                    relative_path: relative.clone(),
+                    model,
                 }));
         }
         let (device, inode) = file_identity(metadata);
@@ -733,6 +762,7 @@ impl<'scan, 'resources> ActivityScan<'scan, 'resources> {
         metadata: &std::fs::Metadata,
         session: SessionStart,
         offered: &mut BTreeSet<&'resources str>,
+        models: &mut BTreeSet<String>,
     ) -> Option<(CollectedRecords, SessionStart)> {
         let sink = EventSink {
             events: &mut self.events,
@@ -751,6 +781,8 @@ impl<'scan, 'resources> ActivityScan<'scan, 'resources> {
                     last_turn: None,
                     session,
                     offered,
+                    models,
+                    subagent_session: false,
                 };
                 let appended = append_file_events(
                     reader,
@@ -771,6 +803,7 @@ impl<'scan, 'resources> ActivityScan<'scan, 'resources> {
                     sink,
                     session,
                     offered,
+                    models,
                 };
                 let appended = append_file_events(
                     reader,
@@ -788,6 +821,7 @@ impl<'scan, 'resources> ActivityScan<'scan, 'resources> {
                     since_ms: self.since_ms,
                     sink,
                     session,
+                    models,
                 };
                 let appended = append_file_events(
                     reader,
@@ -830,6 +864,7 @@ impl<'scan, 'resources> ActivityScan<'scan, 'resources> {
             events: self.events,
             sessions: self.sessions,
             offers: self.offers.into_iter().collect(),
+            models: self.models.into_iter().collect(),
             files_scanned: self.files_scanned,
             bytes_scanned: self.bytes_scanned,
             truncated,

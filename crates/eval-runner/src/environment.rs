@@ -83,6 +83,7 @@ mod tests {
             args: Vec::new(),
             model_args: Vec::new(),
             workspace_args: Vec::new(),
+            model_aliases: Vec::new(),
             delivery_args: Vec::new(),
             budget_args: Vec::new(),
             sandbox: vec!["-s".to_owned(), "workspace-write".to_owned()],

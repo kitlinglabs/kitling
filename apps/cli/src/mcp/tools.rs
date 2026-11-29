@@ -784,9 +784,9 @@ fn tools() -> Vec<Value> {
                 cases. dry_run true says what would run (harnesses that can and can't, tuning \
                 and held-out case counts, trials) and its estimate in tokens, and starts \
                 nothing. Otherwise it returns run_id at once: the run takes minutes, so wait \
-                for it with eval_status, then read eval_results. Needs \"Agents can run evals\" \
-                in Kitling, and fits the user's eval budget or waits for them \
-                (waiting_for_you). One run goes at a time.",
+                for it with eval_status, then read eval_results. Needs Set up evals and \
+                \"Agents can run evals\" in Kitling, and fits the user's eval budget or waits \
+                for them (waiting_for_you). One run goes at a time.",
             required: &["slug_or_id"],
             properties: vec![
                 ("slug_or_id", string("The skill, by slug or id")),
@@ -799,7 +799,10 @@ fn tools() -> Vec<Value> {
                 ),
                 (
                     "harnesses",
-                    strings("Harnesses to run on, such as claude-code; every one that can when omitted"),
+                    strings(
+                        "Harnesses to run on, such as claude-code; the ones set up in Kitling when \
+                         omitted",
+                    ),
                 ),
                 (
                     "cases",
@@ -1085,7 +1088,8 @@ fn tools() -> Vec<Value> {
             description: "Draft eval cases for a skill that has none, from its description, with \
                 Claude Code: prompts it should and shouldn't load for, and tasks with a pass \
                 criterion. Nothing is saved: add the ones worth keeping with eval_suite_save. It \
-                takes a minute or two and counts against the user's eval budget.",
+                takes a minute or two, needs Set up evals in Kitling, and counts against the \
+                user's eval budget.",
             required: &["slug_or_id"],
             properties: vec![("slug_or_id", string("The skill, by slug or id"))],
             output: output(

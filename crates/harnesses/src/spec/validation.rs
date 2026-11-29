@@ -427,6 +427,18 @@ impl HeadlessSpec {
                 "headless helper_args must pass {schema}, or the answer has no shape".to_owned(),
             ));
         }
+        for alias in &self.model_aliases {
+            if alias.is_empty()
+                || alias.len() > 256
+                || alias
+                    .chars()
+                    .any(|character| character.is_whitespace() || character.is_control())
+            {
+                return Err(invalid(format!(
+                    "headless model_aliases entry {alias:?} must be one word of 1 to 256 bytes"
+                )));
+            }
+        }
         for phrase in &self.login_errors {
             if phrase.trim().is_empty()
                 || phrase.trim() != phrase

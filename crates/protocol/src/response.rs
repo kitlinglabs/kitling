@@ -51,6 +51,8 @@ pub enum ErrorCode {
     ApprovalRequired,
     /// Approval was explicitly refused.
     ApprovalDenied,
+    /// The user hasn't made a choice the work needs, such as Set up evals, in the Kitling app.
+    SetupRequired,
     /// The Kitling app or library could not be reached.
     AppUnavailable,
     /// Storage or engine failure.
@@ -68,7 +70,7 @@ impl ErrorCode {
             Self::Conflict => 4,
             Self::Busy => 5,
             Self::RecoveryRequired => 6,
-            Self::ApprovalRequired | Self::ApprovalDenied => 7,
+            Self::ApprovalRequired | Self::ApprovalDenied | Self::SetupRequired => 7,
             Self::AppUnavailable => 8,
         }
     }

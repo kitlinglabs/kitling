@@ -17,7 +17,9 @@ use desktop_app::supervisor::{LibraryRequestHandle, SupervisorRequestError};
 use desktop_ui::primitives::button::{ButtonRole, button as app_button, icon_button};
 use desktop_ui::primitives::status::{busy_line, muted_line};
 use domain::eval_suite::EvalSuite;
-use domain::eval_suite_reader::{SuiteFile, read_suite, suite_files};
+use domain::eval_suite_reader::{
+    DraftCase, SuiteFile, SuiteReadError, read_suite, suite_files, with_models,
+};
 use domain::identifiers::{ResourceId, RevisionId};
 use engine::eval_records::EvalRevision;
 use engine::mutations::LibraryMutation;
@@ -36,6 +38,8 @@ use gpui_component::{
     v_flex,
 };
 use runtime::outcomes::LibraryMutationUpdate;
+use runtime::preferences::eval_setup::EvalSetup;
+use std::collections::BTreeMap;
 
 /// The sheet's width; a narrow window shrinks it.
 pub(super) const EVAL_SHEET_WIDTH: f32 = 640.;
@@ -94,6 +98,25 @@ fn suite_inputs(files: &[(String, Vec<u8>)]) -> Vec<SuiteFile<'_>> {
             content: bytes,
         })
         .collect()
+}
+
+/// The files Save writes: the head's `evals/` folder with `drafts` as its cases, and
+/// `evals/config.toml` naming Set up evals' model for each harness `setup` runs in that the
+/// eval names none for, so every saved eval names its models.
+pub(super) fn saved_files(
+    files: &[(String, Vec<u8>)],
+    drafts: &[DraftCase],
+    setup: Option<&EvalSetup>,
+) -> Result<Vec<(String, Vec<u8>)>, SuiteReadError> {
+    let written = suite_files(&suite_inputs(files), drafts)?;
+    let models = setup.map_or_else(BTreeMap::new, |setup| {
+        setup
+            .models()
+            .iter()
+            .map(|(harness, model)| (*harness, model.as_str().to_owned()))
+            .collect()
+    });
+    with_models(written, &models)
 }
 
 /// What the sheet tells the Evals page.
@@ -366,7 +389,8 @@ impl EvalSheet {
         let Some(source) = &self.source else {
             return;
         };
-        let files = match suite_files(&suite_inputs(&source.files), &self.model.cases.drafts()) {
+        let setup = desktop_app::preference_writer::current_eval_setup(cx).0;
+        let files = match saved_files(&source.files, &self.model.cases.drafts(), setup.as_ref()) {
             Ok(files) => files,
             Err(error) => {
                 self.model

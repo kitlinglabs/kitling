@@ -162,13 +162,7 @@ impl SuiteDigest {
     /// Returns a validation error unless the value is `sha256:` and 64 lowercase hex digits.
     pub fn try_new(value: impl Into<String>) -> Result<Self, ValidationError> {
         let value = value.into();
-        let valid = value.strip_prefix("sha256:").is_some_and(|hex| {
-            hex.len() == 64
-                && hex
-                    .chars()
-                    .all(|character| character.is_ascii_digit() || matches!(character, 'a'..='f'))
-        });
-        if valid {
+        if is_sha256(&value) {
             Ok(Self(value))
         } else {
             Err(ValidationError::new(
@@ -191,6 +185,176 @@ impl SuiteDigest {
     }
 }
 
+/// Whether `value` is `sha256:` and 64 lowercase hex digits.
+fn is_sha256(value: &str) -> bool {
+    value.strip_prefix("sha256:").is_some_and(|hex| {
+        hex.len() == 64
+            && hex
+                .chars()
+                .all(|character| character.is_ascii_digit() || matches!(character, 'a'..='f'))
+    })
+}
+
+/// The SHA-256 of one case's canonical encoding ([`EvalCase::digest`]), as `sha256:<hex>`:
+/// half of what a stored trial's result is reused under (with [`DeliveredDigest`]).
+#[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(transparent)]
+pub struct CaseDigest(String);
+
+impl CaseDigest {
+    /// Wraps a stored digest, checking its shape.
+    ///
+    /// # Errors
+    ///
+    /// Returns a validation error unless the value is `sha256:` and 64 lowercase hex digits.
+    pub fn try_new(value: impl Into<String>) -> Result<Self, ValidationError> {
+        let value = value.into();
+        if is_sha256(&value) {
+            Ok(Self(value))
+        } else {
+            Err(ValidationError::new(
+                "Case digest has an unknown shape",
+                "caseDigest",
+            ))
+        }
+    }
+
+    /// The digest as text.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for CaseDigest {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+/// The SHA-256 of what one arm delivers to a harness, as `sha256:<hex>`.
+///
+/// It covers the skill's files without `evals/` and the Resource fields that shape the
+/// delivered `SKILL.md` (name, slug, description, invocation policy, entrypoint), or a fixed
+/// value for the arm without the skill. Two Revisions that differ only in `evals/` deliver the
+/// same digest.
+#[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(transparent)]
+pub struct DeliveredDigest(String);
+
+impl DeliveredDigest {
+    /// Wraps a stored digest, checking its shape.
+    ///
+    /// # Errors
+    ///
+    /// Returns a validation error unless the value is `sha256:` and 64 lowercase hex digits.
+    pub fn try_new(value: impl Into<String>) -> Result<Self, ValidationError> {
+        let value = value.into();
+        if is_sha256(&value) {
+            Ok(Self(value))
+        } else {
+            Err(ValidationError::new(
+                "Delivered digest has an unknown shape",
+                "deliveredDigest",
+            ))
+        }
+    }
+
+    /// The arm without the skill: nothing is delivered, the same for every skill and version.
+    #[must_use]
+    pub fn nothing() -> Self {
+        Self::of(
+            CanonicalValue::object([
+                ("schema", CanonicalValue::string(DELIVERED_SCHEMA)),
+                ("skill", CanonicalValue::Null),
+            ])
+            .encode(),
+        )
+    }
+
+    /// What delivering `resource` with `files` (each relative path, executable bit and bytes)
+    /// puts in a trial home. Files under `evals/` are left out, as delivery leaves them out.
+    #[must_use]
+    pub fn of_skill<'a>(
+        resource: &crate::resource::ResourceFields,
+        files: impl IntoIterator<Item = (&'a str, bool, &'a [u8])>,
+    ) -> Self {
+        let mut files: Vec<(&str, bool, &[u8])> = files
+            .into_iter()
+            .filter(|(path, ..)| !is_eval_path(path))
+            .collect();
+        files.sort_by(|left, right| left.0.cmp(right.0));
+        let policy = resource.invocation_policy;
+        Self::of(
+            CanonicalValue::object([
+                ("schema", CanonicalValue::string(DELIVERED_SCHEMA)),
+                (
+                    "skill",
+                    CanonicalValue::object([
+                        ("name", CanonicalValue::string(resource.name.clone())),
+                        ("slug", CanonicalValue::string(resource.slug.as_str())),
+                        (
+                            "description",
+                            CanonicalValue::string(resource.description.clone()),
+                        ),
+                        (
+                            "allowModelInvocation",
+                            CanonicalValue::Bool(policy.allow_model_invocation),
+                        ),
+                        (
+                            "userInvocation",
+                            CanonicalValue::string(policy.user.wire_value()),
+                        ),
+                        (
+                            "entrypointPath",
+                            CanonicalValue::string(resource.entrypoint_path.clone()),
+                        ),
+                        (
+                            "entrypoint",
+                            CanonicalValue::string(sha256_hex(&resource.entrypoint_content)),
+                        ),
+                        (
+                            "files",
+                            CanonicalValue::Array(
+                                files
+                                    .into_iter()
+                                    .map(|(path, executable, content)| {
+                                        CanonicalValue::object([
+                                            ("path", CanonicalValue::string(path)),
+                                            ("executable", CanonicalValue::Bool(executable)),
+                                            ("sha256", CanonicalValue::string(sha256_hex(content))),
+                                        ])
+                                    })
+                                    .collect(),
+                            ),
+                        ),
+                    ]),
+                ),
+            ])
+            .encode(),
+        )
+    }
+
+    fn of(encoding: impl AsRef<[u8]>) -> Self {
+        Self(format!("sha256:{}", sha256_hex(encoding)))
+    }
+
+    /// The digest as text.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for DeliveredDigest {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+/// The schema [`DeliveredDigest`] encodings name.
+const DELIVERED_SCHEMA: &str = "kitling.eval-delivered/1";
+
 impl fmt::Display for SuiteDigest {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(&self.0)
@@ -201,6 +365,29 @@ string_enum!(TriggerExpectation {
     ShouldLoad => "should-load",
     ShouldNotLoad => "should-not-load",
 });
+
+string_enum!(TrialKind {
+    ShouldLoad => "should-load",
+    ShouldNotLoad => "should-not-load",
+    Task => "task",
+});
+
+impl TrialKind {
+    /// What a trial of `case` is, for timing and token estimates: each kind takes its own
+    /// time.
+    #[must_use]
+    pub const fn of(case: &EvalCase) -> Self {
+        match case.kind {
+            CaseKind::Trigger {
+                expect: TriggerExpectation::ShouldLoad,
+            } => Self::ShouldLoad,
+            CaseKind::Trigger {
+                expect: TriggerExpectation::ShouldNotLoad,
+            } => Self::ShouldNotLoad,
+            CaseKind::Task { .. } => Self::Task,
+        }
+    }
+}
 
 string_enum!(CaseSplit {
     Tuning => "tuning",
@@ -499,6 +686,21 @@ impl EvalCase {
         )
     }
 
+    /// How many model-judged graders grade a trial of this case: one judge call each.
+    #[must_use]
+    pub fn judge_calls(&self) -> u32 {
+        match &self.kind {
+            CaseKind::Trigger { .. } => 0,
+            CaseKind::Task { graders } => u32::try_from(
+                graders
+                    .iter()
+                    .filter(|grader| matches!(grader, Grader::Judge { .. }))
+                    .count(),
+            )
+            .unwrap_or(u32::MAX),
+        }
+    }
+
     /// The trigger expectation a trigger case grades.
     #[must_use]
     pub const fn trigger(&self) -> Option<TriggerExpectation> {
@@ -506,6 +708,19 @@ impl EvalCase {
             CaseKind::Trigger { expect } => Some(expect),
             CaseKind::Task { .. } => None,
         }
+    }
+
+    /// The SHA-256 of this case alone: its prompt, kind, graders, fixtures, stand-ins and
+    /// split, the same encoding the suite digest is made of. Editing another case, or a model
+    /// pin, leaves it as it is.
+    #[must_use]
+    pub fn digest(&self) -> CaseDigest {
+        let encoding = CanonicalValue::object([
+            ("schema", CanonicalValue::string("kitling.eval-case/1")),
+            ("case", self.canonical()),
+        ])
+        .encode();
+        CaseDigest(format!("sha256:{}", sha256_hex(encoding)))
     }
 
     fn canonical(&self) -> CanonicalValue {
@@ -751,6 +966,29 @@ mod tests {
         assert_eq!(
             pinned.pins().model_for(HarnessId::ClaudeCode),
             Some("sonnet")
+        );
+    }
+
+    #[test]
+    fn a_case_digest_changes_with_that_case_only() {
+        let first = trigger("a", "write a haiku", TriggerExpectation::ShouldLoad);
+        let digest = first.digest();
+        assert_eq!(first.digest(), digest);
+        assert!(CaseDigest::try_new(digest.as_str()).is_ok());
+        let mut edited = first.clone();
+        edited.prompt.push_str(" please");
+        assert_ne!(edited.digest(), digest);
+        let mut flipped = first;
+        flipped.kind = CaseKind::Trigger {
+            expect: TriggerExpectation::ShouldNotLoad,
+        };
+        assert_ne!(flipped.digest(), digest);
+        assert_eq!(
+            CaseDigest::try_new("sha256:ABC").map(|_| ()),
+            Err(ValidationError::new(
+                "Case digest has an unknown shape",
+                "caseDigest"
+            ))
         );
     }
 

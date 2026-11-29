@@ -44,6 +44,7 @@
 use crate::errors::{CommandFailure, SupervisorError};
 use crate::library::LibraryRuntime;
 use crate::outcomes::{AgentChange, CreatedResourceDelivery, MutationAnswer};
+use crate::preferences::eval_setup::{EvalSetup, load_eval_setup};
 use crate::preferences::{
     AgentEvalPolicy, AgentEvalSettings, AgentTranscriptPolicy, AgentWritePolicy,
     load_agent_eval_settings, load_agent_write_policy,
@@ -398,6 +399,7 @@ type PolicySource = Box<dyn Fn() -> AgentWritePolicy + Send + Sync>;
 /// refills at local midnight. Tests fix it.
 pub type Clock = Arc<dyn Fn() -> chrono::DateTime<chrono::FixedOffset> + Send + Sync>;
 type EvalSettingsSource = Box<dyn Fn() -> AgentEvalSettings + Send + Sync>;
+type EvalSetupSource = Box<dyn Fn() -> Option<EvalSetup> + Send + Sync>;
 
 /// The stored eval settings. This crate's unit tests never read the real user's files, so a
 /// host built there starts with evals off unless a test sets them.
@@ -409,12 +411,20 @@ fn stored_eval_settings() -> AgentEvalSettings {
     }
 }
 
+/// Set up evals as saved in the app; `None` until it is. This crate's unit tests never read
+/// the real user's files, so a host built there isn't set up unless a test sets it.
+fn stored_eval_setup() -> Option<EvalSetup> {
+    if cfg!(test) { None } else { load_eval_setup() }
+}
+
 /// Executes protocol requests against one Library runtime.
 pub struct Host {
     runtime: Arc<LibraryRuntime>,
     driver: LaneDriver,
     policy: PolicySource,
     eval_settings: EvalSettingsSource,
+    /// Set up evals: what drafts and runs use, and refuse without.
+    eval_setup: EvalSetupSource,
     draft_observer: Option<DraftObserver>,
     agent_change_observer: Option<AgentChangeObserver>,
     /// Limits on the source requests agents and the command line can repeat.
@@ -539,6 +549,7 @@ impl Host {
             driver,
             policy: Box::new(load_agent_write_policy),
             eval_settings: Box::new(stored_eval_settings),
+            eval_setup: Box::new(stored_eval_setup),
             draft_observer: None,
             agent_change_observer: None,
             source_checks: std::sync::Mutex::default(),
@@ -656,6 +667,16 @@ impl Host {
         settings: impl Fn() -> AgentEvalSettings + Send + Sync + 'static,
     ) -> Self {
         self.eval_settings = Box::new(settings);
+        self
+    }
+
+    /// Replaces the Set up evals source; tests and embedders use a fixed setup.
+    #[must_use]
+    pub fn with_eval_setup(
+        mut self,
+        setup: impl Fn() -> Option<EvalSetup> + Send + Sync + 'static,
+    ) -> Self {
+        self.eval_setup = Box::new(setup);
         self
     }
 

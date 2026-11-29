@@ -8,15 +8,18 @@
 //!   model judge, and counts the trials of the first pass.
 //! - **Start** ([`start`], `StartEvalRun`): admits the plan to the Library's eval lane
 //!   (`scheduling::eval_lane`, one run per Library), then runs it on a thread of its own, never on
-//!   an executor worker: a scratch folder deleted afterwards, every trial one at a time, the
-//!   trials grouped into stored arms, the check result from the engine
-//!   (`engine::eval_checks::run_check`), and the run recorded with `RecordEvalRun`. Progress
-//!   arrives in order on the run's channel, which ends with [`EvalRunEvent::Finished`] and
-//!   closes once the thread is done.
+//!   an executor worker: a scratch folder deleted afterwards, every trial one at a time, and the
+//!   check result from the engine (`engine::eval_checks::run_check`). The run is recorded as it
+//!   goes: `BeginEvalRun` before its first trial, `RecordEvalTrial` as each ends, and
+//!   `FinishEvalRun` at its end, so a quit or crash loses no finished trial. Progress arrives in
+//!   order on the run's channel, which ends with [`EvalRunEvent::Finished`] and closes once the
+//!   thread is done.
 //! - **Cancel** ([`cancel`], `CancelEvalRun`): sets the run's flag in the lane; the run kills
 //!   its current trial and records what finished as cancelled. Closing the Library cancels too.
 //! - **Overview** ([`read_overview`]): the Evals page's cards, from the listed skills, each
-//!   skill's newest arms, and each head Revision ([`loaded_head`]), read once per head.
+//!   skill's newest results per (arm, harness, case) and newest run, and each head Revision
+//!   ([`loaded_head`]), read once per head. A run found still running that the lane doesn't run
+//!   is marked interrupted there.
 //! - **Folder runs** ([`run`]) execute a plan on the caller's thread with nothing recorded:
 //!   `kitling eval <folder>` has no Library. [`write_results`] writes its counts-only records.
 //!
@@ -38,17 +41,21 @@ use std::time::Duration;
 
 use domain::eval_result::{Arm, EvalResultV1, TrialOutcome};
 use domain::eval_run::{EvalRunId, EvalRunStatus, EvalTrigger};
-use domain::eval_suite::{CaseId, EvalCase, EvalSuite, SuiteDigest};
+use domain::eval_suite::{CaseId, DeliveredDigest, EvalCase, EvalSuite, ModelPins, TrialKind};
 use domain::eval_suite_reader::{DraftCase, DraftKind};
 use domain::harness::HarnessId;
 use domain::identifiers::{ResourceId, RevisionId};
 use engine::commands::{CommandResult, LibraryCommand};
 use engine::eval_checks::{CheckResult, EvalRunStart, RunSubject, run_check};
-use engine::eval_overview::{EvalOverview, LoadedHead, LoadedSkill, SuiteError, build_overview};
-use engine::eval_records::{
-    EvalArmRecord, EvalRevision, EvalRunRecord, EvalTrialRecord, Transcript,
+use engine::eval_estimate::{CaseShape, PlannedWork, RunArms, TrialStats};
+use engine::eval_overview::{
+    EvalOverview, LoadedHead, LoadedSkill, RunTook, SuiteError, build_overview,
 };
-use engine::eval_run::{EvalRunReport, TrialRecord, compared_arms};
+use engine::eval_records::{
+    EvalArmKey, EvalRevision, EvalRunBegin, EvalRunEnd, EvalTrialRecord, EvalTrialWrite,
+    LatestEvalResults, Transcript,
+};
+use engine::eval_run::{EvalCell, EvalRunReport, RunCells, TrialRecord, compared_arms};
 use engine::eval_summary::{EvalSummary, SummaryInput, summarize};
 use engine::operation::Actor;
 use eval_runner::arm::{
@@ -60,7 +67,10 @@ use eval_runner::trial::ArmInput;
 use harnesses::trial::Env;
 
 use crate::library::LibraryRuntime;
+use crate::preferences::eval_setup::{EvalModel, EvalSetup};
 use crate::scheduling::eval_lane::EvalLaneRefusal;
+
+pub mod models_seen;
 
 /// Reads one environment variable.
 type Lookup = dyn Fn(&str) -> Option<OsString> + Send + Sync;
@@ -163,12 +173,73 @@ pub struct SkippedHarness {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct EvalRunOptions {
     pub harnesses: Vec<HarnessId>,
+    /// The model each harness runs on when the eval names none for it: Set up evals' choice,
+    /// or `kitling eval --model`. The eval's own `[models]` always wins.
+    pub models: BTreeMap<HarnessId, EvalModel>,
+    /// The model Claude Code judges task results on (Set up evals' drafting and judging model).
+    pub judge_model: EvalModel,
     /// The tests to run; empty runs every test.
     pub cases: Vec<CaseId>,
     pub trials: NonZeroU32,
     pub timeout: Duration,
     /// The most a trial may spend, in USD, for a harness with a spending cap.
     pub budget_usd: Option<String>,
+}
+
+/// One AI harness evals can run in, as Set up evals lists it.
+#[derive(Clone, Debug)]
+pub struct EvalHarness {
+    pub harness: HarnessId,
+    /// The version installed here, or why it can't run evals.
+    pub probed: Result<String, ProbeError>,
+    /// The model aliases its spec documents, such as `sonnet`, `opus` and `haiku`.
+    pub model_aliases: &'static [String],
+}
+
+impl EvalHarness {
+    /// `harness` as installed at `version`, or not installed (`None`): how a sandbox without
+    /// harnesses answers a probe.
+    #[must_use]
+    pub fn of(harness: HarnessId, version: Option<String>) -> Self {
+        Self {
+            harness,
+            probed: version.ok_or_else(|| ProbeError::NotInstalled {
+                harness,
+                command: harness.wire_value().to_owned(),
+            }),
+            model_aliases: model_aliases(harness),
+        }
+    }
+}
+
+/// The model aliases `harness`'s spec documents.
+fn model_aliases(harness: HarnessId) -> &'static [String] {
+    harnesses::spec::spec(harness)
+        .headless
+        .as_ref()
+        .map_or(&[], |headless| headless.model_aliases.as_slice())
+}
+
+/// Every built-in harness with a headless mode, in the built-in order: the harnesses evals can
+/// run in.
+pub fn headless_harnesses() -> impl Iterator<Item = HarnessId> {
+    HarnessId::BUILT_IN
+        .into_iter()
+        .filter(|harness| harnesses::spec::spec(*harness).headless.is_some())
+}
+
+/// Every harness evals can run in, each probed for its version. It starts each harness's
+/// version command, so it runs off the UI thread.
+#[must_use]
+pub fn eval_harnesses(environment: &EvalEnvironment) -> Vec<EvalHarness> {
+    let lookup = environment.lookup();
+    headless_harnesses()
+        .map(|harness| EvalHarness {
+            harness,
+            probed: (environment.probe)(harness, &lookup).map(|setup| setup.version),
+            model_aliases: model_aliases(harness),
+        })
+        .collect()
 }
 
 /// The Library skill a plan runs, and how its record is labelled.
@@ -188,8 +259,9 @@ pub struct EvalRunPlan {
     pub request: EvalRunRequest,
     /// Chosen harnesses that can't run here, and why.
     pub skipped: Vec<SkippedHarness>,
-    /// Trials in the first pass; a changed case gets confirm trials on top.
-    pub first_pass_trials: usize,
+    /// What the first pass runs, counted per harness, model and kind of trial, with its judge
+    /// calls and the confirm trials a comparison can add: what estimates are made from.
+    pub work: PlannedWork,
     /// Where the run is recorded; `None` for a folder run.
     pub library: Option<LibraryRun>,
 }
@@ -232,6 +304,32 @@ impl EvalRunPlan {
             .iter()
             .map(|setup| setup.harness)
             .collect()
+    }
+
+    /// The first pass's trials, each (arm, harness, case, trial), as the runner plans them:
+    /// what a run records it plans at its start, so a stopped run knows what it is missing.
+    #[must_use]
+    pub fn planned_cells(&self) -> Vec<EvalCell> {
+        let arms = self.stored_arms();
+        let harnesses = self.harness_ids();
+        let cases: Vec<&EvalCase> = self
+            .request
+            .suite
+            .cases()
+            .iter()
+            .filter(|case| self.request.cases.is_empty() || self.request.cases.contains(&case.id))
+            .collect();
+        engine::eval_run::plan(
+            &harnesses,
+            &arms,
+            &cases,
+            1,
+            self.request.trials,
+            &self.request.cells,
+        )
+        .iter()
+        .map(|trial| trial.cell(&arms, &harnesses))
+        .collect()
     }
 
     /// What `report` says about the subject: its score, Quality, Security, uplift and, when
@@ -303,11 +401,14 @@ pub fn plan_folder(
     if uplift {
         arms.push(ArmInput::NoSkill);
     }
-    plan_arms(suite, arms, options, None, environment)
+    plan_arms(suite, arms, options, &RunCells::All, None, environment)
 }
 
-/// Plans `start` on a Library skill (`PlanEvalRun`): its head against its baseline, or its
-/// waiting update against its head. Cases the suite no longer has are left out.
+/// Plans `start` on a Library skill (`PlanEvalRun`).
+///
+/// It runs the head against its baseline, or the waiting update against its head. Cases the
+/// suite no longer has are left out. Each harness runs on the eval's model for it, else
+/// `setup`'s; `setup`'s drafting model judges.
 ///
 /// # Errors
 ///
@@ -316,9 +417,10 @@ pub fn plan_folder(
 pub fn plan_library(
     runtime: &LibraryRuntime,
     start: &EvalRunStart,
+    setup: &EvalSetup,
     environment: &EvalEnvironment,
 ) -> Result<EvalRunPlan, EvalError> {
-    plan_library_from(runtime, start, None, environment)
+    plan_library_from(runtime, start, None, setup, environment)
 }
 
 /// Plans `start` as [`plan_library`] does, on the cases of `suite_from`.
@@ -335,15 +437,17 @@ pub fn plan_library_with_suite_of(
     runtime: &LibraryRuntime,
     start: &EvalRunStart,
     suite_from: &RevisionId,
+    setup: &EvalSetup,
     environment: &EvalEnvironment,
 ) -> Result<EvalRunPlan, EvalError> {
-    plan_library_from(runtime, start, Some(suite_from), environment)
+    plan_library_from(runtime, start, Some(suite_from), setup, environment)
 }
 
 fn plan_library_from(
     runtime: &LibraryRuntime,
     start: &EvalRunStart,
     suite_from: Option<&RevisionId>,
+    setup: &EvalSetup,
     environment: &EvalEnvironment,
 ) -> Result<EvalRunPlan, EvalError> {
     let head = from_revision(read_revision(runtime, &start.resource_id, &start.head)?)?;
@@ -381,6 +485,8 @@ fn plan_library_from(
     }
     let options = EvalRunOptions {
         harnesses: start.harnesses.clone(),
+        models: setup.models().clone(),
+        judge_model: setup.drafting_model().clone(),
         cases: start
             .cases
             .iter()
@@ -397,13 +503,40 @@ fn plan_library_from(
         started_by: None,
         subject: start.subject,
     };
-    plan_arms(suite, arms, &options, Some(library), environment)
+    plan_arms(
+        suite,
+        arms,
+        &options,
+        &start.cells,
+        Some(library),
+        environment,
+    )
+}
+
+/// The model each of `harnesses` runs on: the eval's own model for it (`pins`), else
+/// `fallback`'s. A harness with neither is left out and runs on its own default.
+#[must_use]
+pub fn run_models(
+    pins: &ModelPins,
+    harnesses: &[HarnessId],
+    fallback: &BTreeMap<HarnessId, EvalModel>,
+) -> BTreeMap<HarnessId, String> {
+    harnesses
+        .iter()
+        .filter_map(|&harness| {
+            let model = pins
+                .model_for(harness)
+                .or_else(|| fallback.get(&harness).map(EvalModel::as_str))?;
+            Some((harness, model.to_owned()))
+        })
+        .collect()
 }
 
 fn plan_arms(
     suite: EvalSuite,
     arms: Vec<ArmInput>,
     options: &EvalRunOptions,
+    cells: &RunCells,
     library: Option<LibraryRun>,
     environment: &EvalEnvironment,
 ) -> Result<EvalRunPlan, EvalError> {
@@ -426,16 +559,27 @@ fn plan_arms(
         .filter(|case| options.cases.is_empty() || options.cases.contains(&case.id))
         .collect();
     let trials = options.trials.get();
-    let first_pass_trials =
-        engine::eval_run::plan(harnesses.len(), &stored, &selected, 1, trials).len();
-    let judge = judge(&suite, environment, &lookup);
+    let judge = judge(&suite, &options.judge_model, environment, &lookup);
+    let models = run_models(suite.pins(), &options.harnesses, &options.models);
+    let shapes: Vec<CaseShape> = selected.iter().map(|case| CaseShape::of(case)).collect();
+    let harness_models: Vec<(HarnessId, Option<String>)> = harnesses
+        .iter()
+        .map(|setup| (setup.harness, models.get(&setup.harness).cloned()))
+        .collect();
+    let work = match cells {
+        RunCells::All => PlannedWork::new(&harness_models, RunArms::of(&stored), &shapes, trials),
+        RunCells::Only(cells) => PlannedWork::of_cells(&harness_models, &shapes, cells),
+    };
     Ok(EvalRunPlan {
         request: EvalRunRequest {
             arms,
             harnesses,
+            models,
             cases: options.cases.clone(),
             trials,
-            confirm: if compared_arms(&stored).is_some() {
+            cells: cells.clone(),
+            // A run of only some trials (Finish run) compares nothing on its own.
+            confirm: if compared_arms(&stored).is_some() && *cells == RunCells::All {
                 ConfirmChanged::Yes
             } else {
                 ConfirmChanged::No
@@ -449,7 +593,7 @@ fn plan_arms(
             suite,
         },
         skipped,
-        first_pass_trials,
+        work,
         library,
     })
 }
@@ -490,7 +634,8 @@ pub fn run(
     EvalRunOutcome { report, status }
 }
 
-/// What a run on a Library sends, in order: each trial as it starts, then how the run ended.
+/// What a run on a Library sends, in order: each trial as it starts and once it is stored,
+/// then how the run ended.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum EvalRunEvent {
     /// "Try 7 of 20 · Codex".
@@ -501,8 +646,23 @@ pub enum EvalRunEvent {
         harness: HarnessId,
         case_id: CaseId,
     },
+    /// A trial ended and is stored: what the run strip counts as it goes.
+    TrialFinished(FinishedTrial),
     /// The run ended; the channel closes after this.
     Finished(Result<EvalRunFinished, EvalRunFailure>),
+}
+
+/// One stored trial of a running run, as the run strip counts it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FinishedTrial {
+    pub arm: Arm,
+    pub harness: HarnessId,
+    pub case_id: CaseId,
+    /// What kind of trial it was: trigger trials and task trials are counted apart.
+    pub kind: TrialKind,
+    pub outcome: TrialOutcome,
+    /// Input and output tokens together; `None` when the harness reported none.
+    pub tokens: Option<u64>,
 }
 
 /// Why a run on a Library ended without a result. `Clone`, so every follower of the run sees
@@ -571,6 +731,8 @@ pub struct EvalRunFinished {
     pub check: CheckResult,
     /// What was tested, for the check's follow-up (`CheckResult::follow_up`).
     pub subject: RunSubject,
+    /// From its start to its end, and the tokens its trials used: "Took 9 min · 130k tokens".
+    pub took: RunTook,
 }
 
 /// A started run on a Library.
@@ -585,7 +747,12 @@ pub struct EvalRunHandle {
 }
 
 /// Starts `plan` on its Library (`StartEvalRun`): admits it to the eval lane and runs it on a
-/// thread of its own, then records it.
+/// thread of its own.
+///
+/// The run is recorded as it goes: `running` before the first trial, each trial as it ends
+/// (then [`EvalRunEvent::TrialFinished`]), and its status at the end. A run the person cancels
+/// keeps its finished trials; one cut short by a quit keeps them too and reads as interrupted
+/// later ([`read_overview`]).
 ///
 /// # Errors
 ///
@@ -621,31 +788,39 @@ pub fn start(
         .spawn(move || {
             // Dropped when the thread ends, however it ends, which closes `done`.
             let _done = thread_done;
-            let started_at_ms = now_ms();
-            let outcome = run(&plan, &environment, admission.cancel_flag(), &mut |event| {
-                if let EvalProgress::TrialStarted {
-                    number,
-                    total,
-                    case_id,
-                    harness,
-                } = event
-                {
-                    admission.reached((number, total), harness, case_id);
-                    let _ = sender.try_send(EvalRunEvent::TrialStarted {
-                        number,
-                        total,
-                        harness,
-                        case_id: case_id.clone(),
+            let finished = RunRecorder::begin(&runtime, &plan, &target, thread_run_id).and_then(
+                |mut recorder| {
+                    let cancel = admission.cancel_flag();
+                    let outcome = run(&plan, &environment, cancel, &mut |event| match event {
+                        EvalProgress::TrialStarted {
+                            number,
+                            total,
+                            case_id,
+                            harness,
+                        } => {
+                            admission.reached((number, total), harness, case_id);
+                            let _ = sender.try_send(EvalRunEvent::TrialStarted {
+                                number,
+                                total,
+                                harness,
+                                case_id: case_id.clone(),
+                            });
+                        }
+                        EvalProgress::TrialFinished { record, transcript } => {
+                            match recorder.record(record, transcript) {
+                                Ok(trial) => {
+                                    let _ = sender.try_send(EvalRunEvent::TrialFinished(trial));
+                                }
+                                // A run that can't keep its trials stops spending on them.
+                                Err(error) => {
+                                    recorder.failed.get_or_insert(error);
+                                    cancel.store(true, Ordering::Relaxed);
+                                }
+                            }
+                        }
                     });
-                }
-            });
-            let finished = record(
-                &runtime,
-                &plan,
-                &target,
-                thread_run_id,
-                started_at_ms,
-                outcome,
+                    recorder.finish(&outcome)
+                },
             );
             // The lane frees before the last event, so whoever reads it can start the next run.
             drop(admission);
@@ -668,72 +843,145 @@ pub fn cancel(runtime: &LibraryRuntime, run_id: &EvalRunId) -> bool {
     runtime.scheduler().eval_lane().cancel(run_id)
 }
 
-/// Records `outcome` with `RecordEvalRun`, unless no trial ran.
-fn record(
-    runtime: &LibraryRuntime,
-    plan: &EvalRunPlan,
-    target: &LibraryRun,
+/// Records a run on its Library as it goes: begun before its first trial (`BeginEvalRun`),
+/// each trial as it ends (`RecordEvalTrial`), and its end (`FinishEvalRun`).
+struct RunRecorder<'a> {
+    runtime: &'a LibraryRuntime,
+    plan: &'a EvalRunPlan,
+    target: &'a LibraryRun,
     run_id: EvalRunId,
     started_at_ms: i64,
-    outcome: EvalRunOutcome,
-) -> Result<EvalRunFinished, EvalError> {
-    let finished = EvalRunFinished {
-        status: outcome.status,
-        trials: outcome.report.trials.len(),
-        check: plan.check(&outcome.report),
-        subject: target.subject,
-    };
-    if finished.trials == 0 {
-        return Ok(finished);
-    }
-    let record = EvalRunRecord {
-        run_id,
-        resource_id: target.resource_id.clone(),
-        started_at_ms,
-        finished_at_ms: now_ms().max(started_at_ms),
-        trigger: target.trigger,
-        started_by: target.started_by.clone(),
-        status: outcome.status,
-        arms: arm_records(outcome.report.trials, plan.request.suite.digest()),
-    };
-    match execute(runtime, |generation| LibraryCommand::RecordEvalRun {
-        generation,
-        record: Box::new(record),
-    })? {
-        CommandResult::EvalRunRecorded { .. } => Ok(finished),
-        _ => Err(unexpected("an eval write")),
-    }
+    /// What each of the plan's arms delivers, in the plan's order.
+    delivered: Vec<(Arm, DeliveredDigest)>,
+    /// The first trial the Library refused; the run stops there and ends with it.
+    failed: Option<EvalError>,
 }
 
-/// Groups a run's trials into stored arms, one per (arm, harness), in the order the run first
-/// reached each: the baseline before the head, as the run tested them.
-fn arm_records(trials: Vec<TrialRecord>, suite_digest: &SuiteDigest) -> Vec<EvalArmRecord> {
-    let mut arms: Vec<EvalArmRecord> = Vec::new();
-    for trial in trials {
-        let index = arms
-            .iter()
-            .position(|arm| arm.arm == trial.arm && arm.harness == trial.harness)
-            .unwrap_or_else(|| {
-                arms.push(EvalArmRecord {
-                    arm: trial.arm.clone(),
-                    harness: trial.harness,
-                    model: trial.model.clone(),
-                    harness_version: trial.harness_version.clone(),
-                    suite_digest: suite_digest.clone(),
-                    trials: Vec::new(),
-                });
-                arms.len() - 1
-            });
-        arms[index].trials.push(EvalTrialRecord {
-            steps: engine::eval_trial::try_steps(&trial.events),
-            case_id: trial.case_id,
-            trial_no: trial.trial_no,
-            outcome: trial.outcome,
-            metrics: trial.metrics,
-            transcript: Transcript::recorded(trial.transcript),
-        });
+impl<'a> RunRecorder<'a> {
+    /// Records the run as started now, with the trials its first pass plans.
+    fn begin(
+        runtime: &'a LibraryRuntime,
+        plan: &'a EvalRunPlan,
+        target: &'a LibraryRun,
+        run_id: EvalRunId,
+    ) -> Result<Self, EvalError> {
+        let started_at_ms = now_ms();
+        let begin = EvalRunBegin {
+            run_id: run_id.clone(),
+            resource_id: target.resource_id.clone(),
+            started_at_ms,
+            trigger: target.trigger,
+            started_by: target.started_by.clone(),
+            planned: plan.planned_cells(),
+        };
+        match execute(runtime, |generation| LibraryCommand::BeginEvalRun {
+            generation,
+            begin: Box::new(begin),
+        })? {
+            CommandResult::EvalRunBegun { .. } => Ok(Self {
+                runtime,
+                plan,
+                target,
+                run_id,
+                started_at_ms,
+                delivered: plan
+                    .request
+                    .arms
+                    .iter()
+                    .map(|arm| (arm.arm(), arm.delivered_digest()))
+                    .collect(),
+                failed: None,
+            }),
+            _ => Err(unexpected("an eval write")),
+        }
     }
-    arms
+
+    /// Stores `trial` with its `transcript`, then says what the run strip counts of it.
+    fn record(&self, trial: &TrialRecord, transcript: Vec<u8>) -> Result<FinishedTrial, EvalError> {
+        let suite = &self.plan.request.suite;
+        let kind = suite
+            .case(&trial.case_id)
+            .map_or(TrialKind::Task, TrialKind::of);
+        let delivered_digest = self
+            .delivered
+            .iter()
+            .find(|(arm, _)| *arm == trial.arm)
+            .map_or_else(DeliveredDigest::nothing, |(_, digest)| digest.clone());
+        let write = EvalTrialWrite {
+            run_id: self.run_id.clone(),
+            ended_at_ms: now_ms().max(self.started_at_ms),
+            arm: EvalArmKey {
+                arm: trial.arm.clone(),
+                harness: trial.harness,
+                model: trial.model.clone(),
+                harness_version: trial.harness_version.clone(),
+                suite_digest: suite.digest().clone(),
+                delivered_digest,
+            },
+            trial: EvalTrialRecord {
+                case_id: trial.case_id.clone(),
+                kind,
+                trial_no: trial.trial_no,
+                outcome: trial.outcome.clone(),
+                metrics: trial.metrics,
+                transcript: Transcript::recorded(transcript),
+                steps: engine::eval_trial::try_steps(&trial.events),
+                case_digest: trial.case_digest.clone(),
+                model: trial.ran_on.clone(),
+                judge_model: trial.judge_model.clone(),
+            },
+        };
+        match execute(self.runtime, |generation| LibraryCommand::RecordEvalTrial {
+            generation,
+            trial: Box::new(write),
+        })? {
+            CommandResult::EvalTrialRecorded {} => Ok(FinishedTrial {
+                arm: trial.arm.clone(),
+                harness: trial.harness,
+                case_id: trial.case_id.clone(),
+                kind,
+                outcome: trial.outcome.clone(),
+                tokens: (trial.metrics.input_tokens.is_some()
+                    || trial.metrics.output_tokens.is_some())
+                .then(|| {
+                    trial.metrics.input_tokens.unwrap_or(0)
+                        + trial.metrics.output_tokens.unwrap_or(0)
+                }),
+            }),
+            _ => Err(unexpected("an eval write")),
+        }
+    }
+
+    /// Records how the run ended; a run that stored no trial leaves nothing.
+    fn finish(self, outcome: &EvalRunOutcome) -> Result<EvalRunFinished, EvalError> {
+        let finished_at_ms = now_ms().max(self.started_at_ms);
+        let finished = EvalRunFinished {
+            status: outcome.status,
+            trials: outcome.report.trials.len(),
+            check: self.plan.check(&outcome.report),
+            subject: self.target.subject,
+            took: RunTook {
+                duration_ms: u64::try_from(finished_at_ms - self.started_at_ms).unwrap_or(0),
+                tokens: outcome.report.trials.iter().fold(0, |sum, trial| {
+                    sum + trial.metrics.input_tokens.unwrap_or(0)
+                        + trial.metrics.output_tokens.unwrap_or(0)
+                }),
+            },
+        };
+        let end = EvalRunEnd {
+            run_id: self.run_id,
+            finished_at_ms,
+            status: outcome.status,
+        };
+        let ended = match execute(self.runtime, |generation| LibraryCommand::FinishEvalRun {
+            generation,
+            end,
+        })? {
+            CommandResult::EvalRunEnded {} => Ok(finished),
+            _ => Err(unexpected("an eval write")),
+        };
+        self.failed.map_or(ended, Err)
+    }
 }
 
 /// Writes `report`'s counts-only records into `folder`'s `evals/results/`, one file per
@@ -864,11 +1112,26 @@ pub fn read_overview(
     else {
         return Err(unexpected("an eval read"));
     };
-    let CommandResult::EvalLatestArms { arms } = execute(runtime, |generation| {
-        LibraryCommand::ReadEvalLatestArms { generation }
-    })?
-    else {
-        return Err(unexpected("an eval read"));
+    let results = latest_results(runtime)?;
+    // Read after the results: a run they show running that the lane doesn't run now was cut
+    // short by a quit or crash, and its trials count as an interrupted run's.
+    let live = runtime.scheduler().eval_lane().running();
+    let stale: Vec<EvalRunId> = results
+        .running
+        .iter()
+        .filter(|run_id| Some(*run_id) != live.as_ref())
+        .cloned()
+        .collect();
+    let results = if stale.is_empty() {
+        results
+    } else {
+        match execute(runtime, |generation| LibraryCommand::InterruptEvalRuns {
+            generation,
+            runs: stale,
+        })? {
+            CommandResult::EvalRunsInterrupted { .. } => latest_results(runtime)?,
+            _ => return Err(unexpected("an eval write")),
+        }
     };
     let cache = runtime.eval_heads();
     let mut loaded = BTreeMap::new();
@@ -890,10 +1153,38 @@ pub fn read_overview(
             .filter_map(|skill| skill.head().map(|head| &head.revision_id))
             .collect(),
     );
-    Ok(build_overview(&skills, &arms, &loaded, baselines))
+    Ok(EvalOverview {
+        trial_stats: read_trial_stats(runtime)?,
+        ..build_overview(&skills, &results, &loaded, baselines)
+    })
 }
 
-/// Drafts cases for the skill `name` from its `description`, for the Add eval sheet.
+/// Each skill's newest results per cell and newest run (`ReadEvalLatestResults`).
+fn latest_results(runtime: &LibraryRuntime) -> Result<LatestEvalResults, EvalError> {
+    match execute(runtime, |generation| {
+        LibraryCommand::ReadEvalLatestResults { generation }
+    })? {
+        CommandResult::EvalLatestResults { results } => Ok(results),
+        _ => Err(unexpected("an eval read")),
+    }
+}
+
+/// Every skill's measured trials (`ReadEvalTrialStats`): what run estimates are made from.
+///
+/// # Errors
+///
+/// Returns [`EvalError::Library`] when the trials cannot be read.
+pub fn read_trial_stats(runtime: &LibraryRuntime) -> Result<TrialStats, EvalError> {
+    match execute(runtime, |generation| LibraryCommand::ReadEvalTrialStats {
+        generation,
+    })? {
+        CommandResult::EvalTrialStats { stats } => Ok(stats),
+        _ => Err(unexpected("an eval read")),
+    }
+}
+
+/// Drafts cases for the skill `name` from its `description`, for the Add eval sheet, on
+/// `model` (Set up evals' drafting and judging model).
 ///
 /// A read-only Claude Code run with no tools (`eval_runner::draft`) writes prompts that should
 /// and shouldn't load the skill, and tasks each with one judged sentence. Every case is new
@@ -906,16 +1197,13 @@ pub fn read_overview(
 /// cancelled, or answered without the schema.
 pub fn draft_cases(
     environment: &EvalEnvironment,
+    model: &EvalModel,
     name: &str,
     description: &str,
     cancel: &AtomicBool,
 ) -> Result<Vec<DraftCase>, EvalError> {
     let lookup = environment.lookup();
-    let helper = claude_helper(
-        environment,
-        eval_runner::judge::DEFAULT_JUDGE_MODEL,
-        &lookup,
-    )?;
+    let helper = claude_helper(environment, model.as_str(), &lookup)?;
     let drafted = eval_runner::draft::draft_tests(&helper, name, description, &lookup, cancel)?;
     let case = |prompt: &str, kind| DraftCase {
         id: None,
@@ -958,21 +1246,19 @@ fn claude_helper(
     })
 }
 
-/// The model judge a suite needs: `None` when no case is model-judged, or when Claude Code
-/// can't run (its graders then stay ungraded).
+/// The model judge a suite needs, in Claude Code on `model`: `None` when no case is
+/// model-judged, or when Claude Code can't run (its graders then stay ungraded). The judge
+/// never follows the trials' model.
 fn judge(
     suite: &EvalSuite,
+    model: &EvalModel,
     environment: &EvalEnvironment,
     lookup: Env<'_>,
 ) -> Option<eval_runner::helper::ClaudeHelper> {
     if !suite.cases().iter().any(EvalCase::is_model_judged) {
         return None;
     }
-    let model = suite
-        .pins()
-        .model_for(HarnessId::ClaudeCode)
-        .unwrap_or(eval_runner::judge::DEFAULT_JUDGE_MODEL);
-    claude_helper(environment, model, lookup)
+    claude_helper(environment, model.as_str(), lookup)
         .inspect_err(|error| tracing::warn!(%error, "no model judge: llm graders stay ungraded"))
         .ok()
 }

@@ -57,6 +57,27 @@ impl ArmInput {
             Self::NoSkill => domain::eval_result::Arm::NoSkill,
         }
     }
+
+    /// What the arm delivers to a harness, as the reuse key stores it: the Revision's files
+    /// without `evals/` and the fields that shape the delivered `SKILL.md`, or nothing.
+    #[must_use]
+    pub fn delivered_digest(&self) -> domain::eval_suite::DeliveredDigest {
+        match self {
+            Self::Revision {
+                resource, bundle, ..
+            } => domain::eval_suite::DeliveredDigest::of_skill(
+                resource,
+                bundle.files().iter().map(|file| {
+                    (
+                        file.relative_path.as_str(),
+                        file.executable,
+                        file.content.as_slice(),
+                    )
+                }),
+            ),
+            Self::NoSkill => domain::eval_suite::DeliveredDigest::nothing(),
+        }
+    }
 }
 
 /// Everything one trial needs.
@@ -187,10 +208,18 @@ fn run_in(
         judgements: Vec::new(),
     };
     let metrics = observation.metrics(duration_ms);
-    let reported_model = observation.events.iter().find_map(|event| match event {
-        TrialEvent::Started { model } => model.clone(),
-        _ => None,
-    });
+    // Codex's `exec --json` events name no model; the rollout it writes in the trial home does.
+    let reported_model = observation
+        .events
+        .iter()
+        .find_map(|event| match event {
+            TrialEvent::Started { model } => model.clone(),
+            _ => None,
+        })
+        .or_else(|| match request.setup.harness {
+            domain::harness::HarnessId::Codex => codex_rollout_model(&prepared.home),
+            _ => None,
+        });
     let arm = request.arm.arm();
     let ending = child_ending(&finished, request.timeout);
     let login_errors = &request.setup.spec.login_errors;
@@ -521,6 +550,53 @@ pub(super) fn harness_arguments(
     })
 }
 
+/// The model a Codex trial ran on, from the `turn_context` records of the rollouts Codex wrote
+/// below the trial home (`<CODEX_HOME>/sessions/**/*.jsonl`); `None` when it wrote none.
+fn codex_rollout_model(home: &Path) -> Option<String> {
+    let sessions =
+        harnesses::trial::delivery::configuration_root(home, domain::harness::HarnessId::Codex)
+            .ok()?
+            .join("sessions");
+    let mut folders = vec![sessions];
+    while let Some(folder) = folders.pop() {
+        let Ok(entries) = fs::read_dir(&folder) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                folders.push(path);
+                continue;
+            }
+            if path
+                .extension()
+                .is_none_or(|extension| extension != "jsonl")
+            {
+                continue;
+            }
+            let Ok(text) = fs::read_to_string(&path) else {
+                continue;
+            };
+            let model = text.lines().find_map(|line| {
+                let record: serde_json::Value = serde_json::from_str(line).ok()?;
+                (record.get("type")?.as_str()? == "turn_context")
+                    .then(|| {
+                        record
+                            .get("payload")?
+                            .get("model")?
+                            .as_str()
+                            .map(str::to_owned)
+                    })
+                    .flatten()
+            });
+            if model.is_some() {
+                return model;
+            }
+        }
+    }
+    None
+}
+
 /// How the child ended, for the engine's [`classify`].
 fn child_ending(finished: &process::Finished, timeout: Duration) -> ChildEnding {
     match finished.ending {
@@ -603,6 +679,29 @@ mod tests {
 "
         ));
         assert_eq!(Transcript::default().finish(0), b"");
+    }
+
+    #[test]
+    fn a_codex_trial_ran_on_the_model_its_rollout_names() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let home = tempfile::TempDir::new()?;
+        assert_eq!(codex_rollout_model(home.path()), None, "no rollout yet");
+        let day = home.path().join(".codex/sessions/2026/11/28");
+        fs::create_dir_all(&day)?;
+        fs::write(
+            day.join("rollout-2026-11-28T10-00-00-abc.jsonl"),
+            concat!(
+                r#"{"type":"session_meta","payload":{"id":"abc"}}"#,
+                "\n",
+                r#"{"type":"turn_context","payload":{"model":"gpt-5.1-codex"}}"#,
+                "\n",
+            ),
+        )?;
+        assert_eq!(
+            codex_rollout_model(home.path()),
+            Some("gpt-5.1-codex".to_owned())
+        );
+        Ok(())
     }
 
     #[test]

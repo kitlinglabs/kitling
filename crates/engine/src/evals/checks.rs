@@ -4,6 +4,8 @@
 //! regression, and what the Library does with a finished before-update check. The desktop and
 //! the CLI call these; neither decides on its own.
 
+use std::collections::BTreeSet;
+
 use domain::eval_result::Arm;
 use domain::eval_run::{EvalRunStatus, EvalTrigger};
 use domain::eval_suite::{CaseId, DEFAULT_TRIALS, SuiteDigest};
@@ -12,7 +14,7 @@ use domain::identifiers::{ResourceId, RevisionId};
 
 use crate::eval_overview::EvalSkillCard;
 use crate::eval_records::CheckSwitch;
-use crate::eval_run::{EvalRunReport, compared_arms};
+use crate::eval_run::{EvalRunReport, RunCells, compared_arms};
 use crate::eval_scoring::SecurityLevel;
 use crate::eval_statistics::{CaseChange, is_regression_case};
 use crate::eval_summary::{Comparison, EvalSummary, SummaryInput, summarize};
@@ -35,6 +37,9 @@ pub struct EvalRunStart {
     pub cases: Vec<CaseId>,
     /// What is tested against `head`: `head` itself (against `baseline`), or a waiting update.
     pub subject: RunSubject,
+    /// Which of the planned trials run: all, or only some (Finish run). A run of only some
+    /// never adds confirm trials.
+    pub cells: RunCells,
 }
 
 /// What a run tests.
@@ -70,6 +75,53 @@ pub fn manual_run(card: &EvalSkillCard, harnesses: &[HarnessId]) -> Option<EvalR
         trigger: EvalTrigger::Manual,
         cases: Vec::new(),
         subject: RunSubject::Head,
+        cells: RunCells::All,
+    })
+}
+
+/// Finish run on `card`: only the trials its head's stopped run is missing.
+///
+/// They are [`crate::eval_overview::LatestRunState::missing`], run in that run's arms and
+/// harnesses. `None` unless the newest run of the head stopped with trials missing.
+#[must_use]
+pub fn finish_run(card: &EvalSkillCard) -> Option<EvalRunStart> {
+    let (head, _) = card.head.as_ref()?;
+    let latest = card.latest_run.as_ref()?;
+    if !latest.status.is_stopped() || latest.missing.is_empty() {
+        return None;
+    }
+    let mut harnesses: Vec<HarnessId> = Vec::new();
+    let mut cases: Vec<CaseId> = Vec::new();
+    let mut baseline = None;
+    for cell in &latest.missing {
+        if !harnesses.contains(&cell.harness) {
+            harnesses.push(cell.harness);
+        }
+        if !cases.contains(&cell.case_id) {
+            cases.push(cell.case_id.clone());
+        }
+        if let Arm::Revision(revision) = &cell.arm
+            && revision != head
+        {
+            baseline = Some(revision.clone());
+        }
+    }
+    Some(EvalRunStart {
+        resource_id: card.resource_id.clone(),
+        head: head.clone(),
+        baseline,
+        harnesses,
+        uplift: latest.missing.iter().any(|cell| cell.arm.is_no_skill()),
+        trials: latest
+            .missing
+            .iter()
+            .map(|cell| cell.trial_no)
+            .max()
+            .unwrap_or(DEFAULT_TRIALS),
+        trigger: EvalTrigger::Manual,
+        cases,
+        subject: RunSubject::Head,
+        cells: RunCells::Only(latest.missing.iter().cloned().collect::<BTreeSet<_>>()),
     })
 }
 
@@ -81,7 +133,7 @@ pub fn manual_run(card: &EvalSkillCard, harnesses: &[HarnessId]) -> Option<EvalR
 #[must_use]
 pub fn due_check(card: &EvalSkillCard, harnesses: &[HarnessId]) -> Option<DueCheck> {
     let (head, _) = card.head.as_ref()?;
-    if card.case_count == 0 {
+    if card.cases.is_empty() {
         return None;
     }
     let start = |subject, trigger, cases: &[CaseId], baseline: Option<RevisionId>| EvalRunStart {
@@ -94,6 +146,7 @@ pub fn due_check(card: &EvalSkillCard, harnesses: &[HarnessId]) -> Option<DueChe
         trigger,
         cases: cases.to_vec(),
         subject,
+        cells: RunCells::All,
     };
     if card.checks.before_update.is_on() && card.update_waiting == Some(PauseReason::Checking) {
         return Some(DueCheck {
@@ -221,9 +274,9 @@ mod tests {
     use crate::eval_overview::{EvalOverview, build_overview};
     use crate::eval_records::{
         EvalArmRecord, EvalChecks, EvalRunRecord, EvalSkill, EvalTrialRecord, EvalVersion,
-        LatestEvalArm, Transcript,
+        LatestEvalArm, LatestEvalResults, LatestEvalRun, Transcript,
     };
-    use crate::eval_run::TrialRecord;
+    use crate::eval_run::{EvalCell, TrialRecord};
     use crate::eval_statistics::Confirmation;
     use crate::eval_summary::CaseSummary;
     use domain::eval_result::{CaseCounts, TrialMetrics, TrialOutcome};
@@ -239,6 +292,11 @@ mod tests {
 
     fn digest() -> SuiteDigest {
         SuiteDigest::try_new(format!("sha256:{}", "d".repeat(64)))
+            .unwrap_or_else(|error| panic!("{error:?}: valid"))
+    }
+
+    fn case_digest() -> domain::eval_suite::CaseDigest {
+        domain::eval_suite::CaseDigest::try_new(format!("sha256:{}", "c".repeat(64)))
             .unwrap_or_else(|error| panic!("{error:?}: valid"))
     }
 
@@ -270,8 +328,10 @@ mod tests {
                     },
                     metrics: TrialMetrics::default(),
                     model: "haiku".to_owned(),
+                    ran_on: None,
                     harness_version: "2.1.330".to_owned(),
-                    transcript: Vec::new(),
+                    case_digest: case_digest(),
+                    judge_model: None,
                     events: Vec::new(),
                 })
             })
@@ -442,6 +502,10 @@ mod tests {
     }
 
     fn overview(runs: &[EvalRunRecord]) -> EvalOverview {
+        overview_with(runs, Vec::new())
+    }
+
+    fn overview_with(runs: &[EvalRunRecord], latest_runs: Vec<LatestEvalRun>) -> EvalOverview {
         let (old, new) = (revision('a'), revision('b'));
         let skill = EvalSkill {
             resource_id: resource(),
@@ -469,48 +533,170 @@ mod tests {
                     resource_id: run.resource_id.clone(),
                     run_id: run.run_id.clone(),
                     started_by: run.started_by.clone(),
+                    started_at_ms: run.started_at_ms,
                     finished_at_ms: run.finished_at_ms,
                     arm: arm.clone(),
                 })
             })
             .collect();
-        build_overview(&[skill], &arms, &BTreeMap::new(), &BTreeMap::new())
+        build_overview(
+            &[skill],
+            &LatestEvalResults {
+                arms,
+                runs: latest_runs,
+                running: Vec::new(),
+            },
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+        )
     }
 
-    fn passing_run(revision_id: &RevisionId) -> EvalRunRecord {
+    fn run_of(id: &str, finished_at_ms: i64, arms: Vec<EvalArmRecord>) -> EvalRunRecord {
         EvalRunRecord {
-            run_id: EvalRunId::try_new("run").unwrap_or_else(|error| panic!("{error}")),
+            run_id: EvalRunId::try_new(id).unwrap_or_else(|error| panic!("{error}")),
             resource_id: resource(),
             started_at_ms: 1,
-            finished_at_ms: 2,
+            finished_at_ms,
             trigger: EvalTrigger::Manual,
             started_by: None,
             status: EvalRunStatus::Done,
-            arms: vec![EvalArmRecord {
-                arm: Arm::Revision(revision_id.clone()),
-                harness: HarnessId::ClaudeCode,
-                model: "haiku".to_owned(),
-                harness_version: "2.1.330".to_owned(),
-                suite_digest: digest(),
-                trials: (1..=3)
-                    .map(|trial_no| EvalTrialRecord {
-                        case_id: case_id("asks"),
-                        trial_no,
-                        outcome: TrialOutcome::Pass,
-                        metrics: TrialMetrics::default(),
-                        transcript: Transcript::NotKept,
-                        steps: Vec::new(),
-                    })
-                    .collect(),
-            }],
+            arms,
         }
+    }
+
+    /// `revision_id`'s arm on Claude Code, passing "asks" in each of `trials`.
+    fn passing_arm(
+        revision_id: &RevisionId,
+        trials: std::ops::RangeInclusive<u32>,
+    ) -> EvalArmRecord {
+        EvalArmRecord {
+            arm: Arm::Revision(revision_id.clone()),
+            harness: HarnessId::ClaudeCode,
+            model: "haiku".to_owned(),
+            harness_version: "2.1.330".to_owned(),
+            suite_digest: digest(),
+            delivered_digest: domain::eval_suite::DeliveredDigest::nothing(),
+            trials: trials
+                .map(|trial_no| EvalTrialRecord {
+                    case_id: case_id("asks"),
+                    kind: domain::eval_suite::TrialKind::Task,
+                    trial_no,
+                    outcome: TrialOutcome::Pass,
+                    metrics: TrialMetrics::default(),
+                    transcript: Transcript::NotKept,
+                    steps: Vec::new(),
+                    case_digest: case_digest(),
+                    model: Some("claude-haiku-4-5".to_owned()),
+                    judge_model: None,
+                })
+                .collect(),
+        }
+    }
+
+    fn passing_run(revision_id: &RevisionId) -> EvalRunRecord {
+        run_of("run", 2, vec![passing_arm(revision_id, 1..=3)])
+    }
+
+    /// A run of both versions on both harnesses, interrupted after two trials of the head on
+    /// Claude Code, plans twelve trials; Finish run runs the other ten, and only those.
+    #[test]
+    fn finish_run_runs_exactly_what_the_stopped_run_is_missing() {
+        let (old, new) = (revision('a'), revision('b'));
+        let cell = |arm: &RevisionId, harness, trial_no| EvalCell {
+            arm: Arm::Revision(arm.clone()),
+            harness,
+            case_id: case_id("asks"),
+            trial_no,
+        };
+        let planned: Vec<EvalCell> = HARNESSES
+            .iter()
+            .flat_map(|&harness| {
+                (1..=3)
+                    .flat_map(move |trial_no| [(harness, trial_no, 'a'), (harness, trial_no, 'b')])
+            })
+            .map(|(harness, trial_no, letter)| cell(&revision(letter), harness, trial_no))
+            .collect();
+        let mut stopped = run_of("stopped", 5, vec![passing_arm(&new, 1..=2)]);
+        stopped.status = EvalRunStatus::Interrupted;
+        let latest = LatestEvalRun {
+            resource_id: resource(),
+            run_id: stopped.run_id.clone(),
+            status: EvalRunStatus::Interrupted,
+            recorded: 2,
+            planned: planned.clone(),
+        };
+        let card = overview_with(&[passing_run(&old), stopped], vec![latest])
+            .skills
+            .remove(0);
+        let state = card
+            .latest_run
+            .clone()
+            .unwrap_or_else(|| panic!("the interrupted run tested the head"));
+        let missing: Vec<EvalCell> = planned
+            .iter()
+            .filter(|missing| {
+                !(missing.arm == Arm::Revision(new.clone())
+                    && missing.harness == HarnessId::ClaudeCode
+                    && missing.trial_no <= 2)
+            })
+            .cloned()
+            .collect();
+        assert_eq!(
+            (
+                state.status,
+                state.finished,
+                state.planned,
+                state.missing.clone()
+            ),
+            (EvalRunStatus::Interrupted, 2, 12, missing.clone())
+        );
+        assert_eq!(
+            (
+                state.tasks.passes(),
+                state.tasks.tries(),
+                state.triggers.tries()
+            ),
+            (2, 2, 0),
+            "the head's two finished trials so far"
+        );
+        assert_eq!(
+            finish_run(&card),
+            Some(EvalRunStart {
+                resource_id: resource(),
+                head: new,
+                baseline: Some(old),
+                harnesses: HARNESSES.to_vec(),
+                uplift: false,
+                trials: 3,
+                trigger: EvalTrigger::Manual,
+                cases: vec![case_id("asks")],
+                subject: RunSubject::Head,
+                cells: RunCells::Only(missing.into_iter().collect()),
+            })
+        );
+
+        let mut done = card;
+        if let Some(state) = done.latest_run.as_mut() {
+            state.status = EvalRunStatus::Done;
+        }
+        assert_eq!(
+            finish_run(&done),
+            None,
+            "a finished run has nothing to finish"
+        );
     }
 
     #[test]
     fn checks_fall_due_once_their_version_needs_testing() {
         let (old, new) = (revision('a'), revision('b'));
         let mut card = overview(&[passing_run(&old)]).skills.remove(0);
-        card.case_count = 2;
+        card.cases = ["asks", "shares"]
+            .map(|id| crate::eval_estimate::CaseShape {
+                id: case_id(id),
+                kind: domain::eval_suite::TrialKind::Task,
+                judge_calls: 0,
+            })
+            .to_vec();
         assert_eq!(due_check(&card, &HARNESSES), None, "checks are off");
 
         card.checks.on_save = CheckSwitch::On;
@@ -554,6 +740,7 @@ mod tests {
                 trigger: EvalTrigger::Manual,
                 cases: Vec::new(),
                 subject: RunSubject::Head,
+                cells: RunCells::All,
             })
         );
         let mut known = card.clone();

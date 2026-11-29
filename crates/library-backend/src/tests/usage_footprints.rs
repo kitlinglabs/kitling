@@ -550,6 +550,7 @@ fn claude_skill_load_batch(
             .collect::<Result<Vec<_>, Box<dyn Error>>>()?,
         sessions: Vec::new(),
         offers: Vec::new(),
+        models: Vec::new(),
         checkpoint: UsageCheckpoint {
             source,
             observer_version: 2,

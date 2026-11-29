@@ -16,6 +16,9 @@ use gpui::{App, AppContext as _, Global, Task};
 /// What a draft answers: the drafted cases, or why there are none, in words.
 pub type DraftResult = Result<Vec<DraftCase>, String>;
 
+/// Why nothing drafts or runs before Set up evals is saved.
+pub const NOT_SET_UP: &str = "evals aren't set up yet";
+
 /// Drafts cases for a skill from its description.
 pub trait EvalDrafter {
     /// Drafts cases for the skill `name` described by `description`; `cancel` is set once the
@@ -84,7 +87,7 @@ impl EvalDrafts {
     }
 }
 
-/// Claude Code, on a thread of its own.
+/// Claude Code on Set up evals' drafting model, on a thread of its own.
 struct ClaudeDrafter;
 
 impl EvalDrafter for ClaudeDrafter {
@@ -95,13 +98,17 @@ impl EvalDrafter for ClaudeDrafter {
         cancel: Arc<AtomicBool>,
         cx: &App,
     ) -> Task<DraftResult> {
+        let Some(setup) = crate::preference_writer::current_eval_setup(cx).0 else {
+            return Task::ready(Err(NOT_SET_UP.to_owned()));
+        };
+        let model = setup.drafting_model().clone();
         let (answer, answered) = async_channel::bounded(1);
         let started = std::thread::Builder::new()
             .name("kitling-eval-draft".to_owned())
             .spawn(move || {
                 let environment = runtime::evals::EvalEnvironment::of_process();
                 let drafted =
-                    runtime::evals::draft_cases(&environment, &name, &description, &cancel)
+                    runtime::evals::draft_cases(&environment, &model, &name, &description, &cancel)
                         .map_err(|error| error.to_string());
                 let _ = answer.send_blocking(drafted);
             });

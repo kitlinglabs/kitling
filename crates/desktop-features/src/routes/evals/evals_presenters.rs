@@ -10,10 +10,14 @@ use desktop_app::eval_runs::{EvalRun, TrialProgress};
 use desktop_app::library_session::LibraryMutationSubmissionError;
 use domain::eval_result::{CaseCounts, TrialOutcome};
 use domain::eval_run::{EvalRunStatus, TryStepKind};
-use domain::eval_suite::{CaseId, DEFAULT_TRIALS};
+use domain::eval_suite::CaseId;
 use domain::harness::HarnessId;
 use domain::identifiers::{ResourceId, RevisionId};
-use engine::eval_overview::{EvalOverview, EvalSkillCard, TryComparison, TryView};
+use engine::eval_checks::{finish_run, manual_run};
+use engine::eval_estimate::{self, Parallelism, PlannedWork, TrialStats};
+use engine::eval_overview::{
+    EvalOverview, EvalSkillCard, LatestRunState, RunTook, TryComparison, TryView,
+};
 use engine::eval_scoring::{
     IMPACT_WEIGHT, MAX_IDLE_TOKENS, MAX_SKILL_LINES, QUALITY_WEIGHT, QualityCheck, SCORE_BAND_GOOD,
     SCORE_BAND_GREAT, SCORE_BAND_NEEDS_WORK, ScoreBand, SecurityLevel, Uplift,
@@ -21,12 +25,14 @@ use engine::eval_scoring::{
 use engine::eval_statistics::{CaseChange, ChangeVerdict, Interval, wilson};
 use engine::eval_summary::{Rating, SummaryStatus};
 use gpui::SharedString;
-use runtime::evals::{EvalRunFailure, EvalRunFinished, SkippedHarness};
+use runtime::evals::{EvalRunFailure, EvalRunFinished, SkippedHarness, run_models};
 use runtime::harness_catalog::display_name;
 use runtime::outcomes::LibraryMutationError;
+use runtime::preferences::eval_setup::EvalModel;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::rc::Rc;
+use std::time::Duration;
 
 pub(super) const PAGE_TITLE: &str = "Evals";
 pub(super) const NO_LIBRARY_TITLE: &str = "Choose a Library";
@@ -268,8 +274,11 @@ pub(super) fn status(card: &EvalSkillCard) -> String {
         }
         .to_owned();
     }
+    if let Some(run) = stopped_run(card) {
+        return format!("Stopped at {} of {}", run.finished, run.planned);
+    }
     if card.summary.scored.is_none() && card.summary.infrastructure_failures == 0 {
-        return match card.case_count {
+        return match card.cases.len() {
             0 => "Add an eval for a score".to_owned(),
             1 => "1 case to run".to_owned(),
             count => format!("{count} cases to run"),
@@ -290,7 +299,12 @@ pub(super) fn status(card: &EvalSkillCard) -> String {
 
 /// A row's status line: the band word first, so a tile's color never says it alone.
 pub(super) fn row_status(card: &EvalSkillCard) -> String {
-    match card.summary.rating().map(rating_word) {
+    // No band while a stopped run has no score yet.
+    let rating = card
+        .summary
+        .rating()
+        .filter(|_| stopped_run(card).is_none());
+    match rating.map(rating_word) {
         Some(band) if card.suite_error.is_none() => format!("{band} · {}", status(card)),
         _ => status(card),
     }
@@ -320,11 +334,57 @@ pub(super) fn status_kind(card: &EvalSkillCard) -> StatusKind {
 }
 
 /// The score tile: the number and its band word.
+///
+/// None while the head's newest run stopped short: there's no score until it finishes.
 pub(super) fn score_tile(card: &EvalSkillCard) -> Option<(String, &'static str)> {
+    if stopped_run(card).is_some() {
+        return None;
+    }
     Some((
         card.summary.score()?.to_string(),
         rating_word(card.summary.rating()?),
     ))
+}
+
+/// The head's newest run when it stopped (by the person, a quit or a crash) with trials Finish
+/// run can still run.
+fn stopped_run(card: &EvalSkillCard) -> Option<&LatestRunState> {
+    finish_run(card)?;
+    card.latest_run.as_ref()
+}
+
+/// The run strip of a stopped run: "Stopped at 7 of 13 trials.", its partial counts and
+/// Finish run.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct StoppedStrip {
+    pub(super) line: SharedString,
+    /// "Triggers 5 of 6 so far · Task 1 of 1 so far"; `None` before any trial graded.
+    pub(super) counts: Option<SharedString>,
+    /// "Finish run · 6 trials".
+    pub(super) finish: SharedString,
+}
+
+/// The stopped state for `card`'s head, when its newest run stopped short.
+pub(super) fn stopped_strip(card: &EvalSkillCard) -> Option<StoppedStrip> {
+    let run = stopped_run(card)?;
+    let so_far = |name: &str, counts: CaseCounts| {
+        (counts.tries() > 0)
+            .then(|| format!("{name} {} of {} so far", counts.passes(), counts.tries()))
+    };
+    let counts: Vec<String> = [so_far("Triggers", run.triggers), so_far("Task", run.tasks)]
+        .into_iter()
+        .flatten()
+        .collect();
+    let missing = run.missing.len();
+    Some(StoppedStrip {
+        line: format!("Stopped at {} of {} trials.", run.finished, run.planned).into(),
+        counts: (!counts.is_empty()).then(|| counts.join(" · ").into()),
+        finish: format!(
+            "Finish run · {missing} {}",
+            if missing == 1 { "trial" } else { "trials" }
+        )
+        .into(),
+    })
 }
 
 /// The band's tone, for the tile's tint; the word always shows beside it.
@@ -344,7 +404,7 @@ pub(super) fn headline(card: &EvalSkillCard) -> String {
     }
     if card.summary.scored.is_none() {
         if card.summary.infrastructure_failures > 0 {
-            return if card.case_count == 0 {
+            return if card.cases.is_empty() {
                 "The last run couldn't finish, and this version has no cases. Add an eval to \
                  score it."
                     .to_owned()
@@ -353,7 +413,7 @@ pub(super) fn headline(card: &EvalSkillCard) -> String {
                     .to_owned()
             };
         }
-        return if card.case_count == 0 {
+        return if card.cases.is_empty() {
             format!(
                 "Quality {}%. Add an eval for a score.",
                 card.summary.quality_pct
@@ -362,7 +422,7 @@ pub(super) fn headline(card: &EvalSkillCard) -> String {
             format!(
                 "Quality {}%. Run the {} for a score.",
                 card.summary.quality_pct,
-                tests(card.case_count)
+                tests(card.cases.len())
             )
         };
     }
@@ -583,26 +643,178 @@ pub(super) fn ran_on(card: &EvalSkillCard, now_ms: i64) -> Option<String> {
     ))
 }
 
-/// The estimate shown before anything runs.
-pub(super) fn estimate(card: &EvalSkillCard, harnesses: &[HarnessId]) -> Option<String> {
-    if card.case_count == 0 {
-        return None;
+/// One line of the inspector's footer, read as one label (`text`) and drawn as `parts` that wrap
+/// as units, so a narrow footer breaks "Next run: …" between its figures and never inside one
+/// ("2.8M–3.5M").
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct FooterLine {
+    pub(super) text: SharedString,
+    pub(super) parts: Vec<SharedString>,
+}
+
+impl FooterLine {
+    /// A line that wraps anywhere.
+    fn whole(text: impl Into<SharedString>) -> Self {
+        let text = text.into();
+        Self {
+            parts: vec![text.clone()],
+            text,
+        }
     }
-    let versions = if card.previous.is_some() { 2 } else { 1 };
+
+    /// A line of `parts`, read with a space between them.
+    fn in_parts(parts: Vec<String>) -> Self {
+        Self {
+            text: parts.join(" ").into(),
+            parts: parts.into_iter().map(SharedString::from).collect(),
+        }
+    }
+}
+
+/// The footer's lines on the next run: what it runs and what it takes, where it runs, and,
+/// when a harness's model has no trials yet, which model the estimate came from.
+///
+/// "Next run: 13 trials · about 10–15 min · about 480k–680k tokens.", then "In Claude Code
+/// (sonnet), with v1 to compare, and up to 65 more to confirm changed cases. Uses your own
+/// logins and plan limits.", then "No trials on opus yet: estimated from sonnet."
+pub(super) fn estimate(
+    card: &EvalSkillCard,
+    setup: &BTreeMap<HarnessId, EvalModel>,
+    stats: &TrialStats,
+) -> Vec<FooterLine> {
+    let harnesses: Vec<HarnessId> = setup.keys().copied().collect();
+    let Some(start) = manual_run(card, &harnesses).filter(|_| !card.cases.is_empty()) else {
+        return Vec::new();
+    };
+    let models = run_models(&card.models, &harnesses, setup);
+    let work = PlannedWork::of_start(&start, &card.cases, &models);
+    let estimate =
+        eval_estimate::estimate(&work, stats, &card.resource_id, Parallelism::SEQUENTIAL);
+    let mut lines = vec![FooterLine::in_parts(vec![
+        format!("Next run: {} ·", trials(estimate.trials)),
+        format!(
+            "about {} ·",
+            duration_range(estimate.duration.low, estimate.duration.high)
+        ),
+        format!(
+            "about {} tokens.",
+            token_range(estimate.tokens.low, estimate.tokens.high)
+        ),
+    ])];
     let names = harnesses
         .iter()
-        .map(|harness| display_name(*harness))
+        .map(|harness| {
+            models.get(harness).map_or_else(
+                || display_name(*harness).to_owned(),
+                |model| format!("{} ({model})", display_name(*harness)),
+            )
+        })
         .collect::<Vec<_>>()
-        .join(" or ");
-    let tries = u32::try_from(card.case_count).unwrap_or(u32::MAX) * DEFAULT_TRIALS * versions;
+        .join(" and ");
     let compared = card
         .previous
         .as_ref()
         .map(|(_, number)| format!(", with v{number} to compare"))
         .unwrap_or_default();
-    Some(format!(
-        "{tries} trials in {names}{compared}. Uses your own logins and plan limits."
-    ))
+    let confirm = if estimate.confirm_up_to > 0 {
+        format!(
+            ", and up to {} more to confirm changed cases",
+            estimate.confirm_up_to
+        )
+    } else {
+        String::new()
+    };
+    lines.push(FooterLine::whole(format!(
+        "In {names}{compared}{confirm}. Uses your own logins and plan limits."
+    )));
+    if let Some(basis) = &estimate.basis {
+        lines.push(FooterLine::whole(format!(
+            "No trials on {} yet: estimated from {}.",
+            basis.model, basis.from
+        )));
+    }
+    lines
+}
+
+/// "1 trial", "13 trials".
+fn trials(count: u32) -> String {
+    if count == 1 {
+        "1 trial".to_owned()
+    } else {
+        format!("{count} trials")
+    }
+}
+
+/// A time as an estimate says it: "under 1 min", "4 min", "25 min" (to 5 minutes from 10),
+/// "1 h 15 min" (to 15 minutes from an hour).
+fn rounded_duration(duration: Duration) -> String {
+    let minutes = (duration.as_secs() + 30) / 60;
+    match minutes {
+        0 => "under 1 min".to_owned(),
+        1..=9 => format!("{minutes} min"),
+        10..=57 => format!("{} min", (minutes + 2) / 5 * 5),
+        _ => {
+            let quarters = (minutes + 7) / 15;
+            let (hours, rest) = (quarters / 4, quarters % 4 * 15);
+            if rest == 0 {
+                format!("{hours} h")
+            } else {
+                format!("{hours} h {rest} min")
+            }
+        }
+    }
+}
+
+/// "10–15 min", or one figure when both ends round the same: "10 min".
+fn duration_range(low: Duration, high: Duration) -> String {
+    let (low, high) = (rounded_duration(low), rounded_duration(high));
+    if low == high {
+        return low;
+    }
+    // "10 min–15 min" reads as "10–15 min" when both ends are whole minutes under an hour.
+    match (low.strip_suffix(" min"), high.strip_suffix(" min")) {
+        (Some(bare), Some(upper))
+            if bare.parse::<u64>().is_ok() && upper.parse::<u64>().is_ok() =>
+        {
+            format!("{bare}–{high}")
+        }
+        _ => format!("{low}–{high}"),
+    }
+}
+
+/// `count` to two significant figures, as an estimate says it: "470k", "1.2M", "18k".
+const fn rounded_tokens(count: u64) -> u64 {
+    let mut scale = 1;
+    while count / scale >= 100 {
+        scale *= 10;
+    }
+    (count + scale / 2) / scale * scale
+}
+
+/// "480k–680k", or one figure when both ends round the same.
+fn token_range(low: u64, high: u64) -> String {
+    crate::routes::usage::usage_presenters::range_label(rounded_tokens(low), rounded_tokens(high))
+}
+
+/// What the latest run took: "Took 9 min · 130k tokens".
+pub(super) fn took(took: RunTook) -> String {
+    let seconds = took.duration_ms / 1_000;
+    let time = if seconds < 60 {
+        format!("{seconds} s")
+    } else {
+        let minutes = (seconds + 30) / 60;
+        if minutes < 60 {
+            format!("{minutes} min")
+        } else if minutes.is_multiple_of(60) {
+            format!("{} h", minutes / 60)
+        } else {
+            format!("{} h {} min", minutes / 60, minutes % 60)
+        }
+    };
+    format!(
+        "Took {time} · {} tokens",
+        crate::routes::usage::usage_presenters::short_count(took.tokens)
+    )
 }
 
 /// The run strip's progress: "Trial 7 of 20 · Codex".
@@ -950,23 +1162,27 @@ pub(super) fn finish_notification(card: &EvalSkillCard) -> (String, String) {
     (title, format!("{}.", status(card)))
 }
 
-/// A finished run's notice, until the next run starts.
-pub(super) fn finish_notice(finished: &Result<EvalRunFinished, EvalRunFailure>) -> String {
+/// A finished run's notice, until the next run starts: what a finished run took ("Took 9 min ·
+/// 130k tokens") or why it couldn't run. A stopped run has none: its card's stopped state says
+/// how far it got.
+pub(super) fn finish_notice(finished: &Result<EvalRunFinished, EvalRunFailure>) -> Option<String> {
     match finished {
         Ok(EvalRunFinished {
             status: EvalRunStatus::Done,
+            took: run_took,
             ..
-        }) => "Run finished.".to_owned(),
+        }) => Some(took(*run_took)),
+        // A run's end is never `Running` or `Interrupted` (storage refuses them); were one
+        // reported, it stopped like a cancelled run.
         Ok(EvalRunFinished {
-            status: EvalRunStatus::Cancelled,
-            trials,
+            status: EvalRunStatus::Cancelled | EvalRunStatus::Interrupted | EvalRunStatus::Running,
             ..
-        }) => format!("Stopped after {trials} trials; the finished ones are kept."),
+        }) => None,
         Ok(EvalRunFinished {
             status: EvalRunStatus::Failed,
             ..
-        }) => "No trial could finish. See why below.".to_owned(),
-        Err(error) => format!("The run couldn't start: {error}."),
+        }) => Some("No trial could finish. See why below.".to_owned()),
+        Err(error) => Some(format!("The run couldn't start: {error}.")),
     }
 }
 
@@ -1187,7 +1403,8 @@ pub(super) struct Inspector {
     /// Add eval or Edit eval in the toolbar; `None` while its eval can't be read.
     pub(super) sheet_action: Option<SheetAction>,
     pub(super) tile: Option<ScoreTile>,
-    pub(super) status: SharedString,
+    /// The status beside the score; `None` while stopped (the run strip says how far it got).
+    pub(super) status: Option<SharedString>,
     pub(super) kind: StatusKind,
     pub(super) headline: SharedString,
     pub(super) callout: Option<Callout>,
@@ -1200,7 +1417,11 @@ pub(super) struct Inspector {
     /// Each failed Quality check and how to fix it.
     pub(super) quality_fixes: Vec<(String, &'static str)>,
     pub(super) checks: Checks,
-    pub(super) footer: Vec<SharedString>,
+    /// What the latest run of this version took, under the result: "Took 9 min · 130k tokens".
+    pub(super) took: Option<SharedString>,
+    /// The run strip while its newest run stopped short.
+    pub(super) stopped: Option<StoppedStrip>,
+    pub(super) footer: Vec<FooterLine>,
     pub(super) tries: Vec<TryModel>,
     /// "This version (v6)" over the try viewer's own column; the baseline's is its label.
     pub(super) this_version: SharedString,
@@ -1237,10 +1458,10 @@ pub(super) const fn sheet_action(card: &EvalSkillCard) -> Option<SheetAction> {
     if card.suite_error.is_some() || card.head.is_none() {
         return None;
     }
-    Some(if card.case_count > 0 {
-        SheetAction::Edit
-    } else {
+    Some(if card.cases.is_empty() {
         SheetAction::Add
+    } else {
+        SheetAction::Edit
     })
 }
 
@@ -1321,25 +1542,29 @@ fn row_groups(overview: &EvalOverview) -> Vec<RowGroup> {
 }
 
 /// The footer's lines: where and when it last ran (and which agent ran it, with its spend),
-/// and what the next run costs.
-fn footer(card: &EvalSkillCard, now_ms: i64, harnesses: &[HarnessId]) -> Vec<SharedString> {
+/// and what the next run on `setup`'s harnesses takes, from `stats`.
+fn footer(
+    card: &EvalSkillCard,
+    now_ms: i64,
+    setup: &BTreeMap<HarnessId, EvalModel>,
+    stats: &TrialStats,
+) -> Vec<FooterLine> {
     let mut lines = Vec::new();
     if let Some(ran) = ran_on(card, now_ms) {
-        lines.push(format!("{ran} {TRANSCRIPTS_NOTE}").into());
+        lines.push(FooterLine::whole(format!("{ran} {TRANSCRIPTS_NOTE}")));
     }
     if let Some((actor, tokens)) = &card.started_by_agent {
-        lines.push(started_by_line(actor, *tokens).into());
+        lines.push(FooterLine::whole(started_by_line(actor, *tokens)));
     }
-    if let Some(estimate) = estimate(card, harnesses) {
-        lines.push(format!("Next run: {estimate}").into());
-    }
+    lines.extend(estimate(card, setup, stats));
     lines
 }
 
 fn breakdown(card: &EvalSkillCard) -> Breakdown {
     Breakdown {
         quality: quality_value(card),
-        impact: impact_value(card),
+        // A stopped run's partial pass rate isn't a result: its strip's counts say "so far".
+        impact: impact_value(card).filter(|_| stopped_run(card).is_none()),
         security: security_value(card),
         security_kind: security_kind(card.summary.security),
         versions: versions_value(card),
@@ -1355,8 +1580,14 @@ fn breakdown(card: &EvalSkillCard) -> Breakdown {
     }
 }
 
-/// The inspector for `card`, as of `now_ms`, offering runs in `harnesses`.
-pub(super) fn inspector(card: &EvalSkillCard, now_ms: i64, harnesses: &[HarnessId]) -> Inspector {
+/// The inspector for `card`, as of `now_ms`, offering runs on `setup`'s harnesses and models,
+/// estimated from `stats`.
+pub(super) fn inspector(
+    card: &EvalSkillCard,
+    now_ms: i64,
+    setup: &BTreeMap<HarnessId, EvalModel>,
+    stats: &TrialStats,
+) -> Inspector {
     let failures = failure_groups(card);
     let failures = (!failures.is_empty()).then(|| {
         let heading = if card.summary.scored.is_some() {
@@ -1376,11 +1607,11 @@ pub(super) fn inspector(card: &EvalSkillCard, now_ms: i64, harnesses: &[HarnessI
         resource_id: card.resource_id.clone(),
         name: card.name.clone().into(),
         region_label: format!("{} evals", card.name).into(),
-        has_tests: card.case_count > 0,
-        runnable: card.case_count > 0 && card.head.is_some(),
+        has_tests: !card.cases.is_empty(),
+        runnable: !card.cases.is_empty() && card.head.is_some(),
         sheet_action: sheet_action(card),
         tile: score_tile_model(card),
-        status: status(card).into(),
+        status: stopped_run(card).is_none().then(|| status(card).into()),
         kind: status_kind(card),
         headline: headline(card).into(),
         callout: callout(card),
@@ -1397,7 +1628,13 @@ pub(super) fn inspector(card: &EvalSkillCard, now_ms: i64, harnesses: &[HarnessI
             before_update: card.checks.before_update.is_on(),
             enabled: card.suite_error.is_none(),
         },
-        footer: footer(card, now_ms, harnesses),
+        // A stopped run took nothing yet: its strip says how far it got.
+        took: card
+            .took
+            .filter(|_| stopped_run(card).is_none())
+            .map(|run_took| took(run_took).into()),
+        stopped: stopped_strip(card),
+        footer: footer(card, now_ms, setup, stats),
         tries: card
             .tries
             .iter()
@@ -1421,12 +1658,12 @@ pub(super) fn inspector(card: &EvalSkillCard, now_ms: i64, harnesses: &[HarnessI
 }
 
 /// The page for `overview` with `selected` in the inspector, or the first row when `selected`
-/// isn't listed.
+/// isn't listed; runs go on `setup`'s harnesses and models (Set up evals).
 pub(super) fn evals_page(
     overview: &EvalOverview,
     selected: Option<&ResourceId>,
     now_ms: i64,
-    harnesses: &[HarnessId],
+    setup: &BTreeMap<HarnessId, EvalModel>,
 ) -> EvalsPage {
     let groups = row_groups(overview);
     let card = selected
@@ -1465,7 +1702,7 @@ pub(super) fn evals_page(
         .collect();
     picker.sort_by_cached_key(|row| row.name.to_lowercase());
     EvalsPage {
-        inspector: card.map(|card| inspector(card, now_ms, harnesses)),
+        inspector: card.map(|card| inspector(card, now_ms, setup, &overview.trial_stats)),
         groups,
         picker: picker.into(),
     }
@@ -1479,6 +1716,38 @@ pub(super) mod tests {
     use engine::eval_overview::{EvalRanOn, EvalSkillCard};
     use engine::eval_scoring::QualityResult;
     use engine::eval_summary::{CaseSummary, Comparison, EvalSummary, Scored};
+
+    /// Set up evals' harnesses, each on its model.
+    pub(in crate::routes::evals) fn setup(
+        harnesses: &[(HarnessId, &str)],
+    ) -> BTreeMap<HarnessId, EvalModel> {
+        harnesses
+            .iter()
+            .map(|(harness, model)| {
+                (
+                    *harness,
+                    EvalModel::new(model).unwrap_or_else(|error| panic!("{error}")),
+                )
+            })
+            .collect()
+    }
+
+    /// What each footer line reads as.
+    fn texts(lines: &[FooterLine]) -> Vec<&str> {
+        lines.iter().map(|line| line.text.as_ref()).collect()
+    }
+
+    /// `count` task cases, none judged.
+    pub(in crate::routes::evals) fn tasks(count: usize) -> Vec<engine::eval_estimate::CaseShape> {
+        (0..count)
+            .map(|index| engine::eval_estimate::CaseShape {
+                id: CaseId::try_new(format!("task-{index}"))
+                    .unwrap_or_else(|error| panic!("{error:?}")),
+                kind: domain::eval_suite::TrialKind::Task,
+                judge_calls: 0,
+            })
+            .collect()
+    }
 
     pub(in crate::routes::evals) fn summary(
         score: Option<u32>,
@@ -1531,7 +1800,8 @@ pub(super) mod tests {
             name: "frontend-design".to_owned(),
             head: Some((revision('b'), 6)),
             previous: previous.then(|| (revision('a'), 5)),
-            case_count: 2,
+            cases: tasks(2),
+            models: domain::eval_suite::ModelPins::default(),
             suite_error: None,
             from_source: false,
             summary,
@@ -1556,7 +1826,101 @@ pub(super) mod tests {
             baseline_regression_cases: Vec::new(),
             head_regression_cases: Vec::new(),
             started_by_agent: None,
+            took: None,
+            latest_run: None,
         }
+    }
+
+    /// The trials a run of [`card`] stopped at 7 of 13 never ran: five of v6's on `task-1` and
+    /// v5's one on `task-0`, all in Claude Code.
+    pub(in crate::routes::evals) fn stopped_cells() -> Vec<engine::eval_run::EvalCell> {
+        let cell = |letter: char, case: &str, trial_no| engine::eval_run::EvalCell {
+            arm: domain::eval_result::Arm::Revision(
+                RevisionId::try_new(format!("sha256:{}", letter.to_string().repeat(64)))
+                    .unwrap_or_else(|error| panic!("{error:?}")),
+            ),
+            harness: HarnessId::ClaudeCode,
+            case_id: CaseId::try_new(case).unwrap_or_else(|error| panic!("{error:?}")),
+            trial_no,
+        };
+        let mut cells = vec![cell('a', "task-0", 1)];
+        cells.extend((1..=5).map(|trial_no| cell('b', "task-1", trial_no)));
+        cells
+    }
+
+    /// [`card`] (with v5) whose newest run ended `status` at 7 of 13 trials, missing
+    /// [`stopped_cells`]: triggers 5 of 6 and task 1 of 1 so far.
+    pub(in crate::routes::evals) fn stopped(status: EvalRunStatus) -> EvalSkillCard {
+        let counts = |passes, tries| {
+            CaseCounts::try_new(passes, tries, 0).unwrap_or_else(|error| panic!("{error:?}"))
+        };
+        let mut stopped = card(summary(Some(86), None, Vec::new()), true);
+        stopped.latest_run = Some(LatestRunState {
+            run_id: domain::eval_run::EvalRunId::try_new("stopped")
+                .unwrap_or_else(|error| panic!("{error:?}")),
+            status,
+            finished: 7,
+            planned: 13,
+            missing: stopped_cells(),
+            triggers: counts(5, 6),
+            tasks: counts(1, 1),
+        });
+        stopped
+    }
+
+    /// A run stopped by the person, a quit or a crash reads the same: how far it got, its counts
+    /// so far, Finish run for exactly what's missing, and no score until it finishes.
+    #[test]
+    fn a_stopped_run_offers_to_finish_and_shows_no_score() {
+        for status in [EvalRunStatus::Cancelled, EvalRunStatus::Interrupted] {
+            let card = stopped(status);
+            assert_eq!(
+                stopped_strip(&card),
+                Some(StoppedStrip {
+                    line: "Stopped at 7 of 13 trials.".into(),
+                    counts: Some("Triggers 5 of 6 so far · Task 1 of 1 so far".into()),
+                    finish: "Finish run · 6 trials".into(),
+                })
+            );
+            assert_eq!(row_status(&card), "Stopped at 7 of 13");
+            assert_eq!(score_tile(&card), None);
+            assert_eq!(row_label(&card), "frontend-design, Stopped at 7 of 13");
+        }
+
+        let mut one_left = stopped(EvalRunStatus::Interrupted);
+        if let Some(run) = one_left.latest_run.as_mut() {
+            run.missing.truncate(1);
+            run.triggers = CaseCounts::default();
+        }
+        assert_eq!(
+            stopped_strip(&one_left).map(|strip| (strip.counts, strip.finish)),
+            Some((
+                Some("Task 1 of 1 so far".into()),
+                "Finish run · 1 trial".into()
+            ))
+        );
+
+        let mut finished = stopped(EvalRunStatus::Done);
+        if let Some(run) = finished.latest_run.as_mut() {
+            run.missing.clear();
+        }
+        assert_eq!(stopped_strip(&finished), None);
+        assert!(
+            score_tile(&finished).is_some(),
+            "a finished run shows its score"
+        );
+
+        let mut took_so_far = stopped(EvalRunStatus::Cancelled);
+        took_so_far.took = Some(RunTook {
+            duration_ms: 180_000,
+            tokens: 129_000,
+        });
+        let shown = inspector(&took_so_far, 0, &BTreeMap::new(), &TrialStats::default());
+        assert_eq!(
+            (shown.took, shown.tile, shown.status, shown.breakdown.impact),
+            (None, None, None, None),
+            "a stopped run neither took nor scored, and the strip says how far it got"
+        );
     }
 
     /// A suite the reader couldn't read: the plain sentence and the raw text runtime gives.
@@ -1688,8 +2052,20 @@ pub(super) mod tests {
             "Quality 90%. Run the 2 cases for a score."
         );
         assert_eq!(
-            estimate(&untested, &[HarnessId::ClaudeCode, HarnessId::Codex]).as_deref(),
-            Some("6 trials in Claude Code or Codex. Uses your own logins and plan limits.")
+            texts(&estimate(
+                &untested,
+                &setup(&[
+                    (HarnessId::ClaudeCode, "sonnet"),
+                    (HarnessId::Codex, "gpt-5")
+                ]),
+                &TrialStats::default()
+            )),
+            [
+                "Next run: 24 trials · about 50 min–1 h 15 min · about 720k–1.1M tokens.",
+                "In Claude Code (sonnet) and Codex (gpt-5). Uses your own logins and plan limits.",
+            ],
+            "2 tasks, with and without the skill, 3 trials each, in both harnesses, at the \
+             defaults"
         );
         assert_eq!(sheet_action(&untested), Some(SheetAction::Edit));
         assert_eq!(
@@ -1700,10 +2076,17 @@ pub(super) mod tests {
             saved_notice(2, 1),
             "Saved v2 with 1 case. Run the eval for a score."
         );
-        untested.case_count = 0;
+        untested.cases.clear();
         assert_eq!(status(&untested), "Add an eval for a score");
         assert_eq!(headline(&untested), "Quality 90%. Add an eval for a score.");
-        assert_eq!(estimate(&untested, &[HarnessId::ClaudeCode]), None);
+        assert_eq!(
+            estimate(
+                &untested,
+                &setup(&[(HarnessId::ClaudeCode, "sonnet")]),
+                &TrialStats::default()
+            ),
+            Vec::new()
+        );
         assert_eq!(sheet_action(&untested), Some(SheetAction::Add));
         assert_eq!(SheetAction::Add.label(), "Add eval");
         assert_eq!(SheetAction::Edit.label(), "Edit eval");
@@ -2108,15 +2491,16 @@ pub(super) mod tests {
     #[test]
     fn an_unreadable_eval_disables_its_checks() {
         let readable = card(summary(Some(86), None, Vec::new()), true);
-        assert!(inspector(&readable, 0, &[]).checks.enabled);
+        let (none, stats) = (BTreeMap::new(), TrialStats::default());
+        assert!(inspector(&readable, 0, &none, &stats).checks.enabled);
         let mut unreadable = readable;
         unreadable.suite_error = Some(unreadable_suite());
-        assert!(!inspector(&unreadable, 0, &[]).checks.enabled);
+        assert!(!inspector(&unreadable, 0, &none, &stats).checks.enabled);
         assert_eq!(quality_value(&unreadable), "90%");
         assert_eq!(status(&unreadable), "Eval can't be read");
         let mut sourced = unreadable;
         sourced.from_source = true;
-        assert!(!inspector(&sourced, 0, &[]).checks.enabled);
+        assert!(!inspector(&sourced, 0, &none, &stats).checks.enabled);
         assert_eq!(status(&sourced), NOT_A_KITLING_EVAL);
         assert_eq!(status_kind(&sourced), StatusKind::Neutral);
         assert_ne!(group_of(&sourced), EvalGroup::NeedsYou);
@@ -2147,7 +2531,7 @@ pub(super) mod tests {
                 named(
                     "zeta",
                     EvalSkillCard {
-                        case_count: 0,
+                        cases: Vec::new(),
                         ..card(summary(None, None, Vec::new()), false)
                     },
                 ),
@@ -2170,8 +2554,10 @@ pub(super) mod tests {
                     }),
                 })
                 .collect(),
+            trial_stats: TrialStats::default(),
         };
-        let page = evals_page(&overview, None, 0, &[HarnessId::ClaudeCode]);
+        let claude = setup(&[(HarnessId::ClaudeCode, "haiku")]);
+        let page = evals_page(&overview, None, 0, &claude);
         let headings: Vec<&str> = page
             .groups
             .iter()
@@ -2199,13 +2585,13 @@ pub(super) mod tests {
         assert_eq!(matched("DOC"), ["Docx"]);
         assert_eq!(matched("zzz"), Vec::<String>::new());
         let beta = ResourceId::try_new("beta").unwrap_or_else(|error| panic!("{error:?}"));
-        let page = evals_page(&overview, Some(&beta), 0, &[HarnessId::ClaudeCode]);
+        let page = evals_page(&overview, Some(&beta), 0, &claude);
         assert_eq!(page.selected(), Some(&beta));
         let gone = ResourceId::try_new("gone").unwrap_or_else(|error| panic!("{error:?}"));
-        let page = evals_page(&overview, Some(&gone), 0, &[HarnessId::ClaudeCode]);
+        let page = evals_page(&overview, Some(&gone), 0, &claude);
         assert_eq!(page.selected().map(ResourceId::as_str), Some("gamma"));
         assert_eq!(
-            evals_page(&EvalOverview::default(), None, 0, &[]),
+            evals_page(&EvalOverview::default(), None, 0, &BTreeMap::new()),
             EvalsPage::default()
         );
     }
@@ -2222,18 +2608,42 @@ pub(super) mod tests {
             true,
         );
         first.tries = vec![comparison("asks", HarnessId::ClaudeCode, 1)];
-        let inspector = inspector(&first, 3 * 60_000, &[HarnessId::ClaudeCode]);
+        first.took = Some(RunTook {
+            duration_ms: 540_000,
+            tokens: 130_400,
+        });
+        // 20 measured tasks of a minute and 20k tokens each: enough for one figure.
+        let stats = TrialStats {
+            rows: vec![engine::eval_estimate::TrialStatsRow {
+                resource_id: first.resource_id.clone(),
+                harness: HarnessId::ClaudeCode,
+                model: "haiku".to_owned(),
+                kind: domain::eval_suite::TrialKind::Task,
+                sums: engine::eval_estimate::TrialSums {
+                    trials: 20,
+                    duration_ms: 20 * 60_000,
+                    token_trials: 20,
+                    tokens: 20 * 20_000,
+                },
+            }],
+        };
+        let inspector = inspector(
+            &first,
+            3 * 60_000,
+            &setup(&[(HarnessId::ClaudeCode, "haiku")]),
+            &stats,
+        );
         assert_eq!(
-            inspector.footer,
+            inspector.took,
+            Some(SharedString::from("Took 9 min · 130k tokens"))
+        );
+        assert_eq!(
+            texts(&inspector.footer),
             [
-                SharedString::from(
-                    "Ran on Claude Code 2.1.330 · haiku, 3 minutes ago. Transcripts stay on \
-                     this Mac."
-                ),
-                SharedString::from(
-                    "Next run: 12 trials in Claude Code, with v5 to compare. Uses your own \
-                     logins and plan limits."
-                ),
+                "Ran on Claude Code 2.1.330 · haiku, 3 minutes ago. Transcripts stay on this Mac.",
+                "Next run: 18 trials · about 20 min · about 360k tokens.",
+                "In Claude Code (haiku), with v5 to compare, and up to 30 more to confirm changed \
+                 cases. Uses your own logins and plan limits.",
             ]
         );
         assert_eq!(inspector.region_label.as_ref(), "frontend-design evals");
@@ -2259,17 +2669,113 @@ pub(super) mod tests {
 
     #[test]
     fn a_run_s_end_and_a_failed_change_read_as_notices() {
+        let finished = |status, trials| {
+            Ok(EvalRunFinished {
+                status,
+                trials,
+                check: engine::eval_checks::CheckResult::NotCompared,
+                subject: engine::eval_checks::RunSubject::Head,
+                took: RunTook {
+                    duration_ms: 1_425_000,
+                    tokens: 410_000,
+                },
+            })
+        };
+        assert_eq!(
+            finish_notice(&finished(EvalRunStatus::Done, 39)).as_deref(),
+            Some("Took 24 min · 410k tokens")
+        );
+        assert_eq!(finish_notice(&finished(EvalRunStatus::Cancelled, 7)), None);
         assert_eq!(
             finish_notice(&Err(EvalRunFailure {
                 kind: runtime::evals::EvalRunFailureKind::Plan,
                 detail: "no harness can run".to_owned(),
-            })),
-            "The run couldn't start: no harness can run."
+            }))
+            .as_deref(),
+            Some("The run couldn't start: no harness can run.")
         );
         assert_eq!(
             change_failed(LibraryMutationSubmissionError::LibraryBusy),
             "Kitling couldn't make that change. Your Library is busy. Try again in a moment."
         );
+    }
+
+    /// Estimates round: minutes to 5 from 10 and to a quarter hour from an hour, tokens to two
+    /// figures; a range whose ends round the same is one figure. "Took" says what it measured.
+    #[test]
+    fn estimates_round_and_took_says_what_it_measured() {
+        let minutes = |low: u64, high: u64| {
+            duration_range(
+                Duration::from_secs(low * 60),
+                Duration::from_secs(high * 60),
+            )
+        };
+        assert_eq!(
+            duration_range(Duration::from_secs(20), Duration::from_secs(29)),
+            "under 1 min"
+        );
+        assert_eq!(minutes(4, 6), "4–6 min");
+        assert_eq!(minutes(9, 14), "9–15 min");
+        assert_eq!(minutes(10, 12), "10 min");
+        assert_eq!(minutes(44, 66), "45 min–1 h");
+        assert_eq!(minutes(80, 120), "1 h 15 min–2 h");
+        assert_eq!(token_range(466_000, 699_000), "470k–700k");
+        assert_eq!(token_range(18_400, 18_400), "18k");
+        assert_eq!(token_range(1_234_567, 1_851_000), "1.2M–1.9M");
+        assert_eq!(
+            took(RunTook {
+                duration_ms: 42_000,
+                tokens: 18_400,
+            }),
+            "Took 42 s · 18.4k tokens"
+        );
+        assert_eq!(
+            took(RunTook {
+                duration_ms: 3_900_000,
+                tokens: 1_250_000,
+            }),
+            "Took 1 h 5 min · 1.3M tokens"
+        );
+    }
+
+    /// A model with no measured trials is estimated from another model of its harness, and says
+    /// so.
+    #[test]
+    fn an_unmeasured_model_names_the_model_it_was_estimated_from() {
+        let card = card(summary(Some(86), None, Vec::new()), false);
+        let stats = TrialStats {
+            rows: vec![engine::eval_estimate::TrialStatsRow {
+                resource_id: card.resource_id.clone(),
+                harness: HarnessId::ClaudeCode,
+                model: "opus".to_owned(),
+                kind: domain::eval_suite::TrialKind::Task,
+                sums: engine::eval_estimate::TrialSums {
+                    trials: 4,
+                    duration_ms: 4 * 90_000,
+                    token_trials: 4,
+                    tokens: 4 * 25_000,
+                },
+            }],
+        };
+        let lines = estimate(&card, &setup(&[(HarnessId::ClaudeCode, "sonnet")]), &stats);
+        assert_eq!(
+            texts(&lines),
+            [
+                "Next run: 12 trials · about 20–25 min · about 300k–450k tokens.",
+                "In Claude Code (sonnet). Uses your own logins and plan limits.",
+                "No trials on sonnet yet: estimated from opus.",
+            ]
+        );
+        assert_eq!(
+            lines[0].parts,
+            [
+                "Next run: 12 trials ·",
+                "about 20–25 min ·",
+                "about 300k–450k tokens."
+            ],
+            "a narrow footer wraps between the figures, never inside a range"
+        );
+        assert_eq!(lines[1].parts, [lines[1].text.clone()]);
     }
 
     /// A run an agent started says so, with its spend, below where it ran; the person's own
@@ -2283,14 +2789,15 @@ pub(super) mod tests {
             "Started by Claude · 412k tokens."
         );
         let mut card = card(summary(Some(86), None, Vec::new()), true);
-        let own = footer(&card, 60_000, &[HarnessId::ClaudeCode]);
-        assert!(own.iter().all(|line| !line.contains("Started by")));
-        card.started_by_agent = Some(("agent:claude-code".to_owned(), 1_250_000));
-        let lines = footer(&card, 60_000, &[HarnessId::ClaudeCode]);
-        assert_eq!(lines.len(), own.len() + 1);
-        assert_eq!(
-            lines[1],
-            SharedString::from("Started by Claude · 1.3M tokens.")
+        let (claude, stats) = (
+            setup(&[(HarnessId::ClaudeCode, "haiku")]),
+            TrialStats::default(),
         );
+        let own = footer(&card, 60_000, &claude, &stats);
+        assert!(own.iter().all(|line| !line.text.contains("Started by")));
+        card.started_by_agent = Some(("agent:claude-code".to_owned(), 1_250_000));
+        let lines = footer(&card, 60_000, &claude, &stats);
+        assert_eq!(lines.len(), own.len() + 1);
+        assert_eq!(lines[1].text.as_ref(), "Started by Claude · 1.3M tokens.");
     }
 }

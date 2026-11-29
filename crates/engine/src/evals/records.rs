@@ -1,11 +1,35 @@
 //! The stored shape of eval runs: storage counts, the engine classifies
 //! (docs/evals-plan.md, Storage and Engine).
+//!
+//! A run is written as it goes: [`EvalRunBegin`] when it starts (status `running`, with the
+//! trials it plans), one [`EvalTrialWrite`] as each trial ends, and [`EvalRunEnd`] when it
+//! ends. A run still `running` when its app quit or crashed reads as `interrupted` later; its
+//! finished trials count either way.
+//!
+//! # Reuse key
+//!
+//! A stored trial's result depends only on what its arm delivered, the case, the harness and
+//! its version, and the model; each is stored where it is constant:
+//!
+//! - the arm row: `delivered_digest` ([`domain::eval_suite::DeliveredDigest`]: the files a
+//!   harness receives, `evals/` excluded, with the fields that shape the delivered `SKILL.md`;
+//!   one fixed value for the arm without the skill) and `harness_version`;
+//! - the trial row: `case_digest` ([`domain::eval_suite::EvalCase::digest`]), `model` (the
+//!   model the trial ran on: the one the harness reported, else the one asked for; `NULL` when
+//!   neither is known, never "default") and `judge_model` (the model that judged a model-judged
+//!   case, else `NULL`).
+//!
+//! A result is reused for (resource, harness, harness version, delivered digest, case digest,
+//! model, judge model); storage indexes the arm rows by (harness, delivered digest) and the
+//! trials by (harness, case digest) for that lookup, the resource coming from the run.
 
 use domain::eval_result::{Arm, CaseCounts, TrialMetrics, TrialOutcome};
 use domain::eval_run::{EvalRunId, EvalRunStatus, EvalTrigger};
-use domain::eval_suite::{CaseId, SuiteDigest};
+use domain::eval_suite::{CaseDigest, CaseId, DeliveredDigest, SuiteDigest, TrialKind};
 use domain::harness::HarnessId;
 use domain::identifiers::{BundleDigest, ResourceId};
+
+use crate::eval_run::EvalCell;
 
 /// The most transcript bytes the Library keeps for all eval trials; the oldest are pruned past
 /// it. Transcripts are needed to read why a case failed, and are never logged, exported or
@@ -22,6 +46,8 @@ pub const MAX_TRIALS_PER_RUN: usize = 5_000;
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct EvalTrialRecord {
     pub case_id: CaseId,
+    /// What kind of trial it was, for estimates.
+    pub kind: TrialKind,
     /// 1-based within its (arm, harness, case).
     pub trial_no: u32,
     pub outcome: TrialOutcome,
@@ -29,6 +55,13 @@ pub struct EvalTrialRecord {
     pub transcript: Transcript,
     /// What the try did, for the try viewer (bounded).
     pub steps: Vec<crate::eval_trial::TryStep>,
+    /// The case as it ran ([`domain::eval_suite::EvalCase::digest`]): part of the reuse key.
+    pub case_digest: CaseDigest,
+    /// The model the trial ran on: the one the harness reported, else the one asked for;
+    /// `None` when neither is known.
+    pub model: Option<String>,
+    /// The model that judged it, for a model-judged case; `None` otherwise.
+    pub judge_model: Option<String>,
 }
 
 /// A trial's raw transcript: the bytes to keep when a run is recorded, and whether the Library
@@ -60,9 +93,12 @@ impl Transcript {
 pub struct EvalArmRecord {
     pub arm: Arm,
     pub harness: HarnessId,
+    /// The model the arm was asked to run on, else the first trial's.
     pub model: String,
     pub harness_version: String,
     pub suite_digest: SuiteDigest,
+    /// What the arm delivered to the harness: part of the reuse key.
+    pub delivered_digest: DeliveredDigest,
     pub trials: Vec<EvalTrialRecord>,
 }
 
@@ -93,8 +129,11 @@ impl EvalArmRecord {
     }
 }
 
-/// The newest recorded arm of one skill on one (arm, harness), with when its run finished: what
-/// the Evals overview reads, whatever other skills ran since.
+/// A skill's newest recorded trials on one (arm, harness), from one run.
+///
+/// They are the cases that run is the newest to have trials of: a partial run shows its cases,
+/// and older runs still show the rest. What the Evals overview reads, whatever other skills ran
+/// since.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LatestEvalArm {
     pub resource_id: ResourceId,
@@ -102,8 +141,35 @@ pub struct LatestEvalArm {
     pub run_id: EvalRunId,
     /// Who started that run (`agent:<name>`); `None` for the user's own runs.
     pub started_by: Option<String>,
+    /// When that run started and finished (see [`EvalRunRecord::finished_at_ms`]).
+    pub started_at_ms: i64,
     pub finished_at_ms: i64,
+    /// The arm with only the trials of the cases this run is the newest for.
     pub arm: EvalArmRecord,
+}
+
+/// A skill's newest run, as the Evals page reads it while it runs or once it stopped.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LatestEvalRun {
+    pub resource_id: ResourceId,
+    pub run_id: EvalRunId,
+    /// `Running`, `Interrupted` and `Cancelled` runs haven't run their whole plan.
+    pub status: EvalRunStatus,
+    /// Trials it recorded.
+    pub recorded: u32,
+    /// Trials it planned at its start: the first pass, each (arm, harness, case, trial).
+    pub planned: Vec<EvalCell>,
+}
+
+/// What the Evals overview reads of the runs: the newest trials per cell, and each skill's
+/// newest run.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct LatestEvalResults {
+    pub arms: Vec<LatestEvalArm>,
+    pub runs: Vec<LatestEvalRun>,
+    /// Every run still recorded `running`, of any skill: the ones no eval lane runs were cut
+    /// short by a quit or crash, and are marked interrupted (`InterruptEvalRuns`).
+    pub running: Vec<EvalRunId>,
 }
 
 /// Where one trial is stored: its run, arm, harness, case and number.
@@ -122,6 +188,8 @@ pub struct EvalRunRecord {
     pub run_id: EvalRunId,
     pub resource_id: ResourceId,
     pub started_at_ms: i64,
+    /// When it ended; while it runs, or once interrupted, when its newest trial ended (its
+    /// start before any did).
     pub finished_at_ms: i64,
     pub trigger: EvalTrigger,
     /// The agent that started it (`agent:<name>`) for an [`EvalTrigger::Agent`] run, so the
@@ -131,31 +199,113 @@ pub struct EvalRunRecord {
     pub arms: Vec<EvalArmRecord>,
 }
 
-impl EvalRunRecord {
-    /// Checks the record's bounds before it is stored.
+/// A run as it starts (`BeginEvalRun`): recorded `running`, with the trials it plans.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EvalRunBegin {
+    pub run_id: EvalRunId,
+    pub resource_id: ResourceId,
+    pub started_at_ms: i64,
+    pub trigger: EvalTrigger,
+    /// The agent that started it (`agent:<name>`); `None` for the user's own runs.
+    pub started_by: Option<String>,
+    /// The first pass's trials, in the order they run.
+    pub planned: Vec<EvalCell>,
+}
+
+impl EvalRunBegin {
+    /// Checks the start's bounds before it is stored.
     ///
     /// # Errors
     ///
-    /// Returns what is wrong: times out of order, or too many trials.
-    pub fn validate(&self) -> Result<(), InvalidEvalRun> {
-        if self.started_at_ms < 0 || self.finished_at_ms < self.started_at_ms {
+    /// Returns what is wrong: a time before 1970, or too many planned trials.
+    pub const fn validate(&self) -> Result<(), InvalidEvalRun> {
+        if self.started_at_ms < 0 {
             return Err(InvalidEvalRun::TimesOutOfOrder);
         }
-        let trials: usize = self.arms.iter().map(|arm| arm.trials.len()).sum();
-        if trials > MAX_TRIALS_PER_RUN {
-            return Err(InvalidEvalRun::TooManyTrials { trials });
+        if self.planned.len() > MAX_TRIALS_PER_RUN {
+            return Err(InvalidEvalRun::TooManyTrials {
+                trials: self.planned.len(),
+            });
         }
         Ok(())
     }
 }
 
-/// Why a run can't be stored.
+/// The arm a trial ran in, as its arm row stores it: constant for the run's (arm, harness).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EvalArmKey {
+    pub arm: Arm,
+    pub harness: HarnessId,
+    /// The model the arm was asked to run on, else its first trial's.
+    pub model: String,
+    pub harness_version: String,
+    pub suite_digest: SuiteDigest,
+    pub delivered_digest: DeliveredDigest,
+}
+
+/// One finished trial of a running run (`RecordEvalTrial`), with its arm: stored at once,
+/// with its transcript, so a stopped, crashed or quit run keeps it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EvalTrialWrite {
+    pub run_id: EvalRunId,
+    /// When the trial ended.
+    pub ended_at_ms: i64,
+    pub arm: EvalArmKey,
+    pub trial: EvalTrialRecord,
+}
+
+impl EvalTrialWrite {
+    /// Checks the trial's bounds before it is stored; storage checks it against its run (still
+    /// running, started before it ended, under [`MAX_TRIALS_PER_RUN`]).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`InvalidEvalRun::TimesOutOfOrder`] for a time before 1970.
+    pub const fn validate(&self) -> Result<(), InvalidEvalRun> {
+        if self.ended_at_ms < 0 {
+            return Err(InvalidEvalRun::TimesOutOfOrder);
+        }
+        Ok(())
+    }
+}
+
+/// How a running run ended (`FinishEvalRun`).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EvalRunEnd {
+    pub run_id: EvalRunId,
+    pub finished_at_ms: i64,
+    /// `Done`, `Cancelled` or `Failed`.
+    pub status: EvalRunStatus,
+}
+
+impl EvalRunEnd {
+    /// Checks the end before it is stored; storage checks it ends after its run started.
+    ///
+    /// # Errors
+    ///
+    /// Returns what is wrong: a time before 1970, or a status that isn't an end.
+    pub const fn validate(&self) -> Result<(), InvalidEvalRun> {
+        if self.finished_at_ms < 0 {
+            return Err(InvalidEvalRun::TimesOutOfOrder);
+        }
+        match self.status {
+            EvalRunStatus::Done | EvalRunStatus::Cancelled | EvalRunStatus::Failed => Ok(()),
+            EvalRunStatus::Running | EvalRunStatus::Interrupted => {
+                Err(InvalidEvalRun::NotAnEnd(self.status))
+            }
+        }
+    }
+}
+
+/// Why a run, a trial or an end can't be stored.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum InvalidEvalRun {
     #[error("the run's times are out of order")]
     TimesOutOfOrder,
     #[error("the run has {trials} trials; at most {MAX_TRIALS_PER_RUN} are kept")]
     TooManyTrials { trials: usize },
+    #[error("a run doesn't end as {}", .0.wire_value())]
+    NotAnEnd(EvalRunStatus),
 }
 
 /// A skill of the Library, as the Evals page reads it: a card when its head Revision has

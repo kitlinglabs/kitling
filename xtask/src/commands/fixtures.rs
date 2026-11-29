@@ -64,6 +64,10 @@ struct FixtureResource {
     tags: Vec<String>,
     /// Markdown content path relative to the source directory.
     content: PathBuf,
+    /// Folder (relative to the source directory) holding the skill's `evals/` files, saved as
+    /// its second version the way Save in the eval sheet does.
+    #[serde(default)]
+    evals: Option<PathBuf>,
 }
 
 /// Deterministic, UUID-shaped identifiers in authoring order.
@@ -138,7 +142,7 @@ fn build_library(source: &Path, library: &Path) -> Result<usize> {
         let content_path = source.join(&resource.content);
         let content = fs::read_to_string(&content_path)
             .with_context(|| format!("could not read {}", content_path.display()))?;
-        authoring
+        let created = authoring
             .create_resource(
                 library,
                 CreateResourceInput {
@@ -151,6 +155,10 @@ fn build_library(source: &Path, library: &Path) -> Result<usize> {
                 },
             )
             .with_context(|| format!("could not author fixture resource {}", resource.name))?;
+        if let Some(evals) = &resource.evals {
+            save_evals(&authoring, library, &created.id, &source.join(evals))
+                .with_context(|| format!("could not save the eval of {}", resource.name))?;
+        }
     }
     let mut store = LibraryStore::open(library)?;
     for (index, run) in manifest.eval_runs.iter().enumerate() {
@@ -162,6 +170,46 @@ fn build_library(source: &Path, library: &Path) -> Result<usize> {
         .validate_current_schema()
         .context("generated fixture failed schema validation")?;
     Ok(manifest.resources.len())
+}
+
+/// Saves every file under `folder` as the skill's `evals/` folder, on top of its head.
+fn save_evals(
+    authoring: &ResourceAuthoring<SequentialIds, FixedClock>,
+    library: &Path,
+    resource_id: &str,
+    folder: &Path,
+) -> Result<()> {
+    fn collect(folder: &Path, prefix: &str, files: &mut Vec<(String, Vec<u8>)>) -> Result<()> {
+        let mut entries = fs::read_dir(folder)
+            .with_context(|| format!("could not read {}", folder.display()))?
+            .collect::<Result<Vec<_>, _>>()?;
+        entries.sort_by_key(fs::DirEntry::file_name);
+        for entry in entries {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let path = format!("{prefix}/{name}");
+            if entry.file_type()?.is_dir() {
+                collect(&entry.path(), &path, files)?;
+            } else {
+                files.push((path, fs::read(entry.path())?));
+            }
+        }
+        Ok(())
+    }
+    let mut files = Vec::new();
+    collect(folder, domain::eval_suite::EVALS_FOLDER, &mut files)?;
+    let resource_id = domain::identifiers::ResourceId::try_new(resource_id.to_owned())?;
+    let head = LibraryStore::open(library)?
+        .resource_head(&resource_id)?
+        .context("a new Resource has a head")?
+        .revision_id;
+    authoring.save_eval_suite(
+        library,
+        &resource_id,
+        &files,
+        &head,
+        domain::revision::RevisionOrigin::EditedInKitling,
+    )?;
+    Ok(())
 }
 
 /// Copies the durable library files, leaving out lock and admission files (dot files) and

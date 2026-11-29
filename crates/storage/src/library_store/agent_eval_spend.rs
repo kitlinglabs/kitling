@@ -1,18 +1,13 @@
 //! What agent-started eval runs spent, per local day (docs/mcp-agent-ux-plan.md, 5.4): a
-//! machine-local ledger outside authority, read against the user's daily budget, and the
-//! tokens per trial a skill's earlier runs used, which turn a trial count into an estimate.
+//! machine-local ledger outside authority, read against the user's daily budget.
 //!
 //! The ledger is not an eval result: clearing results keeps it, so clearing never refills the
 //! day's budget.
 
-use domain::identifiers::ResourceId;
 use engine::eval_records::{AgentEvalSpend, AgentEvalSpendEntry};
 use rusqlite::params;
 
 use super::{LibraryError, LibraryStore, sqlite_error};
-
-/// How many of a skill's newest trials the per-trial estimate averages.
-const TOKEN_ESTIMATE_TRIALS: i64 = 200;
 
 fn stored(value: u64, what: &str) -> Result<i64, LibraryError> {
     i64::try_from(value).map_err(|_| LibraryError::Invalid(format!("{what} is too large to store")))
@@ -93,39 +88,5 @@ impl LibraryStore {
                 usd_micros: usd.map(read),
             })
             .map_err(|source| sqlite_error("read agent eval spend", source))
-    }
-
-    /// The average tokens (input plus output, rounded up) of `resource_id`'s newest
-    /// [`TOKEN_ESTIMATE_TRIALS`] trials that reported any, leaving out infrastructure failures;
-    /// `None` when there are none.
-    ///
-    /// # Errors
-    ///
-    /// Returns a storage error.
-    pub fn eval_tokens_per_trial(
-        &self,
-        resource_id: &ResourceId,
-    ) -> Result<Option<u64>, LibraryError> {
-        self.connection
-            .query_row(
-                "SELECT COUNT(*), COALESCE(SUM(tokens), 0) FROM (
-                     SELECT COALESCE(trial.input_tokens, 0) + COALESCE(trial.output_tokens, 0)
-                         AS tokens
-                     FROM eval_trials AS trial
-                     JOIN eval_runs AS run ON run.run_id = trial.run_id
-                     WHERE run.resource_id = ?1
-                       AND trial.outcome != 'infrastructure'
-                       AND (trial.input_tokens IS NOT NULL OR trial.output_tokens IS NOT NULL)
-                     ORDER BY run.started_at_ms DESC, trial.trial_no
-                     LIMIT ?2
-                 )",
-                params![resource_id.as_str(), TOKEN_ESTIMATE_TRIALS],
-                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
-            )
-            .map(|(count, tokens)| {
-                let count = read(count);
-                (count > 0).then(|| read(tokens).div_ceil(count))
-            })
-            .map_err(|source| sqlite_error("read eval tokens per trial", source))
     }
 }

@@ -1,7 +1,8 @@
 //! Verify scenarios for the Evals route (docs/agent-verification.md). The fixture Library
-//! records one run each for Code Review (every test passes), Commit Message (some fail) and SQL
-//! Review (no trial finished), so the list has a Needs you and a Scored group; Test Plan, Release
-//! Notes and API Design have neither an eval nor runs, so Add eval offers them.
+//! records one run each for Code Review (every test passes), Commit Message (some fail), SQL
+//! Review (no trial finished) and API Design (interrupted at 7 of 13 trials), so the list has a
+//! Needs you and a Scored group; Test Plan and Release Notes have neither an eval nor runs, so
+//! Add eval offers them.
 
 use crate::verify::scenario::{LIBRARY_FIXTURE, Scenario, ScenarioRoute, Seed};
 use desktop_app::verify_faults::{FaultAnswer, ReadFault};
@@ -28,8 +29,8 @@ fn test_plan_sheet(id: &str) -> Result<Scenario, InvalidScenarioId> {
         .act(Act::Click(button("Test Plan"))))
 }
 
-/// The sheet's scenarios: drafted (each tab), drafting, a failed draft, and the cases a saved
-/// eval opens with.
+/// The sheet's scenarios: drafted (each tab), drafting, a failed draft, the cases a saved eval
+/// opens with, and what the saved eval's next run takes.
 fn sheet_scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
     Ok(vec![
         // Drafted: the cases that should load the skill, each with its remove button.
@@ -90,6 +91,18 @@ fn sheet_scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
                 Query::role(RoleName::Tab).named("Should trigger · 5"),
             ))
             .expect(Expectation::Disabled(button("Save 13 cases"))),
+        // Saved, the footer says what the next run takes: trials, time and tokens, where it
+        // runs, and which model an unmeasured model's figures came from.
+        test_plan_sheet("next-run-estimate")?
+            .act(Act::Click(button("Save 13 cases")))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Native(gpui::Role::Label))
+                    .named("Next run: 87 trials · about 25–30 min · about 2.4M–3M tokens."),
+            ))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Native(gpui::Role::Label))
+                    .named("No trials on sonnet yet: estimated from haiku."),
+            )),
     ])
 }
 
@@ -133,6 +146,33 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
                 Query::role(RoleName::Native(gpui::Role::Group))
                     .named("reviews a diff, 3 of 3, 44–100% · passed every time"),
             )),
+        // A finished run says what it took under the result, read from the stored run, so it
+        // survives a relaunch: the fixture's runs take 3 minutes and 9 trials of 18,400 tokens.
+        Scenario::new(ScenarioRoute::Evals, "finished-took", fixture())?
+            .act(Act::Click(
+                Query::role(RoleName::Native(gpui::Role::ListBoxOption))
+                    .named("Code Review, 94 Great, First run"),
+            ))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Native(gpui::Role::Label))
+                    .named("Took 3 min · 166k tokens"),
+            )),
+        // A run stopped by a quit (or the person) reads the same after relaunch: how far it got,
+        // its counts so far, no score, and Finish run for the trials it is missing.
+        Scenario::new(ScenarioRoute::Evals, "stopped", fixture())?
+            .act(Act::Click(
+                Query::role(RoleName::Native(gpui::Role::ListBoxOption))
+                    .named("API Design, Stopped at 7 of 13"),
+            ))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Native(gpui::Role::Label))
+                    .named("Stopped at 7 of 13 trials."),
+            ))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Native(gpui::Role::Label))
+                    .named("Triggers 5 of 6 so far · Task 1 of 1 so far"),
+            ))
+            .expect(Expectation::Present(button("Finish run · 6 trials"))),
         // Where the harnesses disagree on a test, the grid lays them side by side.
         Scenario::new(ScenarioRoute::Evals, "by-harness", fixture())?
             .act(Act::Click(
@@ -259,5 +299,56 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
     ]
     .into_iter()
     .chain(sheet_scenarios()?)
+    .chain(setup_scenarios()?)
     .collect())
+}
+
+/// Set up evals (E1): the form before evals are set up, its model menu, a missing model, and no
+/// AI harness that can run evals.
+fn setup_scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
+    let claude_code = || Query::role(RoleName::Checkbox).named("Claude Code");
+    Ok(vec![
+        // Two harnesses and no usage: none is ticked, so neither shows a model menu.
+        Scenario::new(ScenarioRoute::Evals, "setup", Seed::EvalsNotSetUp)?
+            .expect(Expectation::Present(
+                Query::role(RoleName::Heading).named("Set up evals"),
+            ))
+            .expect(Expectation::Present(claude_code()))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Checkbox).named("Codex"),
+            ))
+            .expect(Expectation::Absent(button("Model for Claude Code")))
+            .expect(Expectation::Present(Query::name("Claude Code · haiku")))
+            .expect(Expectation::Present(button("Save and continue"))),
+        // Ticked, Claude Code's model menu: its aliases and Other model ID….
+        Scenario::new(
+            ScenarioRoute::Evals,
+            "setup-model-menu",
+            Seed::EvalsNotSetUp,
+        )?
+        .act(Act::Click(claude_code()))
+        .act(Act::Click(button("Model for Claude Code")))
+        .expect(Expectation::Present(Query::name("Other model ID…"))),
+        // Save and continue with Claude Code ticked and no model: the error under its row.
+        Scenario::new(
+            ScenarioRoute::Evals,
+            "setup-missing-model",
+            Seed::EvalsNotSetUp,
+        )?
+        .act(Act::Click(claude_code()))
+        .act(Act::Click(button("Save and continue")))
+        .expect(Expectation::Present(Query::name(
+            "Choose a model for Claude Code.",
+        ))),
+        // Nothing installed can run evals: why, and Check again.
+        Scenario::new(
+            ScenarioRoute::Evals,
+            "setup-no-harness",
+            Seed::EvalsNoHarness,
+        )?
+        .expect(Expectation::Present(Query::name(
+            "No AI harness that can run evals is installed. Evals run in Claude Code or Codex.",
+        )))
+        .expect(Expectation::Present(button("Check again"))),
+    ])
 }

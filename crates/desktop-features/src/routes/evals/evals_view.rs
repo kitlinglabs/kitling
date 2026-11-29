@@ -23,7 +23,7 @@ use desktop_app::supervisor::SupervisorRequestError;
 use domain::harness::HarnessId;
 use domain::identifiers::{ResourceId, RevisionId};
 use engine::errors::FailureClass;
-use engine::eval_checks::{before_update_follows, manual_run};
+use engine::eval_checks::{before_update_follows, finish_run, manual_run};
 use engine::eval_overview::{EvalOverview, EvalSkillCard};
 use engine::eval_records::CheckSwitch;
 use engine::eval_records::EvalChecks;
@@ -34,13 +34,16 @@ use gpui::{
 };
 use runtime::evals::{EvalRunFailure, EvalRunFinished};
 use runtime::outcomes::LibraryMutationUpdate;
+use runtime::preferences::eval_setup::EvalModel;
 
+use super::eval_setup_view::{EvalSetupEvent, EvalSetupView};
 use super::eval_sheet::title as sheet_title;
 use super::eval_sheet_view::{EVAL_SHEET_WIDTH, EvalSheet, EvalSheetEvent, SheetTarget};
 use super::evals_presenters::{
     EvalsPage, change_failed, check_failed, evals_page, finish_notice, finish_notification,
     follow_up_failed, read_failed, saved_notice,
 };
+use desktop_app::preference_writer;
 use gpui_component::WindowExt as _;
 use gpui_component::input::{InputEvent, InputState};
 
@@ -96,6 +99,8 @@ pub(crate) struct EvalsView {
     shell_state: Entity<ShellState>,
     generation: u64,
     overview: Option<Rc<EvalOverview>>,
+    /// The harnesses Set up evals chose, each with its model, as of the latest read.
+    setup_models: BTreeMap<HarnessId, EvalModel>,
     /// When the shown overview was read, so "3 minutes ago" holds still between reads.
     now_ms: i64,
     /// The shown overview as words. Deriving sorts and formats every row and the inspector, so
@@ -126,9 +131,13 @@ pub(crate) struct EvalsView {
     sheet: Option<(Entity<EvalSheet>, Subscription)>,
     /// The sheet's dialog, which closes by identity once Save lands.
     sheet_dialog: Option<FocusHandle>,
-    /// A skill whose sheet opens once the next overview is read (More actions → Add eval in
-    /// the Library), in the window that asked.
+    /// A skill whose sheet opens once the next overview is read after evals are set up (More
+    /// actions → Add eval in the Library), in the window that asked.
     sheet_when_read: Option<(ResourceId, AnyWindowHandle)>,
+    /// Set up evals, while evals aren't set up, and the page's subscription to it.
+    pub(super) setup: Option<(Entity<EvalSetupView>, Subscription)>,
+    /// A check switched on before evals were set up: it is written once they are.
+    check_after_setup: Option<(ResourceId, CheckKind, CheckSwitch)>,
     /// The open sheet came from the Library's Add eval, so Cancel goes back there.
     sheet_from_library: bool,
     /// The picker's search field, made on its first draw.
@@ -185,6 +194,7 @@ impl EvalsView {
             shell_state,
             generation: 0,
             overview: None,
+            setup_models: BTreeMap::new(),
             now_ms: 0,
             page: None,
             error: None,
@@ -207,6 +217,8 @@ impl EvalsView {
             sheet_from_library: false,
             picker_search: None,
             picker_open: false,
+            setup: None,
+            check_after_setup: None,
             _subscriptions: vec![session],
         };
         if let Some(handle) = request_handle {
@@ -220,6 +232,10 @@ impl EvalsView {
     /// and reads the overview again.
     fn attach_runs(&mut self, handle: &LibraryRequestHandle, cx: &mut Context<Self>) {
         let runs = EvalRuns::for_library(handle, cx);
+        self.follow_runs(runs, cx);
+    }
+
+    fn follow_runs(&mut self, runs: Entity<EvalRuns>, cx: &mut Context<Self>) {
         let subscription = cx.subscribe(&runs, |view, _, event, cx| match event {
             EvalRunsEvent::Changed => cx.notify(),
             EvalRunsEvent::Finished {
@@ -267,6 +283,10 @@ impl EvalsView {
             return;
         };
         self.generation = self.generation.wrapping_add(1);
+        self.setup_models = preference_writer::current_eval_setup(cx)
+            .0
+            .map(|setup| setup.models().clone())
+            .unwrap_or_default();
         let generation = self.generation;
         let now_ms = crate::features::relative_time::now_ms(cx);
         let read = handle.read_eval_overview(self.baselines.clone(), cx);
@@ -313,7 +333,10 @@ impl EvalsView {
                     self.selected = Some(resource_id.clone());
                 }
                 self.derive_page();
-                if let Some((resource_id, window)) = self.sheet_when_read.take() {
+                // Not set up yet: the sheet waits for Set up evals' Save and continue.
+                if preference_writer::evals_set_up(cx)
+                    && let Some((resource_id, window)) = self.sheet_when_read.take()
+                {
                     self.sheet_from_library = true;
                     let view = cx.entity();
                     cx.defer(move |cx| {
@@ -345,7 +368,7 @@ impl EvalsView {
             overview,
             self.selected.as_ref(),
             self.now_ms,
-            Self::harnesses(),
+            &self.setup_models,
         );
         self.selected = page.selected().cloned();
         self.page = Some(Rc::new(page));
@@ -392,9 +415,9 @@ impl EvalsView {
         self.select(row.resource_id.clone(), cx);
     }
 
-    /// The harnesses a run offers, in order.
-    const fn harnesses() -> &'static [HarnessId] {
-        EvalRuns::harnesses()
+    /// The harnesses a run offers, in order: Set up evals' choice.
+    fn harnesses(cx: &App) -> Vec<HarnessId> {
+        EvalRuns::harnesses(cx)
     }
 
     /// Whether the selected skill can run now: it has tests and nothing else is running.
@@ -416,9 +439,26 @@ impl EvalsView {
         }
         let (Some(start), Some((runs, _))) = (
             self.selected_card()
-                .and_then(|card| manual_run(card, Self::harnesses())),
+                .and_then(|card| manual_run(card, &Self::harnesses(cx))),
             &self.runs,
         ) else {
+            return;
+        };
+        let runs = runs.clone();
+        if runs.update(cx, |runs, cx| runs.start(start, cx)) {
+            self.notice = None;
+            cx.notify();
+        }
+    }
+
+    /// Finish run: runs only the trials the selected skill's stopped run is missing.
+    pub(super) fn finish_selected_run(&mut self, cx: &mut Context<Self>) {
+        if !self.can_run(cx) {
+            return;
+        }
+        let (Some(start), Some((runs, _))) =
+            (self.selected_card().and_then(finish_run), &self.runs)
+        else {
             return;
         };
         let runs = runs.clone();
@@ -436,7 +476,7 @@ impl EvalsView {
         cx: &mut Context<Self>,
     ) {
         self.notify_finished = Some(resource_id);
-        self.notice = Some(finish_notice(finished).into());
+        self.notice = finish_notice(finished).map(Into::into);
         self.refresh(cx);
     }
 
@@ -460,6 +500,36 @@ impl EvalsView {
             name,
             head: head?,
         })
+    }
+
+    /// Makes Set up evals while evals aren't set up and a Library is open, and drops it once
+    /// they are. The page draws it in place of everything else.
+    pub(super) fn sync_setup(&mut self, cx: &mut Context<Self>) {
+        let needed = self.has_library() && !preference_writer::evals_set_up(cx);
+        if !needed {
+            self.setup = None;
+            return;
+        }
+        if self.setup.is_some() {
+            return;
+        }
+        let handle = self.request_handle.clone();
+        let setup = cx.new(|cx| EvalSetupView::new(handle, cx));
+        let saved = cx.subscribe(&setup, |view, _, event, cx| match event {
+            EvalSetupEvent::Saved => view.setup_saved(cx),
+        });
+        self.setup = Some((setup, saved));
+    }
+
+    /// Evals are set up: the page shows, a sheet the Library's Add eval asked for opens once the
+    /// overview is read, and a check switched on before is written.
+    fn setup_saved(&mut self, cx: &mut Context<Self>) {
+        self.setup = None;
+        if let Some((resource_id, check, on)) = self.check_after_setup.take() {
+            self.select(resource_id, cx);
+            self.set_check(check, on, cx);
+        }
+        self.refresh(cx);
     }
 
     /// More actions → Add eval in the Library: the sheet for `resource_id` opens once the
@@ -686,11 +756,17 @@ impl EvalsView {
 
     /// Turns one of the selected skill's checks on or off. Turning on the before-update check
     /// holds the skill's updates until each is tested; turning it off lets them apply again.
+    /// Switched on before evals are set up, it shows Set up evals and is written after it saves.
     pub(super) fn set_check(&mut self, check: CheckKind, on: CheckSwitch, cx: &mut Context<Self>) {
         let Some(card) = self.selected_card() else {
             return;
         };
         let resource_id = card.resource_id.clone();
+        if on == CheckSwitch::On && !preference_writer::evals_set_up(cx) {
+            self.check_after_setup = Some((resource_id, check, on));
+            cx.notify();
+            return;
+        }
         let mut checks = card.checks.clone();
         match check {
             CheckKind::OnSave => checks.on_save = on,

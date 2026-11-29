@@ -1,5 +1,7 @@
 //! The Evals route: each skill's score, and whether a change made it worse.
 
+mod eval_setup;
+pub(crate) mod eval_setup_view;
 mod eval_sheet;
 #[cfg(test)]
 #[path = "eval_sheet_tests.rs"]

@@ -48,7 +48,8 @@
         "design",
         "api"
       ],
-      "content": "content/api-design.md"
+      "content": "content/api-design.md",
+      "evals": "evals/api-design"
     },
     {
       "kind": "skill",
@@ -127,6 +128,9 @@
           "pass"
         ]
       },
+      "kinds": {
+        "ignores-a-python-question": "should-not-load"
+      },
       "harness": "claude-code",
       "model": "haiku",
       "harnessVersion": "2.1.330"
@@ -149,6 +153,9 @@
           "fail",
           "pass"
         ]
+      },
+      "kinds": {
+        "skips-a-css-question": "should-not-load"
       },
       "harness": "claude-code",
       "model": "haiku",
@@ -172,6 +179,9 @@
       "harness": "codex",
       "model": "gpt-5",
       "harnessVersion": "0.144.5",
+      "kinds": {
+        "skips-a-css-question": "should-not-load"
+      },
       "cases": {
         "writes-from-staged-changes": [
           "pass",
@@ -189,6 +199,38 @@
           "pass"
         ]
       }
+    },
+    {
+      "resource": "API Design",
+      "harness": "claude-code",
+      "model": "haiku",
+      "harnessVersion": "2.1.330",
+      "kinds": {
+        "ignores-a-css-question": "should-not-load",
+        "loads-for-a-rest-api": "should-load"
+      },
+      "cases": {
+        "ignores-a-css-question": [
+          "pass",
+          "pass",
+          "pass"
+        ],
+        "loads-for-a-rest-api": [
+          "pass",
+          "fail",
+          "pass"
+        ],
+        "reviews-a-library-api": [
+          "pass",
+          "pass",
+          "pass",
+          "pass",
+          "pass",
+          "pass",
+          "pass"
+        ]
+      },
+      "interruptedAfter": 7
     }
   ]
 }

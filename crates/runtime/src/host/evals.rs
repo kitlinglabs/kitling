@@ -65,6 +65,7 @@ use super::{Access, Handled, Host, HostError, admit};
 use crate::agent_runs::{AgentRun, RunProgress};
 use crate::agent_spend::{self, SpendEstimate};
 use crate::evals::{EvalError, EvalRunPlan, SkippedHarness};
+use crate::preferences::eval_setup::EvalSetup;
 use crate::scheduling::eval_lane::{EvalLaneRefusal, RunningRun};
 
 /// Bytes of transcript around a failure that a detailed result carries per failing trial.
@@ -114,12 +115,49 @@ fn harness_name(harness: HarnessId) -> &'static str {
     harnesses::spec::display_name(harness)
 }
 
-/// Every harness that runs trials, in the built-in order.
-fn trial_harnesses() -> Vec<HarnessId> {
-    HarnessId::BUILT_IN
-        .into_iter()
-        .filter(|harness| harnesses::spec::spec(*harness).headless.is_some())
-        .collect()
+/// What a draft or run before Set up evals is refused with.
+pub const NOT_SET_UP: &str = "Set up evals in Kitling first: the user chooses the AI harnesses \
+    evals run in and a model for each, in Kitling → Evals";
+
+/// Refuses a run that asks for harnesses Set up evals didn't choose, naming them.
+fn refuse_not_set_up(requested: &[HarnessId], setup: &EvalSetup) -> Result<(), HostError> {
+    let missing: Vec<&str> = requested
+        .iter()
+        .filter(|harness| setup.model_for(**harness).is_none())
+        .map(|harness| harness_name(*harness))
+        .collect();
+    if missing.is_empty() {
+        return Ok(());
+    }
+    Err(failed(
+        ErrorCode::SetupRequired,
+        format!(
+            "{} isn't set up for evals in Kitling; evals here run in {}. Leave harnesses out to \
+             use those, or ask the user to add it in Kitling → Evals",
+            missing.join(" and "),
+            setup
+                .harnesses()
+                .map(harness_name)
+                .collect::<Vec<_>>()
+                .join(" and ")
+        ),
+    ))
+}
+
+/// The cases a run asks for, with every held-out case, so the verdict always covers them; none
+/// (every case) when it asks for none.
+fn run_cases(requested: &[CaseId], held_out: &[&EvalCase]) -> Vec<CaseId> {
+    if requested.is_empty() {
+        return Vec::new();
+    }
+    let mut cases = requested.to_vec();
+    cases.extend(
+        held_out
+            .iter()
+            .map(|case| case.id.clone())
+            .filter(|id| !requested.contains(id)),
+    );
+    cases
 }
 
 /// Passes out of tries: "2 of 3".
@@ -406,6 +444,11 @@ impl Host {
         })
     }
 
+    /// Set up evals, or the refusal every draft and run gets before it is saved.
+    fn eval_setup(&self) -> Handled<EvalSetup> {
+        (self.eval_setup)().ok_or_else(|| failed(ErrorCode::SetupRequired, NOT_SET_UP))
+    }
+
     fn eval_error(error: EvalError) -> HostError {
         match error {
             EvalError::Lane(EvalLaneRefusal::Closed) => {
@@ -523,6 +566,8 @@ impl Host {
         actor: &Actor,
     ) -> Handled<Result<Planned, Vec<SkippedHarness>>> {
         let environment = self.environment()?;
+        let setup = self.eval_setup()?;
+        refuse_not_set_up(&run.harnesses, &setup)?;
         let resolved = self.eval_skill(&run.skill, actor)?;
         let published = resolved.head_revision_id.clone();
         let subject = run.revision_id.clone().unwrap_or_else(|| published.clone());
@@ -549,19 +594,7 @@ impl Host {
                 return Err(Self::eval_error(EvalError::UnknownCase(case.clone())));
             }
         }
-        let cases: Vec<CaseId> = if run.cases.is_empty() {
-            Vec::new()
-        } else {
-            // The held-out cases always run, so the verdict always covers them.
-            let mut cases = run.cases.clone();
-            cases.extend(
-                held_out
-                    .iter()
-                    .map(|case| case.id.clone())
-                    .filter(|id| !run.cases.contains(id)),
-            );
-            cases
-        };
+        let cases = run_cases(&run.cases, &held_out);
         let views = suite_views(&files);
         let written_by_agents_alone = held_out.is_empty()
             && suite.cases().iter().all(|case| {
@@ -572,7 +605,7 @@ impl Host {
             head: subject.clone(),
             baseline: (subject != published).then(|| published.clone()),
             harnesses: if run.harnesses.is_empty() {
-                trial_harnesses()
+                setup.harnesses().collect()
             } else {
                 run.harnesses.clone()
             },
@@ -585,11 +618,13 @@ impl Host {
             },
             cases,
             subject: RunSubject::Head,
+            cells: engine::eval_run::RunCells::All,
         };
         let mut plan = match crate::evals::plan_library_with_suite_of(
             &self.runtime,
             &start,
             &published,
+            &setup,
             environment,
         ) {
             Ok(plan) => plan,
@@ -605,9 +640,9 @@ impl Host {
             .per_run
             .usd_cents
             .map(|cents| agent_spend::usd_text(cents.saturating_mul(10_000)));
-        let estimate =
-            agent_spend::estimate(&self.runtime, &resolved.resource_id, plan.first_pass_trials)
-                .map_err(Self::eval_error)?;
+        let estimate = agent_spend::estimate(&self.runtime, &resolved.resource_id, &plan.work)
+            .map(|estimate| SpendEstimate::of(&estimate))
+            .map_err(Self::eval_error)?;
         let mut notes = Vec::new();
         if held_out.is_empty() {
             notes.push(TUNING_ONLY.to_owned());
@@ -650,10 +685,10 @@ impl Host {
                 held_out: planned.held_out,
             },
             trials: planned.plan.request.trials,
-            first_pass_trials: planned.plan.first_pass_trials,
+            first_pass_trials: planned.estimate.trials,
             estimate: EvalEstimateDto {
-                tokens: planned.estimate.tokens(),
-                tokens_per_trial: planned.estimate.tokens_per_trial,
+                tokens: planned.estimate.tokens,
+                tokens_per_trial: planned.estimate.tokens_per_trial(),
                 from_earlier_runs: planned.estimate.from_earlier_runs,
             },
             fits_budget: fits,
@@ -1570,10 +1605,11 @@ impl Host {
 
     fn eval_cases_draft(&self, skill: &str, actor: &Actor) -> Handled<Value> {
         let environment = self.environment()?;
+        let setup = self.eval_setup()?;
         let resolved = self.eval_skill(skill, actor)?;
         let detail = self.read_resource(&resolved.resource_id, actor)?;
         // Claude Code reports no usage for a drafting question, so it counts as one trial.
-        let estimate = SpendEstimate::new(1, None);
+        let estimate = SpendEstimate::at_fallback(1);
         let settings = (self.eval_settings)();
         let now = (self.clock)();
         if is_agent(actor) {
@@ -1589,6 +1625,7 @@ impl Host {
         }
         let drafted = crate::evals::draft_cases(
             environment,
+            setup.drafting_model(),
             &detail.resource.name,
             &detail.resource.description,
             &AtomicBool::new(false),
@@ -1602,7 +1639,7 @@ impl Host {
                 actor,
                 &draft_id,
                 AgentEvalSpend {
-                    tokens: estimate.tokens(),
+                    tokens: estimate.tokens,
                     usd_micros: None,
                 },
                 &now,
@@ -1625,7 +1662,7 @@ impl Host {
                     }),
                 })
                 .collect::<Vec<_>>(),
-            "spent_tokens": estimate.tokens(),
+            "spent_tokens": estimate.tokens,
             "next": "Nothing is saved yet: add the cases worth keeping with eval_suite_save.",
         }))
     }

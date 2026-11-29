@@ -1,0 +1,895 @@
+//! What a run will take before it starts: its trials, judge calls and confirm bound, and its
+//! time and tokens from earlier trials (docs/evals-plan.md, "Estimating time and tokens").
+//!
+//! Each (harness, model, kind of trial) group is estimated from the skill's own measured
+//! trials, else the Library's on the same model, else the Library's on another model of that
+//! harness (and the estimate says which), else the plan's defaults. A group measured fewer than
+//! [`MEASURED_ENOUGH`] times widens to a range; once every group has enough, the estimate is one
+//! figure. Judge calls are not measured (the judge's time and tokens are not recorded), so they
+//! always count at [`DEFAULT_JUDGE`] and [`FALLBACK_TOKENS_PER_TRIAL`]. Confirm trials are an
+//! upper bound on top, counted but not timed.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::num::NonZeroU32;
+use std::time::Duration;
+
+use domain::eval_result::Arm;
+use domain::eval_suite::{CaseId, EvalCase, TrialKind};
+use domain::harness::HarnessId;
+use domain::identifiers::ResourceId;
+
+use crate::eval_checks::{EvalRunStart, RunSubject};
+use crate::eval_run::{EvalCell, RunCells};
+use crate::eval_statistics::CONFIRM_TRIALS;
+
+/// Tokens one trial or judge call is assumed to use when nothing was measured.
+///
+/// That is a short harness session that reads a skill and answers one prompt, with its system
+/// prompt and tool definitions. Deliberately high, so a first run errs towards asking the user.
+pub const FALLBACK_TOKENS_PER_TRIAL: u64 = 30_000;
+
+/// Measured trials a group needs before its estimate is one figure instead of a range.
+pub const MEASURED_ENOUGH: u32 = 10;
+
+/// A should-load trial's assumed time.
+pub const DEFAULT_SHOULD_LOAD: Duration = Duration::from_secs(15);
+/// A shouldn't-load trial's assumed time.
+pub const DEFAULT_SHOULD_NOT_LOAD: Duration = Duration::from_secs(20);
+/// A task trial's assumed time.
+pub const DEFAULT_TASK: Duration = Duration::from_secs(120);
+/// One judge call's assumed time.
+pub const DEFAULT_JUDGE: Duration = Duration::from_secs(15);
+
+/// The assumed time of a trial of `kind` when nothing was measured.
+#[must_use]
+pub const fn default_duration(kind: TrialKind) -> Duration {
+    match kind {
+        TrialKind::ShouldLoad => DEFAULT_SHOULD_LOAD,
+        TrialKind::ShouldNotLoad => DEFAULT_SHOULD_NOT_LOAD,
+        TrialKind::Task => DEFAULT_TASK,
+    }
+}
+
+/// A case as a run plans it: its kind and how many judge calls each trial makes.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CaseShape {
+    pub id: CaseId,
+    pub kind: TrialKind,
+    pub judge_calls: u32,
+}
+
+impl CaseShape {
+    /// The shape of `case`.
+    #[must_use]
+    pub fn of(case: &EvalCase) -> Self {
+        Self {
+            id: case.id.clone(),
+            kind: TrialKind::of(case),
+            judge_calls: case.judge_calls(),
+        }
+    }
+}
+
+/// The trials one (harness, model, kind) group plans.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlannedGroup {
+    pub harness: HarnessId,
+    /// The model the harness runs on; `None` when it runs on its own default.
+    pub model: Option<String>,
+    pub kind: TrialKind,
+    pub trials: u32,
+    /// Judge calls those trials make.
+    pub judge_calls: u32,
+}
+
+/// Everything a run plans, counted: what the estimate is made of.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct PlannedWork {
+    pub groups: Vec<PlannedGroup>,
+    /// Confirm trials a comparison can add for changed cases, at most.
+    pub confirm_up_to: u32,
+}
+
+/// Which arms a run plans: how many versions of the skill, and whether it runs without it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RunArms {
+    /// Versions of the skill: 1, or 2 when the run compares them.
+    pub versions: u32,
+    pub without_skill: WithoutSkill,
+}
+
+/// Whether a run includes the arm without the skill.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WithoutSkill {
+    Runs,
+    Skipped,
+}
+
+impl RunArms {
+    /// The arms of a run of `arms`.
+    #[must_use]
+    pub fn of(arms: &[Arm]) -> Self {
+        Self {
+            versions: count(arms.iter().filter(|arm| !arm.is_no_skill()).count()),
+            without_skill: if arms.iter().any(Arm::is_no_skill) {
+                WithoutSkill::Runs
+            } else {
+                WithoutSkill::Skipped
+            },
+        }
+    }
+
+    /// The arms `start` plans: its head against its baseline, or the waiting update against
+    /// its head, and the run without the skill when it measures uplift.
+    #[must_use]
+    pub fn of_start(start: &EvalRunStart) -> Self {
+        Self {
+            versions: match start.subject {
+                RunSubject::Head => 1 + u32::from(start.baseline.is_some()),
+                RunSubject::IncomingUpdate => 2,
+            },
+            without_skill: if start.uplift {
+                WithoutSkill::Runs
+            } else {
+                WithoutSkill::Skipped
+            },
+        }
+    }
+}
+
+impl PlannedWork {
+    /// What `start` plans on `cases` (the head's), each harness on its model in `models`: the
+    /// same count the runtime plans once every harness probes. A run of only some trials
+    /// ([`RunCells::Only`]) counts those it plans, with no confirm trials.
+    #[must_use]
+    pub fn of_start(
+        start: &EvalRunStart,
+        cases: &[CaseShape],
+        models: &BTreeMap<HarnessId, String>,
+    ) -> Self {
+        let selected: Vec<CaseShape> = cases
+            .iter()
+            .filter(|case| start.cases.is_empty() || start.cases.contains(&case.id))
+            .cloned()
+            .collect();
+        let harnesses: Vec<(HarnessId, Option<String>)> = start
+            .harnesses
+            .iter()
+            .map(|harness| (*harness, models.get(harness).cloned()))
+            .collect();
+        if let RunCells::Only(cells) = &start.cells {
+            return Self::of_cells(&harnesses, &selected, cells);
+        }
+        Self::new(
+            &harnesses,
+            RunArms::of_start(start),
+            &selected,
+            start.trials,
+        )
+    }
+
+    /// The trials of `cells` on `harnesses` (with the model each runs on) and `cases` that a
+    /// plan makes (a trigger case never runs without the skill), one each, with no confirm
+    /// trials: a run of only some trials, such as Finish run.
+    #[must_use]
+    pub fn of_cells(
+        harnesses: &[(HarnessId, Option<String>)],
+        cases: &[CaseShape],
+        cells: &BTreeSet<EvalCell>,
+    ) -> Self {
+        let groups = harnesses
+            .iter()
+            .flat_map(|(harness, model)| {
+                [
+                    TrialKind::ShouldLoad,
+                    TrialKind::ShouldNotLoad,
+                    TrialKind::Task,
+                ]
+                .into_iter()
+                .filter_map(move |kind| {
+                    let (trials, judge_calls) = cells
+                        .iter()
+                        .filter(|cell| cell.harness == *harness)
+                        .filter_map(|cell| {
+                            let case = cases.iter().find(|case| case.id == cell.case_id)?;
+                            let runs = case.kind == TrialKind::Task || !cell.arm.is_no_skill();
+                            (runs && case.kind == kind).then_some(case.judge_calls)
+                        })
+                        .fold((0_u32, 0_u32), |(trials, judged), calls| {
+                            (trials.saturating_add(1), judged.saturating_add(calls))
+                        });
+                    (trials > 0).then(|| PlannedGroup {
+                        harness: *harness,
+                        model: model.clone(),
+                        kind,
+                        trials,
+                        judge_calls,
+                    })
+                })
+            })
+            .collect();
+        Self {
+            groups,
+            confirm_up_to: 0,
+        }
+    }
+
+    /// Counts the first pass of `trials` per case of `cases` in `arms` on each of `harnesses`
+    /// (with the model each runs on), as [`crate::eval_run::plan`] plans it: a trigger case
+    /// never runs without the skill. A run comparing two versions can add up to
+    /// [`CONFIRM_TRIALS`] per case and arm on every harness.
+    #[must_use]
+    pub fn new(
+        harnesses: &[(HarnessId, Option<String>)],
+        arms: RunArms,
+        cases: &[CaseShape],
+        trials: u32,
+    ) -> Self {
+        let revisions = arms.versions;
+        let no_skill = match arms.without_skill {
+            WithoutSkill::Runs => 1,
+            WithoutSkill::Skipped => 0,
+        };
+        // (kind, trials, judge calls) per trial kind, in the order the estimate lists them.
+        let mut per_kind = [
+            (TrialKind::ShouldLoad, 0_u32, 0_u32),
+            (TrialKind::ShouldNotLoad, 0, 0),
+            (TrialKind::Task, 0, 0),
+        ];
+        let mut per_trial_no = 0_u32;
+        for case in cases {
+            let arms_run = match case.kind {
+                TrialKind::Task => revisions.saturating_add(no_skill),
+                TrialKind::ShouldLoad | TrialKind::ShouldNotLoad => revisions,
+            };
+            if let Some(entry) = per_kind.iter_mut().find(|(kind, ..)| *kind == case.kind) {
+                entry.1 = entry.1.saturating_add(arms_run.saturating_mul(trials));
+                entry.2 = entry.2.saturating_add(
+                    arms_run
+                        .saturating_mul(trials)
+                        .saturating_mul(case.judge_calls),
+                );
+            }
+            per_trial_no = per_trial_no.saturating_add(arms_run);
+        }
+        let groups = harnesses
+            .iter()
+            .flat_map(|(harness, model)| {
+                per_kind.iter().filter(|(_, trials, _)| *trials > 0).map(
+                    |&(kind, trials, judge_calls)| PlannedGroup {
+                        harness: *harness,
+                        model: model.clone(),
+                        kind,
+                        trials,
+                        judge_calls,
+                    },
+                )
+            })
+            .collect();
+        let confirm_up_to = if arms.versions >= 2 {
+            per_trial_no
+                .saturating_mul(CONFIRM_TRIALS)
+                .saturating_mul(count(harnesses.len()))
+        } else {
+            0
+        };
+        Self {
+            groups,
+            confirm_up_to,
+        }
+    }
+
+    /// Trials in the first pass.
+    #[must_use]
+    pub fn trials(&self) -> u32 {
+        self.groups
+            .iter()
+            .fold(0, |sum, group| sum.saturating_add(group.trials))
+    }
+
+    /// Judge calls in the first pass.
+    #[must_use]
+    pub fn judge_calls(&self) -> u32 {
+        self.groups
+            .iter()
+            .fold(0, |sum, group| sum.saturating_add(group.judge_calls))
+    }
+
+    /// The harnesses it runs in, in plan order.
+    #[must_use]
+    pub fn harnesses(&self) -> Vec<HarnessId> {
+        let mut harnesses = Vec::new();
+        for group in &self.groups {
+            if !harnesses.contains(&group.harness) {
+                harnesses.push(group.harness);
+            }
+        }
+        harnesses
+    }
+}
+
+fn count(value: usize) -> u32 {
+    u32::try_from(value).unwrap_or(u32::MAX)
+}
+
+/// Measured trials of one group, summed: infrastructure failures are never in them.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct TrialSums {
+    pub trials: u32,
+    pub duration_ms: u64,
+    /// Trials that reported tokens; `tokens` sums theirs.
+    pub token_trials: u32,
+    pub tokens: u64,
+}
+
+impl TrialSums {
+    const fn add(&mut self, other: Self) {
+        self.trials = self.trials.saturating_add(other.trials);
+        self.duration_ms = self.duration_ms.saturating_add(other.duration_ms);
+        self.token_trials = self.token_trials.saturating_add(other.token_trials);
+        self.tokens = self.tokens.saturating_add(other.tokens);
+    }
+
+    fn mean_duration(self) -> Option<Duration> {
+        (self.trials > 0).then(|| Duration::from_millis(self.duration_ms / u64::from(self.trials)))
+    }
+
+    fn mean_tokens(self) -> Option<u64> {
+        (self.token_trials > 0).then(|| self.tokens.div_ceil(u64::from(self.token_trials)))
+    }
+}
+
+/// One skill's measured trials on one (harness, model, kind).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TrialStatsRow {
+    pub resource_id: ResourceId,
+    pub harness: HarnessId,
+    /// The model the trials ran on, as recorded.
+    pub model: String,
+    pub kind: TrialKind,
+    pub sums: TrialSums,
+}
+
+/// Every skill's measured trials, grouped (`ReadEvalTrialStats`).
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct TrialStats {
+    pub rows: Vec<TrialStatsRow>,
+}
+
+impl TrialStats {
+    fn sums(&self, matches: impl Fn(&TrialStatsRow) -> bool) -> TrialSums {
+        let mut sums = TrialSums::default();
+        for row in self.rows.iter().filter(|row| matches(row)) {
+            sums.add(row.sums);
+        }
+        sums
+    }
+
+    /// Where `group` of `resource_id`'s run is estimated from, and from which other model when
+    /// none of its own model's trials were measured.
+    fn source(
+        &self,
+        resource_id: &ResourceId,
+        group: &PlannedGroup,
+    ) -> (TrialSums, Option<String>) {
+        let same = |row: &TrialStatsRow| row.harness == group.harness && row.kind == group.kind;
+        let same_model =
+            |row: &TrialStatsRow| group.model.as_ref().is_none_or(|model| *model == row.model);
+        let skill =
+            self.sums(|row| same(row) && same_model(row) && row.resource_id == *resource_id);
+        if skill.trials >= MEASURED_ENOUGH {
+            return (skill, None);
+        }
+        let library = self.sums(|row| same(row) && same_model(row));
+        if library.trials > 0 {
+            return (library, None);
+        }
+        // Another model of the same harness: the one with the most measured trials.
+        let mut models: BTreeMap<&str, TrialSums> = BTreeMap::new();
+        for row in self.rows.iter().filter(|row| same(row)) {
+            models.entry(&row.model).or_default().add(row.sums);
+        }
+        models
+            .into_iter()
+            .max_by_key(|(model, sums)| (sums.trials, std::cmp::Reverse(*model)))
+            .map_or_else(
+                || (TrialSums::default(), None),
+                |(model, sums)| (sums, Some(model.to_owned())),
+            )
+    }
+}
+
+/// How many workers run trials at once.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Parallelism {
+    /// Trials at once in each harness.
+    pub workers_per_harness: NonZeroU32,
+    pub harnesses: HarnessOrder,
+}
+
+/// Whether a run's harnesses run one after another or side by side.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HarnessOrder {
+    OneAfterAnother,
+    AtOnce,
+}
+
+impl Parallelism {
+    /// One trial at a time, harness after harness: how runs go today.
+    pub const SEQUENTIAL: Self = Self {
+        workers_per_harness: NonZeroU32::MIN,
+        harnesses: HarnessOrder::OneAfterAnother,
+    };
+}
+
+/// A low and a high figure; equal when the estimate is one figure.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Bounds<T> {
+    pub low: T,
+    pub high: T,
+}
+
+/// How much of an estimate was measured.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Measured {
+    /// Every group has [`MEASURED_ENOUGH`] trials: one figure.
+    Enough,
+    /// Some trials were measured, not enough of each group: a range.
+    Range,
+    /// Nothing was measured: the defaults, as a range.
+    None,
+}
+
+/// A harness whose model has no measured trials, estimated from another model's.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ModelBasis {
+    pub harness: HarnessId,
+    /// The model the run uses.
+    pub model: String,
+    /// The model whose trials the estimate used.
+    pub from: String,
+}
+
+/// What a run will take.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RunEstimate {
+    pub trials: u32,
+    pub judge_calls: u32,
+    /// Confirm trials a comparison can add, at most; not in the time or tokens.
+    pub confirm_up_to: u32,
+    pub duration: Bounds<Duration>,
+    pub tokens: Bounds<u64>,
+    pub measured: Measured,
+    /// The first harness estimated from another model, when one was.
+    pub basis: Option<ModelBasis>,
+}
+
+/// Estimates `work`, a run of `resource_id`, from `stats` with `parallelism` workers.
+#[must_use]
+pub fn estimate(
+    work: &PlannedWork,
+    stats: &TrialStats,
+    resource_id: &ResourceId,
+    parallelism: Parallelism,
+) -> RunEstimate {
+    let mut per_harness: BTreeMap<HarnessId, Bounds<Duration>> = BTreeMap::new();
+    let mut tokens = Bounds::<u64>::default();
+    let mut measured_groups = 0_usize;
+    let mut enough_groups = 0_usize;
+    let mut basis = None;
+    for group in &work.groups {
+        let (sums, from) = stats.source(resource_id, group);
+        if sums.trials > 0 {
+            measured_groups += 1;
+        }
+        let enough = sums.trials >= MEASURED_ENOUGH;
+        if enough {
+            enough_groups += 1;
+        }
+        if let (Some(from), Some(model), None) = (from, &group.model, &basis) {
+            basis = Some(ModelBasis {
+                harness: group.harness,
+                model: model.clone(),
+                from,
+            });
+        }
+        let trials = group.trials;
+        let duration = sums
+            .mean_duration()
+            .unwrap_or_else(|| default_duration(group.kind))
+            .saturating_mul(trials);
+        let group_tokens = sums
+            .mean_tokens()
+            .unwrap_or(FALLBACK_TOKENS_PER_TRIAL)
+            .saturating_mul(u64::from(trials));
+        let judges = u64::from(group.judge_calls);
+        let judge_time = DEFAULT_JUDGE.saturating_mul(group.judge_calls);
+        let judge_tokens = FALLBACK_TOKENS_PER_TRIAL.saturating_mul(judges);
+        let widen = |value: Duration| {
+            if enough {
+                value
+            } else {
+                value.saturating_add(value / 2)
+            }
+        };
+        let harness = per_harness.entry(group.harness).or_default();
+        harness.low = harness
+            .low
+            .saturating_add(duration)
+            .saturating_add(judge_time);
+        harness.high = harness
+            .high
+            .saturating_add(widen(duration))
+            .saturating_add(judge_time);
+        tokens.low = tokens
+            .low
+            .saturating_add(group_tokens)
+            .saturating_add(judge_tokens);
+        tokens.high = tokens
+            .high
+            .saturating_add(if enough {
+                group_tokens
+            } else {
+                group_tokens.saturating_add(group_tokens / 2)
+            })
+            .saturating_add(judge_tokens);
+    }
+    let workers = parallelism.workers_per_harness.get();
+    let per_worker = |time: Duration| time / workers;
+    let duration = match parallelism.harnesses {
+        HarnessOrder::OneAfterAnother => {
+            per_harness
+                .values()
+                .fold(Bounds::default(), |sum: Bounds<Duration>, time| Bounds {
+                    low: sum.low.saturating_add(per_worker(time.low)),
+                    high: sum.high.saturating_add(per_worker(time.high)),
+                })
+        }
+        HarnessOrder::AtOnce => {
+            per_harness
+                .values()
+                .fold(Bounds::default(), |longest: Bounds<Duration>, time| {
+                    Bounds {
+                        low: longest.low.max(per_worker(time.low)),
+                        high: longest.high.max(per_worker(time.high)),
+                    }
+                })
+        }
+    };
+    let measured = if !work.groups.is_empty() && enough_groups == work.groups.len() {
+        Measured::Enough
+    } else if measured_groups > 0 {
+        Measured::Range
+    } else {
+        Measured::None
+    };
+    RunEstimate {
+        trials: work.trials(),
+        judge_calls: work.judge_calls(),
+        confirm_up_to: work.confirm_up_to,
+        duration,
+        tokens,
+        measured,
+        basis,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use domain::eval_suite::{CaseKind, CaseSplit, TriggerExpectation};
+    use domain::identifiers::RevisionId;
+
+    fn revision(letter: char) -> Arm {
+        Arm::Revision(
+            RevisionId::try_new(format!("sha256:{}", letter.to_string().repeat(64)))
+                .unwrap_or_else(|error| panic!("{error:?}: valid")),
+        )
+    }
+
+    fn resource(id: &str) -> ResourceId {
+        ResourceId::try_new(id).unwrap_or_else(|error| panic!("{error:?}: valid"))
+    }
+
+    fn shape(index: usize, kind: TrialKind, judge_calls: u32) -> CaseShape {
+        CaseShape {
+            id: CaseId::try_new(format!("case-{index}"))
+                .unwrap_or_else(|error| panic!("{error:?}: valid")),
+            kind,
+            judge_calls,
+        }
+    }
+
+    /// The plan's 13-case eval: 5 should load, 5 shouldn't, 3 judged tasks.
+    fn thirteen() -> Vec<CaseShape> {
+        (0..13)
+            .map(|index| match index {
+                0..5 => shape(index, TrialKind::ShouldLoad, 0),
+                5..10 => shape(index, TrialKind::ShouldNotLoad, 0),
+                _ => shape(index, TrialKind::Task, 1),
+            })
+            .collect()
+    }
+
+    fn on(harnesses: &[HarnessId]) -> Vec<(HarnessId, Option<String>)> {
+        harnesses
+            .iter()
+            .map(|harness| (*harness, Some("sonnet".to_owned())))
+            .collect()
+    }
+
+    fn row(skill: &str, model: &str, kind: TrialKind, trials: u32, seconds: u64) -> TrialStatsRow {
+        TrialStatsRow {
+            resource_id: resource(skill),
+            harness: HarnessId::ClaudeCode,
+            model: model.to_owned(),
+            kind,
+            sums: TrialSums {
+                trials,
+                duration_ms: u64::from(trials) * seconds * 1_000,
+                token_trials: trials,
+                tokens: u64::from(trials) * 1_000,
+            },
+        }
+    }
+
+    fn secs(seconds: u64) -> Duration {
+        Duration::from_secs(seconds)
+    }
+
+    #[test]
+    fn planned_work_counts_every_arm_judge_and_confirm_bound() {
+        // (name, arms, harnesses, trials per case, (trials, judge calls, confirm bound))
+        type Row<'a> = (&'a str, Vec<Arm>, &'a [HarnessId], u32, (u32, u32, u32));
+        let both = [HarnessId::ClaudeCode, HarnessId::Codex];
+        let head = revision('b');
+        let table: [Row<'_>; 4] = [
+            ("quick check", vec![head.clone()], &both[..1], 1, (13, 3, 0)),
+            (
+                "head without a baseline, three trials",
+                vec![head.clone()],
+                &both[..1],
+                3,
+                (39, 9, 0),
+            ),
+            (
+                "with the run without the skill",
+                vec![head.clone(), Arm::NoSkill],
+                &both[..1],
+                3,
+                (48, 18, 0),
+            ),
+            (
+                "baseline, no-skill, both harnesses (the plan's 174 and 54, up to 290 more)",
+                vec![revision('a'), head, Arm::NoSkill],
+                &both,
+                3,
+                (174, 54, 290),
+            ),
+        ];
+        for (name, arms, harnesses, trials, (want_trials, judges, confirm)) in table {
+            let work = PlannedWork::new(&on(harnesses), RunArms::of(&arms), &thirteen(), trials);
+            assert_eq!(
+                (work.trials(), work.judge_calls(), work.confirm_up_to),
+                (want_trials, judges, confirm),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn planned_work_counts_what_the_runner_plans() {
+        let cases: Vec<EvalCase> = thirteen()
+            .iter()
+            .map(|shape| EvalCase {
+                id: shape.id.clone(),
+                prompt: "p".to_owned(),
+                kind: match shape.kind {
+                    TrialKind::ShouldLoad => CaseKind::Trigger {
+                        expect: TriggerExpectation::ShouldLoad,
+                    },
+                    TrialKind::ShouldNotLoad => CaseKind::Trigger {
+                        expect: TriggerExpectation::ShouldNotLoad,
+                    },
+                    TrialKind::Task => CaseKind::Task {
+                        graders: Vec::new(),
+                    },
+                },
+                fixtures: Vec::new(),
+                stand_ins: Vec::new(),
+                split: CaseSplit::Tuning,
+            })
+            .collect();
+        let refs: Vec<&EvalCase> = cases.iter().collect();
+        let shapes: Vec<CaseShape> = cases.iter().map(CaseShape::of).collect();
+        let arms = vec![revision('a'), revision('b'), Arm::NoSkill];
+        let work = PlannedWork::new(
+            &on(&[HarnessId::ClaudeCode, HarnessId::Codex]),
+            RunArms::of(&arms),
+            &shapes,
+            3,
+        );
+        let harnesses = [HarnessId::ClaudeCode, HarnessId::Codex];
+        let all = RunCells::All;
+        let first_pass = crate::eval_run::plan(&harnesses, &arms, &refs, 1, 3, &all);
+        let confirm =
+            crate::eval_run::plan(&harnesses, &arms, &refs, 4, 3 + CONFIRM_TRIALS, &all).len();
+        assert_eq!(work.trials(), count(first_pass.len()));
+        assert_eq!(work.confirm_up_to, count(confirm));
+
+        // Every other planned trial, as Finish run would ask for.
+        let only: BTreeSet<EvalCell> = first_pass
+            .iter()
+            .step_by(2)
+            .map(|trial| trial.cell(&arms, &harnesses))
+            .collect();
+        let Arm::Revision(head) = arms[1].clone() else {
+            panic!("the second arm is a version");
+        };
+        let start = EvalRunStart {
+            resource_id: resource("skill"),
+            head,
+            baseline: None,
+            harnesses: harnesses.to_vec(),
+            uplift: true,
+            trials: 3,
+            trigger: domain::eval_run::EvalTrigger::Manual,
+            cases: Vec::new(),
+            subject: RunSubject::Head,
+            cells: RunCells::Only(only.clone()),
+        };
+        let finishing = PlannedWork::of_start(&start, &shapes, &BTreeMap::new());
+        let planned = crate::eval_run::plan(&harnesses, &arms, &refs, 1, 3, &start.cells);
+        assert_eq!(planned.len(), only.len());
+        assert_eq!(finishing.trials(), count(only.len()));
+        assert_eq!(finishing.confirm_up_to, 0);
+    }
+
+    #[test]
+    fn with_nothing_measured_the_defaults_give_a_range() {
+        let work = PlannedWork::new(
+            &on(&[HarnessId::ClaudeCode]),
+            RunArms::of(&[revision('b')]),
+            &thirteen(),
+            1,
+        );
+        let estimate = estimate(
+            &work,
+            &TrialStats::default(),
+            &resource("skill"),
+            Parallelism::SEQUENTIAL,
+        );
+        // 5 × 15 s + 5 × 20 s + 3 × 120 s, plus 3 judge calls of 15 s; the trials widen by half.
+        assert_eq!(
+            estimate,
+            RunEstimate {
+                trials: 13,
+                judge_calls: 3,
+                confirm_up_to: 0,
+                duration: Bounds {
+                    low: secs(535 + 45),
+                    high: secs(802 + 45) + Duration::from_millis(500),
+                },
+                tokens: Bounds {
+                    low: 16 * FALLBACK_TOKENS_PER_TRIAL,
+                    high: 13 * 45_000 + 3 * FALLBACK_TOKENS_PER_TRIAL,
+                },
+                measured: Measured::None,
+                basis: None,
+            }
+        );
+    }
+
+    #[test]
+    fn ten_measured_trials_make_one_figure() {
+        let work = PlannedWork::new(
+            &on(&[HarnessId::ClaudeCode]),
+            RunArms::of(&[revision('b')]),
+            &[shape(0, TrialKind::ShouldLoad, 0)],
+            2,
+        );
+        let table = [
+            (9, Measured::Range, secs(16), secs(24)),
+            (10, Measured::Enough, secs(16), secs(16)),
+        ];
+        for (trials, measured, low, high) in table {
+            let stats = TrialStats {
+                rows: vec![row("skill", "sonnet", TrialKind::ShouldLoad, trials, 8)],
+            };
+            let estimate = estimate(&work, &stats, &resource("skill"), Parallelism::SEQUENTIAL);
+            assert_eq!(
+                (estimate.measured, estimate.duration),
+                (measured, Bounds { low, high }),
+                "{trials} measured"
+            );
+            assert_eq!(estimate.tokens.low, 2_000, "{trials} measured");
+        }
+    }
+
+    #[test]
+    fn a_skill_without_trials_falls_back_to_the_library_then_another_model() {
+        let work = PlannedWork::new(
+            &on(&[HarnessId::ClaudeCode]),
+            RunArms::of(&[revision('b')]),
+            &[shape(0, TrialKind::Task, 0)],
+            1,
+        );
+        let table = [
+            (
+                "the Library's trials on the same model",
+                vec![
+                    row("other", "sonnet", TrialKind::Task, 4, 60),
+                    row("other", "opus", TrialKind::Task, 40, 90),
+                ],
+                secs(60),
+                None,
+            ),
+            (
+                "another model's, said so",
+                vec![
+                    row("other", "opus", TrialKind::Task, 40, 90),
+                    row("other", "haiku", TrialKind::Task, 2, 30),
+                ],
+                secs(90),
+                Some(ModelBasis {
+                    harness: HarnessId::ClaudeCode,
+                    model: "sonnet".to_owned(),
+                    from: "opus".to_owned(),
+                }),
+            ),
+            (
+                "the skill's own once it has enough",
+                vec![
+                    row("skill", "sonnet", TrialKind::Task, 10, 100),
+                    row("other", "sonnet", TrialKind::Task, 90, 10),
+                ],
+                secs(100),
+                None,
+            ),
+        ];
+        for (name, rows, low, basis) in table {
+            let estimate = estimate(
+                &work,
+                &TrialStats { rows },
+                &resource("skill"),
+                Parallelism::SEQUENTIAL,
+            );
+            assert_eq!(
+                (estimate.duration.low, estimate.basis),
+                (low, basis),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn harnesses_at_once_take_the_longest_harness() {
+        let work = PlannedWork::new(
+            &on(&[HarnessId::ClaudeCode, HarnessId::Codex]),
+            RunArms::of(&[revision('b')]),
+            &[shape(0, TrialKind::ShouldLoad, 0)],
+            4,
+        );
+        let table = [
+            (Parallelism::SEQUENTIAL, secs(120)),
+            (
+                Parallelism {
+                    workers_per_harness: NonZeroU32::MIN,
+                    harnesses: HarnessOrder::AtOnce,
+                },
+                secs(60),
+            ),
+            (
+                Parallelism {
+                    workers_per_harness: NonZeroU32::new(2).unwrap_or(NonZeroU32::MIN),
+                    harnesses: HarnessOrder::AtOnce,
+                },
+                secs(30),
+            ),
+        ];
+        for (parallelism, low) in table {
+            let estimate = estimate(&work, &TrialStats::default(), &resource("s"), parallelism);
+            assert_eq!(estimate.duration.low, low, "{parallelism:?}");
+        }
+    }
+}

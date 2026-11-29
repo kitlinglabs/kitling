@@ -62,13 +62,26 @@ string_enum!(EvalTrigger {
     Agent => "agent",
 });
 
-// How a run ended. `Failed`: no trial could run (no harness, or every trial an infrastructure
-// failure).
+// How a run ended, or that it hasn't. `Running`: recorded at its start, its trials stored as
+// each ends. `Interrupted`: still `Running` when the app that ran it quit or crashed, found the
+// next time the Library's runs are read. `Failed`: no trial could run (no harness, or every
+// trial an infrastructure failure).
 string_enum!(EvalRunStatus {
+    Running => "running",
     Done => "done",
     Cancelled => "cancelled",
     Failed => "failed",
+    Interrupted => "interrupted",
 });
+
+impl EvalRunStatus {
+    /// Whether the run stopped before its plan was done: cancelled by the person or
+    /// interrupted by a quit or crash. Its finished trials count; the rest are missing.
+    #[must_use]
+    pub const fn is_stopped(self) -> bool {
+        matches!(self, Self::Cancelled | Self::Interrupted)
+    }
+}
 
 // What one step of a try was, as the try viewer lists it.
 string_enum!(TryStepKind {
@@ -118,9 +131,11 @@ mod tests {
             assert_eq!(EvalTrigger::from_wire(word), Some(trigger));
         }
         let statuses = [
+            (EvalRunStatus::Running, "running"),
             (EvalRunStatus::Done, "done"),
             (EvalRunStatus::Cancelled, "cancelled"),
             (EvalRunStatus::Failed, "failed"),
+            (EvalRunStatus::Interrupted, "interrupted"),
         ];
         for (status, word) in statuses {
             assert_eq!(status.wire_value(), word);
