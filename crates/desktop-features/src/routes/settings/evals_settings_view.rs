@@ -22,7 +22,7 @@ use gpui_component::{
     menu::{DropdownMenu as _, PopupMenuItem},
     v_flex,
 };
-use runtime::preferences::eval_setup::TrialsAtOnce;
+use runtime::preferences::eval_setup::{EvalSetup, TrialsAtOnce};
 
 use super::evals_settings::{
     self as copy, format_run_tokens, parse_run_tokens, settings_setup, trials_at_once_choices,
@@ -58,8 +58,8 @@ impl EvalsSettingsView {
             setup,
             trials_at_once: saved
                 .as_ref()
-                .map_or(TrialsAtOnce::ONE, |setup| setup.trials_at_once()),
-            budget: saved.as_ref().and_then(|setup| setup.run_token_budget()),
+                .map_or(TrialsAtOnce::ONE, EvalSetup::trials_at_once),
+            budget: saved.as_ref().and_then(EvalSetup::run_token_budget),
             budget_field: None,
             budget_problem: None,
             subscriptions: vec![changed],
@@ -68,7 +68,7 @@ impl EvalsSettingsView {
 
     /// Saves what the page holds now; while the form can't make a setup (nothing ticked, a
     /// model missing), it shows why and saves nothing.
-    fn save(&mut self, cx: &mut Context<Self>) {
+    fn save(&self, cx: &mut Context<Self>) {
         let (chosen, listed) = {
             let setup = self.setup.read(cx);
             (setup.chosen(cx), setup.listed())

@@ -828,7 +828,7 @@ fn a_usage_limit_pauses_the_run_and_runs_the_refused_trial_again()
         harness: HarnessId::ClaudeCode,
         resumes_at_ms: 1_800_000_000_000,
     };
-    assert_eq!(waits.waited(), [pause.clone()]);
+    assert_eq!(waits.waited(), std::slice::from_ref(&pause));
     assert_eq!(
         noted,
         [

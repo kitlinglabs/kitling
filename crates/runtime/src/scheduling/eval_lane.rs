@@ -50,7 +50,7 @@ pub struct RunningRun {
 }
 
 impl RunningRun {
-    fn new(run_id: EvalRunId, label: RunLabel) -> Self {
+    const fn new(run_id: EvalRunId, label: RunLabel) -> Self {
         Self {
             run_id,
             label,

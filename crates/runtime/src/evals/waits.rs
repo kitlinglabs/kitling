@@ -1,7 +1,8 @@
-//! How a run waits out a pause (docs/evals-plan.md, Engine: time 5, E7): until a usage limit
-//! resets, until a signed-out harness is signed in again (checked at a slow interval), or until
-//! the run's token budget is raised past what it used. The clock, the sleep and the sign-in
-//! check are seams, so tests wait out hours at once.
+//! How a run waits out a pause (docs/evals-plan.md, Engine: time 5, E7).
+//!
+//! Until a usage limit resets, until a signed-out harness is signed in again (checked at a slow
+//! interval), or until the run's token budget is raised past what it used. The clock, the sleep
+//! and the sign-in check are seams, so tests wait out hours at once.
 
 use std::num::NonZeroU64;
 use std::sync::Arc;
@@ -18,7 +19,7 @@ use harnesses::trial::Env;
 /// noticed within this.
 pub const WAIT_POLL: Duration = Duration::from_secs(1);
 /// How often a run paused on a sign-out asks the harness whether it is signed in again.
-pub const SIGN_IN_CHECK_EVERY: Duration = Duration::from_secs(2 * 60);
+pub const SIGN_IN_CHECK_EVERY: Duration = Duration::from_mins(2);
 
 /// A run's token budget, shared with whoever may raise it while the run waits (Settings ›
 /// Evals). Clones share the value.

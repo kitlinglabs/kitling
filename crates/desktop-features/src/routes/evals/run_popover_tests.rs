@@ -218,7 +218,19 @@ fn the_popover_reads_its_rows_and_runs_what_they_say() {
         },
         "v6 and v5 twice, the tasks without the skill twice"
     );
+}
 
+/// A quick check of the failed cases runs those alone on the head; with no harness ticked,
+/// the run can't start and says why.
+#[test]
+fn the_popover_runs_only_the_cases_chosen_and_needs_a_harness() {
+    let models = setup(&[
+        (HarnessId::ClaudeCode, "sonnet"),
+        (HarnessId::Codex, "gpt-5"),
+    ]);
+    let offered: Vec<HarnessId> = models.harnesses();
+    let mut tested = card(summary(Some(86), None, Vec::new()), true);
+    tested.models.pin(HarnessId::ClaudeCode, "sonnet");
     tested.failed_cases = vec![case_id("task-1")];
     tested.changed_cases = vec![case_id("task-0"), case_id("task-1")];
     let mut choices = RunChoices::opening(&tested, &offered);
@@ -561,7 +573,7 @@ fn a_run_asked_for_while_another_goes_queues() {
     let choices = RunChoices::opening(&tested, &offered);
     let ahead = QueueAhead {
         after: "api-design".to_owned(),
-        wait: Some(std::time::Duration::from_secs(6 * 60)),
+        wait: Some(std::time::Duration::from_mins(6)),
     };
     let popover = run_popover(
         &tested,

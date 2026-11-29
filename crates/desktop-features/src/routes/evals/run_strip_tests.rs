@@ -170,7 +170,7 @@ pub(in crate::routes::evals) fn shown(
     card: &EvalSkillCard,
     live: desktop_app::eval_runs::LiveRun,
     trigger: domain::eval_run::EvalTrigger,
-    cx: &mut gpui::TestAppContext,
+    cx: &gpui::TestAppContext,
 ) -> gpui::Entity<desktop_app::eval_runs::EvalRuns> {
     use gpui::AppContext as _;
     let library: std::rc::Rc<dyn desktop_app::eval_runs::EvalLibrary> = std::rc::Rc::new(

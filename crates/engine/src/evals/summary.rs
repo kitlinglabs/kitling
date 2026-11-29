@@ -390,18 +390,7 @@ pub struct ChangeCounts {
 /// Summarises a skill's latest runs.
 #[must_use]
 pub fn summarize(input: &SummaryInput) -> EvalSummary {
-    let graded = input
-        .runs
-        .iter()
-        .flat_map(|run| run.current.cases.values())
-        .any(|counts| counts.tries() > 0);
-    let quick_check = graded
-        && input.runs.iter().all(|run| {
-            run.current
-                .cases
-                .values()
-                .all(|counts| counts.tries() + counts.infrastructure() <= 1)
-        });
+    let quick_check = quick_check(&input.runs);
     let head = pooled_by_measure(
         input
             .runs
@@ -414,21 +403,7 @@ pub fn summarize(input: &SummaryInput) -> EvalSummary {
         .map(|(score, from)| Scored { score, from });
     let current_score = scored.map(|scored| scored.score);
 
-    let mut not_comparable = None;
-    let comparable_runs: Vec<&HarnessRun> = input
-        .runs
-        .iter()
-        .filter(|run| match &run.baseline {
-            Some((key, _)) => match comparable(key, &run.key) {
-                Ok(()) => true,
-                Err(reason) => {
-                    not_comparable.get_or_insert(reason);
-                    false
-                }
-            },
-            None => false,
-        })
-        .collect();
+    let (comparable_runs, not_comparable) = comparable_runs(&input.runs);
 
     let mut cases = Vec::new();
     let mut paired: BTreeMap<Measure, Vec<PairedCase>> = BTreeMap::new();
@@ -477,30 +452,8 @@ pub fn summarize(input: &SummaryInput) -> EvalSummary {
     }
 
     let compared = !comparable_runs.is_empty();
-    let measures: Vec<MeasureSummary> = Measure::ALL
-        .into_iter()
-        .zip([head.0, head.1])
-        .filter_map(|(measure, rate)| {
-            let changes = paired.get(&measure).map_or(&[][..], Vec::as_slice);
-            Some(MeasureSummary {
-                measure,
-                head: rate?,
-                baseline: PassRate::pooled(changes.iter().map(|pair| pair.baseline)),
-                change: compared.then(|| decide_measure(changes, input.initial_trials)),
-            })
-        })
-        .collect();
-    let baseline_score = compared
-        .then(|| {
-            let rate = |measure| {
-                measures
-                    .iter()
-                    .find(|summary| summary.measure == measure)
-                    .and_then(|summary| summary.baseline)
-            };
-            score(rate(Measure::Triggers), rate(Measure::Task)).map(|(score, _)| score)
-        })
-        .flatten();
+    let measures = measure_summaries(head, &paired, compared, input.initial_trials);
+    let baseline_score = compared.then(|| baseline_score(&measures)).flatten();
 
     let comparison = if compared {
         let cost = match (current_score, baseline_score) {
@@ -516,26 +469,7 @@ pub fn summarize(input: &SummaryInput) -> EvalSummary {
         not_comparable.map_or(Comparison::NoBaseline, Comparison::NotComparable)
     };
 
-    // Uplift compares the same task cases with and without the skill; trigger cases never run
-    // in the no-skill arm.
-    let (with_tasks, without_tasks): (Vec<CaseCounts>, Vec<CaseCounts>) = input
-        .runs
-        .iter()
-        .filter_map(|run| Some((run, run.without_skill.as_ref()?)))
-        .flat_map(|(run, without)| {
-            without
-                .cases
-                .iter()
-                .filter_map(|(case_id, counts)| Some((*run.current.cases.get(case_id)?, *counts)))
-        })
-        .unzip();
-    let uplift = match (
-        PassRate::pooled(with_tasks),
-        PassRate::pooled(without_tasks),
-    ) {
-        (Some(with), Some(without)) => Some(Uplift::of(with.pct(), without.pct())),
-        _ => None,
-    };
+    let uplift = uplift(&input.runs);
 
     EvalSummary {
         quality_pct: quality_pct(&input.quality),
@@ -549,14 +483,109 @@ pub fn summarize(input: &SummaryInput) -> EvalSummary {
         measures,
         infrastructure_failures,
         judge_undecided,
-        unfinished: (unfinished > 0).then_some(UnfinishedTrials {
-            count: unfinished,
-            how: if stopped > 0 {
-                HowUnfinished::Stopped
-            } else {
-                HowUnfinished::TimedOut
+        unfinished: unfinished_trials(unfinished, stopped),
+    }
+}
+
+/// The runs whose baseline compares with them, and why the first that doesn't, doesn't.
+fn comparable_runs(runs: &[HarnessRun]) -> (Vec<&HarnessRun>, Option<NotComparable>) {
+    let mut not_comparable = None;
+    let comparable_runs = runs
+        .iter()
+        .filter(|run| match &run.baseline {
+            Some((key, _)) => match comparable(key, &run.key) {
+                Ok(()) => true,
+                Err(reason) => {
+                    not_comparable.get_or_insert(reason);
+                    false
+                }
             },
-        }),
+            None => false,
+        })
+        .collect();
+    (comparable_runs, not_comparable)
+}
+
+/// `unfinished` trials, stopped when any of them (`stopped`) was, else timed out.
+fn unfinished_trials(unfinished: u32, stopped: u32) -> Option<UnfinishedTrials> {
+    (unfinished > 0).then_some(UnfinishedTrials {
+        count: unfinished,
+        how: if stopped > 0 {
+            HowUnfinished::Stopped
+        } else {
+            HowUnfinished::TimedOut
+        },
+    })
+}
+
+/// Whether `runs` graded something and every case ran one trial at most: a quick check, which
+/// shows no score.
+fn quick_check(runs: &[HarnessRun]) -> bool {
+    let graded = runs
+        .iter()
+        .flat_map(|run| run.current.cases.values())
+        .any(|counts| counts.tries() > 0);
+    graded
+        && runs.iter().all(|run| {
+            run.current
+                .cases
+                .values()
+                .all(|counts| counts.tries() + counts.infrastructure() <= 1)
+        })
+}
+
+/// Each measure the head has a rate for (`head`, Triggers then Task), with its baseline pooled
+/// from the `paired` cases and, when `compared`, its decided change.
+fn measure_summaries(
+    head: (Option<PassRate>, Option<PassRate>),
+    paired: &BTreeMap<Measure, Vec<PairedCase>>,
+    compared: bool,
+    initial_trials: u32,
+) -> Vec<MeasureSummary> {
+    Measure::ALL
+        .into_iter()
+        .zip(<[Option<PassRate>; 2]>::from(head))
+        .filter_map(|(measure, rate)| {
+            let changes = paired.get(&measure).map_or(&[][..], Vec::as_slice);
+            Some(MeasureSummary {
+                measure,
+                head: rate?,
+                baseline: PassRate::pooled(changes.iter().map(|pair| pair.baseline)),
+                change: compared.then(|| decide_measure(changes, initial_trials)),
+            })
+        })
+        .collect()
+}
+
+/// The baseline's score from its pooled rates in `measures`.
+fn baseline_score(measures: &[MeasureSummary]) -> Option<u32> {
+    let rate = |measure| {
+        measures
+            .iter()
+            .find(|summary| summary.measure == measure)
+            .and_then(|summary| summary.baseline)
+    };
+    score(rate(Measure::Triggers), rate(Measure::Task)).map(|(score, _)| score)
+}
+
+/// What the skill adds: the same task cases with and without it. Trigger cases never run in
+/// the no-skill arm.
+fn uplift(runs: &[HarnessRun]) -> Option<Uplift> {
+    let (with_tasks, without_tasks): (Vec<CaseCounts>, Vec<CaseCounts>) =
+        runs.iter()
+            .filter_map(|run| Some((run, run.without_skill.as_ref()?)))
+            .flat_map(|(run, without)| {
+                without.cases.iter().filter_map(|(case_id, counts)| {
+                    Some((*run.current.cases.get(case_id)?, *counts))
+                })
+            })
+            .unzip();
+    match (
+        PassRate::pooled(with_tasks),
+        PassRate::pooled(without_tasks),
+    ) {
+        (Some(with), Some(without)) => Some(Uplift::of(with.pct(), without.pct())),
+        _ => None,
     }
 }
 

@@ -8,37 +8,49 @@ harness they use. The wireframe is the Kitling Evals wireframe artifact, page "S
 Usage answers what a skill costs. Evals answers whether it still works. The two meet at the trim
 flow: an eval is how a person proves that a shorter description still triggers.
 
-## Status (2026-11-22)
+## Status (2026-11-29)
 
-Built and tested: Phase 0, Phase 1, Phase 2 (Claude Code and Codex, trigger and task cases), the statistics,
-score and verdicts of Phase 3, the Phase 4 graders, stand-ins and the no-skill arm, and the
-`kitling eval <folder>` command and `EvalResultV1` results files of Phase 8. The desktop has
-`Route::Evals` (⌘6, View > Evals, sidebar): the list grouped by Needs you / Tested / Not tested
-yet, the inspector, and Run / Stop (⌘R, ⌘.), which runs the head against the version before.
-The Add eval sheet is built: with no skill having an eval the page is a picker of the skills
-without one (also the list header's Add eval popover, the inspector's Add eval / Edit eval, and a
-skill's More actions → Add eval / Edit eval in the Library); the sheet drafts cases from the
-skill's `SKILL.md` and invocation policy with Claude Code (`runtime::evals::draft_cases`, run by
-`desktop_app::eval_drafts` on a thread of its own; the verify sandbox answers fixed cases), with
-the elapsed time and Write your own cases while it drafts, or opens the cases a skill has, in one
-list (Should load the skill / Shouldn't load it / Tasks), and Save writes them as a new version
-(`SaveEvalSuite`). A task takes one model-judged "Passes when" sentence (Save refuses an empty
-one) and drafted tasks bring their files and file checks; a saved task with other graders keeps
-them as written.
+Built and tested: Phases 0 to 5, model judges from Phase 7, the `kitling eval <folder>` command
+and `EvalResultV1` results files of Phase 8, and all of
+[Faster, cheaper runs people can trust](#next-faster-cheaper-runs-people-can-trust-built-2026-11-29)
+(wireframes E1-E13). The desktop has `Route::Evals` (⌘6, View > Evals, sidebar): Set up evals
+before anything is drafted or run; the picker with Suggested skills; the Add eval sheet, which
+drafts cases from the skill's `SKILL.md` and invocation policy in one list (Should load the skill /
+Shouldn't load it / Tasks with their files and checks) and saves them, with the eval's models, as
+a new version; the Run popover (⌘R) with quick check or standard, cases, harnesses and models, the
+estimate, Up to date and Queue; live runs across harnesses in parallel with time left; pauses on
+usage limits, sign-out and the token budget; stopped runs with Finish run; quick-check and
+standard results (Triggers and Task, score half each); automatic runs after each save and before
+updates apply; and Settings › Evals.
 
-Changed from the plan: storage changed `schema.sql` in place (no migration before the first
-release); Claude Code trials keep the user's configuration folder and isolate by flags, because
-its Keychain login is keyed by that folder; the no-skill arm runs task cases only.
+Changed from the plan:
 
-Not built yet: in the Add eval sheet, Import CSV or evals.json, pinned models, the held-out
-split, and graders other than one judged sentence per new task; the try viewer, the By harness grid, the Compare with menu,
-the finish notification, checks on save and before an update (Phase 5), Pi and ACP harnesses
-(Phase 6), judges (Phase 7), committed `Repository` results in the app (Phase 8), and the
-`vision.md` sentence, which is the product decision named under Open questions.
+- Storage changed `schema.sql` in place (no migration before the first release).
+- Claude Code trials keep the user's configuration folder and isolate by flags, because its
+  Keychain login is keyed by that folder. The no-skill arm runs task cases only.
+- The run strip's trial count runs across the whole run, confirm and tie-break trials included
+  ("Confirming 2 changed cases · 15 of 18 trials"); it never restarts at 1.
+- Each measure is decided with an exact two-sided sign test over cases paired by case (alpha
+  0.05), so a measure needs at least 6 compared cases before it can read Worse or Better. Checks
+  therefore also hold an update when a measure moved down but is too close to call (see
+  [Checks](#checks-on-save-and-before-an-update)).
+- Checks on save and before an update run their regression cases as a quick check and keep the
+  baseline (normally reused), so they can still find a regression.
+- An unknown model is found on the first trial, not before the run: Claude Code has no command
+  that lists its models. Claude Code's message was observed; Codex's wasn't (its login was revoked
+  on the build machine), so a Codex unknown model reads as a harness error on each trial.
+- Usage limits: Claude Code's message and reset time (`rate_limit_event`) and Codex's "try again
+  at" time come from the harness binaries' strings; neither was hit live. The phrases are spec data
+  (`limit_errors`). Codex reports tokens only when its turn completes, so a Codex trigger trial
+  stopped early records none.
+- The trigger turn cap of 2 (`turn_args`) is not yet measured against a real Claude Code.
+- Models seen in Usage come from Claude Code, Codex and Pi sessions; Cursor's records hold no
+  model, and OpenCode's aren't read.
 
-Next: [Faster, cheaper runs people can trust](#next-faster-cheaper-runs-people-can-trust-proposed-2026-11-28)
-(proposed 2026-11-28) plans the engine and the desktop changes together, because how long a run
-takes decides how Kitling talks about it.
+Not built yet: Import CSV or evals.json in the sheet, the held-out split in the sheet, Pi and ACP
+harnesses (Phase 6), the description-improvement assistant (Phase 7), committed `Repository`
+results in the app (Phase 8), and the `vision.md` sentence, which is the product decision named
+under Open questions.
 
 ## Decisions
 
@@ -58,9 +70,10 @@ takes decides how Kitling talks about it.
   evals on Discover listings may come later (see [Later](#later)).
 
 - **A score out of 100, built from parts the user can open** (inspired by Tessl's skill cards;
-  see [Scoring](#scoring)). Score = 70% Impact + 30% Quality. Security sits beside it as
+  see [Scoring](#scoring)). Score = 50% Triggers + 50% Task (changed 2026-11-28 from 70% Impact +
+  30% Quality, which is now advice). Security sits beside it as
   None / Low / Medium / High and is never averaged in. Each version gets a score, so "did it get
-  worse" reads as "v6 scores 86. v5 scored 97." The measures below feed Impact, and a failure is
+  worse" reads as "v6 scores 86. v5 scored 97." The measures below feed the score, and a failure is
   always named by its measure ("Claude Code didn't use the skill in 7 of 8 tries"):
 
   | Measure | Question | Grader |
@@ -752,8 +765,9 @@ cases**, the ones the previous Revision passed every time, so they're cheaper th
   The later "Similar to" work links two skills to a trigger comparison (`docs/usage-plan.md`,
   Later).
 - **Copy:**
-  - The score is a whole number out of 100. Its parts are Quality and Impact as percentages,
-    Uplift as "2.4× with the skill", and Security as a word.
+  - The score is a whole number out of 100. Its parts are Triggers and Task as counts ("27 of 30
+    right", "8 of 9 trials"), Uplift as "2.4× with the skill", Quality as checks, and Security as
+    a word.
   - Use the AI labs' eval vocabulary, as `claude plugin eval` and Anthropic's eval guides do: a
     skill has an **eval**, made of **cases**, each checked by **graders**; a run is made of
     **trials**. Never "test" or "try" for these (decided 2026-11-23; earlier sections of this
@@ -763,10 +777,11 @@ cases**, the ones the previous Revision passed every time, so they're cheaper th
   - Harness marks always sit beside the harness name (DESIGN.md, Harness marks).
   - The accent is used only for what to act on.
 
-## Next: faster, cheaper runs people can trust (proposed 2026-11-28)
+## Next: faster, cheaper runs people can trust (built 2026-11-29)
 
-Proposed, not built. Where this section and an earlier one disagree, this one is the plan, and
-the earlier one describes what is built until this lands. Code references are as of 2026-11-28.
+Proposed 2026-11-28 and built 2026-11-29; [Status](#status-2026-11-29) lists where the build
+differs. Where this section and an earlier one disagree, this one describes what is built. Code
+references in "Why" are as of 2026-11-28, before the change.
 Wireframes: [design/evals/wireframes.html](../design/evals/wireframes.html) (screens E1–E13); the
 mockups below name the screen each one became.
 
@@ -844,8 +859,8 @@ The results mislead too:
 6. **The score is Triggers and Task, half each (decided 2026-11-28).** `round(0.5 × Triggers +
    0.5 × Task)`, each a pass rate. The tile stays for scanning the list, and the page shows both
    numbers under it, with uplift beside Task. Quality leaves the score and is shown as advice with
-   its checks. An eval with only one kind of case scores on that kind and says so. Once built,
-   this replaces `0.7 × Impact + 0.3 × Quality` in [Scoring](#scoring).
+   its checks. An eval with only one kind of case scores on that kind and says so. This replaced
+   `0.7 × Impact + 0.3 × Quality` in [Scoring](#scoring).
 7. **Adaptive trials, fixed in advance:** a quick check is 1 trial per case of the head only, with
    no baseline and no no-skill arm. Standard is 2 trials, plus a third where the two disagree.
    Confirm trials run only where the measure's decision can still flip. A first eval starts with

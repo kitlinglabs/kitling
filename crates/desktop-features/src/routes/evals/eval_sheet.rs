@@ -26,7 +26,7 @@ use runtime::harness_catalog::display_name;
 use runtime::preferences::eval_setup::EvalModel;
 
 use super::eval_setup::{ModelSlot, SetupProblem};
-use super::evals_presenters::{duration_range, trials};
+use super::evals_presenters::{about_duration, trials};
 
 pub(super) const DRAFTED: &str = "Drafted from SKILL.md. Edit or remove any before saving.";
 pub(super) const READING: &str = "Reading the skill…";
@@ -151,7 +151,8 @@ fn case_name(section: CaseSection, position: usize) -> String {
     }
 }
 
-fn capitalised(text: &str) -> String {
+/// `text` with its first letter in upper case.
+pub(super) fn capitalised(text: &str) -> String {
     let mut chars = text.chars();
     chars.next().map_or_else(String::new, |first| {
         first.to_uppercase().chain(chars).collect()
@@ -884,9 +885,9 @@ impl SheetModels {
             .collect::<Vec<_>>()
             .join(" · ");
         Some(format!(
-            "{} · about {} · {runs_on}",
+            "{} · {} · {runs_on}",
             trials(estimate.trials),
-            duration_range(estimate.duration.low, estimate.duration.high)
+            about_duration(estimate.duration.low, estimate.duration.high)
         ))
     }
 }

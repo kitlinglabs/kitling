@@ -496,7 +496,7 @@ impl EvalRuns {
         runs
     }
 
-    fn next_key(&mut self) -> u64 {
+    const fn next_key(&mut self) -> u64 {
         let key = self.next_key;
         self.next_key += 1;
         key
@@ -735,6 +735,34 @@ impl EvalRuns {
         }
     }
 
+    /// Shows `event` of the run `key` as it happens; the run's task reads its end
+    /// ([`EvalRunEvent::Finished`]) itself.
+    fn on_event(&mut self, key: u64, event: EvalRunEvent, cx: &mut Context<Self>) {
+        match event {
+            EvalRunEvent::TrialStarted {
+                number,
+                total,
+                harness,
+                case_id,
+            } => {
+                let progress = TrialProgress {
+                    number,
+                    total,
+                    harness,
+                    case_id,
+                };
+                self.on_progress(key, progress, cx);
+            }
+            EvalRunEvent::Paused { pause, at_ms } => self.on_paused(key, Some(pause), at_ms, cx),
+            EvalRunEvent::Resumed { at_ms } => self.on_paused(key, None, at_ms, cx),
+            EvalRunEvent::Finished(_) => {}
+            // Its start, a planned pass, or a stored trial: what the strip counts.
+            event @ (EvalRunEvent::Begun { .. }
+            | EvalRunEvent::Planned(_)
+            | EvalRunEvent::TrialFinished(_)) => self.on_live(key, event, cx),
+        }
+    }
+
     /// Starts `start` on Set up evals' models, or queues it behind the run going (and every
     /// run queued before it); `false` when evals aren't set up. Its time left is estimated from
     /// `stats` and its own trials as they end.
@@ -793,35 +821,10 @@ impl EvalRuns {
             }
             let mut result = Err(EvalRunFailure::stopped("the run ended without saying how"));
             while let Ok(event) = events.recv().await {
-                match event {
-                    EvalRunEvent::TrialStarted {
-                        number,
-                        total,
-                        harness,
-                        case_id,
-                    } => {
-                        let progress = TrialProgress {
-                            number,
-                            total,
-                            harness,
-                            case_id,
-                        };
-                        let _ = this.update(cx, |runs, cx| runs.on_progress(key, progress, cx));
-                    }
-                    EvalRunEvent::Finished(finished) => result = finished,
-                    EvalRunEvent::Paused { pause, at_ms } => {
-                        let _ =
-                            this.update(cx, |runs, cx| runs.on_paused(key, Some(pause), at_ms, cx));
-                    }
-                    EvalRunEvent::Resumed { at_ms } => {
-                        let _ = this.update(cx, |runs, cx| runs.on_paused(key, None, at_ms, cx));
-                    }
-                    // Its start, a planned pass, or a stored trial: what the strip counts.
-                    event @ (EvalRunEvent::Begun { .. }
-                    | EvalRunEvent::Planned(_)
-                    | EvalRunEvent::TrialFinished(_)) => {
-                        let _ = this.update(cx, |runs, cx| runs.on_live(key, event, cx));
-                    }
+                if let EvalRunEvent::Finished(finished) = event {
+                    result = finished;
+                } else {
+                    let _ = this.update(cx, |runs, cx| runs.on_event(key, event, cx));
                 }
             }
             let _ = this.update(cx, |runs, cx| {

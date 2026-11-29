@@ -283,16 +283,13 @@ impl SetupForm {
     /// A model no menu lists joins that menu's recent models, so the menu checks it.
     pub(crate) fn seed(&mut self, setup: &EvalSetup) {
         for row in &mut self.rows {
-            match setup.model_for(row.harness) {
-                Some(model) => {
-                    row.ticked = true;
-                    row.model = ModelPick::Chosen(model.as_str().to_owned());
-                    row.menu.offer(model.as_str());
-                }
-                None => {
-                    row.ticked = false;
-                    row.model = ModelPick::Unchosen;
-                }
+            if let Some(model) = setup.model_for(row.harness) {
+                row.ticked = true;
+                row.model = ModelPick::Chosen(model.as_str().to_owned());
+                row.menu.offer(model.as_str());
+            } else {
+                row.ticked = false;
+                row.model = ModelPick::Unchosen;
             }
         }
         let drafting = setup.drafting_model().as_str();

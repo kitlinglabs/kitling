@@ -138,7 +138,7 @@ fn settings_save_through_the_writer_and_open_as_saved(cx: &mut gpui::TestAppCont
     ])
     .with_trials_at_once(three)
     .with_run_token_budget(two_million);
-    assert_eq!(saved(cx), Some(both.clone()));
+    assert_eq!(saved(cx), Some(both));
 
     // Opened again, the page shows what was saved.
     let again = cx.update(|window, cx| {

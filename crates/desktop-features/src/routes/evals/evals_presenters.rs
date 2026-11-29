@@ -66,7 +66,7 @@ pub(super) const ADD_EVAL: &str = "Add eval";
 pub(super) const EDIT_EVAL: &str = "Edit eval";
 pub(super) const LOADING: &str = "Reading eval results…";
 pub(super) const RUN: &str = "Run eval";
-pub(super) const STOP: &str = "Stop";
+pub(super) const STOP: &str = "Stop run";
 pub(super) const OPEN_IN_LIBRARY: &str = "Open in Library";
 pub(super) const TRANSCRIPTS_NOTE: &str = "Transcripts stay on this Mac.";
 pub(super) const SEE_A_TRY: &str = "See a trial";
@@ -298,13 +298,14 @@ impl EvalGroup {
     }
 }
 
-/// The group a skill's row sits in.
+/// The group a skill's row sits in. A stopped run shows no score until it finishes, so it is
+/// not listed under Scored.
 pub(super) fn group_of(card: &EvalSkillCard) -> EvalGroup {
     if card.needs_you() {
         EvalGroup::NeedsYou
     } else if is_quick_check(card) {
         EvalGroup::QuickChecks
-    } else if card.summary.scored.is_some() {
+    } else if card.summary.scored.is_some() && stopped_run(card).is_none() {
         EvalGroup::Tested
     } else {
         EvalGroup::NotTested
@@ -477,6 +478,9 @@ pub(super) fn score_tile(card: &EvalSkillCard) -> Option<(String, &'static str)>
     ))
 }
 
+/// The headline of a skill whose newest run stopped short (E7).
+pub(super) const NO_SCORE_UNTIL_FINISHED: &str = "No score until the run finishes.";
+
 /// The head's newest run when it stopped (by the person, a quit or a crash) with trials Finish
 /// run can still run.
 fn stopped_run(card: &EvalSkillCard) -> Option<&LatestRunState> {
@@ -536,6 +540,10 @@ pub(super) fn headline(card: &EvalSkillCard) -> String {
     if is_quick_check(card) {
         return format!("{}.", quick_check_counts(card, ", "));
     }
+    // The run strip below says how far it got and offers to finish it.
+    if stopped_run(card).is_some() {
+        return NO_SCORE_UNTIL_FINISHED.to_owned();
+    }
     if card.summary.scored.is_none() {
         if card.summary.infrastructure_failures > 0 {
             return if card.cases.is_empty() {
@@ -547,17 +555,16 @@ pub(super) fn headline(card: &EvalSkillCard) -> String {
                     .to_owned()
             };
         }
-        return if card.cases.is_empty() {
-            format!(
-                "Quality {}%. Add an eval for a score.",
-                card.summary.quality_pct
-            )
+        // Quality in the Quality row's own words: it's advice, never a percentage score.
+        let quality = if card.quality.is_empty() {
+            String::new()
         } else {
-            format!(
-                "Quality {}%. Run the {} for a score.",
-                card.summary.quality_pct,
-                tests(card.cases.len())
-            )
+            format!("Quality {}. ", quality_value(card))
+        };
+        return if card.cases.is_empty() {
+            format!("{quality}Add an eval for a score.")
+        } else {
+            format!("{quality}Run the {} for a score.", tests(card.cases.len()))
         };
     }
     // The tile beside it shows the score and band; the headline gives the one verdict, with
@@ -777,7 +784,7 @@ pub(super) fn triggers_value(card: &EvalSkillCard) -> Option<String> {
 /// The Task row's value: "8 of 9 trials · 2.4× with the skill".
 pub(super) fn task_value(card: &EvalSkillCard) -> Option<String> {
     let task = card.summary.measure(Measure::Task)?;
-    let mut value = format!("{} of {} trials", task.head.passes(), task.head.tries());
+    let mut value = format!("{} of {}", task.head.passes(), trials(task.head.tries()));
     if let Some(uplift) = card.summary.uplift {
         let _ = write!(value, " · {}", uplift_words(uplift));
     }
@@ -799,8 +806,10 @@ pub(super) const fn security_kind(level: SecurityLevel) -> StatusKind {
 
 /// The Versions row's value: each scored version, oldest first ("v5 97 · v6 86").
 pub(super) fn versions_value(card: &EvalSkillCard) -> Option<String> {
-    // One version's score is the tile's; the row only adds a trend.
-    if card.history.len() < 2 {
+    // One version's score is the tile's; the row only adds a trend. Without a tile (a quick
+    // check, a stopped run) there's no score to trend from, and a partial run's number would
+    // show where the page says there's none.
+    if card.history.len() < 2 || score_tile(card).is_none() {
         return None;
     }
     Some(
@@ -914,9 +923,15 @@ const fn change_word(change: CaseChange) -> Option<&'static str> {
     }
 }
 
-/// Where and on what the latest run ran, with its age: "Claude Code 2.1.330 · haiku".
+/// Where and on what the latest run ran, with its age: "Ran on Claude Code 2.1.330 · haiku, 3
+/// minutes ago.". When the result's label already names the harness and model, only the age:
+/// "Ran 3 minutes ago.".
 pub(super) fn ran_on(card: &EvalSkillCard, now_ms: i64) -> Option<String> {
     let ran_at = card.ran_at_ms?;
+    let age = ago(ran_at, now_ms, AgoStyle::Words);
+    if result_label(card).is_some() {
+        return Some(format!("Ran {age}."));
+    }
     let harnesses = card
         .ran_on
         .iter()
@@ -930,10 +945,7 @@ pub(super) fn ran_on(card: &EvalSkillCard, now_ms: i64) -> Option<String> {
         })
         .collect::<Vec<_>>()
         .join(", ");
-    Some(format!(
-        "Ran on {harnesses}, {}.",
-        ago(ran_at, now_ms, AgoStyle::Words)
-    ))
+    Some(format!("Ran on {harnesses}, {age}."))
 }
 
 /// One line of the inspector's footer, read as one label (`text`) and drawn as `parts` that wrap
@@ -988,8 +1000,8 @@ pub(super) fn estimate(
     let mut lines = vec![FooterLine::in_parts(vec![
         format!("Next run: {} ·", trials(estimate.trials)),
         format!(
-            "about {} ·",
-            duration_range(estimate.duration.low, estimate.duration.high)
+            "{} ·",
+            about_duration(estimate.duration.low, estimate.duration.high)
         ),
         format!(
             "about {} tokens.",
@@ -1049,7 +1061,7 @@ pub(super) fn trials(count: u32) -> String {
 fn rounded_duration(duration: Duration) -> String {
     let minutes = (duration.as_secs() + 30) / 60;
     match minutes {
-        0 => "under 1 min".to_owned(),
+        0 => UNDER_A_MINUTE.to_owned(),
         1..=9 => format!("{minutes} min"),
         10..=57 => format!("{} min", (minutes + 2) / 5 * 5),
         _ => {
@@ -1064,20 +1076,31 @@ fn rounded_duration(duration: Duration) -> String {
     }
 }
 
-/// "10–15 min", or one figure when both ends round the same: "10 min".
-pub(super) fn duration_range(low: Duration, high: Duration) -> String {
+/// "under 1 min", said bare: "about under 1 min" reads as a mistake.
+const UNDER_A_MINUTE: &str = "under 1 min";
+
+/// An estimated time as a phrase: "about 10–15 min", "about 10 min" when both ends round the
+/// same, "under 1 min", or "up to 3 min" when only the low end is under a minute.
+pub(super) fn about_duration(low: Duration, high: Duration) -> String {
     let (low, high) = (rounded_duration(low), rounded_duration(high));
     if low == high {
-        return low;
+        return if low == UNDER_A_MINUTE {
+            low
+        } else {
+            format!("about {low}")
+        };
+    }
+    if low == UNDER_A_MINUTE {
+        return format!("up to {high}");
     }
     // "10 min–15 min" reads as "10–15 min" when both ends are whole minutes under an hour.
     match (low.strip_suffix(" min"), high.strip_suffix(" min")) {
         (Some(bare), Some(upper))
             if bare.parse::<u64>().is_ok() && upper.parse::<u64>().is_ok() =>
         {
-            format!("{bare}–{high}")
+            format!("about {bare}–{high}")
         }
-        _ => format!("{low}–{high}"),
+        _ => format!("about {low}–{high}"),
     }
 }
 
@@ -1577,11 +1600,19 @@ pub(super) fn check_failed(error: &str) -> String {
 /// and the buttons that do it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct Callout {
-    pub(super) title: String,
-    pub(super) message: String,
+    /// The warning box; none when the headline already says what happened (E10, a worse
+    /// version shows only its two buttons).
+    pub(super) alert: Option<CalloutAlert>,
     pub(super) actions: Vec<CalloutAction>,
     /// The reader's raw text, behind a Details disclosure.
     pub(super) details: Option<String>,
+}
+
+/// A callout's warning box: its title and message.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct CalloutAlert {
+    pub(super) title: String,
+    pub(super) message: String,
 }
 
 /// A callout's button.
@@ -1618,7 +1649,7 @@ pub(super) const SEE_CASES: &str = "See cases";
 /// Why a too-close update waits: "1 case v5 passed every time now fails." Without the count
 /// (the check is no longer the skill's newest run), it says the update scored lower.
 pub(super) fn too_close_cases(card: &EvalSkillCard) -> String {
-    too_close_line(card_version(card), card.update_check_failing)
+    too_close_line(&card_version(card), card.update_check_failing)
 }
 
 /// "v5", or "this version" for a card with no head.
@@ -1630,7 +1661,7 @@ fn card_version(card: &EvalSkillCard) -> String {
 }
 
 /// [`too_close_cases`] for `failing` of the cases `version` passed every time.
-pub(super) fn too_close_line(version: String, failing: Option<u32>) -> String {
+pub(super) fn too_close_line(version: &str, failing: Option<u32>) -> String {
     match failing {
         Some(0) | None => format!(
             "The update scored lower than {version}, but not beyond chance, so it doesn't \
@@ -1681,52 +1712,52 @@ pub(super) fn callout(card: &EvalSkillCard) -> Option<Callout> {
     }
     if let Some(error) = &card.suite_error {
         return Some(Callout {
-            title: "Fix the eval".to_owned(),
-            message: format!("{} Open the skill to fix its evals/ folder.", error.message),
+            alert: Some(CalloutAlert {
+                title: "Fix the eval".to_owned(),
+                message: format!("{} Open the skill to fix its evals/ folder.", error.message),
+            }),
             actions: Vec::new(),
             details: Some(error.detail.clone()),
         });
     }
     if card.update_waiting == Some(engine::upstream::PauseReason::Regressed) {
         return Some(Callout {
-            title: update_regressed(
-                card.head.as_ref().map_or(0, |(_, number)| *number),
-                card.update_check_failing,
-            ),
-            message: UPDATE_DIDNT_APPLY.to_owned(),
+            alert: Some(CalloutAlert {
+                title: update_regressed(
+                    card.head.as_ref().map_or(0, |(_, number)| *number),
+                    card.update_check_failing,
+                ),
+                message: UPDATE_DIDNT_APPLY.to_owned(),
+            }),
             actions: vec![CalloutAction::SeeCases, CalloutAction::UseUpdateAnyway],
             details: None,
         });
     }
     if card.update_waiting == Some(engine::upstream::PauseReason::Unfinished) {
         return Some(Callout {
-            title: update_waits_unfinished(card.update_check_unfinished),
-            message: UNFINISHED_COUNTS_AS_FAILED.to_owned(),
+            alert: Some(CalloutAlert {
+                title: update_waits_unfinished(card.update_check_unfinished),
+                message: UNFINISHED_COUNTS_AS_FAILED.to_owned(),
+            }),
             actions: vec![CalloutAction::RunCheckAgain, CalloutAction::UseUpdateAnyway],
             details: None,
         });
     }
     if card.update_waiting == Some(engine::upstream::PauseReason::TooClose) {
         return Some(Callout {
-            title: UPDATE_WAITS_TOO_CLOSE.to_owned(),
-            message: too_close_cases(card),
+            alert: Some(CalloutAlert {
+                title: UPDATE_WAITS_TOO_CLOSE.to_owned(),
+                message: too_close_cases(card),
+            }),
             actions: vec![CalloutAction::SeeCases, CalloutAction::UseUpdateAnyway],
             details: None,
         });
     }
     card.summary.scored?;
-    // A version found worse, or one that moved down too close to call: the person decides.
-    let title = if card.summary.comparison.verdict() == Some(ChangeVerdict::TooClose) {
-        "Too close to call: did this change make it worse?"
-    } else {
-        "Did this change make it worse?"
-    };
+    // A version found worse, or one that moved down too close to call: the person decides. The
+    // headline already says the verdict, so only the two buttons show (E10).
     Some(Callout {
-        title: title.to_owned(),
-        message: format!(
-            "Compare the failing cases below with {}, then go back to it or keep this version.",
-            baseline_label(card)
-        ),
+        alert: None,
         actions: go_back_and_keep(card)
             .map(|(back, keep)| vec![CalloutAction::GoBack(back), CalloutAction::Keep(keep)])
             .unwrap_or_default(),
@@ -1763,8 +1794,20 @@ pub(super) struct EvalRow {
     pub(super) kind: StatusKind,
     pub(super) label: SharedString,
     pub(super) tile: Option<ScoreTile>,
-    /// Its status while a run of it goes ("Running · 4 min left"), drawn with a spinner.
-    pub(super) running: Option<SharedString>,
+    /// Its status while a run of it goes, waits, or is queued ("Running · 4 min left"), with
+    /// the mark it's drawn with.
+    pub(super) running: Option<(RowRunMark, SharedString)>,
+}
+
+/// The mark beside a row's run status, so going, paused and queued never look alike.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum RowRunMark {
+    /// A spinner: trials are running.
+    Going,
+    /// A pause glyph: the run waits on a limit, a sign-in or its budget.
+    Paused,
+    /// A clock: the run waits behind another.
+    Queued,
 }
 
 /// One group of the list, with its heading ("Needs you · 2").
@@ -1860,9 +1903,12 @@ pub(super) fn try_column(view: &TryView) -> TryColumn {
 pub(super) struct Checks {
     pub(super) on_save: bool,
     pub(super) before_update: bool,
-    /// Whether they can be changed: not while the eval they run can't be read.
-    pub(super) enabled: bool,
+    /// Why they can't be changed, shown under them: while the eval they run can't be read.
+    pub(super) blocked: Option<&'static str>,
 }
+
+/// Why a skill's automatic runs can't be turned on or off.
+pub(super) const CHECKS_BLOCKED: &str = "Can't run until Kitling can read this eval.";
 
 /// One of a skill's automatic runs.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1971,6 +2017,9 @@ pub(super) struct Inspector {
     pub(super) status: Option<SharedString>,
     pub(super) kind: StatusKind,
     pub(super) headline: SharedString,
+    /// The mark beside the headline when it carries the verdict ("Worse than v2. …") in the
+    /// status's place, so the change never rests on color alone.
+    pub(super) headline_mark: Option<StatusKind>,
     pub(super) callout: Option<Callout>,
     pub(super) breakdown: Breakdown,
     /// "What failed" or "Why it couldn't finish", and the failing tests.
@@ -2076,7 +2125,7 @@ pub(super) struct Picker {
 
 impl Picker {
     /// No skill to add an eval to.
-    pub(super) fn is_empty(&self) -> bool {
+    pub(super) const fn is_empty(&self) -> bool {
         self.suggested.is_empty() && self.all.is_empty()
     }
 }
@@ -2182,16 +2231,16 @@ impl PickerSkill<'_> {
     /// Its row, giving `failing` as the reason when there is one.
     fn row(&self, reason: Option<QualityCheck>) -> PickerRow {
         let usage = usage_line(self.loads);
-        let (line, label) = match reason {
-            Some(check) => {
+        let (line, label) = reason.map_or_else(
+            || (usage.clone(), format!("{}, {usage}", self.name)),
+            |check| {
                 let reason = check_failure(check);
                 (
                     format!("{usage} · {reason}"),
                     format!("{}, {usage}, {reason}", self.name),
                 )
-            }
-            None => (usage.clone(), format!("{}, {usage}", self.name)),
-        };
+            },
+        );
         PickerRow {
             resource_id: self.resource_id.clone(),
             name: self.name.to_owned().into(),
@@ -2313,6 +2362,10 @@ impl PageRuns<'_> {
     }
 
     /// How long until the queued run of `resource_id` starts; the outer `None` when none waits.
+    #[expect(
+        clippy::option_option,
+        reason = "whether the skill's run is queued, then whether its start is known"
+    )]
     fn starts_in(&self, resource_id: &ResourceId) -> Option<Option<Duration>> {
         self.queued
             .iter()
@@ -2347,19 +2400,19 @@ impl EvalsPage {
 }
 
 /// `card`'s row; `running` is its status while a run of it goes or waits ("Running · 4 min
-/// left", "Queued · starts in about 6 min").
-fn row(card: &EvalSkillCard, running: Option<&str>) -> EvalRow {
+/// left", "Queued · starts in about 6 min"), with its mark.
+fn row(card: &EvalSkillCard, running: Option<(RowRunMark, String)>) -> EvalRow {
     EvalRow {
         resource_id: card.resource_id.clone(),
         name: card.name.clone().into(),
         status: row_status(card).into(),
         kind: status_kind(card),
-        label: running.map_or_else(
+        label: running.as_ref().map_or_else(
             || row_label(card).into(),
-            |running| format!("{}, {running}", card.name).into(),
+            |(_, running)| format!("{}, {running}", card.name).into(),
         ),
         tile: score_tile_model(card),
-        running: running.map(|running| running.to_owned().into()),
+        running: running.map(|(mark, running)| (mark, running.into())),
     }
 }
 
@@ -2381,9 +2434,21 @@ fn row_groups(overview: &EvalOverview, runs: &PageRuns<'_>, now_ms: i64) -> Vec<
         let status = runs
             .current
             .filter(|run| run.resource_id == card.resource_id)
-            .map(|run| run_strip::running_row(run, checked_version(card, run), now_ms, runs.zone))
-            .or_else(|| runs.starts_in(&card.resource_id).map(run_strip::queued_row));
-        row(card, status.as_deref())
+            .map(|run| {
+                let mark = if run.paused.is_some() {
+                    RowRunMark::Paused
+                } else {
+                    RowRunMark::Going
+                };
+                let line =
+                    run_strip::running_row(run, checked_version(card, run), now_ms, runs.zone);
+                (mark, line)
+            })
+            .or_else(|| {
+                runs.starts_in(&card.resource_id)
+                    .map(|wait| (RowRunMark::Queued, run_strip::queued_row(wait)))
+            });
+        row(card, status)
     };
     let mut cards: Vec<(EvalGroup, String, &EvalSkillCard)> = overview
         .skills
@@ -2449,6 +2514,29 @@ fn breakdown(card: &EvalSkillCard) -> Breakdown {
     }
 }
 
+/// Whether something else says the status: a quick check's label and note, a compared result's
+/// headline (its verdict), another model's label (why it isn't compared), or a stopped run's
+/// strip.
+fn status_elsewhere(card: &EvalSkillCard) -> bool {
+    stopped_run(card).is_some()
+        || is_quick_check(card)
+        || verdict_in_headline(card)
+        || card.summary.comparison == Comparison::NotComparable(NotComparable::OtherModel)
+}
+
+/// The status line over the headline: none when something else says it, or when a callout
+/// titled with it says it once, with what to do.
+fn inspector_status(card: &EvalSkillCard, callout: Option<&Callout>) -> Option<SharedString> {
+    (!status_elsewhere(card))
+        .then(|| status(card))
+        .filter(|status| {
+            callout
+                .and_then(|callout| callout.alert.as_ref())
+                .is_none_or(|alert| alert.title != *status)
+        })
+        .map(Into::into)
+}
+
 /// The inspector for `card`, as of `now_ms`, offering runs on `setup`'s harnesses and models,
 /// estimated from `stats`; `runs` says whether a run of it goes or waits.
 pub(super) fn inspector(
@@ -2498,6 +2586,10 @@ pub(super) fn inspector(
         marks: card.ran_on.len() > 1,
         undecided: judge_undecided(card.summary.judge_undecided).map(Into::into),
     });
+    let callout = callout(card);
+    let status_elsewhere = status_elsewhere(card);
+    let result_label = result_label(card);
+    let kind = status_kind(card);
     Inspector {
         resource_id: card.resource_id.clone(),
         name: card.name.clone().into(),
@@ -2506,20 +2598,17 @@ pub(super) fn inspector(
         runnable: !card.cases.is_empty() && card.head.is_some(),
         sheet_action: sheet_action(card),
         tile: score_tile_model(card),
-        // A quick check's label and note say what the status would; a compared result's
-        // headline says its verdict, and another model's label why it isn't compared.
-        status: (stopped_run(card).is_none()
-            && !is_quick_check(card)
-            && !verdict_in_headline(card)
-            && card.summary.comparison != Comparison::NotComparable(NotComparable::OtherModel))
-        .then(|| status(card).into()),
+        status: inspector_status(card, callout.as_ref()),
         quick: quick_check(card, setup, stats),
-        result_label: result_label(card).map(Into::into),
+        headline_mark: (status_elsewhere && result_label.is_some())
+            .then_some(kind)
+            .filter(|kind| *kind != StatusKind::Neutral),
+        result_label: result_label.map(Into::into),
         score_from: score_from(card).map(Into::into),
         unfinished: unfinished_line(card).map(Into::into),
-        kind: status_kind(card),
+        kind,
         headline: headline(card).into(),
-        callout: callout(card),
+        callout,
         breakdown: breakdown(card),
         failures,
         grid: harness_grid(card).filter(|grid| grid.disagree),
@@ -2531,7 +2620,7 @@ pub(super) fn inspector(
         checks: Checks {
             on_save: card.checks.on_save.is_on(),
             before_update: card.checks.before_update.is_on(),
-            enabled: card.suite_error.is_none(),
+            blocked: card.suite_error.is_some().then_some(CHECKS_BLOCKED),
         },
         // A stopped run took nothing yet: its strip says how far it got.
         took: card
@@ -2803,7 +2892,18 @@ pub(super) mod tests {
             );
             assert_eq!(row_status(&card), "Stopped at 7 of 13");
             assert_eq!(score_tile(&card), None);
+            assert_eq!(headline(&card), "No score until the run finishes.");
+            assert_eq!(
+                versions_value(&card),
+                None,
+                "a partial run's score never shows as a trend"
+            );
             assert_eq!(row_label(&card), "frontend-design, Stopped at 7 of 13");
+            assert_eq!(
+                group_of(&card),
+                EvalGroup::NotTested,
+                "with no score shown, it isn't listed under Scored"
+            );
         }
 
         let mut one_left = stopped(EvalRunStatus::Interrupted);
@@ -2828,6 +2928,7 @@ pub(super) mod tests {
             score_tile(&finished).is_some(),
             "a finished run shows its score"
         );
+        assert_eq!(group_of(&finished), EvalGroup::Tested);
 
         let mut took_so_far = stopped(EvalRunStatus::Cancelled);
         took_so_far.took = Some(RunTook {
@@ -2917,7 +3018,7 @@ pub(super) mod tests {
         assert_eq!((shown.tile, shown.status), (None, None));
         assert_eq!(shown.took.as_deref(), Some("Took 9 min · 130k tokens"));
 
-        let mut triggers_only = card.clone();
+        let mut triggers_only = card;
         triggers_only.summary.cases.pop();
         assert_eq!(headline(&triggers_only), "Triggers 1 of 2.");
     }
@@ -3041,11 +3142,9 @@ pub(super) mod tests {
         assert_eq!(quality_value(&worse), "0 of 1 checks");
     }
 
-    /// The result page (E10): what it ran on over one verdict line that names the measure that
-    /// decided it, Triggers and Task rows under the tile, Quality as checks, no status line
-    /// repeating the verdict, and the states it can be in.
-    #[test]
-    fn a_result_reads_its_measures_under_one_verdict() {
+    /// A v6 result the same as v5's: two cases, Triggers 27 of 30 and Task 8 of 9 in both, and
+    /// 2.4× with the skill.
+    fn same_as_before() -> EvalSkillCard {
         use engine::eval_scoring::PassRate;
         use engine::eval_summary::MeasureSummary;
         let rate = |passes, tries| PassRate::of(passes, tries).unwrap_or_else(|| panic!("graded"));
@@ -3084,6 +3183,17 @@ pub(super) mod tests {
             },
         ];
         same.summary.uplift = Some(Uplift::Ratio { hundredths: 240 });
+        same
+    }
+
+    /// The result page (E10): what it ran on over one verdict line that names the measure that
+    /// decided it, Triggers and Task rows under the tile, Quality as checks, no status line
+    /// repeating the verdict, and the states it can be in.
+    #[test]
+    fn a_result_reads_its_measures_under_one_verdict() {
+        use engine::eval_scoring::PassRate;
+        let rate = |passes, tries| PassRate::of(passes, tries).unwrap_or_else(|| panic!("graded"));
+        let same = same_as_before();
         assert_eq!(
             result_label(&same).as_deref(),
             Some("v6 · Claude Code, haiku")
@@ -3234,7 +3344,8 @@ pub(super) mod tests {
         assert_eq!(group_of(&untested), EvalGroup::NotTested);
         assert_eq!(
             headline(&untested),
-            "Quality 90%. Run the 2 cases for a score."
+            "Quality 0 of 1 checks. Run the 2 cases for a score.",
+            "Quality in the Quality row's words, never a percentage"
         );
         assert_eq!(
             texts(&estimate(
@@ -3264,7 +3375,12 @@ pub(super) mod tests {
         );
         untested.cases.clear();
         assert_eq!(status(&untested), "Add an eval for a score");
-        assert_eq!(headline(&untested), "Quality 90%. Add an eval for a score.");
+        assert_eq!(
+            headline(&untested),
+            "Quality 0 of 1 checks. Add an eval for a score."
+        );
+        untested.quality.clear();
+        assert_eq!(headline(&untested), "Add an eval for a score.");
         assert_eq!(
             estimate(
                 &untested,
@@ -3300,9 +3416,21 @@ pub(super) mod tests {
             ),
             false,
         );
+        // The result's label names the harness and model, so the footer says only the age.
+        assert_eq!(
+            result_label(&first).as_deref(),
+            Some("v6 · Claude Code, haiku")
+        );
         assert_eq!(
             ran_on(&first, 3 * 60_000).as_deref(),
-            Some("Ran on Claude Code 2.1.330 · haiku, 3 minutes ago.")
+            Some("Ran 3 minutes ago.")
+        );
+        let mut unscored = first.clone();
+        unscored.summary.scored = None;
+        assert_eq!(
+            ran_on(&unscored, 3 * 60_000).as_deref(),
+            Some("Ran on Claude Code 2.1.330 · haiku, 3 minutes ago."),
+            "with no label to name them, the footer does"
         );
         assert_eq!(headline(&first), "1 of 1 case passed every time.");
         assert_eq!(versions_value(&first).as_deref(), Some("v5 97 · v6 86"));
@@ -3616,45 +3744,49 @@ pub(super) mod tests {
             ),
             true,
         );
-        let callout_of = |card: &EvalSkillCard| {
+        let labels_of = |card: &EvalSkillCard| {
             callout(card).map(|callout| {
                 let labels: Vec<String> = callout
                     .actions
                     .iter()
                     .map(|action| action.label().to_owned())
                     .collect();
-                (callout.title, labels)
+                (callout.alert, labels)
             })
         };
         assert_eq!(
-            callout_of(&worse),
-            Some((
-                "Did this change make it worse?".to_owned(),
-                vec!["Go back to v5".to_owned(), "Keep v6".to_owned()]
-            ))
+            labels_of(&worse),
+            Some((None, vec!["Go back to v5".to_owned(), "Keep v6".to_owned()])),
+            "the headline says the verdict; the box holds only the two buttons"
         );
         let mut held = worse.clone();
         held.update_waiting = Some(engine::upstream::PauseReason::Regressed);
         held.update_check_failing = Some(2);
         assert_eq!(
-            callout(&held).map(|callout| (callout.title, callout.message)),
+            callout(&held)
+                .and_then(|callout| callout.alert)
+                .map(|alert| (alert.title, alert.message)),
             Some((
                 "v7 fails 2 cases v6 passed.".to_owned(),
                 "The update didn't apply.".to_owned()
             ))
         );
         assert_eq!(
-            callout_of(&held).map(|(_, labels)| labels),
+            labels_of(&held).map(|(_, labels)| labels),
             Some(vec![SEE_CASES.to_owned(), USE_UPDATE_ANYWAY.to_owned()])
         );
         let mut unreadable = held;
         unreadable.suite_error = Some(unreadable_suite());
         assert_eq!(
-            callout(&unreadable).map(|callout| (callout.title, callout.message, callout.details)),
+            callout(&unreadable).map(|callout| (callout.alert, callout.details)),
             Some((
-                "Fix the eval".to_owned(),
-                "The tests under evals/ can't be read. Open the skill to fix its evals/ folder."
-                    .to_owned(),
+                Some(CalloutAlert {
+                    title: "Fix the eval".to_owned(),
+                    message:
+                        "The tests under evals/ can't be read. Open the skill to fix its evals/ \
+                         folder."
+                            .to_owned(),
+                }),
                 Some("the tests can't be read: case 2 has no prompt".to_owned())
             ))
         );
@@ -3690,8 +3822,14 @@ pub(super) mod tests {
         assert!(waits.needs_you());
         let shown = callout(&waits).unwrap_or_else(|| panic!("the update waits for the person"));
         assert_eq!(
-            format!("{}. {}", shown.title, shown.message),
-            "Update waits: too close to call. 1 case v6 passed every time now fails."
+            shown
+                .alert
+                .clone()
+                .map(|alert| format!("{}. {}", alert.title, alert.message)),
+            Some(
+                "Update waits: too close to call. 1 case v6 passed every time now fails."
+                    .to_owned()
+            )
         );
         assert_eq!(
             shown
@@ -3734,9 +3872,15 @@ pub(super) mod tests {
         let shown = callout(&waits).unwrap_or_else(|| panic!("the update waits for the person"));
         // The callout reads its title and message as one sentence each.
         assert_eq!(
-            format!("{}. {}", shown.title, shown.message),
-            "Update waits: 3 trials timed out. A trial that never finishes counts as failed, so \
-             the update doesn't apply on its own."
+            shown
+                .alert
+                .clone()
+                .map(|alert| format!("{}. {}", alert.title, alert.message)),
+            Some(
+                "Update waits: 3 trials timed out. A trial that never finishes counts as failed, \
+                 so the update doesn't apply on its own."
+                    .to_owned()
+            )
         );
         assert_eq!(
             shown
@@ -3770,19 +3914,27 @@ pub(super) mod tests {
         let readable = card(summary(Some(86), None, Vec::new()), true);
         let (none, stats) = (RunSetup::default(), TrialStats::default());
         let idle = PageRuns::idle();
-        assert!(inspector(&readable, 0, &none, &stats, &idle).checks.enabled);
+        assert_eq!(
+            inspector(&readable, 0, &none, &stats, &idle).checks.blocked,
+            None
+        );
         let mut unreadable = readable;
         unreadable.suite_error = Some(unreadable_suite());
-        assert!(
-            !inspector(&unreadable, 0, &none, &stats, &idle)
+        assert_eq!(
+            inspector(&unreadable, 0, &none, &stats, &idle)
                 .checks
-                .enabled
+                .blocked,
+            Some("Can't run until Kitling can read this eval.")
         );
         assert_eq!(quality_value(&unreadable), "0 of 1 checks");
         assert_eq!(status(&unreadable), "Eval can't be read");
         let mut sourced = unreadable;
         sourced.from_source = true;
-        assert!(!inspector(&sourced, 0, &none, &stats, &idle).checks.enabled);
+        assert_eq!(
+            inspector(&sourced, 0, &none, &stats, &idle).checks.blocked,
+            Some(CHECKS_BLOCKED),
+            "the same reason, whoever's eval it is"
+        );
         assert_eq!(status(&sourced), NOT_A_KITLING_EVAL);
         assert_eq!(status_kind(&sourced), StatusKind::Neutral);
         assert_ne!(group_of(&sourced), EvalGroup::NeedsYou);
@@ -4188,7 +4340,7 @@ pub(super) mod tests {
         assert_eq!(
             texts(&inspector.footer),
             [
-                "Ran on Claude Code 2.1.330 · haiku, 3 minutes ago. Transcripts stay on this Mac.",
+                "Ran 3 minutes ago. Transcripts stay on this Mac.",
                 "Next run: 12 trials · about 10 min · about 240k tokens.",
                 "In Claude Code (haiku), with v5 to compare, and up to 36 more where results \
                  disagree. Uses your own logins and plan limits.",
@@ -4274,20 +4426,25 @@ pub(super) mod tests {
     #[test]
     fn estimates_round_and_took_says_what_it_measured() {
         let minutes = |low: u64, high: u64| {
-            duration_range(
+            about_duration(
                 Duration::from_secs(low * 60),
                 Duration::from_secs(high * 60),
             )
         };
         assert_eq!(
-            duration_range(Duration::from_secs(20), Duration::from_secs(29)),
-            "under 1 min"
+            about_duration(Duration::from_secs(20), Duration::from_secs(29)),
+            "under 1 min",
+            "never \"about under 1 min\""
         );
-        assert_eq!(minutes(4, 6), "4–6 min");
-        assert_eq!(minutes(9, 14), "9–15 min");
-        assert_eq!(minutes(10, 12), "10 min");
-        assert_eq!(minutes(44, 66), "45 min–1 h");
-        assert_eq!(minutes(80, 120), "1 h 15 min–2 h");
+        assert_eq!(
+            about_duration(Duration::from_secs(20), Duration::from_secs(150)),
+            "up to 3 min"
+        );
+        assert_eq!(minutes(4, 6), "about 4–6 min");
+        assert_eq!(minutes(9, 14), "about 9–15 min");
+        assert_eq!(minutes(10, 12), "about 10 min");
+        assert_eq!(minutes(44, 66), "about 45 min–1 h");
+        assert_eq!(minutes(80, 120), "about 1 h 15 min–2 h");
         assert_eq!(token_range(466_000, 699_000), "470k–700k");
         assert_eq!(token_range(18_400, 18_400), "18k");
         assert_eq!(token_range(1_234_567, 1_851_000), "1.2M–1.9M");
@@ -4378,7 +4535,7 @@ pub(super) mod tests {
         let queued_card = card(summary(Some(86), None, Vec::new()), true);
         let queued = [(
             queued_card.resource_id.clone(),
-            Some(Duration::from_secs(6 * 60)),
+            Some(Duration::from_mins(6)),
         )];
         let runs = PageRuns {
             current: None,

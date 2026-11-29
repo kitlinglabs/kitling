@@ -399,8 +399,9 @@ pub fn decide_measure(pairs: &[PairedCase], initial_trials: u32) -> MeasureChang
     }
 }
 
-/// Whether confirm trials could still change a measure's answer (Worse, Better, or neither):
-/// each case that moved and has room gets up to [`CONFIRM_TRIALS`] more in each version, any
+/// Whether confirm trials could still change a measure's answer (Worse, Better, or neither).
+///
+/// Each case that moved and has room gets up to [`CONFIRM_TRIALS`] more in each version, any
 /// of them passing or failing; cases that tied or are full stay as they are. A measure that
 /// can't flip gets no confirm trials (docs/evals-plan.md, Engine: results 7).
 #[must_use]
@@ -487,9 +488,10 @@ pub fn verdict(measures: &[MeasureChange], cost: Option<CostChange>) -> ChangeVe
     }
 }
 
-/// The comparison key of a result: two results compare only when all three agree. Each cell
-/// already ran the current case ([`domain::eval_suite::EvalCase::digest`]), so the suite as a
-/// whole is not part of it.
+/// The comparison key of a result: two results compare only when all three agree.
+///
+/// Each cell already ran the current case ([`domain::eval_suite::EvalCase::digest`]), so the
+/// suite as a whole is not part of it.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct ComparisonKey {
     pub harness: HarnessId,

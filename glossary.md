@@ -88,12 +88,15 @@ The naming contract for Rust types, documentation, and product copy. How the pie
 
 ## Evals
 
-- **Eval suite** (an **eval** in product copy): a skill's cases, in its Revision's `evals/` folder (`claude plugin eval`'s layout; skill-creator's `evals.json` and OpenAI's CSV are read too). Never delivered to a harness, and part of the Revision: changing a case is a new Revision. Its **suite digest** decides which results can be compared.
-- **Case** (also a **case** in product copy, never a "test"): one prompt and its **graders**. A **trigger case** grades only whether the skill loaded (should, or should not); a **task case** grades what the trial did and left behind.
-- **Trial** (also a **trial** in product copy, never a "try"): one run of one case, in one harness, from a temporary home with only one **arm** delivered: a Revision, or nothing (**no-skill**, the uplift baseline).
-- **Regression case**: a case the earlier Revision passed every time. A case **regressed** only when its 95% Wilson intervals don't overlap; otherwise it changed but is "too close to call".
-- **Infrastructure failure**: a trial the harness, its login or Kitling broke. Counts neither for nor against the skill and is left out of every pass rate.
-- **Score**: `round(0.7 × Impact + 0.3 × Quality)` out of 100, with a band word (Great, Good, Needs work, Poor). Security sits beside it and is never averaged in. Computed when read, never stored.
+- **Eval setup** ("Set up evals" in product copy): the AI harnesses evals run in, each with its model, plus the drafting-and-judging model, trials at once per harness and a token budget per run. Nothing is drafted or run without it. Say "AI harness" in its copy, never "agent".
+- **Eval suite** (an **eval** in product copy): a skill's cases, in its Revision's `evals/` folder (`claude plugin eval`'s layout; skill-creator's `evals.json` and OpenAI's CSV are read too), with its models in `evals/config.toml`. Never delivered to a harness, and part of the Revision: changing a case or a model is a new Revision. Results are matched per case by the case's digest and by what the arm delivers.
+- **Case** (also a **case** in product copy, never a "test"): one prompt and its **graders**. A **trigger case** grades only whether the skill loaded (should, or should not); a **task case** grades what the trial did and left behind, never whether the skill loaded ("loaded in 2 of 3" is shown beside it).
+- **Trial** (also a **trial** in product copy, never a "try"): one run of one case, in one harness, from a temporary home with only one **arm** delivered: a Revision, or nothing (**no-skill**, the uplift baseline). A stored trial is **reused** when the arm delivers the same files and the case, harness version, model and judging model are the same.
+- **Quick check**: a run of one trial per case of the current version, with no comparison and no no-skill arm. It shows counts and never a score. **Standard** is two trials per case, a third where they disagree, compared with the version before.
+- **Measure**: Triggers (all trigger cases) or Task (all task cases). A comparison decides each measure with an exact sign test over cases paired by case; a measure is **worse** or **better** only when that test says so, otherwise "too close to call" or the same.
+- **Regression case**: a case the earlier Revision passed every time. A check holds an update when a measure is worse, or moved down too close to call.
+- **Infrastructure failure**: a trial that never really ran: setup, login, an unknown model, a usage limit, cancel, or a harness that stopped before doing anything. Counts neither for nor against the skill and is left out of every pass rate. A trial that started and didn't finish fails instead.
+- **Score**: `round(0.5 × Triggers + 0.5 × Task)` out of 100, each a pass rate, with a band word (Great, Good, Needs work, Poor); one kind only when the eval has one. Quality is advice beside it; Security sits beside it and is never averaged in. Computed when read, never stored.
 
 ## Where each context lives in code
 

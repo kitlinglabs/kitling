@@ -523,8 +523,9 @@ impl TrialStats {
     }
 }
 
-/// How many trials a run has going at once (docs/evals-plan.md, Engine: time 2): its harnesses
-/// run side by side (separate vendors, separate rate limits), each with up to
+/// How many trials a run has going at once (docs/evals-plan.md, Engine: time 2).
+///
+/// Its harnesses run side by side (separate vendors, separate rate limits), each with up to
 /// `workers_per_harness` trials at once (Set up evals' "trials at once, per harness", 1 to 4).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Parallelism {

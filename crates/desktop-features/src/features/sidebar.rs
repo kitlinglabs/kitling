@@ -18,6 +18,9 @@ pub const USAGE_ICON_PATH: &str = "ui/chart-column.svg";
 pub const EVALS_ICON_PATH: &str = "ui/flask-conical.svg";
 /// A paused eval run's glyph (E7, E8): gpui-component's catalog has no pause.
 pub const PAUSE_ICON_PATH: &str = "ui/pause.svg";
+/// A queued eval run's glyph: it waits its turn, so neither a spinner nor a pause; the
+/// catalog has no clock.
+pub const QUEUED_ICON_PATH: &str = "ui/clock.svg";
 
 /// A borderless sidebar row that opens a menu, such as the workspace switcher.
 ///

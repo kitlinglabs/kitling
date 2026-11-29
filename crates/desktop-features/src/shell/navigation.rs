@@ -8,7 +8,8 @@ use desktop_app::navigation::Route;
 #[cfg(test)]
 use desktop_app::workspace_selection::WorkspaceSelection;
 use engine::insights::activity::ActivityWindow;
-use gpui_component::IconName;
+use gpui::SharedString;
+use gpui_component::{IconName, IconNamed as _};
 
 /// The words the shell shows for `route`.
 pub(crate) const fn route_label(route: Route) -> &'static str {
@@ -62,17 +63,19 @@ impl SettingsPage {
         }
     }
 
-    pub(crate) const fn icon(self) -> IconName {
-        match self {
+    /// The page's icon asset; Evals takes the sidebar's flask, so both say the same place.
+    pub(crate) fn icon_path(self) -> SharedString {
+        let name = match self {
             Self::General => IconName::Settings,
             Self::Harnesses => IconName::Network,
             Self::Agents => IconName::SquareTerminal,
-            Self::Evals => IconName::CircleCheck,
+            Self::Evals => return crate::features::sidebar::EVALS_ICON_PATH.into(),
             Self::Sources => IconName::Globe,
             Self::Appearance => IconName::Palette,
             Self::Account => IconName::User,
             Self::About => IconName::Info,
-        }
+        };
+        name.path()
     }
 }
 
@@ -123,7 +126,6 @@ impl NavigationLocation {
 mod tests {
     use super::*;
     use crate::features::harness_icons::icon_path as harness_icon_path;
-    use gpui_component::IconNamed as _;
 
     #[test]
     fn settings_navigation_has_a_stable_page_order() {
@@ -142,7 +144,7 @@ mod tests {
         );
         // Harnesses are not the Agent resource type, so they do not share its icon.
         assert_ne!(
-            SettingsPage::Harnesses.icon().path(),
+            SettingsPage::Harnesses.icon_path(),
             crate::features::resource_components::resource_kind_icon(
                 domain::resource::ResourceKind::Agent
             )

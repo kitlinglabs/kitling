@@ -439,7 +439,7 @@ fn trials_on_a_model_the_alias_moved_from_are_not_reused() {
             trial_no: 1,
         })
         .collect();
-    let split = split(planned, &[(head.clone(), delivered('f'))], &reusable);
+    let split = split(planned, &[(head, delivered('f'))], &reusable);
     assert_eq!(
         split
             .to_run

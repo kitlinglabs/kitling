@@ -9,8 +9,8 @@
 use super::eval_setup::{ModelMenu, ModelPick, SetupProblem};
 use super::eval_setup_view::{OnModelPick, model_menu};
 use super::eval_sheet::{
-    self as copy, AfterSave, CaseSection, PassesWhen, SheetCase, SheetModel, SheetModels,
-    SheetPhase, SheetProblem,
+    self as copy, AfterSave, CaseSection, PassesWhen, SheetCase, SheetModel, SheetModelRow,
+    SheetModels, SheetPhase, SheetProblem,
 };
 use super::evals_presenters::change_failed;
 use crate::routes::library::library_session_controller::LibrarySessionController;
@@ -56,8 +56,14 @@ pub(super) const EVAL_SHEET_WIDTH: f32 = 640.;
 /// The most rows a case's field grows to before it scrolls.
 const FIELD_MAX_ROWS: usize = 8;
 
+/// How tall the model editor's harness rows grow before they scroll: about three harnesses.
+const MODEL_ROWS_MAX_HEIGHT: f32 = 132.;
+
 /// How often the drafting line's elapsed time moves on.
 const DRAFT_TICK: Duration = Duration::from_secs(1);
+
+/// The files a save writes: each path in the skill folder, and its bytes.
+pub(super) type SuiteFileBytes = Vec<(String, Vec<u8>)>;
 
 /// The skill the sheet is for, and the head it builds on.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -213,7 +219,7 @@ impl EvalSheet {
     }
 
     /// Reads the models Usage saw each harness use, for the model menus.
-    fn read_models_seen(&mut self, cx: &mut Context<Self>) {
+    fn read_models_seen(&mut self, cx: &Context<Self>) {
         let Some(handle) = self.request_handle.clone() else {
             return;
         };
@@ -518,7 +524,7 @@ impl EvalSheet {
     }
 
     /// The files Save would write now: the cases and this eval's models.
-    pub(super) fn files_to_save(&self) -> Option<Result<Vec<(String, Vec<u8>)>, String>> {
+    pub(super) fn files_to_save(&self) -> Option<Result<SuiteFileBytes, String>> {
         let source = self.source.as_ref()?;
         let models = match self.model.models.chosen() {
             Ok(models) => models,
@@ -632,23 +638,22 @@ impl EvalSheet {
                 self.model.models.set_model(harness, &model);
             }
             ModelPick::Other => {
-                let field = match self.other_fields.get(&harness) {
-                    Some((field, _)) => field.clone(),
-                    None => {
-                        let field = cx.new(|cx| {
-                            InputState::new(window, cx)
-                                .placeholder(super::eval_setup::OTHER_MODEL_PLACEHOLDER)
-                        });
-                        let changed = cx.subscribe(&field, move |sheet, field, event, cx| {
-                            if matches!(event, InputEvent::Change) {
-                                let typed = field.read(cx).value().to_string();
-                                sheet.model.models.set_model(harness, &typed);
-                                cx.notify();
-                            }
-                        });
-                        self.other_fields.insert(harness, (field.clone(), changed));
-                        field
-                    }
+                let field = if let Some((field, _)) = self.other_fields.get(&harness) {
+                    field.clone()
+                } else {
+                    let field = cx.new(|cx| {
+                        InputState::new(window, cx)
+                            .placeholder(super::eval_setup::OTHER_MODEL_PLACEHOLDER)
+                    });
+                    let changed = cx.subscribe(&field, move |sheet, field, event, cx| {
+                        if matches!(event, InputEvent::Change) {
+                            let typed = field.read(cx).value().to_string();
+                            sheet.model.models.set_model(harness, &typed);
+                            cx.notify();
+                        }
+                    });
+                    self.other_fields.insert(harness, (field.clone(), changed));
+                    field
                 };
                 let typed = field.read(cx).value().to_string();
                 self.model.models.set_model(harness, &typed);
@@ -713,7 +718,7 @@ impl EvalSheet {
                             .ghost()
                             .small()
                             .on_click(move |_, _, cx| {
-                                open.update(cx, |sheet, cx| sheet.open_models(cx));
+                                open.update(cx, Self::open_models);
                             }),
                     )
                 })
@@ -729,107 +734,19 @@ impl EvalSheet {
             return None;
         }
         let problems = this.model.models.chosen().err().unwrap_or_default();
-        let rows = this.model.models.rows.iter().map(|row| {
-            let harness = row.harness;
-            let toggle = sheet.clone();
-            let pick = this.model_pick(harness, &row.model);
-            let menu = this.model_menu(harness, &row.model);
-            let label = match &pick {
-                ModelPick::Chosen(model) => model.clone(),
-                ModelPick::Other => super::eval_setup::OTHER_MODEL.to_owned(),
-                ModelPick::Unchosen => super::eval_setup::CHOOSE_MODEL.to_owned(),
-            };
-            let on_pick: OnModelPick = {
-                let sheet = sheet.clone();
-                Rc::new(move |pick, window, cx| {
-                    sheet.update(cx, |sheet, cx| sheet.pick_model(harness, pick, window, cx));
-                })
-            };
-            let typed = this
-                .other_fields
-                .get(&harness)
-                .map(|(field, _)| field.clone());
-            let problem = problems
-                .iter()
-                .find(|problem| {
-                    problem.slot() == Some(super::eval_setup::ModelSlot::Harness(harness))
-                })
-                .map(SetupProblem::message);
-            v_flex()
-                .gap_1()
-                .child(
-                    h_flex()
-                        .id(SharedString::from(format!(
-                            "eval-sheet-model-{}",
-                            harness.wire_value()
-                        )))
-                        .test_support()
-                        .role(Role::Group)
-                        .aria_label(display_name(harness))
-                        .gap_3()
-                        .items_center()
-                        .child(
-                            Checkbox::new(SharedString::from(format!(
-                                "eval-sheet-model-tick-{}",
-                                harness.wire_value()
-                            )))
-                            .accessibility_label(display_name(harness))
-                            .checked(row.ticked)
-                            .on_click(move |ticked, _, cx| {
-                                let ticked = *ticked;
-                                toggle.update(cx, |sheet, cx| {
-                                    sheet.toggle_model(harness, ticked, cx);
-                                });
-                            }),
-                        )
-                        .child(div().flex_1().min_w_0().child(display_name(harness)))
-                        .when(row.ticked, |this| {
-                            this.child(
-                                app_button(
-                                    SharedString::from(format!(
-                                        "eval-sheet-model-menu-{}",
-                                        harness.wire_value()
-                                    )),
-                                    ButtonRole::Neutral,
-                                )
-                                .label(label)
-                                .outline()
-                                .small()
-                                .dropdown_caret(true)
-                                .accessibility_label(copy::sheet_model_label(harness))
-                                .dropdown_menu(
-                                    move |popup, _, _| model_menu(popup, &menu, &pick, &on_pick),
-                                ),
-                            )
-                        }),
-                )
-                .when_some(typed.filter(|_| row.ticked), |this, field| {
-                    this.child(div().pl(gpui::px(28.)).child(
-                        Input::new(&field).small().aria_label(
-                            super::eval_setup::other_model_label(
-                                super::eval_setup::ModelSlot::Harness(harness),
-                            ),
-                        ),
-                    ))
-                })
-                .when_some(problem.filter(|_| row.ticked), |this, message| {
-                    this.child(desktop_ui::primitives::status::status_line(
-                        SharedString::from(format!(
-                            "eval-sheet-model-problem-{}",
-                            harness.wire_value()
-                        )),
-                        message,
-                        desktop_ui::primitives::status::Tone::Error,
-                        IconName::TriangleAlert,
-                        cx,
-                    ))
-                })
-        });
+        let rows = this
+            .model
+            .models
+            .rows
+            .iter()
+            .map(|row| this.render_model_row(sheet, row, &problems, cx));
         let no_harness = problems
             .iter()
             .find(|problem| problem.slot().is_none())
             .map(SetupProblem::message);
         let done = sheet.clone();
+        // Kept short, as it sits in the footer over the cases: Done beside the title, and the
+        // rows scroll past a few harnesses, so opening it never squeezes the list away.
         Some(
             v_flex()
                 .id("eval-sheet-models")
@@ -838,22 +755,43 @@ impl EvalSheet {
                 .aria_label(copy::MODELS_TITLE)
                 .w_full()
                 .gap_2()
-                .p_3()
+                .px_3()
+                .py_2()
                 .rounded(cx.theme().radius)
                 .border_1()
                 .border_color(cx.theme().border)
                 .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(copy::MODELS_TITLE),
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_sm()
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(copy::MODELS_TITLE),
+                        )
+                        .child(
+                            app_button("eval-sheet-models-done", ButtonRole::Neutral)
+                                .label(copy::MODELS_DONE)
+                                .small()
+                                .on_click(move |_, _, cx| done.update(cx, Self::close_models)),
+                        ),
                 )
                 .child(muted_line(
                     "eval-sheet-models-detail",
                     copy::MODELS_DETAIL,
                     cx,
                 ))
-                .children(rows)
+                .child(
+                    v_flex()
+                        .id("eval-sheet-model-rows")
+                        .gap_2()
+                        .max_h(gpui::px(MODEL_ROWS_MAX_HEIGHT))
+                        .overflow_y_scroll()
+                        .children(rows),
+                )
                 .when_some(no_harness, |this, message| {
                     this.child(desktop_ui::primitives::status::status_line(
                         "eval-sheet-models-problem",
@@ -863,16 +801,113 @@ impl EvalSheet {
                         cx,
                     ))
                 })
-                .child(
-                    h_flex().justify_end().child(
-                        app_button("eval-sheet-models-done", ButtonRole::Neutral)
-                            .label(copy::MODELS_DONE)
-                            .small()
-                            .on_click(move |_, _, cx| done.update(cx, Self::close_models)),
-                    ),
-                )
                 .into_any_element(),
         )
+    }
+
+    /// One harness's row in the model editor: its tick, name and model menu, the field for a
+    /// model typed by hand, and the problem with it that stops Save.
+    fn render_model_row(
+        &self,
+        sheet: &Entity<Self>,
+        row: &SheetModelRow,
+        problems: &[SetupProblem],
+        cx: &App,
+    ) -> impl IntoElement {
+        let harness = row.harness;
+        let toggle = sheet.clone();
+        let pick = self.model_pick(harness, &row.model);
+        let menu = self.model_menu(harness, &row.model);
+        let label = match &pick {
+            ModelPick::Chosen(model) => model.clone(),
+            ModelPick::Other => super::eval_setup::OTHER_MODEL.to_owned(),
+            ModelPick::Unchosen => super::eval_setup::CHOOSE_MODEL.to_owned(),
+        };
+        let on_pick: OnModelPick = {
+            let sheet = sheet.clone();
+            Rc::new(move |pick, window, cx| {
+                sheet.update(cx, |sheet, cx| sheet.pick_model(harness, pick, window, cx));
+            })
+        };
+        let typed = self
+            .other_fields
+            .get(&harness)
+            .map(|(field, _)| field.clone());
+        let problem = problems
+            .iter()
+            .find(|problem| problem.slot() == Some(super::eval_setup::ModelSlot::Harness(harness)))
+            .map(SetupProblem::message);
+        v_flex()
+            .gap_1()
+            .child(
+                h_flex()
+                    .id(SharedString::from(format!(
+                        "eval-sheet-model-{}",
+                        harness.wire_value()
+                    )))
+                    .test_support()
+                    .role(Role::Group)
+                    .aria_label(display_name(harness))
+                    .gap_3()
+                    .items_center()
+                    .child(
+                        Checkbox::new(SharedString::from(format!(
+                            "eval-sheet-model-tick-{}",
+                            harness.wire_value()
+                        )))
+                        .accessibility_label(display_name(harness))
+                        .checked(row.ticked)
+                        .on_click(move |ticked, _, cx| {
+                            let ticked = *ticked;
+                            toggle.update(cx, |sheet, cx| {
+                                sheet.toggle_model(harness, ticked, cx);
+                            });
+                        }),
+                    )
+                    .child(div().flex_1().min_w_0().child(display_name(harness)))
+                    .when(row.ticked, |this| {
+                        this.child(
+                            app_button(
+                                SharedString::from(format!(
+                                    "eval-sheet-model-menu-{}",
+                                    harness.wire_value()
+                                )),
+                                ButtonRole::Neutral,
+                            )
+                            .label(label)
+                            .outline()
+                            .small()
+                            .dropdown_caret(true)
+                            .accessibility_label(copy::sheet_model_label(harness))
+                            .dropdown_menu(move |popup, _, _| {
+                                model_menu(popup, &menu, &pick, &on_pick)
+                            }),
+                        )
+                    }),
+            )
+            .when_some(typed.filter(|_| row.ticked), |this, field| {
+                this.child(
+                    div()
+                        .pl(gpui::px(28.))
+                        .child(Input::new(&field).small().aria_label(
+                            super::eval_setup::other_model_label(
+                                super::eval_setup::ModelSlot::Harness(harness),
+                            ),
+                        )),
+                )
+            })
+            .when_some(problem.filter(|_| row.ticked), |this, message| {
+                this.child(desktop_ui::primitives::status::status_line(
+                    SharedString::from(format!(
+                        "eval-sheet-model-problem-{}",
+                        harness.wire_value()
+                    )),
+                    message,
+                    desktop_ui::primitives::status::Tone::Error,
+                    IconName::TriangleAlert,
+                    cx,
+                ))
+            })
     }
 }
 

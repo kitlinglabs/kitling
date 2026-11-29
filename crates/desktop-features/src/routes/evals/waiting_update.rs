@@ -90,7 +90,7 @@ fn paused_until(pause: &RunPause, zone: chrono::FixedOffset) -> String {
 }
 
 /// The run on `waiting`'s skill if it is its check (an automatic run, in flight or queued).
-fn check_run<'a>(run: Option<&'a EvalRun>) -> Option<&'a EvalRun> {
+fn check_run(run: Option<&EvalRun>) -> Option<&EvalRun> {
     run.filter(|run| run.trigger == domain::eval_run::EvalTrigger::BeforeUpdate)
 }
 
@@ -200,7 +200,7 @@ pub(crate) fn library_banner(
         },
         PauseReason::TooClose => UpdateCheckBanner {
             title: format!("{UPDATE_WAITS_TOO_CLOSE}."),
-            body: too_close_line(format!("v{}", waiting.head), waiting.failing),
+            body: too_close_line(&format!("v{}", waiting.head), waiting.failing),
             checking: false,
             actions: vec![
                 UpdateCheckAction::SeeCases,

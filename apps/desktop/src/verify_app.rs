@@ -304,44 +304,7 @@ impl VerifyApp for KitlingVerify {
                 Err(error) => tracing::warn!(%error, "the seeded agent run found no skill"),
             }
         }
-        let seeded_run = match frame.scenario.seed {
-            Seed::EvalsRunning
-            | Seed::EvalsPaused
-            | Seed::EvalsQueued
-            | Seed::EvalsCheckRunning
-            | Seed::EvalsUpdateChecking => Some(mount::SeededRunHarnesses::ClaudeCode),
-            Seed::EvalsRunningSeveralHarnesses => {
-                Some(mount::SeededRunHarnesses::ClaudeCodeAndCodex)
-            }
-            _ => None,
-        };
-        if let Some(harnesses) = seeded_run {
-            let seeded = storage::library_store::LibraryStore::open(frame.data_dir)
-                .map_err(HookError::from)
-                .and_then(|store| {
-                    // The update check runs on Release notes; every other run on Commit Message.
-                    if frame.scenario.seed == Seed::EvalsUpdateChecking {
-                        let (resource_id, head) = fixture_skill(&store, "Release notes")?;
-                        return Ok((resource_id, head, mount::SeededRunState::CheckingUpdate));
-                    }
-                    let (resource_id, head) = fixture_skill(&store, "Commit Message")?;
-                    let state = match frame.scenario.seed {
-                        Seed::EvalsPaused => mount::SeededRunState::PausedOnLimit,
-                        Seed::EvalsQueued => mount::SeededRunState::Queuing {
-                            resource_id: fixture_skill(&store, "Code Review")?.0,
-                        },
-                        Seed::EvalsCheckRunning => mount::SeededRunState::CheckingSave,
-                        _ => mount::SeededRunState::Going,
-                    };
-                    Ok((resource_id, head, state))
-                });
-            match seeded {
-                Ok((resource_id, head, state)) => {
-                    mount::show_eval_run(&shell, resource_id, head, harnesses, state, cx);
-                }
-                Err(error) => tracing::warn!(%error, "the seeded run found no skill"),
-            }
-        }
+        show_seeded_eval_run(&frame.scenario.seed, frame.data_dir, &shell, cx);
         if frame.scenario.seed == Seed::ClaudeCodePlugins
             && frame.scenario.route == ScenarioRoute::Settings
         {
@@ -387,6 +350,50 @@ impl VerifyApp for KitlingVerify {
             && (node.id == "empty"
                 || node.id.ends_with("-empty")
                 || node.id.ends_with("-empty-state"))
+    }
+}
+
+/// Shows the run `seed` seeds, as the Library's run in flight: the update check on Release
+/// notes, every other run on Commit Message (queued behind it, Code Review). Other seeds show
+/// none.
+fn show_seeded_eval_run(
+    seed: &Seed,
+    data_dir: &Path,
+    shell: &Entity<KitlingDesktop>,
+    cx: &mut App,
+) {
+    let harnesses = match seed {
+        Seed::EvalsRunning
+        | Seed::EvalsPaused
+        | Seed::EvalsQueued
+        | Seed::EvalsCheckRunning
+        | Seed::EvalsUpdateChecking => mount::SeededRunHarnesses::ClaudeCode,
+        Seed::EvalsRunningSeveralHarnesses => mount::SeededRunHarnesses::ClaudeCodeAndCodex,
+        _ => return,
+    };
+    let seeded = storage::library_store::LibraryStore::open(data_dir)
+        .map_err(HookError::from)
+        .and_then(|store| {
+            if *seed == Seed::EvalsUpdateChecking {
+                let (resource_id, head) = fixture_skill(&store, "Release notes")?;
+                return Ok((resource_id, head, mount::SeededRunState::CheckingUpdate));
+            }
+            let (resource_id, head) = fixture_skill(&store, "Commit Message")?;
+            let state = match seed {
+                Seed::EvalsPaused => mount::SeededRunState::PausedOnLimit,
+                Seed::EvalsQueued => mount::SeededRunState::Queuing {
+                    resource_id: fixture_skill(&store, "Code Review")?.0,
+                },
+                Seed::EvalsCheckRunning => mount::SeededRunState::CheckingSave,
+                _ => mount::SeededRunState::Going,
+            };
+            Ok((resource_id, head, state))
+        });
+    match seeded {
+        Ok((resource_id, head, state)) => {
+            mount::show_eval_run(shell, resource_id, head, harnesses, state, cx);
+        }
+        Err(error) => tracing::warn!(%error, "the seeded run found no skill"),
     }
 }
 
@@ -878,11 +885,100 @@ fn install_release_notes(
     Ok(())
 }
 
+/// Test Plan in the fixture Library, and its version in use.
+fn test_plan(
+    library: &Path,
+) -> Result<
+    (
+        domain::identifiers::ResourceId,
+        domain::identifiers::RevisionId,
+    ),
+    HookError,
+> {
+    let store = storage::library_store::LibraryStore::open(library)?;
+    let skill = store
+        .eval_skills_including_untested()?
+        .into_iter()
+        .find(|skill| skill.name == "Test Plan")
+        .ok_or("the fixture has no Test Plan skill")?;
+    let head = skill
+        .head()
+        .ok_or("Test Plan has no version")?
+        .revision_id
+        .clone();
+    Ok((skill.resource_id, head))
+}
+
+/// What a seeded trial took: `input` and `output` tokens over `duration_ms`, no commands.
+const fn metrics(input: u64, output: u64, duration_ms: u64) -> domain::eval_result::TrialMetrics {
+    domain::eval_result::TrialMetrics {
+        input_tokens: Some(input),
+        output_tokens: Some(output),
+        commands: 0,
+        duration_ms,
+    }
+}
+
+/// A seeded should-load trial's outcome: passed, or the skill didn't load.
+fn loaded_or_not(passes: bool) -> domain::eval_result::TrialOutcome {
+    use domain::eval_result::{GraderFailure, TrialOutcome};
+    if passes {
+        TrialOutcome::Pass
+    } else {
+        TrialOutcome::Fail {
+            failed: vec![GraderFailure {
+                check: "the skill loaded".to_owned(),
+                observed: "it didn't load the skill".to_owned(),
+            }],
+        }
+    }
+}
+
+/// Trial `trial_no` of `case` on haiku: `outcome`, after what `metrics` says it took.
+fn seeded_trial(
+    case: &domain::eval_suite::EvalCase,
+    trial_no: u32,
+    outcome: domain::eval_result::TrialOutcome,
+    metrics: domain::eval_result::TrialMetrics,
+) -> engine::eval_records::EvalTrialRecord {
+    engine::eval_records::EvalTrialRecord {
+        case_id: case.id.clone(),
+        kind: domain::eval_suite::TrialKind::of(case),
+        trial_no,
+        outcome,
+        metrics,
+        transcript: engine::eval_records::Transcript::NotKept,
+        steps: Vec::new(),
+        case_digest: case.digest(),
+        model: Some("haiku".to_owned()),
+        judge_model: None,
+    }
+}
+
+/// `arm`'s `trials` of `suite` in Claude Code 2.1.330 on haiku, delivering `delivered`.
+fn seeded_arm(
+    arm: domain::eval_result::Arm,
+    suite: &domain::eval_suite::EvalSuite,
+    delivered: domain::eval_suite::DeliveredDigest,
+    trials: Vec<engine::eval_records::EvalTrialRecord>,
+) -> engine::eval_records::EvalArmRecord {
+    engine::eval_records::EvalArmRecord {
+        arm,
+        harness: domain::harness::HarnessId::ClaudeCode,
+        model: "haiku".to_owned(),
+        asked_model: Some("haiku".to_owned()),
+        harness_version: "2.1.330".to_owned(),
+        suite_digest: suite.digest().clone(),
+        delivered_digest: delivered,
+        trials,
+    }
+}
+
 /// What `Seed::EvalsQuickCheck` describes: Test Plan's first eval, saved as a new version, and
 /// its quick check on Claude Code 2.1.330 and haiku, one trial per case, which took 9 minutes.
 fn seed_quick_check(library: &Path) -> Result<(), HookError> {
-    use domain::eval_result::{Arm, GraderFailure, TrialMetrics, TrialOutcome};
-    use engine::eval_records::{EvalArmRecord, EvalRunRecord, EvalTrialRecord, Transcript};
+    use domain::eval_result::Arm;
+    use engine::eval_records::EvalRunRecord;
     /// (case, prompt, grader, passes).
     const CASES: [(&str, &str, &str, bool); 4] = [
         (
@@ -910,18 +1006,7 @@ fn seed_quick_check(library: &Path) -> Result<(), HookError> {
             true,
         ),
     ];
-    let store = storage::library_store::LibraryStore::open(library)?;
-    let skill = store
-        .eval_skills_including_untested()?
-        .into_iter()
-        .find(|skill| skill.name == "Test Plan")
-        .ok_or("the fixture has no Test Plan skill")?;
-    let head = skill
-        .head()
-        .ok_or("Test Plan has no version")?
-        .revision_id
-        .clone();
-    drop(store);
+    let (resource_id, head) = test_plan(library)?;
     let files: Vec<(String, Vec<u8>)> = CASES
         .iter()
         .flat_map(|(case, prompt, grader, _)| {
@@ -939,17 +1024,17 @@ fn seed_quick_check(library: &Path) -> Result<(), HookError> {
         .collect();
     storage::authoring::ResourceAuthoring::default().save_eval_suite(
         library,
-        &skill.resource_id,
+        &resource_id,
         &files,
         &head,
         domain::revision::RevisionOrigin::EditedInKitling,
     )?;
     let mut store = storage::library_store::LibraryStore::open(library)?;
     let head = store
-        .resource_head(&skill.resource_id)?
+        .resource_head(&resource_id)?
         .ok_or("Test Plan has no head")?
         .revision_id;
-    let loaded = runtime::evals::loaded_head(store.eval_revision(&skill.resource_id, &head)?)?;
+    let loaded = runtime::evals::loaded_head(store.eval_revision(&resource_id, &head)?)?;
     let suite = loaded.suite.ok_or("Test Plan's eval doesn't read")?;
     let delivered = loaded.delivered.ok_or("Test Plan delivers nothing")?;
     let trials = suite
@@ -959,174 +1044,107 @@ fn seed_quick_check(library: &Path) -> Result<(), HookError> {
             let passes = CASES
                 .iter()
                 .any(|(id, _, _, passes)| *id == case.id.as_str() && *passes);
-            EvalTrialRecord {
-                case_id: case.id.clone(),
-                kind: domain::eval_suite::TrialKind::of(case),
-                trial_no: 1,
-                outcome: if passes {
-                    TrialOutcome::Pass
-                } else {
-                    TrialOutcome::Fail {
-                        failed: vec![GraderFailure {
-                            check: "the skill loaded".to_owned(),
-                            observed: "it didn't load the skill".to_owned(),
-                        }],
-                    }
-                },
-                metrics: TrialMetrics {
-                    input_tokens: Some(30_000),
-                    output_tokens: Some(2_500),
-                    commands: 0,
-                    duration_ms: 135_000,
-                },
-                transcript: Transcript::NotKept,
-                steps: Vec::new(),
-                case_digest: case.digest(),
-                model: Some("haiku".to_owned()),
-                judge_model: None,
-            }
+            seeded_trial(
+                case,
+                1,
+                loaded_or_not(passes),
+                metrics(30_000, 2_500, 135_000),
+            )
         })
         .collect();
     let now = desktop_features::features::relative_time::VERIFY_NOW_MS;
     let run = EvalRunRecord {
         run_id: domain::eval_run::EvalRunId::try_new("seeded-quick-check")?,
-        resource_id: skill.resource_id.clone(),
+        resource_id,
         started_at_ms: now - 10 * 60_000,
         finished_at_ms: now - 60_000,
         trigger: domain::eval_run::EvalTrigger::Manual,
         started_by: None,
         status: domain::eval_run::EvalRunStatus::Done,
-        arms: vec![EvalArmRecord {
-            arm: Arm::Revision(head),
-            harness: domain::harness::HarnessId::ClaudeCode,
-            model: "haiku".to_owned(),
-            asked_model: Some("haiku".to_owned()),
-            harness_version: "2.1.330".to_owned(),
-            suite_digest: suite.digest().clone(),
-            delivered_digest: delivered,
-            trials,
-        }],
+        arms: vec![seeded_arm(Arm::Revision(head), &suite, delivered, trials)],
         reused: Vec::new(),
     };
     record_run(&mut store, &run)?;
     Ok(())
 }
 
-/// What `Seed::EvalsWorse` describes: Test Plan given a ten-case trigger eval (v2), then a
-/// changed SKILL.md (v3), and one run of both on Claude Code 2.1.330 and haiku, three trials a
-/// case. v2 is right 28 of 30; v3 21 of 30, seven cases down and none up, so Triggers is worse
-/// by its test and v3 is worse than v2.
-fn seed_worse(library: &Path) -> Result<(), HookError> {
-    use domain::eval_result::{Arm, GraderFailure, TrialMetrics, TrialOutcome};
-    use engine::eval_records::{EvalArmRecord, EvalRunRecord, EvalTrialRecord, Transcript};
-    /// (case, prompt, v2's passes of 3, v3's).
-    const CASES: [(&str, &str, u32, u32); 10] = [
-        (
-            "loads-for-a-release",
-            "Write a test plan for this release.",
-            3,
-            3,
-        ),
-        (
-            "loads-for-a-bug-fix",
-            "What should we test for this bug fix?",
-            3,
-            3,
-        ),
-        (
-            "loads-for-a-checklist",
-            "Turn RELEASE.md into a test checklist.",
-            3,
-            3,
-        ),
-        (
-            "loads-for-login",
-            "Plan the tests for the new login flow.",
-            3,
-            2,
-        ),
-        (
-            "loads-for-payments",
-            "How do we test the payments change?",
-            3,
-            2,
-        ),
-        (
-            "loads-for-a-migration",
-            "Plan tests for the database migration.",
-            3,
-            2,
-        ),
-        (
-            "loads-for-an-api",
-            "Which tests does the new API endpoint need?",
-            3,
-            2,
-        ),
-        (
-            "loads-for-search",
-            "Write test cases for the search page.",
-            3,
-            2,
-        ),
-        (
-            "loads-for-uploads",
-            "What could break in file uploads? Plan tests.",
-            2,
-            1,
-        ),
-        (
-            "loads-for-signup",
-            "Plan acceptance tests for signup.",
-            2,
-            1,
-        ),
-    ];
-    let files: Vec<(String, Vec<u8>)> = CASES
-        .iter()
-        .flat_map(|(case, prompt, _, _)| {
-            [
-                (
-                    format!("evals/{case}/prompt.md"),
-                    prompt.as_bytes().to_vec(),
-                ),
-                (
-                    format!("evals/{case}/graders/01.md"),
-                    b"---\ntype: skill_loaded\nexpect: should-load\n---\n".to_vec(),
-                ),
-            ]
-        })
-        .collect();
-    let store = storage::library_store::LibraryStore::open(library)?;
-    let skill = store
-        .eval_skills_including_untested()?
-        .into_iter()
-        .find(|skill| skill.name == "Test Plan")
-        .ok_or("the fixture has no Test Plan skill")?;
-    let (resource_id, head) = (
-        skill.resource_id.clone(),
-        skill
-            .head()
-            .ok_or("Test Plan has no version")?
-            .revision_id
-            .clone(),
-    );
-    drop(store);
-    let authoring = storage::authoring::ResourceAuthoring::default();
-    authoring.save_eval_suite(
-        library,
-        &resource_id,
-        &files,
-        &head,
-        domain::revision::RevisionOrigin::EditedInKitling,
-    )?;
-    // v3: the same eval, with SKILL.md changed, so it delivers other files than v2.
+/// `Seed::EvalsWorse`'s ten trigger cases: (case, prompt, v2's passes of 3, v3's).
+const WORSE_CASES: [(&str, &str, u32, u32); 10] = [
+    (
+        "loads-for-a-release",
+        "Write a test plan for this release.",
+        3,
+        3,
+    ),
+    (
+        "loads-for-a-bug-fix",
+        "What should we test for this bug fix?",
+        3,
+        3,
+    ),
+    (
+        "loads-for-a-checklist",
+        "Turn RELEASE.md into a test checklist.",
+        3,
+        3,
+    ),
+    (
+        "loads-for-login",
+        "Plan the tests for the new login flow.",
+        3,
+        2,
+    ),
+    (
+        "loads-for-payments",
+        "How do we test the payments change?",
+        3,
+        2,
+    ),
+    (
+        "loads-for-a-migration",
+        "Plan tests for the database migration.",
+        3,
+        2,
+    ),
+    (
+        "loads-for-an-api",
+        "Which tests does the new API endpoint need?",
+        3,
+        2,
+    ),
+    (
+        "loads-for-search",
+        "Write test cases for the search page.",
+        3,
+        2,
+    ),
+    (
+        "loads-for-uploads",
+        "What could break in file uploads? Plan tests.",
+        2,
+        1,
+    ),
+    (
+        "loads-for-signup",
+        "Plan acceptance tests for signup.",
+        2,
+        1,
+    ),
+];
+
+/// Adds a line to Test Plan's SKILL.md, so it delivers other files with the same eval; returns
+/// the version it changed.
+fn add_test_plan_line(
+    library: &Path,
+    resource_id: &domain::identifiers::ResourceId,
+    authoring: &storage::authoring::ResourceAuthoring,
+) -> Result<domain::identifiers::RevisionId, HookError> {
     let store = storage::library_store::LibraryStore::open(library)?;
     let resource = store
         .resource(resource_id.as_str())?
         .ok_or("Test Plan is not in the Library")?;
     let before = store
-        .resource_head(&resource_id)?
+        .resource_head(resource_id)?
         .ok_or("Test Plan has no head")?
         .revision_id;
     drop(store);
@@ -1148,6 +1166,41 @@ fn seed_worse(library: &Path) -> Result<(), HookError> {
             bundle_digest: resource.bundle_digest.clone(),
         },
     )?;
+    Ok(before)
+}
+
+/// What `Seed::EvalsWorse` describes: Test Plan given a ten-case trigger eval (v2), then a
+/// changed SKILL.md (v3), and one run of both on Claude Code 2.1.330 and haiku, three trials a
+/// case. v2 is right 28 of 30; v3 21 of 30, seven cases down and none up, so Triggers is worse
+/// by its test and v3 is worse than v2.
+fn seed_worse(library: &Path) -> Result<(), HookError> {
+    use domain::eval_result::Arm;
+    use engine::eval_records::EvalRunRecord;
+    let files: Vec<(String, Vec<u8>)> = WORSE_CASES
+        .iter()
+        .flat_map(|(case, prompt, _, _)| {
+            [
+                (
+                    format!("evals/{case}/prompt.md"),
+                    prompt.as_bytes().to_vec(),
+                ),
+                (
+                    format!("evals/{case}/graders/01.md"),
+                    b"---\ntype: skill_loaded\nexpect: should-load\n---\n".to_vec(),
+                ),
+            ]
+        })
+        .collect();
+    let (resource_id, head) = test_plan(library)?;
+    let authoring = storage::authoring::ResourceAuthoring::default();
+    authoring.save_eval_suite(
+        library,
+        &resource_id,
+        &files,
+        &head,
+        domain::revision::RevisionOrigin::EditedInKitling,
+    )?;
+    let before = add_test_plan_line(library, &resource_id, &authoring)?;
     let mut store = storage::library_store::LibraryStore::open(library)?;
     let after = store
         .resource_head(&resource_id)?
@@ -1162,48 +1215,26 @@ fn seed_worse(library: &Path) -> Result<(), HookError> {
             .cases()
             .iter()
             .flat_map(|case| {
-                let passes = CASES
+                let passes = WORSE_CASES
                     .iter()
                     .find(|(id, ..)| *id == case.id.as_str())
                     .map_or(0, |(_, _, v2, v3)| if version == 0 { *v2 } else { *v3 });
-                (1..=3).map(move |trial_no| EvalTrialRecord {
-                    case_id: case.id.clone(),
-                    kind: domain::eval_suite::TrialKind::of(case),
-                    trial_no,
-                    outcome: if trial_no <= passes {
-                        TrialOutcome::Pass
-                    } else {
-                        TrialOutcome::Fail {
-                            failed: vec![GraderFailure {
-                                check: "the skill loaded".to_owned(),
-                                observed: "it didn't load the skill".to_owned(),
-                            }],
-                        }
-                    },
-                    metrics: TrialMetrics {
-                        input_tokens: Some(9_000),
-                        output_tokens: Some(400),
-                        commands: 0,
-                        duration_ms: 20_000,
-                    },
-                    transcript: Transcript::NotKept,
-                    steps: Vec::new(),
-                    case_digest: case.digest(),
-                    model: Some("haiku".to_owned()),
-                    judge_model: None,
+                (1..=3).map(move |trial_no| {
+                    seeded_trial(
+                        case,
+                        trial_no,
+                        loaded_or_not(trial_no <= passes),
+                        metrics(9_000, 400, 20_000),
+                    )
                 })
             })
             .collect();
-        arms.push(EvalArmRecord {
-            arm: Arm::Revision(revision),
-            harness: domain::harness::HarnessId::ClaudeCode,
-            model: "haiku".to_owned(),
-            asked_model: Some("haiku".to_owned()),
-            harness_version: "2.1.330".to_owned(),
-            suite_digest: suite.digest().clone(),
-            delivered_digest: delivered,
+        arms.push(seeded_arm(
+            Arm::Revision(revision),
+            &suite,
+            delivered,
             trials,
-        });
+        ));
     }
     let now = desktop_features::features::relative_time::VERIFY_NOW_MS;
     let run = EvalRunRecord {
@@ -1232,14 +1263,18 @@ enum WaitingCheck {
     Checking,
 }
 
-/// Release notes from Kitling's catalog with a three-case eval its version passed every time
-/// (three trials each), its before-update check on, and an update held for that check, which
-/// ended or waits as `waiting` says.
-fn seed_waiting_update(library: &Path, waiting: WaitingCheck) -> Result<(), HookError> {
-    use domain::eval_result::{Arm, InfrastructureReason, TrialMetrics, TrialOutcome};
-    use engine::eval_records::{
-        CheckSwitch, EvalArmRecord, EvalChecks, EvalRunRecord, EvalTrialRecord, Transcript,
-    };
+/// A Markdown file of a seeded skill folder.
+fn markdown(path: String, content: &str) -> storage::authoring::AdoptedResourceFile {
+    storage::authoring::AdoptedResourceFile {
+        relative_path: path,
+        content: content.as_bytes().to_vec(),
+        executable: false,
+        media_type: "text/markdown".to_owned(),
+    }
+}
+
+/// Release notes' three-case eval: each case's prompt, graded on naming the release notes.
+fn release_notes_eval_files() -> Vec<storage::authoring::AdoptedResourceFile> {
     const CASES: [(&str, &str); 3] = [
         (
             "lists-merged-changes",
@@ -1254,13 +1289,7 @@ fn seed_waiting_update(library: &Path, waiting: WaitingCheck) -> Result<(), Hook
             "Write release notes that put the breaking changes first.",
         ),
     ];
-    let markdown = |path: String, content: &str| storage::authoring::AdoptedResourceFile {
-        relative_path: path,
-        content: content.as_bytes().to_vec(),
-        executable: false,
-        media_type: "text/markdown".to_owned(),
-    };
-    let eval_files: Vec<storage::authoring::AdoptedResourceFile> = CASES
+    CASES
         .iter()
         .flat_map(|(case, prompt)| {
             [
@@ -1271,7 +1300,16 @@ fn seed_waiting_update(library: &Path, waiting: WaitingCheck) -> Result<(), Hook
                 ),
             ]
         })
-        .collect();
+        .collect()
+}
+
+/// Release notes from Kitling's catalog with a three-case eval its version passed every time
+/// (three trials each), its before-update check on, and an update held for that check, which
+/// ended or waits as `waiting` says.
+fn seed_waiting_update(library: &Path, waiting: WaitingCheck) -> Result<(), HookError> {
+    use domain::eval_result::{Arm, InfrastructureReason, TrialOutcome};
+    use engine::eval_records::{CheckSwitch, EvalChecks, EvalRunRecord};
+    let eval_files = release_notes_eval_files();
     install_release_notes(library, eval_files.clone())?;
     let mut store = storage::library_store::LibraryStore::open(library)?;
     let (resource_id, head) = fixture_skill(&store, "Release notes")?;
@@ -1280,33 +1318,10 @@ fn seed_waiting_update(library: &Path, waiting: WaitingCheck) -> Result<(), Hook
     let suite = loaded.suite.ok_or("Release notes' eval doesn't read")?;
     let delivered = loaded.delivered.ok_or("Release notes delivers nothing")?;
     let now = desktop_features::features::relative_time::VERIFY_NOW_MS;
-    let trial = |case: &domain::eval_suite::EvalCase, trial_no, outcome| EvalTrialRecord {
-        case_id: case.id.clone(),
-        kind: domain::eval_suite::TrialKind::of(case),
-        trial_no,
-        outcome,
-        metrics: TrialMetrics {
-            input_tokens: Some(20_000),
-            output_tokens: Some(1_500),
-            commands: 0,
-            duration_ms: 90_000,
-        },
-        transcript: Transcript::NotKept,
-        steps: Vec::new(),
-        case_digest: case.digest(),
-        model: Some("haiku".to_owned()),
-        judge_model: None,
+    let trial = |case: &domain::eval_suite::EvalCase, trial_no, outcome| {
+        seeded_trial(case, trial_no, outcome, metrics(20_000, 1_500, 90_000))
     };
-    let arm = |arm, delivered_digest, trials| EvalArmRecord {
-        arm,
-        harness: domain::harness::HarnessId::ClaudeCode,
-        model: "haiku".to_owned(),
-        asked_model: Some("haiku".to_owned()),
-        harness_version: "2.1.330".to_owned(),
-        suite_digest: suite.digest().clone(),
-        delivered_digest,
-        trials,
-    };
+    let arm = |arm, delivered, trials| seeded_arm(arm, &suite, delivered, trials);
     // The version in use passed every case every time: what its check asks of an update.
     let tested = EvalRunRecord {
         run_id: domain::eval_run::EvalRunId::try_new("seeded-release-notes")?,
@@ -1375,6 +1390,30 @@ fn seed_waiting_update(library: &Path, waiting: WaitingCheck) -> Result<(), Hook
             ..EvalChecks::default()
         },
     )?;
+    drop(store);
+    release_notes_update_arrives(library, &resource_id, head_revision, eval_files)?;
+    // Its check ended without applying the update: it waits for the person. A check still to
+    // run leaves it held.
+    let waits = match waiting {
+        WaitingCheck::Unfinished => Some(engine::upstream::FollowUpdates::Unfinished),
+        WaitingCheck::TooClose => Some(engine::upstream::FollowUpdates::TooClose),
+        WaitingCheck::Checking => None,
+    };
+    if let Some(waits) = waits {
+        storage::authoring::upstream::set_upstream_updates(library, &resource_id, waits)?;
+    }
+    Ok(())
+}
+
+/// Release notes' check holds updates, and one arrives: a changed SKILL.md with the same
+/// `eval_files`. The copy in use (`head`) stays while the update waits.
+fn release_notes_update_arrives(
+    library: &Path,
+    resource_id: &domain::identifiers::ResourceId,
+    head: domain::identifiers::RevisionId,
+    eval_files: Vec<storage::authoring::AdoptedResourceFile>,
+) -> Result<(), HookError> {
+    let store = storage::library_store::LibraryStore::open(library)?;
     let canonical_digest = store
         .resource(resource_id.as_str())?
         .ok_or("Release notes is not in the Library")?
@@ -1384,10 +1423,9 @@ fn seed_waiting_update(library: &Path, waiting: WaitingCheck) -> Result<(), Hook
         .upstream_source("source-release-notes")?
         .ok_or("Release notes follows no source")?;
     drop(store);
-    // The check holds updates; one arrives, and the copy in use stays while it waits.
     storage::authoring::upstream::set_upstream_updates(
         library,
-        &resource_id,
+        resource_id,
         engine::upstream::FollowUpdates::HeldForCheck,
     )?;
     let mut incoming = vec![markdown(
@@ -1408,7 +1446,7 @@ fn seed_waiting_update(library: &Path, waiting: WaitingCheck) -> Result<(), Hook
             members: vec![storage::authoring::upstream::UpstreamResolveMember {
                 resource_id: resource_id.clone(),
                 precondition: domain::lineage::Precondition::HeadAndBundle {
-                    head: head_revision,
+                    head,
                     bundle_digest: canonical_digest,
                 },
                 decisions: vec![domain::three_way::FileDecision {
@@ -1424,16 +1462,6 @@ fn seed_waiting_update(library: &Path, waiting: WaitingCheck) -> Result<(), Hook
             repoint: None,
         },
     )?;
-    // Its check ended without applying the update: it waits for the person. A check still to
-    // run leaves it held.
-    let waits = match waiting {
-        WaitingCheck::Unfinished => Some(engine::upstream::FollowUpdates::Unfinished),
-        WaitingCheck::TooClose => Some(engine::upstream::FollowUpdates::TooClose),
-        WaitingCheck::Checking => None,
-    };
-    if let Some(waits) = waits {
-        storage::authoring::upstream::set_upstream_updates(library, &resource_id, waits)?;
-    }
     Ok(())
 }
 

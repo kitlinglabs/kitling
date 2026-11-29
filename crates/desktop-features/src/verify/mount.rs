@@ -467,10 +467,11 @@ struct HeldPersonRun(Option<runtime::scheduling::eval_lane::EvalAdmission>);
 
 impl gpui::Global for HeldPersonRun {}
 
-/// Shows the person's own Standard run of `resource_id` (Commit Message) going in `harnesses`,
-/// once `shell`'s Library is registered: started four minutes before the pinned clock, with
-/// trials landed and one case failing with its steps and tokens, standing as `state` says. The
-/// lane is held so nothing else starts; nothing runs.
+/// Shows the person's own Standard run of `resource_id` (Commit Message) going in `harnesses`.
+///
+/// Shown once `shell`'s Library is registered: started four minutes before the pinned clock,
+/// with trials landed and one case failing with its steps and tokens, standing as `state` says.
+/// The lane is held so nothing else starts; nothing runs.
 pub fn show_eval_run(
     shell: &Entity<KitlingDesktop>,
     resource_id: ResourceId,
@@ -572,12 +573,10 @@ fn seeded_live_run(
     harnesses: SeededRunHarnesses,
 ) -> Option<desktop_app::eval_runs::LiveRun> {
     use domain::eval_result::{Arm, GraderFailure, TrialOutcome};
-    use domain::eval_run::TryStepKind;
     use domain::eval_suite::{CaseId, TrialKind};
     use domain::harness::HarnessId;
     use engine::eval_estimate::{Parallelism, PlannedGroup, PlannedWork, TrialStats};
     use engine::eval_run::{RunDepth, RunPass};
-    use engine::eval_trial::TryStep;
     use runtime::evals::FinishedTrial;
 
     let on = match harnesses {
@@ -620,25 +619,6 @@ fn seeded_live_run(
             observed: "the subject has no type prefix".to_owned(),
         }],
     };
-    let steps = || {
-        vec![
-            TryStep {
-                exit_code: None,
-                kind: TryStepKind::SkillLoaded,
-                text: "commit-message".to_owned(),
-            },
-            TryStep {
-                exit_code: Some(0),
-                kind: TryStepKind::Command,
-                text: "git diff --staged".to_owned(),
-            },
-            TryStep {
-                exit_code: None,
-                kind: TryStepKind::Reply,
-                text: "Update the parser to read empty lines".to_owned(),
-            },
-        ]
-    };
     let mut finished = Vec::new();
     for (harness, _) in &on {
         finished.push(ended(
@@ -655,7 +635,7 @@ fn seeded_live_run(
             TrialKind::Task,
             failed(),
             12_000,
-            steps(),
+            seeded_failing_steps(),
         )?);
     }
     finished.insert(
@@ -682,6 +662,29 @@ fn seeded_live_run(
     live.pass = Some((RunPass::First, 3));
     live.finished = finished;
     Some(live)
+}
+
+/// The steps of the seeded run's failing try: the skill loaded, a command, and the reply.
+fn seeded_failing_steps() -> Vec<engine::eval_trial::TryStep> {
+    use domain::eval_run::TryStepKind;
+    use engine::eval_trial::TryStep;
+    vec![
+        TryStep {
+            exit_code: None,
+            kind: TryStepKind::SkillLoaded,
+            text: "commit-message".to_owned(),
+        },
+        TryStep {
+            exit_code: Some(0),
+            kind: TryStepKind::Command,
+            text: "git diff --staged".to_owned(),
+        },
+        TryStep {
+            exit_code: None,
+            kind: TryStepKind::Reply,
+            text: "Update the parser to read empty lines".to_owned(),
+        },
+    ]
 }
 
 /// Reads the harnesses' plugins once the Library `shell` shows is open, as opening Settings

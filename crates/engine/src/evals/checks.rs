@@ -7,7 +7,7 @@
 use std::collections::BTreeSet;
 use std::num::NonZeroU32;
 
-use domain::eval_result::{Arm, InfrastructureReason, TrialOutcome};
+use domain::eval_result::{Arm, CaseCounts, InfrastructureReason, TrialOutcome};
 use domain::eval_run::{EvalRunStatus, EvalTrigger};
 use domain::eval_suite::{CaseId, ModelPins};
 use domain::harness::HarnessId;
@@ -364,10 +364,11 @@ pub(crate) fn never_finished(outcome: &TrialOutcome) -> Option<HowUnfinished> {
     }
 }
 
-/// The trials of a waiting update that never finished in `run`, the skill's newest run, when it
-/// was a before-update check: the trials it recorded (`arms`, the skill's newest) of a version
-/// the skill doesn't list in `versions` (an update has no Revision until it applies). `None`
-/// when the run tested no update, or every trial of it finished.
+/// The trials of a waiting update that never finished in `run`, the skill's newest run.
+///
+/// Read when `run` was a before-update check: the trials it recorded (`arms`, the skill's
+/// newest) of a version the skill doesn't list in `versions` (an update has no Revision until
+/// it applies). `None` when the run tested no update, or every trial of it finished.
 #[must_use]
 pub fn unfinished_update_trials(
     run: &LatestEvalRun,
@@ -385,9 +386,11 @@ pub fn unfinished_update_trials(
     )
 }
 
-/// How many of `regression_cases` (the head passed them every time) the waiting update failed
-/// at least once in `run`, the skill's newest run, when it was a before-update check: "1 case
-/// v5 passed every time now fails". `None` when the run tested no update.
+/// How many of `regression_cases` (the head passed them every time) the waiting update failed.
+///
+/// Counts the cases it failed at least once in `run`, the skill's newest run, when it was a
+/// before-update check: "1 case v5 passed every time now fails". `None` when the run tested no
+/// update.
 #[must_use]
 pub fn failing_update_cases(
     run: &LatestEvalRun,
@@ -417,10 +420,12 @@ pub fn failing_update_cases(
     Some(u32::try_from(failing.len()).unwrap_or(u32::MAX))
 }
 
-/// What a summary's comparison says for a check: Regressed when Triggers or Task got worse by
-/// its test ([`crate::eval_statistics::decide_measure`]) on the harnesses compared (a Tradeoff
-/// still regressed: it is worse, only cheaper); TooCloseDown when a measure moved down but its
-/// test can't decide, which keeps updates safe; else NoRegression.
+/// What a summary's comparison says for a check.
+///
+/// `Regressed` when Triggers or Task got worse by its test
+/// ([`crate::eval_statistics::decide_measure`]) on the harnesses compared (a Tradeoff still
+/// regressed: it is worse, only cheaper); `TooCloseDown` when a measure moved down but its test
+/// can't decide, which keeps updates safe; else `NoRegression`.
 ///
 /// The summary decides each measure once, from every trial of both versions, confirm trials
 /// included, and only under a comparable key; this reads that decision instead of deciding
@@ -451,9 +456,7 @@ pub fn check_result(summary: &EvalSummary) -> CheckResult {
         .cases
         .iter()
         .filter(|case| {
-            case.baseline
-                .is_some_and(|before| before.passed_every_time())
-                && case.counts.failures() > 0
+            case.baseline.is_some_and(CaseCounts::passed_every_time) && case.counts.failures() > 0
         })
         .map(|case| &case.case_id)
         .collect();
@@ -462,11 +465,13 @@ pub fn check_result(summary: &EvalSummary) -> CheckResult {
     }
 }
 
-/// What a run of `arms` on `harnesses` concluded: its two compared versions
-/// ([`compared_arms`]) summarised from `report`, each case under its measure in `measures`,
-/// and read by [`check_result`]. Trials of the later version that never finished come first
-/// ([`CheckResult::Unfinished`]): each counts as failed, so the comparison often calls them a
-/// regression too, but a hang says more about why the update waits than "fails 2 cases".
+/// What a run of `arms` on `harnesses` concluded.
+///
+/// Its two compared versions ([`compared_arms`]) summarised from `report`, each case under its
+/// measure in `measures`, and read by [`check_result`]. Trials of the later version that never
+/// finished come first ([`CheckResult::Unfinished`]): each counts as failed, so the comparison
+/// often calls them a regression too, but a hang says more about why the update waits than
+/// "fails 2 cases".
 #[must_use]
 pub fn run_check(
     report: &EvalRunReport,

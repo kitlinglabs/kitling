@@ -87,9 +87,11 @@ type Lookup = dyn Fn(&str) -> Option<OsString> + Send + Sync;
 /// How a harness is probed: `probe` with the environment's lookup in production.
 type Probe = dyn Fn(HarnessId, Env<'_>) -> Result<HarnessSetup, ProbeError> + Send + Sync;
 
-/// What a run reads from the machine: environment variables (the child's allowlist, `PATH` and
-/// `HOME` for finding harnesses), how harnesses are probed, where scratch folders go, how a
-/// paused run waits ([`WaitSeams`]), and the run's token budget.
+/// What a run reads from the machine.
+///
+/// Environment variables (the child's allowlist, `PATH` and `HOME` for finding harnesses), how
+/// harnesses are probed, where scratch folders go, how a paused run waits ([`WaitSeams`]), and
+/// the run's token budget.
 #[derive(Clone)]
 pub struct EvalEnvironment {
     lookup: Arc<Lookup>,
@@ -441,7 +443,7 @@ impl EvalRunPlan {
 
     /// How many stored trials the run reuses instead of running.
     #[must_use]
-    pub fn reused_trials(&self) -> usize {
+    pub const fn reused_trials(&self) -> usize {
         self.request.reused.len()
     }
 }
@@ -695,6 +697,47 @@ pub fn run_models(
         .collect()
 }
 
+/// Probes each of `harnesses` in turn: those ready to run, and why each other was skipped.
+/// [`EvalError::NoHarness`] names why each failed when none can run.
+fn probe_harnesses(
+    harnesses: &[HarnessId],
+    environment: &EvalEnvironment,
+    lookup: Env<'_>,
+) -> Result<(Vec<HarnessSetup>, Vec<SkippedHarness>), EvalError> {
+    let mut ready = Vec::new();
+    let mut skipped = Vec::new();
+    for &harness in harnesses {
+        match (environment.probe)(harness, lookup) {
+            Ok(setup) => ready.push(setup),
+            Err(reason) => skipped.push(SkippedHarness { harness, reason }),
+        }
+    }
+    if ready.is_empty() {
+        return Err(EvalError::NoHarness { skipped });
+    }
+    Ok((ready, skipped))
+}
+
+/// What each harness runs on now, its probed version and `models`' model: a stored result on
+/// the same is reused.
+fn run_on(
+    harnesses: &[HarnessSetup],
+    models: &BTreeMap<HarnessId, String>,
+) -> BTreeMap<HarnessId, RunOn> {
+    harnesses
+        .iter()
+        .map(|setup| {
+            (
+                setup.harness,
+                RunOn {
+                    harness_version: setup.version.clone(),
+                    model: models.get(&setup.harness).cloned(),
+                },
+            )
+        })
+        .collect()
+}
+
 /// Plans `arms` on `suite`, running only the cells of `cells` that `stored` (the skill's
 /// stored results, [`engine::eval_reuse`]) doesn't fill: those are reused.
 fn plan_arms(
@@ -707,17 +750,7 @@ fn plan_arms(
     environment: &EvalEnvironment,
 ) -> Result<EvalRunPlan, EvalError> {
     let lookup = environment.lookup();
-    let mut harnesses = Vec::new();
-    let mut skipped = Vec::new();
-    for &harness in &options.harnesses {
-        match (environment.probe)(harness, &lookup) {
-            Ok(setup) => harnesses.push(setup),
-            Err(reason) => skipped.push(SkippedHarness { harness, reason }),
-        }
-    }
-    if harnesses.is_empty() {
-        return Err(EvalError::NoHarness { skipped });
-    }
+    let (harnesses, skipped) = probe_harnesses(&options.harnesses, environment, &lookup)?;
     let stored_arms: Vec<Arm> = arms.iter().map(ArmInput::arm).collect();
     let harness_ids: Vec<HarnessId> = harnesses.iter().map(|setup| setup.harness).collect();
     let selected: Vec<&EvalCase> = suite
@@ -737,19 +770,7 @@ fn plan_arms(
         .iter()
         .map(|setup| (setup.harness, models.get(&setup.harness).cloned()))
         .collect();
-    // What each harness runs on now: a stored result on the same is reused.
-    let run_on: BTreeMap<HarnessId, RunOn> = harnesses
-        .iter()
-        .map(|setup| {
-            (
-                setup.harness,
-                RunOn {
-                    harness_version: setup.version.clone(),
-                    model: models.get(&setup.harness).cloned(),
-                },
-            )
-        })
-        .collect();
+    let run_on = run_on(&harnesses, &models);
     let stored: Vec<&LatestEvalArm> = stored.iter().collect();
     let reusable = Reusable::index(
         &stored,
@@ -1517,10 +1538,10 @@ fn skill_load_error(error: &SkillLoadError) -> SuiteError {
         SkillLoadError::Invalid(_) | SkillLoadError::Bundle(_) => {
             "The skill's files don't make a valid skill.".to_owned()
         }
-        // The reader's own words stay under Details; the sentence names only the test.
+        // The reader's own words stay under Details; the sentence names only the case.
         SkillLoadError::Suite(error) => error.case.as_ref().map_or_else(
-            || "The tests under evals/ aren't in a form Kitling reads.".to_owned(),
-            |case| format!("The test “{case}” under evals/ isn't in a form Kitling reads."),
+            || "The cases under evals/ aren't in a form Kitling reads.".to_owned(),
+            |case| format!("The case “{case}” under evals/ isn't in a form Kitling reads."),
         ),
     };
     SuiteError {
@@ -1529,9 +1550,11 @@ fn skill_load_error(error: &SkillLoadError) -> SuiteError {
     }
 }
 
-/// What a next run of a skill on the Evals page runs on: `setup`'s harnesses in order, each at
-/// its version in `probed` (Set up evals' cached probe), on `setup`'s models, judged on its
-/// drafting model. Without a setup nothing runs, so nothing is reused or stale.
+/// What a next run of a skill on the Evals page runs on.
+///
+/// `setup`'s harnesses in order, each at its version in `probed` (Set up evals' cached probe),
+/// on `setup`'s models, judged on its drafting model. Without a setup nothing runs, so nothing
+/// is reused or stale.
 #[must_use]
 pub fn run_context(setup: Option<&EvalSetup>, probed: &[EvalHarness]) -> RunContext {
     let Some(setup) = setup else {
@@ -1558,11 +1581,12 @@ pub fn run_context(setup: Option<&EvalSetup>, probed: &[EvalHarness]) -> RunCont
     }
 }
 
-/// Reads everything the Evals page shows: the skills, each one's newest arms, each head
-/// Revision (an untested skill's too, for its Quality checks) and each listed skill's baseline
-/// (once per Revision, [`HeadCache`]), and the Library's loads in the 7 and 30 days up to
-/// `now_ms`, with `baselines` the person chose and what a next run runs on (`context`,
-/// [`run_context`]).
+/// Reads everything the Evals page shows.
+///
+/// The skills, each one's newest arms, each head Revision (an untested skill's too, for its
+/// Quality checks) and each listed skill's baseline (once per Revision, [`HeadCache`]), and the
+/// Library's loads in the 7 and 30 days up to `now_ms`, with `baselines` the person chose and
+/// what a next run runs on (`context`, [`run_context`]).
 ///
 /// # Errors
 ///

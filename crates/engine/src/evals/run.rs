@@ -286,9 +286,11 @@ impl RunDepth {
     }
 }
 
-/// The third trials a [`RunDepth::Standard`] run adds: one for each (arm, harness, case) whose
-/// first two graded trials disagree (one passed, one failed) in `report`, reused trials
-/// included. A cell `report` already holds a third trial of is left out.
+/// The third trials a [`RunDepth::Standard`] run adds.
+///
+/// One for each (arm, harness, case) whose first two graded trials disagree (one passed, one
+/// failed) in `report`, reused trials included. A cell `report` already holds a third trial of
+/// is left out.
 #[must_use]
 pub fn tie_breaks(report: &EvalRunReport) -> BTreeSet<EvalCell> {
     let held: BTreeSet<EvalCell> = report.trials.iter().map(TrialRecord::cell).collect();
@@ -345,7 +347,7 @@ pub enum RunPass {
 
 /// How long a run waits on a usage or rate limit whose harness gave no reset time
 /// (docs/evals-plan.md, Engine: time 5).
-pub const LIMIT_WAIT: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+pub const LIMIT_WAIT: std::time::Duration = std::time::Duration::from_mins(15);
 
 /// Why a run waits before its next trial (docs/evals-plan.md, E7). The trial that met it isn't
 /// a result: it runs again once the run goes on.
@@ -434,12 +436,13 @@ pub fn plan<'a>(
     planned
 }
 
-/// The cases that get confirm trials: those whose rate moved between the two compared
-/// versions ([`compared_arms`]) on any of `harnesses` with room for more trials, in a measure
-/// (Triggers or Task) whose decision those trials could still flip
-/// ([`crate::eval_statistics::can_still_flip`]). A measure already decided either way, or one
-/// whose cases are too few for any split to count, gets none (docs/evals-plan.md, Engine:
-/// results 7).
+/// The cases that get confirm trials.
+///
+/// Those whose rate moved between the two compared versions ([`compared_arms`]) on any of
+/// `harnesses` with room for more trials, in a measure (Triggers or Task) whose decision those
+/// trials could still flip ([`crate::eval_statistics::can_still_flip`]). A measure already
+/// decided either way, or one whose cases are too few for any split to count, gets none
+/// (docs/evals-plan.md, Engine: results 7).
 #[must_use]
 pub fn changed_cases<'a>(
     cases: &[&'a EvalCase],

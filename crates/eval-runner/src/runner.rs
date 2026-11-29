@@ -35,9 +35,10 @@ use super::trial::{ArmInput, TrialRequest, run_trial};
 
 /// The trial timeout when a run doesn't set one: a task trial's.
 pub const DEFAULT_TRIAL_TIMEOUT: Duration = Duration::from_secs(300);
-/// A trigger trial's timeout (docs/evals-plan.md, Engine: time 1): the skill loads early or
-/// not at all, and a trial that runs this long without it is graded "didn't load". It applies
-/// to every harness, with or without a turn cap.
+/// A trigger trial's timeout (docs/evals-plan.md, Engine: time 1).
+///
+/// The skill loads early or not at all, and a trial that runs this long without it is graded
+/// "didn't load". It applies to every harness, with or without a turn cap.
 pub const TRIGGER_TRIAL_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Whether changed cases get confirm trials.
@@ -278,9 +279,9 @@ struct Pausing<'run> {
 impl Pausing<'_> {
     /// Waits out `pause`, telling the run's thread as it starts and ends. The caller holds the
     /// gate.
-    fn wait_out(&self, pause: RunPause, sender: &mpsc::Sender<Worked<'_>>, cancel: &AtomicBool) {
+    fn wait_out(&self, pause: &RunPause, sender: &mpsc::Sender<Worked<'_>>, cancel: &AtomicBool) {
         let _ = sender.send(Worked::Paused(pause.clone()));
-        self.waits.wait(&pause, cancel);
+        self.waits.wait(pause, cancel);
         self.ended.fetch_add(1, Ordering::Relaxed);
         let _ = sender.send(Worked::Resumed);
     }
@@ -295,7 +296,7 @@ impl Pausing<'_> {
             .budget()
             .is_some_and(|budget| used >= budget.get())
         {
-            self.wait_out(RunPause::Budget { used }, sender, cancel);
+            self.wait_out(&RunPause::Budget { used }, sender, cancel);
         }
         !cancel.load(Ordering::Relaxed)
     }
@@ -323,7 +324,7 @@ impl Pausing<'_> {
             let gate = self.gate.lock().unwrap_or_else(PoisonError::into_inner);
             // A pause that ended since this trial started already waited this limit out.
             if self.ended.load(Ordering::Relaxed) == ended_before {
-                self.wait_out(pause, sender, cancel);
+                self.wait_out(&pause, sender, cancel);
             }
             drop(gate);
             if cancel.load(Ordering::Relaxed) {

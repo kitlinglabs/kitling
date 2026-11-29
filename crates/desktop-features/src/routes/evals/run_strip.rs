@@ -135,7 +135,7 @@ fn so_far(live: &LiveRun) -> Option<String> {
             .iter()
             .filter(|trial| trial.outcome == TrialOutcome::Pass)
             .count();
-        (!trials.is_empty()).then(|| (passed, trials.len()))
+        (!trials.is_empty()).then_some((passed, trials.len()))
     };
     let counts: Vec<String> = [("Triggers", graded(true)), ("Task", graded(false))]
         .into_iter()
@@ -161,23 +161,23 @@ pub(super) fn running_strip(
     let started = format!("{depth} of {} started.", card.name);
     let planned = live.planned.trials();
     let finished = u32::try_from(live.finished.len()).unwrap_or(u32::MAX);
-    let paused = run.paused.as_ref().map(|pause| {
+    let pause_text = run.paused.as_ref().map(|pause| {
         (
             pause_line(pause, finished, planned, zone),
             pause_note(pause),
         )
     });
     let Some((pass, cases)) = live.pass else {
-        let (line, pause_note) = paused.unwrap_or_else(|| (STARTING.to_owned(), None));
+        let (shown, pause_note) = pause_text.unwrap_or_else(|| (STARTING.to_owned(), None));
         return Some((
             RunningStrip {
                 announcement: if run.paused.is_some() {
-                    line.clone().into()
+                    shown.clone().into()
                 } else {
                     started.into()
                 },
                 paused: run.paused.is_some(),
-                line: line.into(),
+                line: shown.into(),
                 pause_note: pause_note.map(SharedString::from),
                 time: None,
                 percent: 0,
@@ -216,15 +216,15 @@ pub(super) fn running_strip(
         "{label} · {finished} of {planned} {}",
         if planned == 1 { "trial" } else { "trials" }
     );
-    let is_paused = paused.is_some();
-    let (line, pause_note, announcement) = match paused {
-        Some((line, note)) => (line.clone(), note, line),
+    let is_paused = pause_text.is_some();
+    let (shown, pause_note, announcement) = match pause_text {
+        Some((shown, note)) => (shown.clone(), note, shown),
         None => (going, None, started),
     };
     Some((
         RunningStrip {
             announcement: announcement.into(),
-            line: line.into(),
+            line: shown.into(),
             paused: is_paused,
             pause_note: pause_note.map(SharedString::from),
             time: (!is_paused)
@@ -431,28 +431,25 @@ fn failures(
                 reason
             }
         });
-        match groups.iter_mut().find(|group| &group.case_id == *case_id) {
-            Some(group) => {
-                for reason in reasons {
-                    if !group.reasons.contains(&reason) {
-                        group.reasons.push(reason);
-                    }
+        if let Some(group) = groups.iter_mut().find(|group| &group.case_id == *case_id) {
+            for reason in reasons {
+                if !group.reasons.contains(&reason) {
+                    group.reasons.push(reason);
                 }
             }
-            None => {
-                let mut unique: Vec<String> = Vec::new();
-                for reason in reasons {
-                    if !unique.contains(&reason) {
-                        unique.push(reason);
-                    }
+        } else {
+            let mut unique: Vec<String> = Vec::new();
+            for reason in reasons {
+                if !unique.contains(&reason) {
+                    unique.push(reason);
                 }
-                groups.push(FailureGroup {
-                    case_id: (*case_id).clone(),
-                    name: case_name(case_id),
-                    reasons: unique,
-                    try_index: Some(tries_before + index),
-                });
             }
+            groups.push(FailureGroup {
+                case_id: (*case_id).clone(),
+                name: case_name(case_id),
+                reasons: unique,
+                try_index: Some(tries_before + index),
+            });
         }
     }
     let tries = cells

@@ -428,6 +428,65 @@ fn with_dot(button: impl IntoElement, color: Option<Hsla>) -> AnyElement {
         .into_any_element()
 }
 
+impl PrimarySidebarView {
+    /// Evals, beside Usage: whether a skill still works, beside what it costs. Off the Evals
+    /// page, a run going shows here: a spinner (or a pause) and its time left (E8). On the page
+    /// its strip says so instead.
+    fn render_evals_item(
+        &self,
+        route: Route,
+        root_focus: FocusHandle,
+        cx: &gpui::App,
+    ) -> SidebarMenuItem {
+        let item = Self::render_route_item(
+            route == Route::Evals,
+            "Evals",
+            "primary-nav-evals",
+            Icon::empty().path(EVALS_ICON_PATH),
+            ShowEvals,
+            root_focus,
+        );
+        let running = (route != Route::Evals)
+            .then(|| {
+                let now_ms = crate::features::relative_time::now_ms(cx);
+                let (runs, _) = self.eval_runs.as_ref()?;
+                let run = runs.read(cx).current()?;
+                Some(sidebar_run(
+                    run,
+                    now_ms,
+                    crate::features::relative_time::zone(cx),
+                ))
+            })
+            .flatten();
+        let Some(SidebarRun {
+            time,
+            label,
+            paused,
+        }) = running
+        else {
+            return item;
+        };
+        item.accessibility_label(label).suffix(move |_, cx| {
+            h_flex()
+                .gap_1()
+                .items_center()
+                .text_xs()
+                .text_color(cx.theme().muted_foreground)
+                .child(if paused {
+                    Icon::empty()
+                        .path(crate::features::sidebar::PAUSE_ICON_PATH)
+                        .xsmall()
+                        .into_any_element()
+                } else {
+                    gpui_component::spinner::Spinner::new()
+                        .xsmall()
+                        .into_any_element()
+                })
+                .children(time.clone())
+        })
+    }
+}
+
 impl Render for PrimarySidebarView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (route, collapsed, surface_mode) = {
@@ -489,54 +548,7 @@ impl Render for PrimarySidebarView {
             ShowUsage,
             root_focus.clone(),
         );
-        // Evals answers whether a skill still works, beside Usage's what it costs.
-        let evals_item = Self::render_route_item(
-            route == Route::Evals,
-            "Evals",
-            "primary-nav-evals",
-            Icon::empty().path(EVALS_ICON_PATH),
-            ShowEvals,
-            root_focus.clone(),
-        );
-        // Off the Evals page, a run going shows here: a spinner and its time left (E8). On the
-        // page its strip says so instead.
-        let running = (route != Route::Evals)
-            .then(|| {
-                let now_ms = crate::features::relative_time::now_ms(cx);
-                let (runs, _) = self.eval_runs.as_ref()?;
-                let run = runs.read(cx).current()?;
-                Some(sidebar_run(
-                    run,
-                    now_ms,
-                    crate::features::relative_time::zone(cx),
-                ))
-            })
-            .flatten();
-        let evals_item = match running {
-            Some(SidebarRun {
-                time,
-                label,
-                paused,
-            }) => evals_item.accessibility_label(label).suffix(move |_, cx| {
-                h_flex()
-                    .gap_1()
-                    .items_center()
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(if paused {
-                        Icon::empty()
-                            .path(crate::features::sidebar::PAUSE_ICON_PATH)
-                            .xsmall()
-                            .into_any_element()
-                    } else {
-                        gpui_component::spinner::Spinner::new()
-                            .xsmall()
-                            .into_any_element()
-                    })
-                    .children(time.clone())
-            }),
-            None => evals_item,
-        };
+        let evals_item = self.render_evals_item(route, root_focus.clone(), cx);
 
         // Two icons, like a native app's sidebar footer: Settings, and Help with updates.
         let footer = h_flex()

@@ -21,7 +21,8 @@ use runtime::evals::{EvalHarness, run_models};
 use runtime::harness_catalog::display_name;
 use runtime::preferences::eval_setup::{EvalModel, EvalSetup};
 
-use super::evals_presenters::{duration_range, token_range, trials};
+use super::eval_sheet::capitalised;
+use super::evals_presenters::{about_duration, token_range, trials};
 
 pub(super) const TRIALS_ROW: &str = "Trials";
 pub(super) const CASES_ROW: &str = "Cases";
@@ -31,7 +32,7 @@ pub(super) const CANCEL: &str = "Cancel";
 pub(super) const DONE: &str = "Done";
 pub(super) const CHANGE_MODEL: &str = "Change model";
 /// A run longer than this is never the default: the popover leads with its time.
-const LONG_RUN: Duration = Duration::from_secs(30 * 60);
+const LONG_RUN: Duration = Duration::from_mins(30);
 
 /// What runs go on, from Set up evals: each harness's model, and how many trials go at once
 /// (every harness side by side, each with its trials at once).
@@ -273,8 +274,11 @@ impl PlannedRun {
     /// "About 10–15 min · about 480k–680k tokens".
     fn time_and_tokens(&self) -> String {
         format!(
-            "About {} · about {} tokens",
-            duration_range(self.estimate.duration.low, self.estimate.duration.high),
+            "{} · about {} tokens",
+            capitalised(&about_duration(
+                self.estimate.duration.low,
+                self.estimate.duration.high
+            )),
             token_range(self.estimate.tokens.low, self.estimate.tokens.high)
         )
     }
@@ -427,12 +431,16 @@ fn harness_row(
             menu.push((Some(model.to_owned()), model.to_owned().into()));
         }
     }
-    let model = choice.ticked.then(|| match &choice.model {
-        Some(model) => SharedString::from(model.clone()),
-        None => default.as_ref().map_or_else(
-            || SharedString::from("the harness's own model"),
-            |(model, source)| format!("{model} · {source}").into(),
-        ),
+    let model = choice.ticked.then(|| {
+        choice.model.as_ref().map_or_else(
+            || {
+                default.as_ref().map_or_else(
+                    || SharedString::from("the harness's own model"),
+                    |(model, source)| format!("{model} · {source}").into(),
+                )
+            },
+            |model| SharedString::from(model.clone()),
+        )
     });
     HarnessRow {
         harness: choice.harness,
@@ -538,6 +546,37 @@ pub(super) fn run_popover(
             },
         };
     }
+    let notes = run_notes(card, choices, &planned);
+    let details = run_details(card, choices, setup, stats, &planned, ahead);
+    RunPopover {
+        title: title.into(),
+        finishing,
+        depths,
+        cases,
+        harnesses,
+        compare,
+        notes,
+        estimate: Some(planned.time_and_tokens().into()),
+        details,
+        action: PopoverAction::Run {
+            label: format!(
+                "{} {}",
+                if ahead.is_some() { "Queue" } else { "Run" },
+                trials(planned.estimate.trials)
+            )
+            .into(),
+            enabled: true,
+        },
+    }
+}
+
+/// What the popover notes about `planned`: a model this run alone uses, an estimate from
+/// another model's trials, and tasks the judging model runs again.
+fn run_notes(
+    card: &EvalSkillCard,
+    choices: &RunChoices,
+    planned: &PlannedRun,
+) -> Vec<SharedString> {
     let mut notes: Vec<SharedString> = choices
         .harnesses
         .iter()
@@ -579,6 +618,20 @@ pub(super) fn run_popover(
             ),
         }
     }
+    notes
+}
+
+/// The lines under `planned`'s estimate: the run it queues behind (`ahead`), a quick check's
+/// time when a standard run is long (planned on `setup` from `stats`), the confirm trials that
+/// may follow, and what a usage limit does.
+fn run_details(
+    card: &EvalSkillCard,
+    choices: &RunChoices,
+    setup: &RunSetup,
+    stats: &TrialStats,
+    planned: &PlannedRun,
+    ahead: Option<&QueueAhead>,
+) -> Vec<SharedString> {
     let mut details: Vec<SharedString> = ahead
         .map(|ahead| super::run_strip::starts_after(&ahead.after, ahead.wait).into())
         .into_iter()
@@ -595,9 +648,9 @@ pub(super) fn run_popover(
             let quick = plan(card, quick, setup, stats);
             details.push(
                 format!(
-                    "Standard in {}. A quick check takes about {}.",
+                    "Standard in {}. A quick check takes {}.",
                     harness_names(&planned.start.harnesses),
-                    duration_range(quick.estimate.duration.low, quick.estimate.duration.high)
+                    about_duration(quick.estimate.duration.low, quick.estimate.duration.high)
                 )
                 .into(),
             );
@@ -619,26 +672,7 @@ pub(super) fn run_popover(
         )
         .into(),
     );
-    RunPopover {
-        title: title.into(),
-        finishing,
-        depths,
-        cases,
-        harnesses,
-        compare,
-        notes,
-        estimate: Some(planned.time_and_tokens().into()),
-        details,
-        action: PopoverAction::Run {
-            label: format!(
-                "{} {}",
-                if ahead.is_some() { "Queue" } else { "Run" },
-                trials(planned.estimate.trials)
-            )
-            .into(),
-            enabled: true,
-        },
-    }
+    details
 }
 
 /// The Trials, Cases and Run in rows; a case option only when it has cases.
@@ -720,8 +754,8 @@ pub(super) fn stale(
     let start = RunChoices::opening(card, offered).start(card)?;
     let planned = plan(card, start, setup, stats);
     let action = format!(
-        "Run again · about {}",
-        duration_range(
+        "Run again · {}",
+        about_duration(
             planned.estimate.duration.low,
             planned.estimate.duration.high
         )
@@ -742,8 +776,8 @@ pub(super) fn run_standard(
     let planned = plan(card, start, setup, stats);
     Some(
         format!(
-            "Run standard · about {}",
-            duration_range(
+            "Run standard · {}",
+            about_duration(
                 planned.estimate.duration.low,
                 planned.estimate.duration.high
             )

@@ -113,10 +113,10 @@ pub struct EvalDraftedCaseDto {
     /// A task's pass criterion, when it has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub passes_when: Option<String>,
-    /// A task's starting files; none for a should_load or should_not_load case.
+    /// A task's starting files; none for a `should_load` or `should_not_load` case.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fixtures: Vec<EvalFixtureDto>,
-    /// A task's checks on the files it leaves; none for a should_load or should_not_load case.
+    /// A task's checks on the files it leaves; none for a `should_load` or `should_not_load` case.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub checks: Vec<EvalFileCheckDto>,
 }

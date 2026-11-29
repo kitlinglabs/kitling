@@ -295,10 +295,11 @@ fn claude_resets_at(info: Option<&Value>) -> Option<i64> {
         .and_then(|seconds| seconds.checked_mul(1000))
 }
 
-/// When Codex's usage-limit message says to try again ("… or try again at 3:04 PM."), as Unix
-/// milliseconds: the next time of day after `now`, read in `now`'s time zone. `None` when the
-/// message names no time of day this reads (a reset days away also names a date, whose format
-/// wasn't observed).
+/// When Codex's usage-limit message says to try again, as Unix milliseconds.
+///
+/// "… or try again at 3:04 PM." reads as the next time of day after `now`, in `now`'s time
+/// zone. `None` when the message names no time of day this reads (a reset days away also names
+/// a date, whose format wasn't observed).
 #[must_use]
 pub fn codex_retry_at<Tz: chrono::TimeZone>(
     message: &str,

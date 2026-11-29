@@ -25,7 +25,7 @@ use engine::eval_statistics::{CaseChange, Measure, MeasureChange, wilson};
 use engine::eval_summary::{CaseSummary, EvalSummary};
 use eval_runner::arm::{SkillUnderEval, from_folder, revision_facts};
 use eval_runner::probe::HarnessSetup;
-use eval_runner::runner::EvalProgress;
+use eval_runner::runner::{EvalProgress, EvalRunRequest};
 use eval_runner::trial::ArmInput;
 use runtime::evals::{EvalEnvironment, EvalError, EvalRunOptions, EvalRunPlan};
 use runtime::preferences::eval_setup::{EvalModel, EvalSetup};
@@ -108,31 +108,7 @@ pub fn run(arguments: &EvalArgs, json: bool) -> i32 {
         Err(error) => return fail(error),
     };
     print_skipped(&plan.skipped);
-    let request = &plan.request;
-    let selected = if request.cases.is_empty() {
-        request.suite.cases().len()
-    } else {
-        request.cases.len()
-    };
-    eprintln!(
-        "Running {selected} tests × {} × {} versions on {}. Uses your own harness logins.",
-        match request.depth {
-            RunDepth::QuickCheck => "1 try".to_owned(),
-            RunDepth::Standard => "2 to 3 tries".to_owned(),
-            RunDepth::Trials(trials) => format!("{trials} tries"),
-        },
-        request.arms.len(),
-        request
-            .harnesses
-            .iter()
-            .map(|setup| format!(
-                "{} {}",
-                harnesses::spec::display_name(setup.harness),
-                setup.version
-            ))
-            .collect::<Vec<_>>()
-            .join(", ")
-    );
+    print_running(&plan.request);
     let cancel = interrupt_flag();
     // Nobody may be there to sign a harness back in: a sign-out keeps its trial instead.
     let outcome = runtime::evals::run(
@@ -172,6 +148,34 @@ pub fn run(arguments: &EvalArgs, json: bool) -> i32 {
     } else {
         0
     }
+}
+
+/// Says what the run does: how many tests, tries and versions, on which harnesses.
+fn print_running(request: &EvalRunRequest) {
+    let selected = if request.cases.is_empty() {
+        request.suite.cases().len()
+    } else {
+        request.cases.len()
+    };
+    eprintln!(
+        "Running {selected} tests × {} × {} versions on {}. Uses your own harness logins.",
+        match request.depth {
+            RunDepth::QuickCheck => "1 try".to_owned(),
+            RunDepth::Standard => "2 to 3 tries".to_owned(),
+            RunDepth::Trials(trials) => format!("{trials} tries"),
+        },
+        request.arms.len(),
+        request
+            .harnesses
+            .iter()
+            .map(|setup| format!(
+                "{} {}",
+                harnesses::spec::display_name(setup.harness),
+                setup.version
+            ))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
 }
 
 fn print_skipped(skipped: &[runtime::evals::SkippedHarness]) {

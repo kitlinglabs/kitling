@@ -115,11 +115,12 @@ pub fn normalised(text: &str) -> String {
         .join(" ")
 }
 
-/// `drafts` as the person reviews them: prompts and Passes when trimmed, then dropping empty
-/// prompts, every prompt that repeats an earlier one (compared [`normalised`]), should-load
-/// prompts for a skill only the user invokes, and should-load prompts that name the skill. A
-/// task's empty Passes when becomes none, for the person to write; its fixtures keep the first
-/// file of each path.
+/// `drafts` as the person reviews them.
+///
+/// Prompts and Passes when are trimmed, then empty prompts drop, as do every prompt that
+/// repeats an earlier one (compared [`normalised`]), should-load prompts for a skill only the
+/// user invokes, and should-load prompts that name the skill. A task's empty Passes when
+/// becomes none, for the person to write; its fixtures keep the first file of each path.
 #[must_use]
 pub fn tidy_drafts(source: &DraftSource, drafts: Vec<DraftCase>) -> Vec<DraftCase> {
     let mut seen = BTreeSet::new();

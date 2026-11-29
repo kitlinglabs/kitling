@@ -315,9 +315,10 @@ pub enum ScoreFrom {
     TaskOnly,
 }
 
-/// `round(0.5 × Triggers + 0.5 × Task)` out of 100, from the exact shares (27 of 30 and 8 of
-/// 9 make 89, not the 90 their rounded percentages would); a kind with no graded trial leaves
-/// the score to the other. `None` when neither has one.
+/// `round(0.5 × Triggers + 0.5 × Task)` out of 100, from the exact shares.
+///
+/// 27 of 30 and 8 of 9 make 89, not the 90 their rounded percentages would; a kind with no
+/// graded trial leaves the score to the other. `None` when neither has one.
 #[must_use]
 pub fn score(triggers: Option<PassRate>, task: Option<PassRate>) -> Option<(u32, ScoreFrom)> {
     let exact = |rate: PassRate| (u64::from(rate.passes), u64::from(rate.tries));

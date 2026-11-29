@@ -4,8 +4,8 @@
 
 use super::evals_presenters::{
     self as copy, Callout, CalloutAction, CheckKind, EvalRow, EvalsPage, FailureGroup, FooterLine,
-    HarnessGrid, Inspector, Picker, PickerRow, QueuedLine, RowGroup, ScoreTile, SheetAction,
-    StatusKind, StoppedStrip, Tests, TryColumn, TryModel, matching_rows,
+    HarnessGrid, Inspector, Picker, PickerRow, QueuedLine, RowGroup, RowRunMark, ScoreTile,
+    SheetAction, StatusKind, StoppedStrip, Tests, TryColumn, TryModel, matching_rows,
 };
 use super::evals_view::{EVALS_CONTEXT, EvalsView, EvalsViewEvent, TRY_VIEWER_CONTEXT};
 use super::run_strip::{self, RunningStrip};
@@ -26,8 +26,8 @@ use desktop_ui::tokens;
 use engine::eval_records::CheckSwitch;
 use engine::eval_scoring::ScoreBand;
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Entity, FontWeight, Hsla, IntoElement, Render, Role,
-    SharedString, WeakEntity, Window, div, prelude::*, px,
+    AnyElement, App, ClickEvent, Context, Entity, FontWeight, Hsla, IntoElement, Pixels, Render,
+    Role, SharedString, WeakEntity, Window, div, prelude::*, px,
 };
 use gpui_base::TestSupportExt as _;
 use gpui_component::Sizable as _;
@@ -127,27 +127,74 @@ const fn pass_icon(passed: bool) -> (IconName, Tone) {
 /// Work in flight that changes as it goes ("Running · 4 min left"): a spinner and a label that
 /// is read when reached, never announced as it changes.
 fn running_line(id: impl Into<gpui::ElementId>, label: SharedString, cx: &App) -> AnyElement {
+    row_run_line(
+        id,
+        label,
+        gpui_component::spinner::Spinner::new()
+            .xsmall()
+            .into_any_element(),
+        cx,
+    )
+}
+
+/// A list row's run status beside its mark: a spinner while it goes, a pause glyph while it
+/// waits on a limit, a clock while it's queued.
+fn row_run_status(
+    id: impl Into<gpui::ElementId>,
+    mark: RowRunMark,
+    label: SharedString,
+    cx: &App,
+) -> AnyElement {
+    match mark {
+        RowRunMark::Going => running_line(id, label, cx),
+        RowRunMark::Paused => row_run_line(id, label, pause_mark(cx), cx),
+        RowRunMark::Queued => row_run_line(
+            id,
+            label,
+            Icon::empty()
+                .path(crate::features::sidebar::QUEUED_ICON_PATH)
+                .xsmall()
+                .into_any_element(),
+            cx,
+        ),
+    }
+}
+
+/// A small muted line led by `mark`.
+fn row_run_line(
+    id: impl Into<gpui::ElementId>,
+    label: SharedString,
+    mark: AnyElement,
+    cx: &App,
+) -> AnyElement {
     h_flex()
         .gap_1()
         .text_xs()
         .text_color(cx.theme().muted_foreground)
-        .child(gpui_component::spinner::Spinner::new().xsmall())
+        .child(mark)
         .child(text_line(id, label).min_w_0())
         .into_any_element()
 }
 
-/// A paused run's line (E7): a pause glyph, not a spinner, then why it waits.
-fn paused_line(id: impl Into<gpui::ElementId>, label: SharedString, cx: &App) -> AnyElement {
+/// The pause glyph, in the warning color beside words that say why the run waits.
+fn pause_mark(cx: &App) -> AnyElement {
+    Icon::empty()
+        .path(crate::features::sidebar::PAUSE_ICON_PATH)
+        .xsmall()
+        .text_color(cx.theme().warning)
+        .into_any_element()
+}
+
+/// The run strip's lead line ("Standard · 3 of 6 trials", "Paused at 3 of 6 trials: …"): its
+/// `mark` and words at body size, the strip's main fact, wrapping in a narrow window rather
+/// than losing its end.
+fn strip_line(id: impl Into<gpui::ElementId>, label: SharedString, mark: AnyElement) -> AnyElement {
     h_flex()
+        .min_w_0()
         .gap_1()
-        .text_xs()
-        .text_color(cx.theme().muted_foreground)
-        .child(
-            Icon::empty()
-                .path(crate::features::sidebar::PAUSE_ICON_PATH)
-                .xsmall()
-                .text_color(cx.theme().warning),
-        )
+        .items_center()
+        .text_sm()
+        .child(div().flex_none().child(mark))
         .child(text_line(id, label).min_w_0())
         .into_any_element()
 }
@@ -367,14 +414,14 @@ fn ask_content(
                     app_button("evals-check-ask-cancel", ButtonRole::Neutral)
                         .label(super::run_popover::CANCEL)
                         .on_click(move |_, _, cx| {
-                            let _ = cancel.update(cx, |view, cx| view.cancel_automatic_run(cx));
+                            let _ = cancel.update(cx, EvalsView::cancel_automatic_run);
                         }),
                 )
                 .child(
                     app_button("evals-check-ask-turn-on", ButtonRole::Primary)
                         .label(copy::TURN_ON)
                         .on_click(move |_, _, cx| {
-                            let _ = turn_on.update(cx, |view, cx| view.turn_on_automatic_run(cx));
+                            let _ = turn_on.update(cx, EvalsView::turn_on_automatic_run);
                         }),
                 ),
         )
@@ -400,11 +447,13 @@ fn text(value: impl Into<SharedString>) -> AnyElement {
 
 /// The picker: a search field over the skills an eval can be added to whose name matches it,
 /// in its Suggested and All skills groups, each under its heading. Choosing one opens its
-/// sheet.
+/// sheet. The list scrolls past `max_list_height`; without one it takes its full height, as on
+/// the empty page, which scrolls as a whole.
 fn picker(
     id: &'static str,
     picker: &Picker,
     search: &Entity<InputState>,
+    max_list_height: Option<Pixels>,
     view: &WeakEntity<EvalsView>,
     cx: &App,
 ) -> AnyElement {
@@ -426,8 +475,9 @@ fn picker(
     } else {
         v_flex()
             .id(SharedString::from(format!("{id}-list")))
-            .max_h(px(PICKER_LIST_MAX_HEIGHT))
-            .overflow_y_scroll()
+            .when_some(max_list_height, |list, height| {
+                list.max_h(height).overflow_y_scroll()
+            })
             .gap_2()
             .children(
                 groups
@@ -507,26 +557,23 @@ fn picker_group(
 }
 
 impl EvalsView {
-    fn render_row(
-        &self,
-        row: &EvalRow,
-        index: usize,
-        selected: bool,
-        cx: &Context<Self>,
-    ) -> AnyElement {
+    fn render_row(row: &EvalRow, index: usize, selected: bool, cx: &Context<Self>) -> AnyElement {
         let theme = cx.theme();
         // The run's own row says how long is left; the count lives in the strip. Not a live
         // region: a screen reader hears the run's start and end there, never each trial.
-        let status = if let Some(running) = &row.running {
-            running_line(("evals-row-status", index), running.clone(), cx)
-        } else {
-            kind_status_line(
-                ("evals-row-status", index),
-                row.status.clone(),
-                row.kind,
-                cx,
-            )
-        };
+        let status = row.running.as_ref().map_or_else(
+            || {
+                kind_status_line(
+                    ("evals-row-status", index),
+                    row.status.clone(),
+                    row.kind,
+                    cx,
+                )
+            },
+            |(mark, running)| {
+                row_run_status(("evals-row-status", index), *mark, running.clone(), cx)
+            },
+        );
         let resource_id = row.resource_id.clone();
         div()
             .id(("evals-row", index))
@@ -584,7 +631,6 @@ impl EvalsView {
 
     /// One group of the list: its heading, then its rows, numbered on from `first`.
     fn render_group(
-        &self,
         group: &RowGroup,
         first: usize,
         page: &EvalsPage,
@@ -608,7 +654,7 @@ impl EvalsView {
             )
             .children(group.rows.iter().enumerate().map(|(offset, row)| {
                 let selected = selected == Some(&row.resource_id);
-                self.render_row(row, first + offset, selected, cx)
+                Self::render_row(row, first + offset, selected, cx)
             }))
             .into_any_element()
     }
@@ -642,7 +688,14 @@ impl EvalsView {
                         .aria_label(copy::PICKER_LABEL)
                         .w(px(PICKER_WIDTH))
                         .gap_2()
-                        .child(picker("evals-picker", &rows, &search, &view, cx))
+                        .child(picker(
+                            "evals-picker",
+                            &rows,
+                            &search,
+                            Some(px(PICKER_LIST_MAX_HEIGHT)),
+                            &view,
+                            cx,
+                        ))
                         .child(
                             div()
                                 .text_xs()
@@ -684,7 +737,7 @@ impl EvalsView {
         let mut first = 0;
         let mut groups = Vec::with_capacity(page.groups.len());
         for group in &page.groups {
-            groups.push(self.render_group(group, first, page, cx));
+            groups.push(Self::render_group(group, first, page, cx));
             first += group.rows.len();
         }
         v_flex()
@@ -819,6 +872,7 @@ impl EvalsView {
                         "evals-empty-picker",
                         &page.picker,
                         search,
+                        None,
                         &cx.weak_entity(),
                         cx,
                     )),
@@ -847,7 +901,7 @@ impl EvalsView {
                 .map(|notice| self.render_notice(notice, cx));
         };
         if let Some(strip) = &inspector.running {
-            return Some(self.render_running(strip, run, cx));
+            return Some(Self::render_running(strip, run, cx));
         }
         Some(
             v_flex()
@@ -887,22 +941,9 @@ impl EvalsView {
             .into_any_element()
     }
 
-    /// The person's run as it goes (E6) or waits (E7): one live region that announces its
-    /// start and a pause only, the count and time left (or why it waits), a progress bar, the
-    /// counts so far, and each failure as it lands.
-    fn render_running(
-        &self,
-        strip: &RunningStrip,
-        run: &desktop_app::eval_runs::EvalRun,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let theme = cx.theme();
-        let line = if run.stopping {
-            SharedString::from(copy::STOPPING)
-        } else {
-            strip.line.clone()
-        };
-        let counts = h_flex()
+    /// The run's counts so far: passed, failed, and tokens.
+    fn render_run_counts(strip: &RunningStrip, cx: &Context<Self>) -> impl IntoElement {
+        h_flex()
             .gap_2()
             .items_center()
             .flex_wrap()
@@ -925,7 +966,24 @@ impl EvalsView {
                     .tokens
                     .clone()
                     .map(|tokens| muted_line("evals-run-tokens", tokens, cx)),
-            );
+            )
+    }
+
+    /// The person's run as it goes (E6) or waits (E7): one live region that announces its
+    /// start and a pause only, the count and time left (or why it waits), a progress bar, the
+    /// counts so far, and each failure as it lands.
+    fn render_running(
+        strip: &RunningStrip,
+        run: &desktop_app::eval_runs::EvalRun,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let theme = cx.theme();
+        let line = if run.stopping {
+            SharedString::from(copy::STOPPING)
+        } else {
+            strip.line.clone()
+        };
+        let counts = Self::render_run_counts(strip, cx);
         v_flex()
             .id("evals-run-strip")
             .test_support()
@@ -938,11 +996,17 @@ impl EvalsView {
                     .gap_2()
                     .items_center()
                     .flex_wrap()
-                    .child(if strip.paused && !run.stopping {
-                        paused_line("evals-run-progress", line, cx)
-                    } else {
-                        running_line("evals-run-progress", line, cx)
-                    })
+                    .child(strip_line(
+                        "evals-run-progress",
+                        line,
+                        if strip.paused && !run.stopping {
+                            pause_mark(cx)
+                        } else {
+                            gpui_component::spinner::Spinner::new()
+                                .xsmall()
+                                .into_any_element()
+                        },
+                    ))
                     .children(
                         strip
                             .time
@@ -1032,18 +1096,15 @@ impl EvalsView {
     fn render_headline(inspector: &Inspector, cx: &App) -> AnyElement {
         // When the headline carries the verdict ("Worse than v2. …") it carries its mark too,
         // so the change never rests on color or on a status line that isn't there.
-        let mark = (inspector.status.is_none() && inspector.result_label.is_some())
-            .then_some(inspector.kind)
-            .filter(|kind| *kind != StatusKind::Neutral)
-            .map(|kind| {
-                let (icon, _) = status_icon(kind);
-                let color = match kind {
-                    StatusKind::Better => cx.theme().success,
-                    StatusKind::Worse => cx.theme().danger,
-                    StatusKind::Problem | StatusKind::Neutral => cx.theme().warning,
-                };
-                Icon::new(icon).size_4().text_color(color)
-            });
+        let mark = inspector.headline_mark.map(|kind| {
+            let (icon, _) = status_icon(kind);
+            let color = match kind {
+                StatusKind::Better => cx.theme().success,
+                StatusKind::Worse => cx.theme().danger,
+                StatusKind::Problem | StatusKind::Neutral => cx.theme().warning,
+            };
+            Icon::new(icon).size_4().text_color(color)
+        });
         h_flex()
             .id("evals-headline")
             .gap_4()
@@ -1139,10 +1200,12 @@ impl EvalsView {
         v_flex()
             .id("evals-callout-block")
             .gap_2()
-            .child(
-                Alert::warning("evals-callout", callout.message.clone())
-                    .title(callout.title.clone()),
-            )
+            .when_some(callout.alert.as_ref(), |this, alert| {
+                this.child(
+                    Alert::warning("evals-callout", alert.message.clone())
+                        .title(alert.title.clone()),
+                )
+            })
             .when(!callout.actions.is_empty(), |this| {
                 this.child(
                     h_flex().gap_2().children(
@@ -1176,6 +1239,7 @@ impl EvalsView {
     /// The skill's automatic runs: the inspector's footer line, below the scrolling body, so
     /// they stay in reach however long the evidence above runs.
     fn render_checks(&self, inspector: &Inspector, cx: &Context<Self>) -> AnyElement {
+        let enabled = inspector.checks.blocked.is_none();
         h_flex()
             .id("evals-checks")
             .test_support()
@@ -1196,35 +1260,42 @@ impl EvalsView {
             )
             // A narrow inspector wraps the second check under the first, not under the label.
             .child(
-                h_flex()
+                v_flex()
                     .flex_1()
                     .min_w_0()
-                    .flex_wrap()
-                    .gap_x_4()
-                    .gap_y_1()
-                    .child(check_box(
-                        "evals-check-on-save",
-                        copy::CHECK_ON_SAVE,
-                        inspector.checks.on_save,
-                        inspector.checks.enabled,
-                        CheckKind::OnSave,
-                        self,
-                        cx,
-                    ))
-                    .child(check_box(
-                        "evals-check-before-update",
-                        copy::CHECK_BEFORE_UPDATE,
-                        inspector.checks.before_update,
-                        inspector.checks.enabled,
-                        CheckKind::BeforeUpdate,
-                        self,
-                        cx,
-                    )),
+                    .gap_1()
+                    .child(
+                        h_flex()
+                            .flex_wrap()
+                            .gap_x_4()
+                            .gap_y_1()
+                            .child(check_box(
+                                "evals-check-on-save",
+                                copy::CHECK_ON_SAVE,
+                                inspector.checks.on_save,
+                                enabled,
+                                CheckKind::OnSave,
+                                self,
+                                cx,
+                            ))
+                            .child(check_box(
+                                "evals-check-before-update",
+                                copy::CHECK_BEFORE_UPDATE,
+                                inspector.checks.before_update,
+                                enabled,
+                                CheckKind::BeforeUpdate,
+                                self,
+                                cx,
+                            )),
+                    )
+                    .when_some(inspector.checks.blocked, |this, reason| {
+                        this.child(muted_line("evals-checks-blocked", reason, cx))
+                    }),
             )
             .into_any_element()
     }
 
-    fn render_breakdown(&self, inspector: &Inspector, cx: &Context<Self>) -> AnyElement {
+    fn render_breakdown(inspector: &Inspector, cx: &Context<Self>) -> AnyElement {
         let breakdown = &inspector.breakdown;
         let mut rows = Vec::new();
         if let Some(triggers) = &breakdown.triggers {
@@ -1795,25 +1866,30 @@ impl EvalsView {
     /// score is made of and how it works, then the evidence.
     fn inspector_sections(&self, inspector: &Inspector, cx: &Context<Self>) -> Vec<AnyElement> {
         let headline = Self::render_headline(inspector, cx);
-        // While a run goes, the previous result stays, dimmed and labelled, until the run
-        // replaces it.
-        let headline = match &inspector.last_result {
-            Some(label) => v_flex()
-                .gap_1()
-                .child(muted_line("evals-last-result", label.clone(), cx))
-                .child(div().opacity(0.6).child(headline))
-                .into_any_element(),
-            None => headline,
-        };
-        let mut body = vec![headline];
-        body.extend(
-            inspector
-                .quick
-                .as_ref()
-                .and_then(|quick| quick.run_standard.clone())
-                .map(|label| self.render_run_standard(label, cx)),
-        );
-        body.extend(self.render_run_strip(inspector, cx));
+        let strip = self.render_run_strip(inspector, cx);
+        let run_standard = inspector
+            .quick
+            .as_ref()
+            .and_then(|quick| quick.run_standard.clone())
+            .map(|label| self.render_run_standard(label, cx));
+        // While a run goes, it comes first; the previous result follows, its label over its
+        // dimmed headline and the rows that are its own, until the run replaces it.
+        let mut body = Vec::new();
+        if let Some(label) = &inspector.last_result {
+            body.extend(strip);
+            body.push(
+                v_flex()
+                    .gap_1()
+                    .child(muted_line("evals-last-result", label.clone(), cx))
+                    .child(div().opacity(0.6).child(headline))
+                    .into_any_element(),
+            );
+            body.extend(run_standard);
+        } else {
+            body.push(headline);
+            body.extend(run_standard);
+            body.extend(strip);
+        }
         body.extend(
             inspector
                 .stale
@@ -1826,7 +1902,7 @@ impl EvalsView {
                 .as_ref()
                 .map(|callout| self.render_callout(callout, cx)),
         );
-        body.push(self.render_breakdown(inspector, cx));
+        body.push(Self::render_breakdown(inspector, cx));
         body.push(self.render_how(cx));
         body.extend(
             inspector
@@ -1855,7 +1931,10 @@ impl EvalsView {
         if self.open.checks && !inspector.quality_fixes.is_empty() {
             body.push(Self::render_quality_fixes(&inspector.quality_fixes, cx));
         }
-        body.push(Self::render_footer(&inspector.footer, cx));
+        // An empty footer would leave only its rule, a stray line under the last section.
+        if !inspector.footer.is_empty() {
+            body.push(Self::render_footer(&inspector.footer, cx));
+        }
         body
     }
 

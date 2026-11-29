@@ -1435,7 +1435,6 @@ impl LibraryStore {
         run: &FixtureEvalRun,
         read: &dyn Fn(EvalRevision) -> Option<engine::eval_overview::LoadedHead>,
     ) -> Result<(), LibraryError> {
-        use domain::eval_result::{GraderFailure, InfrastructureReason};
         let (resource_id, head) = self
             .connection
             .query_row(
@@ -1466,25 +1465,8 @@ impl LibraryStore {
             .unwrap_or_default();
         let mut trials = Vec::new();
         for (case, outcomes) in &run.cases {
-            for (trial, outcome) in outcomes.iter().enumerate() {
-                let outcome_word = outcome.clone();
-                let outcome = match outcome.as_str() {
-                    "pass" => TrialOutcome::Pass,
-                    "fail" => TrialOutcome::Fail {
-                        failed: vec![GraderFailure {
-                            check: "the skill loads".to_owned(),
-                            observed: "the skill didn't load".to_owned(),
-                        }],
-                    },
-                    "infrastructure" => TrialOutcome::Infrastructure {
-                        reason: InfrastructureReason::TimedOut { seconds: 300 },
-                    },
-                    other => {
-                        return Err(LibraryError::Invalid(format!(
-                            "unknown trial outcome {other:?}"
-                        )));
-                    }
-                };
+            for (trial, word) in outcomes.iter().enumerate() {
+                let outcome = fixture_outcome(word)?;
                 trials.push(EvalTrialRecord {
                     case_id: CaseId::try_new(case.as_str()).map_err(validation)?,
                     kind: run.kinds.get(case).copied().unwrap_or(TrialKind::Task),
@@ -1497,7 +1479,7 @@ impl LibraryStore {
                         duration_ms: 12_000,
                     },
                     transcript: Transcript::NotKept,
-                    steps: fixture_steps(&run.resource, &outcome_word),
+                    steps: fixture_steps(&run.resource, word),
                     case_digest: match case_digests.get(case.as_str()) {
                         Some(digest) => digest.clone(),
                         None => CaseDigest::try_new(digest(case)).map_err(validation)?,
@@ -1617,6 +1599,28 @@ pub(crate) fn planned_of(arm: &EvalArmRecord) -> Vec<EvalCell> {
             trial_no: trial.trial_no,
         })
         .collect()
+}
+
+/// A fixture trial's outcome from its word: `pass`, `fail` (the skill didn't load) or
+/// `infrastructure` (a timeout).
+#[cfg(any(test, feature = "test-support"))]
+fn fixture_outcome(word: &str) -> Result<TrialOutcome, LibraryError> {
+    use domain::eval_result::{GraderFailure, InfrastructureReason};
+    match word {
+        "pass" => Ok(TrialOutcome::Pass),
+        "fail" => Ok(TrialOutcome::Fail {
+            failed: vec![GraderFailure {
+                check: "the skill loads".to_owned(),
+                observed: "the skill didn't load".to_owned(),
+            }],
+        }),
+        "infrastructure" => Ok(TrialOutcome::Infrastructure {
+            reason: InfrastructureReason::TimedOut { seconds: 300 },
+        }),
+        other => Err(LibraryError::Invalid(format!(
+            "unknown trial outcome {other:?}"
+        ))),
+    }
 }
 
 /// A fixture try's steps: a load and a reply when it passed, a reply alone when it didn't.

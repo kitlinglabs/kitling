@@ -330,10 +330,12 @@ pub fn first_failures<'a>(
         .collect()
 }
 
-/// Builds the overview from storage's newest results, each skill's loaded head (`loaded`, by
-/// skill; an untested skill's gives its Quality checks) and baseline (`versions`, by Revision;
-/// any other version may be left out), the baselines the person chose, and what a next run
-/// runs on (`context`). The Library's [`RecentLoads`] are the caller's to add.
+/// Builds the overview from storage's newest results.
+///
+/// Also from each skill's loaded head (`loaded`, by skill; an untested skill's gives its Quality
+/// checks) and baseline (`versions`, by Revision; any other version may be left out), the
+/// baselines the person chose, and what a next run runs on (`context`). The Library's
+/// [`RecentLoads`] are the caller's to add.
 #[must_use]
 pub fn build_overview(
     skills: &[EvalSkill],
@@ -875,10 +877,8 @@ fn history(
                     .values()
                     .flat_map(|recorded| recorded.trials.iter().copied()),
             );
-            let counts: Vec<(CaseId, CaseCounts)> = recorded
-                .values()
-                .flat_map(|recorded| recorded.case_counts())
-                .collect();
+            let counts: Vec<(CaseId, CaseCounts)> =
+                recorded.values().flat_map(Recorded::case_counts).collect();
             score_of(counts.iter().map(|(id, counts)| (id, *counts)), &measures)
                 .map(|score| (version.number, score))
         })
@@ -927,6 +927,10 @@ fn changed_cases(suite: &EvalSuite, before: &EvalSuite) -> Vec<CaseId> {
         .collect()
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "assembles every field of the card from one read of the skill's results"
+)]
 fn card(
     skill: &EvalSkill,
     latest: &LatestArms<'_>,
@@ -985,7 +989,8 @@ fn card(
             .map(|case| (case.id.clone(), case.digest()))
             .collect()
     });
-    let run_on = context.run_on(suite.map_or(&ModelPins::default(), EvalSuite::pins));
+    let no_pins = ModelPins::default();
+    let run_on = context.run_on(suite.map_or(&no_pins, EvalSuite::pins));
     // A baseline that delivers what the head does has nothing to compare.
     let compared = previous_delivered
         .as_ref()

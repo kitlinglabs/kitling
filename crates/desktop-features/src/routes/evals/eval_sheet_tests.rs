@@ -575,10 +575,10 @@ struct FakeDrafter {
 impl EvalDrafter for FakeDrafter {
     fn draft(&self, source: DraftSource, _: Arc<AtomicBool>, cx: &App) -> Task<DraftResult> {
         self.asked.borrow_mut().push(source);
-        match &self.answer {
-            Some(answer) => Task::ready(answer.clone()),
-            None => cx.background_spawn(std::future::pending()),
-        }
+        self.answer.as_ref().map_or_else(
+            || cx.background_spawn(std::future::pending()),
+            |answer| Task::ready(answer.clone()),
+        )
     }
 }
 
@@ -1125,18 +1125,22 @@ impl desktop_app::eval_runs::EvalLibrary for HoldingRecorder {
     }
 }
 
+/// What [`save_and_run_quick_check`] leaves: the skill, the runs, what was asked to start, and
+/// the version the quick check ran on.
+type QuickCheckSaved = (
+    ResourceId,
+    Entity<desktop_app::eval_runs::EvalRuns>,
+    Vec<engine::eval_checks::EvalRunStart>,
+    Option<(RevisionId, u32)>,
+);
+
 /// Save and run quick check on a real Library: the sheet saves the eval as the skill's next
 /// version, the page reads it again, and the quick check of that version starts, or, while
 /// `another` skill's run goes, queues behind it. Returns the runs and what was asked to start.
 fn save_and_run_quick_check(
     another: Option<&str>,
     cx: &mut gpui::TestAppContext,
-) -> (
-    ResourceId,
-    Entity<desktop_app::eval_runs::EvalRuns>,
-    Vec<engine::eval_checks::EvalRunStart>,
-    Option<(RevisionId, u32)>,
-) {
+) -> QuickCheckSaved {
     use crate::test_harness::{TempLibrary, open_library, settle_library};
     use domain::harness::HarnessId;
     use gpui::AppContext as _;

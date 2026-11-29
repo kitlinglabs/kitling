@@ -194,8 +194,8 @@ fn of(kind: &str) -> Value {
     json!({ "type": kind })
 }
 
-/// A task case's `fixtures`: `[{path, content}]`, as eval_cases_draft drafts them and
-/// eval_suite_save takes them.
+/// A task case's `fixtures`: `[{path, content}]`, as `eval_cases_draft` drafts them and
+/// `eval_suite_save` takes them.
 fn fixtures(description: &str) -> Value {
     json!({
         "type": "array",

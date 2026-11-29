@@ -165,6 +165,38 @@ fn run_cases(requested: &[CaseId], held_out: &[&EvalCase]) -> Vec<CaseId> {
     cases
 }
 
+/// The first of `requested` that `actor` can't run: a case `suite` lacks, or for an agent, from
+/// whom held-out cases are sealed, any case but the `tuning` ones.
+fn unknown_case<'a>(
+    requested: &'a [CaseId],
+    suite: &EvalSuite,
+    tuning: &[&EvalCase],
+    actor: &Actor,
+) -> Option<&'a CaseId> {
+    let sealed = is_agent(actor);
+    requested.iter().find(|case| {
+        let known = if sealed {
+            tuning.iter().any(|tuning| &tuning.id == *case)
+        } else {
+            suite.case(case).is_some()
+        };
+        !known
+    })
+}
+
+/// What each harness of a run's `arms` ran on, its version and asked model: a reused trial was
+/// stored under the same.
+fn ran_on(arms: &[EvalArmRecord]) -> BTreeMap<HarnessId, (String, Option<String>)> {
+    arms.iter()
+        .map(|arm| {
+            (
+                arm.harness,
+                (arm.harness_version.clone(), arm.asked_model.clone()),
+            )
+        })
+        .collect()
+}
+
 /// Passes out of tries: "2 of 3".
 fn counts_text(counts: CaseCounts) -> String {
     format!("{} of {}", counts.passes(), counts.tries())
@@ -202,7 +234,9 @@ fn measure_dto(summary: &EvalSummary, measure: Measure) -> EvalMeasureDto {
     let part = summary.measure(measure);
     EvalMeasureDto {
         pct: OldNewDto {
-            old: part.and_then(|part| part.baseline).map(|rate| rate.pct()),
+            old: part
+                .and_then(|part| part.baseline)
+                .map(engine::eval_scoring::PassRate::pct),
             new: part.map(|part| part.head.pct()),
         },
         change: part
@@ -640,7 +674,6 @@ impl Host {
         let subject = run.revision_id.clone().unwrap_or_else(|| published.clone());
         let (suite, files) = self.published_suite(&resolved, actor)?;
         let suite = suite.ok_or_else(|| Self::eval_error(EvalError::NoTests))?;
-        let sealed = is_agent(actor);
         let tuning: Vec<&EvalCase> = suite
             .cases()
             .iter()
@@ -651,15 +684,8 @@ impl Host {
             .iter()
             .filter(|case| case.split == CaseSplit::HeldOut)
             .collect();
-        for case in &run.cases {
-            let known = if sealed {
-                tuning.iter().any(|tuning| &tuning.id == case)
-            } else {
-                suite.case(case).is_some()
-            };
-            if !known {
-                return Err(Self::eval_error(EvalError::UnknownCase(case.clone())));
-            }
+        if let Some(case) = unknown_case(&run.cases, &suite, &tuning, actor) {
+            return Err(Self::eval_error(EvalError::UnknownCase(case.clone())));
         }
         let cases = run_cases(&run.cases, &held_out);
         let views = suite_views(&files);
@@ -1051,20 +1077,18 @@ impl Host {
         if record.reused.is_empty() {
             return Ok((record, reused_from));
         }
-        let stored = match crate::evals::execute(&self.runtime, |generation| {
-            LibraryCommand::ReadEvalStoredResults {
-                generation,
-                resource_id: record.resource_id.clone(),
-            }
-        })
-        .map_err(Self::eval_error)?
-        {
-            CommandResult::EvalStoredResults { arms } => arms,
-            _ => {
-                return Err(HostError::internal(
-                    "the engine answered a results read with another result",
-                ));
-            }
+        let CommandResult::EvalStoredResults { arms: stored } =
+            crate::evals::execute(&self.runtime, |generation| {
+                LibraryCommand::ReadEvalStoredResults {
+                    generation,
+                    resource_id: record.resource_id.clone(),
+                }
+            })
+            .map_err(Self::eval_error)?
+        else {
+            return Err(HostError::internal(
+                "the engine answered a results read with another result",
+            ));
         };
         let mut delivered: BTreeMap<Arm, Option<DeliveredDigest>> = BTreeMap::new();
         for cell in &record.reused {
@@ -1082,16 +1106,7 @@ impl Host {
             delivered.insert(cell.arm.clone(), digest);
         }
         // What the run ran on, per harness: a reused trial was stored under the same.
-        let ran_on: BTreeMap<HarnessId, (String, Option<String>)> = record
-            .arms
-            .iter()
-            .map(|arm| {
-                (
-                    arm.harness,
-                    (arm.harness_version.clone(), arm.asked_model.clone()),
-                )
-            })
-            .collect();
+        let ran_on = ran_on(&record.arms);
         let suite_digest = record.arms.first().map(|arm| arm.suite_digest.clone());
         for cell in std::mem::take(&mut record.reused) {
             let Some(Some(digest)) = delivered.get(&cell.arm) else {

@@ -191,7 +191,7 @@ impl EvalSetupView {
     }
 
     /// Shows what stops the form making a setup, under where it is fixed.
-    pub(crate) fn show_problems(&mut self) {
+    pub(crate) const fn show_problems(&mut self) {
         if let Some(form) = self.form_mut() {
             form.attempted = true;
         }

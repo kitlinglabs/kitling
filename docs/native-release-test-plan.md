@@ -553,7 +553,7 @@ long (only with the long sandbox `HOME`). Their product angles are kept below wh
 - Evals: `EvalSkill.from_source` (storage: an upstream member) and `EvalSkillCard.from_source`;
   `LoadedHead.suite_error` split from the facts (`eval_runner::arm::revision_arm_and_suite`), so
   Quality/Security stay when only the suite fails; a sourced skill's unreadable eval is "Not a
-  Kitling eval", neutral, not Needs you, no callout. Suite errors name the case ("The test “x”
+  Kitling eval", neutral, not Needs you, no callout. Suite errors name the case ("The case “x”
   under evals/ isn't in a form Kitling reads."); raw text only under Details (`Role::Note`).
   Checks disabled while the suite can't be read (`Checks.enabled`). Tests
   `an_unreadable_eval_from_a_source_is_not_needs_you` (engine), `an_unreadable_eval_disables_its_checks`.

@@ -152,7 +152,7 @@ fn popover_content(
         .track_focus(focus)
         .key_context(RUN_POPOVER_CONTEXT)
         .on_action(move |_: &ConfirmRunPopover, _, cx| {
-            let _ = confirm.update(cx, |view, cx| view.confirm_run_popover(cx));
+            let _ = confirm.update(cx, EvalsView::confirm_run_popover);
         })
         .w(px(POPOVER_WIDTH))
         .gap_3()
@@ -231,6 +231,7 @@ fn depth_choices(model: &RunPopover, view: &WeakEntity<EvalsView>, cx: &App) -> 
             )
             .px_2()
             .py_1()
+            .child(option.label.clone())
             .on_change(move |_, _, _, cx| {
                 let _ = view.update(cx, |view, cx| {
                     view.change_run_choices(|choices| choices.depth = depth, cx);
@@ -257,6 +258,7 @@ fn case_choices(model: &RunPopover, view: &WeakEntity<EvalsView>, cx: &App) -> A
             )
             .px_2()
             .py_1()
+            .child(option.label.clone())
             .on_change(move |_, _, _, cx| {
                 let _ = view.update(cx, |view, cx| {
                     view.change_run_choices(|choices| choices.cases = cases, cx);
@@ -353,7 +355,7 @@ fn buttons(model: &RunPopover, view: &WeakEntity<EvalsView>) -> AnyElement {
                 app_button("evals-run-popover-cancel", ButtonRole::Neutral)
                     .label(run_popover::CANCEL)
                     .on_click(move |_, _, cx| {
-                        let _ = cancel.update(cx, |view, cx| view.close_run_popover(cx));
+                        let _ = cancel.update(cx, EvalsView::close_run_popover);
                     }),
             )
             .child(
@@ -361,7 +363,7 @@ fn buttons(model: &RunPopover, view: &WeakEntity<EvalsView>) -> AnyElement {
                     .label(label.clone())
                     .disabled(!enabled)
                     .on_click(move |_, _, cx| {
-                        let _ = primary.update(cx, |view, cx| view.confirm_run_popover(cx));
+                        let _ = primary.update(cx, EvalsView::confirm_run_popover);
                     }),
             )
             .into_any_element(),
@@ -376,14 +378,14 @@ fn buttons(model: &RunPopover, view: &WeakEntity<EvalsView>) -> AnyElement {
                         app_button("evals-run-popover-run-again", ButtonRole::Neutral)
                             .label(run_again.clone())
                             .on_click(move |_, _, cx| {
-                                let _ = cancel.update(cx, |view, cx| view.run_again(cx));
+                                let _ = cancel.update(cx, EvalsView::run_again);
                             }),
                     )
                     .child(
                         app_button("evals-run-popover-done", ButtonRole::Primary)
                             .label(run_popover::DONE)
                             .on_click(move |_, _, cx| {
-                                let _ = primary.update(cx, |view, cx| view.confirm_run_popover(cx));
+                                let _ = primary.update(cx, EvalsView::confirm_run_popover);
                             }),
                     ),
             )

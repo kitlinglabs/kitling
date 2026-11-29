@@ -353,9 +353,10 @@ pub fn judge_undecided(outcome: &TrialOutcome) -> bool {
         if failed.iter().any(|failure| failure.observed == JUDGE_UNDECIDED))
 }
 
-/// Whether a trial [`grade`]d before any model judge ran waits only on its judges: every other
-/// grader passed, so the judges run now (judge last). A trial that failed, or that a harness
-/// error ended, is never judged.
+/// Whether a trial [`grade`]d before any model judge ran waits only on its judges.
+///
+/// Every other grader passed, so the judges run now (judge last). A trial that failed, or that
+/// a harness error ended, is never judged.
 #[must_use]
 pub const fn awaits_judge(graded: &TrialOutcome) -> bool {
     matches!(

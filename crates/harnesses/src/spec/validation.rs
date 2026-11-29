@@ -378,25 +378,7 @@ impl HeadlessSpec {
             id: id.to_owned(),
             message,
         };
-        match &self.auth {
-            HeadlessAuth::Inherit {} => {}
-            HeadlessAuth::LinkFile { files } => {
-                for file in files {
-                    validate_relative(file, false).map_err(|error| {
-                        invalid(format!("headless auth file {file:?}: {error}"))
-                    })?;
-                }
-            }
-            HeadlessAuth::EnvKey { vars } => {
-                for name in vars {
-                    if !is_variable_name(name) {
-                        return Err(invalid(format!(
-                            "headless auth variable {name:?} must be an environment variable name ([A-Z_][A-Z0-9_]*)"
-                        )));
-                    }
-                }
-            }
-        }
+        validate_auth(&self.auth).map_err(invalid)?;
         let arguments = [
             &self.args,
             &self.model_args,
@@ -480,6 +462,26 @@ impl HeadlessSpec {
             }
         }
         Ok(())
+    }
+}
+
+/// Checks linked auth files stay inside the configuration root and auth variables are real
+/// names; the message names the first that doesn't.
+fn validate_auth(auth: &HeadlessAuth) -> Result<(), String> {
+    match auth {
+        HeadlessAuth::Inherit {} => Ok(()),
+        HeadlessAuth::LinkFile { files } => files.iter().try_for_each(|file| {
+            validate_relative(file, false)
+                .map_err(|error| format!("headless auth file {file:?}: {error}"))
+        }),
+        HeadlessAuth::EnvKey { vars } => vars.iter().find(|name| !is_variable_name(name)).map_or(
+            Ok(()),
+            |name| {
+                Err(format!(
+                    "headless auth variable {name:?} must be an environment variable name ([A-Z_][A-Z0-9_]*)"
+                ))
+            },
+        ),
     }
 }
 

@@ -303,11 +303,13 @@ pub fn split<'a>(
     split
 }
 
-/// The cells `start` would run on `card` now: its first pass (as [`crate::eval_run::plan`]
-/// plans it on the head's cases) less what the card's stored results fill. A waiting update's
-/// files aren't on the card, so a run of one reuses nothing here; nor does Run again
-/// ([`StoredResults::RunAgain`]), nor a harness the run moves to another model than the card's
-/// (the card holds no results on that model; the run's own plan still reuses any it finds).
+/// The cells `start` would run on `card` now.
+///
+/// Its first pass (as [`crate::eval_run::plan`] plans it on the head's cases) less what the
+/// card's stored results fill. A waiting update's files aren't on the card, so a run of one
+/// reuses nothing here; nor does Run again ([`StoredResults::RunAgain`]), nor a harness the run
+/// moves to another model than the card's (the card holds no results on that model; the run's
+/// own plan still reuses any it finds).
 #[must_use]
 pub fn cells_to_run(card: &EvalSkillCard, start: &EvalRunStart) -> BTreeSet<EvalCell> {
     let mut arms: Vec<(Arm, Option<DeliveredDigest>)> = Vec::new();
@@ -318,7 +320,7 @@ pub fn cells_to_run(card: &EvalSkillCard, start: &EvalRunStart) -> BTreeSet<Eval
                     .previous
                     .as_ref()
                     .filter(|(previous, _)| previous == baseline)
-                    .and(card.previous_delivered.clone());
+                    .and_then(|_| card.previous_delivered.clone());
                 arms.push((Arm::Revision(baseline.clone()), digest));
             }
             arms.push((Arm::Revision(start.head.clone()), card.delivered.clone()));

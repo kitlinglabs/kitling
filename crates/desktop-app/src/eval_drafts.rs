@@ -120,9 +120,10 @@ impl EvalDrafter for SandboxDrafter {
     }
 }
 
-/// The cases the sandbox drafts for `name`: five that should load it, five near misses and
-/// three tasks, each task with the files it starts from and a check on the files it leaves, as
-/// Claude Code drafts them.
+/// The cases the sandbox drafts for `name`, as Claude Code drafts them.
+///
+/// Five that should load it, five near misses and three tasks, each task with the files it
+/// starts from and a check on the files it leaves.
 #[cfg(any(test, feature = "test-support", feature = "verify"))]
 #[must_use]
 pub fn sandbox_cases(name: &str) -> Vec<DraftCase> {

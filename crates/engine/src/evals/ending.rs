@@ -22,8 +22,9 @@ pub enum ChildEnding {
     Cancelled,
 }
 
-/// A harness's own phrases for failures that say nothing about the skill, lowercase: a missing
-/// login (its spec's `[headless] login_errors`), a model it doesn't know
+/// A harness's own phrases, lowercase, for failures that say nothing about the skill.
+///
+/// A missing login (its spec's `[headless] login_errors`), a model it doesn't know
 /// (`[headless] model_errors`), and a usage or rate limit (`[headless] limit_errors`).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ErrorPhrases<'a> {
@@ -239,7 +240,9 @@ mod tests {
         let infra = |reason| TrialOutcome::Infrastructure { reason };
         let ended = vec![started.clone(), TrialEvent::TurnEnded];
         let mid_turn = vec![started.clone()];
-        let load = vec![started.clone(), loaded];
+        let load = vec![started, loaded];
+        let pass = TrialOutcome::Pass;
+        let stopped = ChildEnding::StoppedEarly;
         // (expectation, ending, stderr, events, outcome)
         let table: [(
             TriggerExpectation,
@@ -250,36 +253,18 @@ mod tests {
         ); 12] = [
             // Turn cap or turn end: the turn ended without the skill.
             (should, exited, "", ended.clone(), didnt_load.clone()),
-            (should_not, exited, "", ended, TrialOutcome::Pass),
+            (should_not, exited, "", ended, pass.clone()),
             // The 60 s timeout, mid-turn.
             (should, timed_out, "", mid_turn.clone(), didnt_load.clone()),
-            (
-                should_not,
-                timed_out,
-                "",
-                mid_turn.clone(),
-                TrialOutcome::Pass,
-            ),
+            (should_not, timed_out, "", mid_turn.clone(), pass.clone()),
             // Exited mid-turn after starting.
             (should, exited, "killed", mid_turn.clone(), didnt_load),
-            (
-                should_not,
-                exited,
-                "killed",
-                mid_turn.clone(),
-                TrialOutcome::Pass,
-            ),
+            (should_not, exited, "killed", mid_turn.clone(), pass.clone()),
             // Stopped once the skill loaded.
-            (
-                should,
-                ChildEnding::StoppedEarly,
-                "",
-                load.clone(),
-                TrialOutcome::Pass,
-            ),
+            (should, stopped, "", load.clone(), pass),
             (
                 should_not,
-                ChildEnding::StoppedEarly,
+                stopped,
                 "",
                 load,
                 failure(should_not, "the skill loaded"),

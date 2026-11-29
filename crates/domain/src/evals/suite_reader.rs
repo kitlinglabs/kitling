@@ -1603,6 +1603,30 @@ mod tests {
         );
     }
 
+    /// A drafted task that starts from a file and checks the files it leaves.
+    fn drafted_task_with_files() -> DraftCase {
+        DraftCase {
+            id: None,
+            prompt: "Write a haiku to poem.md".to_owned(),
+            kind: DraftKind::Task {
+                passes_when: Some("poem.md holds a haiku".to_owned()),
+                fixtures: vec![CaseFixture {
+                    path: WorkspacePath::try_new("notes/rain.md")
+                        .unwrap_or_else(|error| panic!("{error}")),
+                    content: b"It rained all day.\n".to_vec(),
+                }],
+                checks: vec![
+                    FileCheck::Exists(
+                        WorkspacePath::try_new("poem.md").unwrap_or_else(|error| panic!("{error}")),
+                    ),
+                    FileCheck::Matches(
+                        RegexPattern::try_new("(?i)rain").unwrap_or_else(|error| panic!("{error}")),
+                    ),
+                ],
+            },
+        }
+    }
+
     #[test]
     fn the_sheet_keeps_untouched_cases_edits_prompts_and_adds_new_ones() {
         let original_files: Vec<(&str, &str)> = vec![
@@ -1643,28 +1667,7 @@ mod tests {
                     prompt: "Fix my CSS".to_owned(),
                     kind: DraftKind::ShouldNotLoad,
                 },
-                DraftCase {
-                    id: None,
-                    prompt: "Write a haiku to poem.md".to_owned(),
-                    kind: DraftKind::Task {
-                        passes_when: Some("poem.md holds a haiku".to_owned()),
-                        fixtures: vec![CaseFixture {
-                            path: WorkspacePath::try_new("notes/rain.md")
-                                .unwrap_or_else(|error| panic!("{error}")),
-                            content: b"It rained all day.\n".to_vec(),
-                        }],
-                        checks: vec![
-                            FileCheck::Exists(
-                                WorkspacePath::try_new("poem.md")
-                                    .unwrap_or_else(|error| panic!("{error}")),
-                            ),
-                            FileCheck::Matches(
-                                RegexPattern::try_new("(?i)rain")
-                                    .unwrap_or_else(|error| panic!("{error}")),
-                            ),
-                        ],
-                    },
-                },
+                drafted_task_with_files(),
                 DraftCase {
                     id: None,
                     prompt: "   ".to_owned(),
@@ -1859,6 +1862,9 @@ mod model_tests {
             .map(|(_, content)| String::from_utf8_lossy(content).into_owned())
     }
 
+    /// A `config.toml` before saving, the eval's models, and the `config.toml` saved.
+    type ModelsCase<'a> = (Option<&'a str>, &'a [(HarnessId, &'a str)], Option<&'a str>);
+
     /// Saving an eval writes exactly its models: a new one goes into `[models]`, a changed or
     /// dropped one's line goes, and the rest of `config.toml` stays as it was.
     #[test]
@@ -1866,7 +1872,7 @@ mod model_tests {
         use HarnessId::{ClaudeCode, Codex};
         let both = [(ClaudeCode, "sonnet"), (Codex, "gpt-5-codex")];
         let kept_codex = [(ClaudeCode, "sonnet"), (Codex, "o3")];
-        let cases: [(Option<&str>, &[(HarnessId, &str)], Option<&str>); 7] = [
+        let cases: [ModelsCase<'_>; 7] = [
             (
                 None,
                 &both,

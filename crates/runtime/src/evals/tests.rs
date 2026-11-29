@@ -534,7 +534,7 @@ fn a_queued_run_starts_after_the_lane_frees_and_pauses_on_a_usage_limit() -> Tes
             .iter()
             .map(|queued| queued.run_id.clone())
             .collect::<Vec<_>>(),
-        [handle.run_id.clone()]
+        std::slice::from_ref(&handle.run_id)
     );
     assert!(
         handle.events.try_recv().is_err(),
@@ -1270,6 +1270,87 @@ fn run_to_end(
     }
 }
 
+/// A run context on the test setup with Claude Code probed at `version`.
+fn probed(version: &str) -> RunContext {
+    run_context(
+        Some(&eval_setup()),
+        &[EvalHarness::of(
+            HarnessId::ClaudeCode,
+            Some(version.to_owned()),
+        )],
+    )
+}
+
+/// Run again runs every trial of `head` against the fixture's head anyway; another model for
+/// this run reuses nothing stored on the eval's own, and the trials ask for it.
+fn run_again_and_another_model_reuse_nothing(
+    fixture: &Fixture,
+    head: &RevisionId,
+    environment: &EvalEnvironment,
+) -> TestResult {
+    let start = EvalRunStart {
+        uplift: true,
+        ..start_on(fixture, head, Some(fixture.head.clone()))
+    };
+    let run_again = plan_library(
+        &fixture.runtime,
+        &EvalRunStart {
+            stored: engine::eval_checks::StoredResults::RunAgain,
+            ..start.clone()
+        },
+        &eval_setup(),
+        environment,
+    )?;
+    assert_eq!((run_again.work.trials(), run_again.reused_trials()), (3, 0));
+    let mut opus = domain::eval_suite::ModelPins::default();
+    opus.pin(HarnessId::ClaudeCode, "opus");
+    let on_opus = plan_library(
+        &fixture.runtime,
+        &EvalRunStart {
+            models: opus,
+            ..start
+        },
+        &eval_setup(),
+        environment,
+    )?;
+    assert_eq!((on_opus.work.trials(), on_opus.reused_trials()), (3, 0));
+    assert_eq!(
+        on_opus
+            .request
+            .models
+            .get(&HarnessId::ClaudeCode)
+            .map(String::as_str),
+        Some("opus")
+    );
+    Ok(())
+}
+
+/// The Evals page's quick check of the (only) skill has nothing to run either: every cell is
+/// stored on what it would run on.
+fn page_reads_up_to_date(fixture: &Fixture) -> TestResult {
+    let overview = read_overview(&fixture.runtime, &BTreeMap::new(), &probed("2.1.330"), 0)?;
+    let card = &overview.skills[0];
+    let manual = engine::eval_checks::manual_run(
+        card,
+        &[HarnessId::ClaudeCode],
+        engine::eval_run::RunDepth::Standard,
+    )
+    .ok_or("the skill has a head")?;
+    assert_eq!(manual.baseline, None, "nothing to compare");
+    assert_eq!(
+        engine::eval_reuse::cells_to_run(
+            card,
+            &EvalRunStart {
+                depth: engine::eval_run::RunDepth::QuickCheck,
+                ..manual
+            }
+        ),
+        BTreeSet::new(),
+        "the page says up to date too"
+    );
+    Ok(())
+}
+
 /// Stored results are reused by content: an eval-only save runs no baseline, the same run
 /// again is up to date, a new SKILL.md runs only the head (the baseline and the run without
 /// the skill reused, though another version stored the latter), an edited case runs only that
@@ -1328,71 +1409,8 @@ fn a_run_reuses_stored_results_and_runs_only_what_changed() -> TestResult {
         ),
         Err(EvalError::UpToDate)
     ));
-    // Run again runs every trial anyway; another model for this run reuses nothing stored on
-    // the eval's own, and the trials ask for it.
-    let start = EvalRunStart {
-        uplift: true,
-        ..start_on(&fixture, &v2, Some(fixture.head.clone()))
-    };
-    let run_again = plan_library(
-        &fixture.runtime,
-        &EvalRunStart {
-            stored: engine::eval_checks::StoredResults::RunAgain,
-            ..start.clone()
-        },
-        &eval_setup(),
-        &environment,
-    )?;
-    assert_eq!((run_again.work.trials(), run_again.reused_trials()), (3, 0));
-    let mut opus = domain::eval_suite::ModelPins::default();
-    opus.pin(HarnessId::ClaudeCode, "opus");
-    let on_opus = plan_library(
-        &fixture.runtime,
-        &EvalRunStart {
-            models: opus,
-            ..start
-        },
-        &eval_setup(),
-        &environment,
-    )?;
-    assert_eq!((on_opus.work.trials(), on_opus.reused_trials()), (3, 0));
-    assert_eq!(
-        on_opus
-            .request
-            .models
-            .get(&HarnessId::ClaudeCode)
-            .map(String::as_str),
-        Some("opus")
-    );
-    let probed = |version: &str| {
-        run_context(
-            Some(&eval_setup()),
-            &[EvalHarness::of(
-                HarnessId::ClaudeCode,
-                Some(version.to_owned()),
-            )],
-        )
-    };
-    let overview = read_overview(&fixture.runtime, &BTreeMap::new(), &probed("2.1.330"), 0)?;
-    let card = &overview.skills[0];
-    let manual = engine::eval_checks::manual_run(
-        card,
-        &[HarnessId::ClaudeCode],
-        engine::eval_run::RunDepth::Standard,
-    )
-    .ok_or("the skill has a head")?;
-    assert_eq!(manual.baseline, None, "nothing to compare");
-    assert_eq!(
-        engine::eval_reuse::cells_to_run(
-            card,
-            &EvalRunStart {
-                depth: engine::eval_run::RunDepth::QuickCheck,
-                ..manual
-            }
-        ),
-        BTreeSet::new(),
-        "the page says up to date too"
-    );
+    run_again_and_another_model_reuse_nothing(&fixture, &v2, &environment)?;
+    page_reads_up_to_date(&fixture)?;
 
     // A new SKILL.md: the head runs, the baseline and the run without the skill are reused.
     let v3 = edit_skill(&fixture, "# Haiku\n\nCount the syllables.\n")?;
@@ -1450,16 +1468,16 @@ fn a_run_reuses_stored_results_and_runs_only_what_changed() -> TestResult {
     Ok(())
 }
 
-/// A before-update check asks the update what the head passes: the head's eval on both
-/// versions, never the update's own `evals/`, which run after it, alone, as their own run. And
-/// the "hang passes" regression: an update whose trials never finish (here each stops
-/// mid-turn) leaves nothing graded against the head, yet the check is Unfinished and its
-/// follow-up holds the update instead of applying it.
-#[test]
-fn a_before_update_check_runs_the_head_s_cases_on_the_update_and_a_hang_never_applies() -> TestResult
-{
-    let fixture = library()?;
-    let head_revision = save_suite(&fixture, &two_cases("Write haiku.md"))?;
+/// The head with its eval saved, the head read as a run reads it, and an incoming update that
+/// carries its own case and whose SKILL.md makes [`hanging_claude`] stop mid-turn.
+fn head_and_hanging_update(
+    fixture: &Fixture,
+) -> TestResult<(
+    RevisionId,
+    eval_runner::arm::SkillUnderEval,
+    eval_runner::arm::SkillUnderEval,
+)> {
+    let head_revision = save_suite(fixture, &two_cases("Write haiku.md"))?;
     let head = from_revision(read_revision(
         &fixture.runtime,
         &fixture.resource_id,
@@ -1486,6 +1504,32 @@ fn a_before_update_check_runs_the_head_s_cases_on_the_update_and_a_hang_never_ap
             ),
         ],
     )?;
+    Ok((head_revision, head, incoming))
+}
+
+/// A fake Claude Code that answers for the head and, for the update
+/// ([`head_and_hanging_update`]), starts its turn and never finishes it. A trial runs in its
+/// workspace, beside the home its skill is delivered to.
+fn hanging_claude(fixture: &Fixture) -> TestResult<EvalEnvironment> {
+    let reply =
+        r#"{"type":"assistant","message":{"id":"m1","content":[{"type":"text","text":"ok"}]}}"#;
+    let script = format!(
+        "if grep -rqs never-finishes ../home; then\n{}\nexit 1\nfi\n{}",
+        printing(&[INIT]),
+        printing(&[INIT, reply, RESULT])
+    );
+    Ok(EvalEnvironment::with_harnesses(
+        vec![fake_claude(fixture.folder.path(), &script)?],
+        fixture.folder.path().join("scratch"),
+    ))
+}
+
+/// A before-update check asks the update what the head passes: the head's eval on both
+/// versions, never the update's own `evals/`, which run after it, alone, as their own run.
+#[test]
+fn a_before_update_check_runs_the_head_s_cases_on_the_update() -> TestResult {
+    let fixture = library()?;
+    let (head_revision, head, incoming) = head_and_hanging_update(&fixture)?;
     let update = incoming.arm.arm();
     let head_digest = head
         .suite
@@ -1509,29 +1553,29 @@ fn a_before_update_check_runs_the_head_s_cases_on_the_update_and_a_hang_never_ap
     );
     assert_eq!(
         arms.iter().map(ArmInput::arm).collect::<Vec<_>>(),
-        [Arm::Revision(head_revision.clone()), update.clone()]
+        [Arm::Revision(head_revision), update.clone()]
     );
     let (own, own_arms) = own_cases(incoming).ok_or("the update's own cases run after")?;
     assert_eq!(own.digest(), &own_digest);
     assert_eq!(
         own_arms.iter().map(ArmInput::arm).collect::<Vec<_>>(),
-        [update.clone()],
+        [update],
         "the update alone"
     );
+    Ok(())
+}
 
-    // The head answers; the update starts its turn and never finishes it. A trial runs in its
-    // workspace, beside the home its skill is delivered to.
-    let reply =
-        r#"{"type":"assistant","message":{"id":"m1","content":[{"type":"text","text":"ok"}]}}"#;
-    let script = format!(
-        "if grep -rqs never-finishes ../home; then\n{}\nexit 1\nfi\n{}",
-        printing(&[INIT]),
-        printing(&[INIT, reply, RESULT])
-    );
-    let environment = EvalEnvironment::with_harnesses(
-        vec![fake_claude(fixture.folder.path(), &script)?],
-        fixture.folder.path().join("scratch"),
-    );
+/// The "hang passes" regression: an update whose trials never finish (here each stops
+/// mid-turn) leaves nothing graded against the head, yet the check is Unfinished and its
+/// follow-up holds the update instead of applying it.
+#[test]
+fn a_before_update_check_whose_update_hangs_never_applies_it() -> TestResult {
+    let fixture = library()?;
+    let (head_revision, head, incoming) = head_and_hanging_update(&fixture)?;
+    let update = incoming.arm.arm();
+    let (suite, arms) = update_check(head, incoming);
+    let suite = suite.ok_or("the check has cases")?;
+    let environment = hanging_claude(&fixture)?;
     let writes = CaseId::try_new("writes")?;
     let start = EvalRunStart {
         harnesses: vec![HarnessId::ClaudeCode],

@@ -266,13 +266,13 @@ pub(crate) fn settings_row_with_leading(
                     v_flex()
                         .flex_1()
                         .min_w_0()
-                        // The title wraps: a generated one such as "19 plugins could also work
-                        // in Codex, Cursor and OpenCode" would lose its point to an ellipsis.
+                        // The title and description wrap: a generated title such as "19 plugins
+                        // could also work in Codex, Cursor and OpenCode", or a sentence of
+                        // description in a compact window, would lose its point to an ellipsis.
                         .child(div().text_sm().child(title))
                         .when_some(description, |this, description| {
                             this.child(
                                 div()
-                                    .truncate()
                                     .text_sm()
                                     .text_color(cx.theme().muted_foreground)
                                     .child(description),
@@ -1414,7 +1414,7 @@ impl SettingsSidebarView {
         let parent = self.parent.clone();
         SidebarMenuItem::new(page.label())
             .id(id)
-            .icon(Icon::new(page.icon()))
+            .icon(Icon::empty().path(page.icon_path()))
             .active(selected)
             .on_click(move |_, _, cx| Self::emit(&parent, SettingsEvent::ShowPage(page), cx))
     }

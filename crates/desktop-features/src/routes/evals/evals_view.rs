@@ -93,6 +93,10 @@ pub(crate) enum EvalsViewEvent {
 
 /// Which of the inspector's disclosures are open.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each disclosure opens and closes on its own; no state combines them"
+)]
 pub(super) struct Disclosures {
     pub(super) how: bool,
     pub(super) tests: bool,
@@ -272,7 +276,7 @@ impl EvalsView {
 
     /// Probes the harnesses evals run in, then reads the overview again against their
     /// versions. A probe starts each harness's version command, off the foreground.
-    fn probe_harnesses(&mut self, cx: &mut Context<Self>) {
+    fn probe_harnesses(&mut self, cx: &Context<Self>) {
         let probe = EvalHarnesses::probe(cx);
         self.probe_task = Some(cx.spawn(async move |this, cx| {
             let probed = probe.await;
@@ -514,7 +518,7 @@ impl EvalsView {
     }
 
     /// The skill the inspector shows.
-    pub(super) fn selected_resource(&self) -> Option<&ResourceId> {
+    pub(super) const fn selected_resource(&self) -> Option<&ResourceId> {
         self.selected.as_ref()
     }
 
@@ -575,7 +579,7 @@ impl EvalsView {
     }
 
     /// Cancel beside a queued run: it leaves the queue and never starts.
-    pub(super) fn unqueue_selected(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn unqueue_selected(&self, cx: &mut Context<Self>) {
         let (Some(selected), Some((runs, _))) = (self.selected.clone(), &self.runs) else {
             return;
         };
@@ -1337,7 +1341,7 @@ impl EvalsView {
 /// an update) only when the person must act on it: a regression, or a measure that moved down
 /// too close to call ([`engine::eval_checks::CheckResult::asks_the_person`]).
 #[must_use]
-pub(super) fn notifies(
+pub(super) const fn notifies(
     trigger: EvalTrigger,
     finished: &Result<EvalRunFinished, EvalRunFailure>,
 ) -> bool {
