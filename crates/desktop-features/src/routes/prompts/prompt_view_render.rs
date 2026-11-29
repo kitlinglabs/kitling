@@ -8,9 +8,9 @@ use super::{
 };
 use crate::actions::{CancelEditor, SaveResource};
 use crate::features::collection_route::{
-    COLLECTION_HEADER_HEIGHT, PaneLayout, StackedPane, back_to_list_button,
-    choose_library_empty_state, collection_row, list_box, list_column, list_status,
-    load_more_button, load_more_footer, refresh_failed_row, search_header, toolbar_drag_band,
+    COLLECTION_HEADER_HEIGHT, PaneLayout, StackedPane, back_to_list_button, collection_row,
+    list_box, list_column, list_status, load_more_button, load_more_footer, refresh_failed_row,
+    search_header, toolbar_drag_band,
 };
 use crate::routes::paged_query_collection::{LOAD_FAILED_DESCRIPTION, TRY_AGAIN};
 use desktop_ui::primitives::button::{
@@ -640,15 +640,8 @@ impl PromptView {
         )
     }
 
-    /// The whole route's empty state: the Library prerequisite or the first-prompt invitation.
-    fn render_empty_library(has_library: bool, cx: &Context<Self>) -> EmptyState {
-        if !has_library {
-            return choose_library_empty_state(
-                "prompts-empty-state",
-                "prompts",
-                "choose-library-for-prompts",
-            );
-        }
+    /// The whole route's empty state: the first-prompt invitation.
+    fn render_empty_library(cx: &Context<Self>) -> EmptyState {
         EmptyState::new(
             "prompts-empty-state",
             "No prompts yet",
@@ -715,7 +708,7 @@ impl Render for PromptView {
                 .items_center()
                 .justify_center()
                 .child(toolbar_drag_band("prompts-titlebar", &self.window_drag))
-                .child(Self::render_empty_library(has_library, cx))
+                .child(Self::render_empty_library(cx))
                 .into_any_element();
         }
         if self.pane_layout == PaneLayout::Stacked {

@@ -184,14 +184,24 @@ fn unknown_case<'a>(
     })
 }
 
-/// What each harness of a run's `arms` ran on, its version and asked model: a reused trial was
-/// stored under the same.
-fn ran_on(arms: &[EvalArmRecord]) -> BTreeMap<HarnessId, (String, Option<String>)> {
+/// What each harness of a run's `arms` ran on, its version, asked model and asked effort: a
+/// reused trial was stored under the same.
+type RanOn = (
+    String,
+    Option<String>,
+    Option<domain::eval_suite::EvalEffort>,
+);
+
+fn ran_on(arms: &[EvalArmRecord]) -> BTreeMap<HarnessId, RanOn> {
     arms.iter()
         .map(|arm| {
             (
                 arm.harness,
-                (arm.harness_version.clone(), arm.asked_model.clone()),
+                (
+                    arm.harness_version.clone(),
+                    arm.asked_model.clone(),
+                    arm.asked_effort.clone(),
+                ),
             )
         })
         .collect()
@@ -409,6 +419,7 @@ impl RunView {
             let key = ComparisonKey {
                 harness,
                 model: arm.model.clone(),
+                effort: arm.asked_effort.clone(),
                 harness_version: arm.harness_version.clone(),
             };
             (!counts.cases.is_empty()).then_some((key, counts))
@@ -1118,10 +1129,13 @@ impl Host {
                     stored.started_at_ms <= record.started_at_ms
                         && stored.arm.harness == cell.harness
                         && &stored.arm.delivered_digest == digest
-                        && ran_on.get(&cell.harness).is_none_or(|(version, asked)| {
-                            &stored.arm.harness_version == version
-                                && &stored.arm.asked_model == asked
-                        })
+                        && ran_on
+                            .get(&cell.harness)
+                            .is_none_or(|(version, asked, effort)| {
+                                &stored.arm.harness_version == version
+                                    && &stored.arm.asked_model == asked
+                                    && &stored.arm.asked_effort == effort
+                            })
                 })
                 .find_map(|stored| {
                     stored
@@ -1149,6 +1163,7 @@ impl Host {
                     harness: cell.harness,
                     model: stored_arm.arm.model.clone(),
                     asked_model: stored_arm.arm.asked_model.clone(),
+                    asked_effort: stored_arm.arm.asked_effort.clone(),
                     harness_version: stored_arm.arm.harness_version.clone(),
                     suite_digest: suite_digest
                         .clone()
@@ -1357,6 +1372,10 @@ impl Host {
                     version: view.role(&arm.arm).word().to_owned(),
                     harness: arm.harness,
                     model: arm.model.clone(),
+                    effort: arm
+                        .asked_effort
+                        .as_ref()
+                        .map(|effort| effort.as_str().to_owned()),
                     harness_version: arm.harness_version.clone(),
                     trials: arm
                         .trials

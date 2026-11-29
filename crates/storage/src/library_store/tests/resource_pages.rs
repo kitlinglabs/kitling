@@ -80,6 +80,7 @@ fn indexed_project_scope_filters_sources_and_receipts_with_consistent_counts()
             status: SourceStatus::InSync,
             ownership: domain::resource::SourceOwnership::Uncommitted,
             approved_digest: None,
+            observed_digest: None,
         })?;
     }
     let inherited_user_state = snapshot
@@ -100,6 +101,7 @@ fn indexed_project_scope_filters_sources_and_receipts_with_consistent_counts()
         status: SourceStatus::InSync,
         ownership: domain::resource::SourceOwnership::Uncommitted,
         approved_digest: None,
+        observed_digest: None,
     })?;
     inherited_user_state.add_source(NativeSourceRef {
         id: "source-project-b-extra-harness".into(),
@@ -114,6 +116,7 @@ fn indexed_project_scope_filters_sources_and_receipts_with_consistent_counts()
         status: SourceStatus::InSync,
         ownership: domain::resource::SourceOwnership::Uncommitted,
         approved_digest: None,
+        observed_digest: None,
     })?;
     snapshot.targets.push(HarnessTarget {
         id: crate::test_support::test_id("target-project-a"),
@@ -318,6 +321,7 @@ fn harness_pages_include_only_resources_present_in_that_harness()
         status: domain::resource::SourceStatus::InSync,
         ownership: domain::resource::SourceOwnership::Uncommitted,
         approved_digest: None,
+        observed_digest: None,
     });
     source_resource.replace_sources(source_sources)?;
     let receipt_resource = create_test_resource(
@@ -348,6 +352,7 @@ fn harness_pages_include_only_resources_present_in_that_harness()
         status: domain::resource::SourceStatus::Missing,
         ownership: domain::resource::SourceOwnership::Uncommitted,
         approved_digest: None,
+        observed_digest: None,
     });
     missing_resource.replace_sources(missing_sources)?;
 
@@ -590,6 +595,7 @@ fn the_needs_attention_page_lists_only_resources_needing_attention()
         status: domain::resource::SourceStatus::Missing,
         ownership: domain::resource::SourceOwnership::Uncommitted,
         approved_digest: None,
+        observed_digest: None,
     });
     missing.replace_sources(missing_sources)?;
     let target = codex_user_target();

@@ -358,3 +358,34 @@ fn every_release_fixture_opens_with_its_contents_and_the_current_schema() -> Tes
     }
     Ok(())
 }
+
+/// A version 31 Library gains the eval effort columns, loses `usage_session_models`, and ends
+/// with a new Library's schema.
+#[test]
+fn version_31_library_gains_eval_efforts_and_drops_session_models() -> TestResult {
+    let (reference_root, root) = (tempdir()?, tempdir()?);
+    let reference = schema_shape(&current_library(reference_root.path())?)?;
+    let old = current_library(root.path())?;
+    old.execute_batch(
+        "ALTER TABLE eval_arm_runs DROP COLUMN asked_effort;
+         ALTER TABLE eval_trials DROP COLUMN effort;
+         CREATE TABLE usage_session_models (
+             session_key TEXT NOT NULL CHECK (length(CAST(session_key AS BLOB)) = 64),
+             model TEXT NOT NULL CHECK (length(CAST(model AS BLOB)) BETWEEN 1 AND 256),
+             PRIMARY KEY (session_key, model),
+             FOREIGN KEY (session_key) REFERENCES usage_sessions(session_key) ON DELETE CASCADE
+         ) STRICT, WITHOUT ROWID;
+         UPDATE workspace_meta SET value = '31' WHERE key = 'schema_version';",
+    )?;
+    assert_ne!(schema_shape(&old)?, reference);
+    drop(old);
+
+    let mut store = LibraryStore::open(root.path())?;
+    store.validate_current_schema()?;
+    assert_eq!(schema_shape(&store.connection)?, reference);
+    assert_eq!(
+        stored_version(&store.connection)?,
+        DATABASE_SCHEMA_VERSION.to_string()
+    );
+    Ok(())
+}

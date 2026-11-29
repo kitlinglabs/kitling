@@ -87,6 +87,7 @@ fn detail_with_copies(
             status: *status,
             ownership: domain::resource::SourceOwnership::Uncommitted,
             approved_digest: None,
+            observed_digest: None,
         })
         .collect();
     detail.resource = domain::resource::Resource::try_from_fields(fields)
@@ -190,7 +191,7 @@ fn a_plugin_provided_target_shows_one_line_and_its_copy_asks_for_nothing_else() 
             acted_on: false,
         }]
     );
-    assert_eq!(delivery_exception(&detail, None, &[]), None);
+    assert_eq!(delivery_exception(&detail, None), None);
     assert!(
         installation_facts(&detail, None)
             .iter()
@@ -219,9 +220,19 @@ fn the_remove_copy_alert_names_the_marketplace_repository() {
     );
 }
 
-/// The "N need attention" count leaves out only what a plugin line or the exception line
-/// already names: an edited provided copy is named on its line, a Missing copy elsewhere is
-/// not, so it is still counted.
+/// The taken copy for the edited delivered copy at `target_id` of a `detail_with_copies` detail,
+/// as the read model lists it.
+fn edited_copy(target_id: &str) -> engine::read_models::TakenCopy {
+    let harness = target_id.trim_start_matches("target-");
+    engine::read_models::TakenCopy {
+        target_ids: vec![target_id.into()],
+        path: format!("/installed/{harness}/skills/review"),
+        reason: engine::read_models::TakenCopyReason::OwnEdits,
+    }
+}
+
+/// The "N need attention" count leaves out only what a line already names: an edited copy is
+/// named on its taken copy line, a Missing copy elsewhere is not, so it is still counted.
 #[test]
 fn the_attention_count_leaves_out_only_what_a_line_names() {
     use domain::harness::HarnessId::{ClaudeCode, Codex};
@@ -230,27 +241,25 @@ fn the_attention_count_leaves_out_only_what_a_line_names() {
         (Codex, InstallationStatus::Missing),
     ]);
     detail.removable_copies.clear();
-    let lines = plugin_lines(&detail, None);
-    assert_eq!(lines[0].state, PluginLineState::Edited);
-    let exception = delivery_exception(&detail, None, &lines);
-    assert_eq!(exception, None, "the edit is named on its plugin line");
+    detail.taken_copies = vec![edited_copy("target-ClaudeCode")];
+    let exception = delivery_exception(&detail, None);
+    assert_eq!(exception, None, "the edit is named on its taken copy line");
     let facts = installation_facts(&detail, None);
+    let taken = taken_copy_targets(&detail);
     assert_eq!(
-        unnamed_attention(&facts, &lines, exception.as_ref()),
+        unnamed_attention(&facts, &taken, exception.as_ref()),
         1,
         "the Missing Codex copy still needs attention"
     );
-
-    // With only the edited provided copy, everything is named.
-    let mut edited_only = provided_detail(&[(ClaudeCode, InstallationStatus::Modified)]);
-    edited_only.removable_copies.clear();
-    let lines = plugin_lines(&edited_only, None);
-    let facts = installation_facts(&edited_only, None);
-    assert_eq!(unnamed_attention(&facts, &lines, None), 0);
+    assert_eq!(
+        unnamed_attention(&facts, &[], exception.as_ref()),
+        2,
+        "an edit no line names is counted"
+    );
 
     // The exception line names its own copy, not a Missing one in the same harness.
     let detail = detail_with_copies(&[], &[(Codex, InstallationStatus::Outdated)]);
-    let exception = delivery_exception(&detail, None, &[]);
+    let exception = delivery_exception(&detail, None);
     assert_eq!(exception, Some(DeliveryException::NotYet(Codex)));
     let facts = installation_facts(&detail, None);
     assert_eq!(unnamed_attention(&facts, &[], exception.as_ref()), 0);
@@ -261,37 +270,6 @@ fn the_attention_count_leaves_out_only_what_a_line_names() {
     assert_eq!(
         unnamed_attention(&[facts[0].clone(), missing], &[], exception.as_ref()),
         1
-    );
-}
-
-/// Two edited copies in one harness: the one at the provided Target says so on its plugin
-/// line, and the strip still names the other, which no plugin line shows.
-#[test]
-fn a_second_edited_copy_in_the_same_harness_is_still_shown() {
-    let mut detail = provided_detail(&[(
-        domain::harness::HarnessId::ClaudeCode,
-        InstallationStatus::Modified,
-    )]);
-    detail.removable_copies.clear();
-    let mut project = detail.installation_receipts[0].clone();
-    project.id = desktop_app::test_id("installation-project");
-    project.target_id = desktop_app::test_id("target-project");
-    project.scope = domain::resource::Scope::Project;
-    detail.installation_receipts.push(project);
-    let lines = plugin_lines(&detail, None);
-    assert_eq!(
-        lines
-            .iter()
-            .map(|line| (line.target_id.as_str(), line.state))
-            .collect::<Vec<_>>(),
-        [("target-ClaudeCode", PluginLineState::Edited)]
-    );
-    assert_eq!(
-        delivery_exception(&detail, None, &lines),
-        Some(DeliveryException::OwnEdits(
-            domain::harness::HarnessId::ClaudeCode
-        )),
-        "the project copy's edits are named"
     );
 }
 
@@ -308,8 +286,9 @@ fn remove_copy_is_offered_only_for_a_copy_removable_on_its_own() {
     assert_eq!(plugin_state(&detail, None), PluginLineState::Settled);
 }
 
-/// An edited copy at a provided Target says so on its plugin line, with Review, and never
-/// offers Remove copy; the strip's exception line does not repeat it.
+/// An edited copy at a provided Target says so on its plugin line, with no action, and never
+/// offers Remove copy; its taken copy line offers the choices, so the strip neither repeats it
+/// nor counts it.
 #[test]
 fn an_edited_provided_copy_shows_its_edits_on_the_plugin_line() {
     let mut detail = provided_detail(&[(
@@ -318,17 +297,21 @@ fn an_edited_provided_copy_shows_its_edits_on_the_plugin_line() {
     )]);
     // The read model never lists a modified copy as removable.
     detail.removable_copies.clear();
+    detail.taken_copies = vec![edited_copy("target-ClaudeCode")];
     assert_eq!(plugin_state(&detail, None), PluginLineState::Edited);
-    assert_eq!(
-        delivery_exception(&detail, None, &plugin_lines(&detail, None)),
-        None,
-        "the plugin line names the edit"
-    );
+    assert_eq!(delivery_exception(&detail, None), None);
+    let facts = installation_facts(&detail, None);
     assert!(
-        installation_facts(&detail, None)
-            .iter()
-            .any(|fact| fact.status.is_some()),
+        facts.iter().any(|fact| fact.status.is_some()),
         "Show files marks the edited copy"
+    );
+    assert_eq!(
+        unnamed_attention(&facts, &taken_copy_targets(&detail), None),
+        0
+    );
+    assert_eq!(
+        taken_copy_use_labels(&detail),
+        [Some("Use Claude Code's version".to_owned())]
     );
     // An edit wins over a failed Remove copy that found it.
     assert_eq!(
@@ -444,12 +427,12 @@ fn a_plugin_provided_resource_is_never_installed_nowhere() {
 }
 
 /// The inspector speaks up only when a Harness did not get the current version, naming one
-/// Harness; copies that need review come before copies that are only behind.
+/// Harness; an edited copy is a taken copy line, never the exception.
 #[test]
 fn delivery_exceptions_name_one_harness_that_did_not_get_the_current_version() {
     use domain::harness::HarnessId::{ClaudeCode, Codex, Cursor};
     let exception = |sources: &[_], receipts: &[_]| {
-        delivery_exception(&detail_with_copies(sources, receipts), None, &[])
+        delivery_exception(&detail_with_copies(sources, receipts), None)
     };
     assert_eq!(
         exception(
@@ -471,11 +454,15 @@ fn delivery_exceptions_name_one_harness_that_did_not_get_the_current_version() {
         exception(
             &[],
             &[
-                (Cursor, InstallationStatus::Outdated),
-                (Codex, InstallationStatus::Modified)
+                (Codex, InstallationStatus::Modified),
+                (Cursor, InstallationStatus::Outdated)
             ]
         ),
-        Some(DeliveryException::OwnEdits(Codex))
+        Some(DeliveryException::NotYet(Cursor))
+    );
+    assert_eq!(
+        exception(&[], &[(Codex, InstallationStatus::Modified)]),
+        None
     );
 }
 
@@ -496,7 +483,7 @@ fn an_adopted_head_names_the_harness_it_was_changed_in() {
         path: "/native/ClaudeCode/skills/review/SKILL.md".into(),
     };
     assert_eq!(
-        delivery_exception(&detail, Some((&adopted, false, Some("5m ago".into()))), &[]),
+        delivery_exception(&detail, Some((&adopted, false, Some("5m ago".into())))),
         Some(DeliveryException::ChangedOutside {
             harness: Some(ClaudeCode),
             when: Some("5m ago".into()),
@@ -509,8 +496,7 @@ fn an_adopted_head_names_the_harness_it_was_changed_in() {
                 &RevisionOrigin::EditedInKitling,
                 false,
                 Some("5m ago".into())
-            )),
-            &[]
+            ))
         ),
         None
     );
@@ -523,10 +509,6 @@ fn an_adopted_head_names_the_harness_it_was_changed_in() {
             "Changed in Claude Code 5m ago".to_owned(),
             Some("View change")
         )
-    );
-    assert_eq!(
-        delivery_exception_copy(&DeliveryException::OwnEdits(Codex)),
-        ("Codex has its own edits".to_owned(), Some("Review"))
     );
     assert_eq!(
         delivery_exception_copy(&DeliveryException::NotYet(Codex)),
@@ -553,6 +535,7 @@ fn portable_and_legacy_origin_paths_name_the_lone_harness() {
         status: SourceStatus::InSync,
         ownership: domain::resource::SourceOwnership::Uncommitted,
         approved_digest: None,
+        observed_digest: None,
     };
     let sources = [
         source(ClaudeCode, Scope::User, "/Users/ada/.claude/skills/review"),
@@ -598,22 +581,14 @@ fn an_adopted_first_version_is_not_an_outside_change() {
         path: "/native/ClaudeCode/skills/review".into(),
     };
     assert_eq!(
-        delivery_exception(
-            &detail,
-            Some((&adopted, true, Some("just now".into()))),
-            &[]
-        ),
+        delivery_exception(&detail, Some((&adopted, true, Some("just now".into())))),
         None
     );
     let imported = RevisionOrigin::AdoptedFromSource {
         path: "/Users/ada/Downloads/review.md".into(),
     };
     assert_eq!(
-        delivery_exception(
-            &detail,
-            Some((&imported, true, Some("just now".into()))),
-            &[]
-        ),
+        delivery_exception(&detail, Some((&imported, true, Some("just now".into())))),
         None
     );
 }
@@ -640,8 +615,7 @@ fn an_adopted_head_in_a_shared_folder_names_no_harness() {
     let adopted = RevisionOrigin::AdoptedFromSource {
         path: "/Users/ada/.agents/skills/imagegen/SKILL.md".into(),
     };
-    let exception =
-        delivery_exception(&detail, Some((&adopted, false, Some("5m ago".into()))), &[]);
+    let exception = delivery_exception(&detail, Some((&adopted, false, Some("5m ago".into()))));
     assert_eq!(
         exception,
         Some(DeliveryException::ChangedOutside {
@@ -707,6 +681,7 @@ fn installation_facts_include_adopted_native_sources() {
         status,
         ownership: domain::resource::SourceOwnership::Uncommitted,
         approved_digest: None,
+        observed_digest: None,
     };
     let mut fields = (*detail.resource).clone();
     fields.sources = vec![
@@ -762,6 +737,7 @@ fn installation_facts_show_a_delivered_source_once_and_label_its_project() {
             status,
             ownership: domain::resource::SourceOwnership::Uncommitted,
             approved_digest: None,
+            observed_digest: None,
         }
     };
     let mut fields = (*detail.resource).clone();
@@ -1160,13 +1136,34 @@ fn replace_and_keep_submit_their_own_mutations() {
         })
     );
     assert_eq!(taken_file_mutation(&detail, 1, TakenFileChoice::Keep), None);
+    assert_eq!(
+        taken_file_mutation(&detail, 0, TakenFileChoice::UseCopy),
+        None,
+        "an instruction file never becomes the version"
+    );
 }
 
-/// A Skill whose `~/.agents` copy (read by Codex and Cursor) has the user's edits, and whose
-/// Claude Code copy Kitling could not update.
+/// A Skill whose `~/.agents` copy (read by Codex and Cursor, tracked as Codex's source) has the
+/// user's edits, and whose Claude Code copy Kitling could not update.
 fn taken_copies_detail() -> engine::read_models::ResourceDetail {
     let mut detail = taken_detail();
     detail.taken_instruction_files.clear();
+    let mut fields = (*detail.resource).clone();
+    fields.sources = detail_with_copies(
+        &[(domain::harness::HarnessId::Codex, SourceStatus::InSync)],
+        &[],
+    )
+    .resource
+    .sources
+    .iter()
+    .map(|source| domain::resource::NativeSourceRef {
+        logical_path: "/home/.agents/skills/review".into(),
+        real_path: "/home/.agents/skills/review".into(),
+        ..source.clone()
+    })
+    .collect();
+    detail.resource = domain::resource::Resource::try_from_fields(fields)
+        .unwrap_or_else(|error| panic!("test resource should be valid: {error}"));
     let user_target = |id: &str, harness| domain::installation::HarnessTarget {
         id: desktop_app::test_id(id),
         harness,
@@ -1220,12 +1217,26 @@ fn taken_copies_are_one_line_each_naming_their_harnesses() {
     assert!(taken_copy_lines(&lone).is_empty());
 }
 
-/// Use Kitling's version takes the copy over at every Target reading it, Keep theirs excludes
-/// each of them, and Take over these copies takes every copy over at once.
+/// Use their version makes the one copy the Library's version, Use Kitling's version takes the
+/// copy over at every Target reading it, Keep theirs excludes each of them, and Take over these
+/// copies takes every copy over at once. A copy Kitling could not update offers no Use their
+/// version, and submits none.
 #[test]
 fn taken_copy_choices_submit_their_own_mutations() {
     let detail = taken_copies_detail();
     let resource_id = desktop_app::test_id::<domain::identifiers::ResourceId>("resource-1");
+    assert_eq!(
+        taken_copy_use_labels(&detail),
+        [Some(USE_THEIR_VERSION.to_owned()), None]
+    );
+    assert_eq!(
+        taken_copy_mutations(&detail, 0, TakenFileChoice::UseCopy),
+        [engine::mutations::LibraryMutation::UseCopyVersion {
+            resource_id: resource_id.clone(),
+            target_ids: vec!["codex:user:user".into(), "cursor:user:user".into()],
+        }]
+    );
+    assert!(taken_copy_mutations(&detail, 1, TakenFileChoice::UseCopy).is_empty());
     assert_eq!(
         taken_copy_mutations(&detail, 0, TakenFileChoice::Replace),
         [engine::mutations::LibraryMutation::TakeOverCopies {
@@ -1243,6 +1254,7 @@ fn taken_copy_choices_submit_their_own_mutations() {
         })
     );
     assert!(taken_copy_mutations(&detail, 2, TakenFileChoice::Keep).is_empty());
+    assert!(taken_copy_mutations(&detail, 2, TakenFileChoice::UseCopy).is_empty());
     assert_eq!(
         take_over_all_copies(&detail),
         Some((
@@ -1257,6 +1269,64 @@ fn taken_copy_choices_submit_their_own_mutations() {
             }
         ))
     );
+}
+
+/// Cursor's delivered copy, edited in Cursor after the Library moved on, is one taken copy line
+/// offering Use Cursor's version, Use Kitling's version, and Keep theirs, each submitting its
+/// own mutation; a copy Kitling holds nothing about offers no Use Cursor's version.
+#[test]
+fn an_edited_delivered_copy_offers_all_three_choices() {
+    use domain::harness::HarnessId::Cursor;
+    let mut detail = detail_with_copies(&[], &[(Cursor, InstallationStatus::Modified)]);
+    detail.targets = vec![domain::installation::HarnessTarget {
+        id: desktop_app::test_id("target-Cursor"),
+        harness: Cursor,
+        scope: domain::resource::Scope::User,
+        label: "User".into(),
+        root_path: "/installed".into(),
+        install_roots: domain::installation::ResourceInstallRoots::default(),
+        project_id: None,
+        available: true,
+    }];
+    detail.taken_copies = vec![edited_copy("target-Cursor")];
+    let resource_id = desktop_app::test_id::<domain::identifiers::ResourceId>("resource-1");
+    assert_eq!(taken_copy_lines(&detail), ["Cursor has its own copy"]);
+    assert_eq!(
+        taken_copy_use_labels(&detail),
+        [Some("Use Cursor's version".to_owned())]
+    );
+    assert_eq!(
+        delivery_exception(&detail, None),
+        None,
+        "no Review anywhere"
+    );
+    assert_eq!(
+        taken_copy_mutations(&detail, 0, TakenFileChoice::UseCopy),
+        [engine::mutations::LibraryMutation::UseCopyVersion {
+            resource_id: resource_id.clone(),
+            target_ids: vec!["target-Cursor".into()],
+        }]
+    );
+    assert_eq!(
+        taken_copy_mutations(&detail, 0, TakenFileChoice::Replace),
+        [engine::mutations::LibraryMutation::TakeOverCopies {
+            resource_id: resource_id.clone(),
+            target_ids: vec!["target-Cursor".into()],
+        }]
+    );
+    assert_eq!(
+        taken_copy_mutations(&detail, 0, TakenFileChoice::Keep),
+        [engine::mutations::LibraryMutation::ExcludeTarget {
+            resource_id,
+            target_id: "target-Cursor".into(),
+        }]
+    );
+
+    // The same folder, but no edited receipt and no tracked source there: the Library could
+    // not read it as a copy of this Resource.
+    detail.installation_receipts.clear();
+    assert_eq!(taken_copy_use_labels(&detail), [None]);
+    assert!(taken_copy_mutations(&detail, 0, TakenFileChoice::UseCopy).is_empty());
 }
 
 /// A copy another Resource holds names that Resource on its line ("Claude Code: the skill
@@ -1278,7 +1348,13 @@ fn a_copy_another_resource_holds_names_it_and_is_never_taken_over() {
     );
     assert_eq!(taken_copy_reasons(&detail), [None, None]);
     assert_eq!(taken_copy_holders(&detail), [None, Some(skill)]);
+    assert_eq!(
+        taken_copy_use_labels(&detail)[1],
+        None,
+        "another Resource's copy never becomes this one's version"
+    );
     assert!(taken_copy_mutations(&detail, 1, TakenFileChoice::Replace).is_empty());
+    assert!(taken_copy_mutations(&detail, 1, TakenFileChoice::UseCopy).is_empty());
     assert_eq!(
         taken_copy_mutations(&detail, 1, TakenFileChoice::Keep),
         [engine::mutations::LibraryMutation::ExcludeTarget {
@@ -1319,6 +1395,16 @@ fn a_failed_delivery_choice_says_what_and_why() {
     assert_eq!(
         delivery_choice_failed(&keep, ""),
         "Couldn’t keep their copy. Try again."
+    );
+    assert_eq!(
+        delivery_choice_failed(
+            &engine::mutations::LibraryMutation::UseCopyVersion {
+                resource_id: desktop_app::test_id("resource-1"),
+                target_ids: vec!["cursor:user:user".into()],
+            },
+            "the copy could not be read."
+        ),
+        "Couldn’t use their version: the copy could not be read."
     );
 }
 

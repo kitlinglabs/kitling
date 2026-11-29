@@ -336,7 +336,8 @@ impl LibraryWriteSession {
     /// Records rendered bytes delivered to one exact group of tracked native sources.
     ///
     /// The caller must have rendered and verified `files` against the canonical Resource before
-    /// calling this method. Each source's baseline digest moves to the delivered bytes.
+    /// calling this method. Each source's baseline digest, and the digest Kitling last read
+    /// there, move to the delivered bytes, so the next observation sees Kitling's own write.
     ///
     /// # Errors
     ///
@@ -414,9 +415,11 @@ impl LibraryWriteSession {
             };
             let baseline = BundleDigest::of_manifest(&manifest).to_string();
             if source.adopted_digest != baseline
+                || source.observed_digest.as_deref() != Some(baseline.as_str())
                 || source.status != SourceStatus::InSync
                 || source.delivered_bundle_digest.as_deref() != Some(expected_bundle_digest)
             {
+                source.observed_digest = Some(baseline.clone());
                 source.adopted_digest = baseline;
                 source.delivered_bundle_digest = Some(expected_bundle_digest.to_owned());
                 source.status = SourceStatus::InSync;
@@ -452,8 +455,9 @@ impl LibraryWriteSession {
 
     /// Take over: the user's copy tracked as `source_ids` becomes Kitling's to update. Its
     /// current bytes, `copy_digest`, become the baseline delivery checks before writing over
-    /// it, and it holds no delivered Library version. The caller keeps those bytes in the
-    /// Library first, so writing over the copy loses nothing.
+    /// it and the bytes Kitling last read there, and it holds no delivered Library version.
+    /// The caller keeps those bytes in the Library first, so writing over the copy loses
+    /// nothing; when they are the head, a later edit to the copy is an edit to that version.
     ///
     /// # Errors
     ///
@@ -496,6 +500,7 @@ impl LibraryWriteSession {
                     )
                 })?;
             copy_digest.clone_into(&mut source.adopted_digest);
+            source.observed_digest = Some(copy_digest.to_owned());
             source.delivered_bundle_digest = None;
             source.status = SourceStatus::InSync;
         }

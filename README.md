@@ -40,8 +40,8 @@ mkdir -p /tmp/kitling-library
 cargo run --locked -p kitling -- --data-dir /tmp/kitling-library
 ```
 
-Without `--data-dir`, the app reopens the last library you selected, and shows library setup only
-when none is saved.
+Without `--data-dir`, the app opens the Library on this Mac
+(`~/Library/Application Support/Kitling/Library`), creating it on first launch.
 
 The fixture library at `apps/desktop/tests/fixtures/library` is not checked in. Generate it from
 `apps/desktop/tests/fixtures/library-source` with `cargo xtask fixtures`; edit the source, not the

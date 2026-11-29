@@ -14,7 +14,6 @@ use crate::features::harness_icons::{
 };
 use crate::features::resource_components::resource_kind_icon;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button, toolbar_button};
-use desktop_ui::primitives::empty_state::EmptyState;
 use desktop_ui::primitives::error_state::ErrorState;
 use desktop_ui::primitives::refresh_status::RefreshStatus;
 use desktop_ui::tokens;
@@ -1118,25 +1117,7 @@ impl Render for UsageView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.type_labels = window.viewport_size().width >= px(TYPE_LABELS_MIN_WINDOW_WIDTH);
         let page = self.page(cx);
-        let body: Vec<AnyElement> = if !self.has_library() {
-            let view = cx.weak_entity();
-            vec![
-                EmptyState::new(
-                    "usage-empty-state",
-                    copy::NO_LIBRARY_TITLE,
-                    copy::NO_LIBRARY_DESCRIPTION,
-                )
-                .action(
-                    app_button("usage-choose-library", ButtonRole::Primary)
-                        .label(copy::CHOOSE_LIBRARY)
-                        .icon(IconName::FolderOpen)
-                        .on_click(move |_, _, cx| {
-                            let _ = view.update(cx, |_, cx| cx.emit(UsageViewEvent::ChooseLibrary));
-                        }),
-                )
-                .into_any_element(),
-            ]
-        } else if let Some(page) = &page {
+        let body: Vec<AnyElement> = if let Some(page) = &page {
             self.content(page, cx)
         } else if let Some(error) = self.read.error().cloned() {
             Self::failed(&error, cx)

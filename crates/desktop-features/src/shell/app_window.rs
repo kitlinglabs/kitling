@@ -146,7 +146,8 @@ impl Render for AppFrame {
     }
 }
 
-/// Opens the main window on the Library at `data_root` (the default Library when `None`).
+/// Opens the main window on the Library at `data_root`: the Library on this Mac, or the folder
+/// `--data-dir` named. `None` only without a home folder, and the window says it couldn't open.
 ///
 /// # Errors
 ///

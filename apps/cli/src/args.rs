@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 #[derive(Debug, Parser)]
 #[command(name = "kitling", version, about, propagate_version = true)]
 pub struct Cli {
-    /// Library root; defaults to the Library last selected in the Kitling app.
+    /// Library root; defaults to the Library on this Mac.
     #[arg(long, global = true, value_name = "PATH")]
     pub library: Option<PathBuf>,
     /// Print the stable `kitling.cli/1` response envelope as JSON.
@@ -152,6 +152,12 @@ pub struct EvalArgs {
     /// (repeatable). A harness with neither isn't run: `kitling eval` refuses.
     #[arg(long = "model", value_name = "[HARNESS=]MODEL", value_parser = parse_model)]
     pub models: Vec<ModelChoice>,
+    /// The reasoning effort a harness runs at with that model, as `claude-code=high`, or a bare
+    /// `high` when one harness runs (repeatable). Like `--model`, it applies when the eval
+    /// names no model or effort for the harness (`[models]`, `[efforts]`); without it the
+    /// harness's own default.
+    #[arg(long = "effort", value_name = "[HARNESS=]LEVEL", value_parser = parse_effort)]
+    pub efforts: Vec<EffortChoice>,
     /// Trials per case per version. Without it a run is standard: 2 per case, and a third
     /// where those two disagree.
     #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
@@ -209,6 +215,10 @@ pub struct McpEvalArgs {
     /// The model Claude Code runs; its default when left out.
     #[arg(long)]
     pub model: Option<String>,
+    /// The reasoning effort Claude Code runs at (`low`, `high`, ...); its default when left
+    /// out.
+    #[arg(long, value_parser = parse_effort_level)]
+    pub effort: Option<domain::eval_suite::EvalEffort>,
     /// Run only this case (repeatable).
     #[arg(long = "case", value_name = "CASE", value_parser = parse_case)]
     pub cases: Vec<domain::eval_suite::CaseId>,
@@ -451,6 +461,34 @@ fn parse_model(value: &str) -> Result<ModelChoice, String> {
     let model = runtime::preferences::eval_setup::EvalModel::new(model)
         .map_err(|error| error.to_string())?;
     Ok(ModelChoice { harness, model })
+}
+
+/// One `--effort`: an effort for a named harness, or for the only harness that runs.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EffortChoice {
+    /// `None` for a bare level.
+    pub harness: Option<HarnessId>,
+    pub effort: domain::eval_suite::EvalEffort,
+}
+
+fn parse_effort(value: &str) -> Result<EffortChoice, String> {
+    let (harness, effort) = match value.split_once('=') {
+        Some((harness, effort)) => (
+            Some(HarnessId::built_in(harness).ok_or_else(|| {
+                format!("{harness} isn't a harness; use one such as claude-code=high")
+            })?),
+            effort,
+        ),
+        None => (None, value),
+    };
+    Ok(EffortChoice {
+        harness,
+        effort: parse_effort_level(effort)?,
+    })
+}
+
+fn parse_effort_level(value: &str) -> Result<domain::eval_suite::EvalEffort, String> {
+    domain::eval_suite::EvalEffort::new(value).map_err(|error| error.message)
 }
 
 fn parse_harness(value: &str) -> Result<HarnessId, String> {

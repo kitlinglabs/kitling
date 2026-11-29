@@ -186,18 +186,11 @@ fn install_on_a_result_fetches_without_a_sheet_and_fails_inline(cx: &mut TestApp
     ));
 }
 
-/// With no Library open, Install on a repository result fetches nothing and opens no sheet: it
-/// fails at once on the result, saying a Library comes first, with Choose Library (Try again
-/// could not succeed).
+/// While the Library has not opened, Install on a repository result fetches nothing and opens
+/// no sheet: it fails at once on the result, saying the Library isn't open yet, with Try again.
 #[gpui::test]
-fn install_with_no_library_open_says_choose_a_library_first(cx: &mut TestAppContext) {
+fn install_before_the_library_opens_says_try_again(cx: &mut TestAppContext) {
     let (controller, cx) = controller(cx);
-    // Install goes straight on to choosing a Library, as File > Choose Library does.
-    let chosen = std::rc::Rc::new(std::cell::Cell::new(0));
-    let seen = chosen.clone();
-    cx.update(|_, cx| {
-        cx.on_action(move |_: &crate::actions::ChooseLibrary, _| seen.set(seen.get() + 1));
-    });
     let picks = controller.read_with(cx, |controller, _| controller.discover_picks().clone());
     let result = install("acme");
     cx.update(|window, cx| {
@@ -205,24 +198,19 @@ fn install_with_no_library_open_says_choose_a_library_first(cx: &mut TestAppCont
             controller.install_discovered_repository(&result, window, cx);
         });
     });
+    cx.run_until_parked();
     assert_eq!(
         picks.read_with(cx, |picks, _| picks.install().cloned()),
         Some(ResultInstall::Failed {
             key: result.key.clone(),
             message: NO_LIBRARY_TO_INSTALL.to_owned(),
-            recovery: Some(Recovery::ChooseLibrary),
+            recovery: Some(Recovery::Retry),
         }),
-        "no fetch starts without a Library"
+        "no fetch starts before the Library opens"
     );
-    cx.run_until_parked();
-    assert_eq!(chosen.get(), 1, "Install asks for a Library at once");
     assert!(!controller.read_with(cx, |controller, cx| {
         controller.add_from_git_view.is_some() || controller.sheet_open(cx)
     }));
-    assert!(matches!(
-        picks.read_with(cx, |picks, _| picks.install().cloned()),
-        Some(ResultInstall::Failed { message, .. }) if message == NO_LIBRARY_TO_INSTALL
-    ));
 }
 
 /// Install on a result, then a search that leaves it, then Install on another result: the

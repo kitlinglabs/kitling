@@ -68,6 +68,7 @@ fn suite(writes: &str) -> EvalSuite {
 /// Claude Code at `version`, on sonnet when the eval names no model.
 fn context(version: &str) -> RunContext {
     RunContext {
+        efforts: BTreeMap::new(),
         harnesses: vec![(HarnessId::ClaudeCode, Some(version.to_owned()))],
         models: BTreeMap::from([(HarnessId::ClaudeCode, "sonnet".to_owned())]),
         judge_model: Some("haiku".to_owned()),
@@ -98,6 +99,7 @@ impl Stored<'_> {
             started_at_ms: self.finished_at_ms - 1,
             finished_at_ms: self.finished_at_ms,
             arm: EvalArmRecord {
+                asked_effort: None,
                 arm: self.arm.clone(),
                 harness: HarnessId::ClaudeCode,
                 model: self.ran_on.to_owned(),
@@ -115,6 +117,7 @@ impl Stored<'_> {
                             .case(&case_id(case))
                             .unwrap_or_else(|| panic!("{case} is in the suite"));
                         (1..=self.trials).map(move |trial_no| EvalTrialRecord {
+                            effort: None,
                             case_id: case.id.clone(),
                             kind: TrialKind::of(case),
                             trial_no,
@@ -387,10 +390,12 @@ fn a_new_harness_version_is_stale_and_runs_again() {
         vec![crate::eval_overview::StaleResult {
             harness: HarnessId::ClaudeCode,
             ran: RunOn {
+                effort: None,
                 harness_version: "2.1.329".to_owned(),
                 model: Some("sonnet".to_owned()),
             },
             now: RunOn {
+                effort: None,
                 harness_version: "2.1.331".to_owned(),
                 model: Some("sonnet".to_owned()),
             },
@@ -400,6 +405,47 @@ fn a_new_harness_version_is_stale_and_runs_again() {
     let mut expected = cells(&head, "asks", 1..=3);
     expected.extend(cells(&head, "writes", 1..=3));
     assert_eq!(next_run(&card), (None, expected), "the uplift stays known");
+}
+
+/// Asking for another effort makes the results stale and runs every cell again: results are
+/// reused only at the effort they were asked to run at.
+#[test]
+fn a_new_effort_is_stale_and_runs_again() {
+    let suite = suite("Write the commit message");
+    let mut context = context(VERSION);
+    let high = domain::eval_suite::EvalEffort::new("high")
+        .unwrap_or_else(|error| panic!("{error:?}: valid"));
+    context.efforts.insert(HarnessId::ClaudeCode, high.clone());
+    let card = Skill {
+        head_delivers: delivered('e'),
+        head_suite: &suite,
+        previous_delivers: delivered('e'),
+        previous_suite: &suite,
+    }
+    .card(
+        first_run(&revision('a'), delivered('e'), &suite, VERSION),
+        &context,
+    );
+    assert_eq!(
+        card.stale,
+        vec![crate::eval_overview::StaleResult {
+            harness: HarnessId::ClaudeCode,
+            ran: RunOn {
+                harness_version: VERSION.to_owned(),
+                model: Some("sonnet".to_owned()),
+                effort: None,
+            },
+            now: RunOn {
+                harness_version: VERSION.to_owned(),
+                model: Some("sonnet".to_owned()),
+                effort: Some(high),
+            },
+        }]
+    );
+    let head = Arm::Revision(revision('b'));
+    let mut expected = cells(&head, "asks", 1..=3);
+    expected.extend(cells(&head, "writes", 1..=3));
+    assert_eq!(next_run(&card), (None, expected));
 }
 
 /// Once the alias asked for runs on a newer model, the trials on the older model are not

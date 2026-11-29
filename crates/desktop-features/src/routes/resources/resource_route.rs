@@ -511,13 +511,12 @@ impl ResourceRoute {
         let selection = cx.new(|_| Selection::default());
         let version_history = cx.new(|cx| VersionHistory::new(library.clone(), cx));
         let collection_view = cx.new(|cx| {
-            ResourceCollectionView::new(library.clone(), selection.clone(), shell_state.clone(), cx)
+            ResourceCollectionView::new(library.clone(), selection.clone(), shell_state, cx)
         });
         let view = cx.new(|cx| {
             ResourceRouteView::new(
-                library.clone(),
+                library_route.clone(),
                 selection.clone(),
-                shell_state,
                 collection_view.clone(),
                 cx,
             )

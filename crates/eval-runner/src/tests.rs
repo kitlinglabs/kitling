@@ -133,6 +133,7 @@ fn trial(
         .ok_or("the case exists")?;
     let run = run_trial(
         &TrialRequest {
+            effort: None,
             setup,
             case,
             arm: &fixture.skill.arm,
@@ -450,6 +451,7 @@ fn a_run_counts_every_case_and_records_counts_only() -> Result<(), Box<dyn std::
     let setup = fake_harness(fixture.folder.path(), &printing(&[INIT, LOAD, RESULT]))?;
     let suite = fixture.skill.suite.clone().ok_or("the fixture has tests")?;
     let request = EvalRunRequest {
+        efforts: BTreeMap::new(),
         suite: suite.clone(),
         arms: vec![fixture.skill.arm.clone(), ArmInput::NoSkill],
         harnesses: vec![setup],
@@ -494,6 +496,7 @@ fn a_run_counts_every_case_and_records_counts_only() -> Result<(), Box<dyn std::
 /// The haiku skill's two cases as a quick check in `setups`, `workers` at once per harness.
 fn quick_check(fixture: &Fixture, setups: Vec<HarnessSetup>, workers: u32) -> EvalRunRequest {
     EvalRunRequest {
+        efforts: BTreeMap::new(),
         suite: fixture
             .skill
             .suite
@@ -626,6 +629,7 @@ fn a_standard_run_adds_a_third_trial_only_where_two_disagree()
     let setup = fake_harness(fixture.folder.path(), &body)?;
     let suite = fixture.skill.suite.clone().ok_or("the fixture has tests")?;
     let request = EvalRunRequest {
+        efforts: BTreeMap::new(),
         suite,
         arms: vec![fixture.skill.arm.clone()],
         harnesses: vec![setup],
@@ -680,6 +684,7 @@ fn a_model_the_harness_does_not_know_stops_the_run() -> Result<(), Box<dyn std::
     let setup = fake_harness(fixture.folder.path(), &printing(&[INIT, UNKNOWN_MODEL]))?;
     let suite = fixture.skill.suite.clone().ok_or("the fixture has tests")?;
     let request = EvalRunRequest {
+        efforts: BTreeMap::new(),
         suite,
         arms: vec![fixture.skill.arm.clone()],
         harnesses: vec![setup],
@@ -949,6 +954,7 @@ fn only_a_trigger_trial_caps_its_turns() -> Result<(), Box<dyn std::error::Error
             .case(&CaseId::try_new(case)?)
             .ok_or("the case exists")?;
         let request = TrialRequest {
+            effort: None,
             setup: &setup,
             case,
             arm: &fixture.skill.arm,
@@ -995,6 +1001,7 @@ fn a_filled_placeholder_is_never_filled_again() -> Result<(), Box<dyn std::error
         .case(&CaseId::try_new("asks")?)
         .ok_or("the case exists")?;
     let request = TrialRequest {
+        effort: None,
         setup: &setup,
         case,
         arm: &fixture.skill.arm,
@@ -1024,6 +1031,51 @@ fn a_filled_placeholder_is_never_filled_again() -> Result<(), Box<dyn std::error
             .windows(2)
             .any(|pair| pair == ["--model", "haiku"]),
         "{arguments:?}"
+    );
+    Ok(())
+}
+
+/// The chosen effort fills `{effort}`; without one the effort arguments are left out.
+#[test]
+fn the_effort_is_passed_only_when_chosen() -> Result<(), Box<dyn std::error::Error>> {
+    let fixture = skill()?;
+    let mut setup = fake_harness(fixture.folder.path(), "")?;
+    let mut spec = setup.spec.clone();
+    spec.effort_args = vec!["--effort".to_owned(), concat!("{", "effort}").to_owned()];
+    setup.spec = Box::leak(Box::new(spec));
+    let suite = fixture
+        .skill
+        .suite
+        .as_ref()
+        .ok_or("the fixture has tests")?;
+    let case = suite
+        .case(&CaseId::try_new("asks")?)
+        .ok_or("the case exists")?;
+    let arguments = |effort| {
+        let request = TrialRequest {
+            setup: &setup,
+            case,
+            arm: &fixture.skill.arm,
+            model: None,
+            effort,
+            timeout: Duration::from_secs(20),
+            budget_usd: None,
+            scratch: fixture.folder.path(),
+            env: &lookup,
+            judge: None,
+            mcp: None,
+        };
+        super::trial::harness_arguments(&request, Path::new("/trials/ws"), None, None)
+    };
+    let high = arguments(Some("high"));
+    assert!(
+        high.windows(2).any(|pair| pair == ["--effort", "high"]),
+        "{high:?}"
+    );
+    let default = arguments(None);
+    assert!(
+        !default.iter().any(|argument| argument == "--effort"),
+        "{default:?}"
     );
     Ok(())
 }
@@ -1401,6 +1453,7 @@ fn a_panicking_trial_leaves_no_scratch_folder() -> Result<(), Box<dyn std::error
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         run_trial(
             &TrialRequest {
+                effort: None,
                 setup: &setup,
                 case,
                 arm: &fixture.skill.arm,
@@ -1447,6 +1500,7 @@ fn a_judge_that_cannot_answer_leaves_the_trial_not_judged() -> Result<(), Box<dy
         .ok_or("the case exists")?;
     let run = run_trial(
         &TrialRequest {
+            effort: None,
             setup: &setup,
             case,
             arm: &fixture.skill.arm,
@@ -1515,6 +1569,7 @@ fn the_judge_runs_only_when_every_other_grader_passed() -> Result<(), Box<dyn st
             .ok_or("the case exists")?;
         Ok(run_trial(
             &TrialRequest {
+                effort: None,
                 setup: &setup,
                 case,
                 arm: &fixture.skill.arm,
@@ -1571,6 +1626,7 @@ fn a_long_transcript_is_cut_without_holes() -> Result<(), Box<dyn std::error::Er
         .ok_or("the case exists")?;
     let run = run_trial(
         &TrialRequest {
+            effort: None,
             setup: &setup,
             case,
             arm: &fixture.skill.arm,
@@ -1635,6 +1691,7 @@ fn mcp_trial(
 ) -> super::mcp::McpTrialRun {
     super::mcp::run_mcp_trial(
         &super::mcp::McpTrialRequest {
+            effort: None,
             setup,
             prompt: "Which agent runs Playwright? Answer with the slug and nothing else.",
             server,

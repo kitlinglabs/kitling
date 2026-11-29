@@ -70,11 +70,6 @@ pub(crate) const EDIT_DESCRIPTION: &str = "Edit description";
 pub(crate) const SHOW_FEWER: &str = "Show fewer";
 /// What you can trim rows shown before Show all.
 pub(crate) const TRIM_ROWS_SHOWN: usize = 8;
-pub(crate) const NO_LIBRARY_TITLE: &str = "Choose a Library";
-pub(crate) const NO_LIBRARY_DESCRIPTION: &str =
-    "Usage shows what your AI harnesses load from it, and what you could trim.";
-/// The no-Library state's button, named as File > Choose Library is.
-pub(crate) const CHOOSE_LIBRARY: &str = "Choose Library";
 pub(crate) const TRY_AGAIN: &str = "Try again";
 pub(crate) const SELECT_ALL: &str = "Select all";
 pub(crate) const KEEP: &str = "Keep";

@@ -69,9 +69,12 @@ impl gpui_verify::scenario::Route for ScenarioRoute {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Seed {
-    /// No Library is open; the shell shows an empty loaded Library. Routes that need a Library
-    /// (Prompts, Contexts, Usage) show their "Choose a Library" state.
+    /// No Library is open; the shell shows an empty loaded Library. Prompts and Contexts show
+    /// their first-item invitations; Usage and Evals wait for a Library.
     EmptyLibrary,
+    /// The fixture Library with its database overwritten by bytes that are not one, so it
+    /// can't be opened and the window shows its "couldn't open" screen.
+    DamagedLibrary,
     /// No Library is open; the Resources page is loaded with `count` Skills named
     /// `Resource <index>` that no runtime backs (search and selection detail do nothing).
     Resources { count: usize },
@@ -167,6 +170,11 @@ pub enum Seed {
     /// `~/.pi/agent/skills`), adopted into the Library: Kitling leaves both alone, and Code
     /// Review's details list them.
     TakenCopies,
+    /// The fixture Library on a Mac with Cursor installed and chosen, where Kitling delivered
+    /// Code Review to Cursor, the Library then moved on to a newer version, and the person
+    /// edited Cursor's copy before it was updated: both sides changed, so the edit waits on
+    /// Code Review's details with Use Cursor's version, Use Kitling's version, and Keep theirs.
+    EditedCopy,
     /// The fixture Library on a Mac with Claude Code installed and chosen, and a Skill also
     /// named Fix Lint, delivered into Kitling's plugin for Claude Code, where Claude Code would
     /// read the fixture's Fix Lint Command too (`skills/kitling/skills/fix-lint`): the Command's

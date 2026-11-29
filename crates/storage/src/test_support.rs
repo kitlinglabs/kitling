@@ -106,6 +106,7 @@ pub fn source_ref(id: &str, harness: HarnessId, path: &str) -> NativeSourceRef {
         status: SourceStatus::InSync,
         ownership: domain::resource::SourceOwnership::Uncommitted,
         approved_digest: None,
+        observed_digest: None,
     }
 }
 

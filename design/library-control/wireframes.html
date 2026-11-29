@@ -1,0 +1,1002 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kitling · Where things go: wireframes</title>
+<style>
+/* Tokens: crates/desktop-ui/src/theme.json (Kitling Light / Kitling Dark), role for role. Same as design/evals/wireframes.html. */
+:root {
+  color-scheme: light;
+  --bg: #FAF9F8; --fg: #161514; --border: #1615141A; --sidebar: #F5F4F2; --sidebar-accent: #16151414;
+  --group: #FFFFFF; --popover: #FFFFFF; --list: #FFFFFF; --muted-bg: #EEEDEB; --muted-fg: #5F5B58;
+  --btn: #FFFFFF; --btn-hover: #F4F3F1; --primary: #C2410C; --primary-fg: #FFFFFF;
+  --accent-bg: #F26B1D1A; --brand: #FF641F; --link: #C2410C; --ring: #C2410C;
+  --info: #2C7077; --success: #2A7550; --warning: #9A5D09; --danger: #B83343;
+  --input-border: #1615142B; --overlay: #1615141F; --window-border: #1615142B; --row-border: #16151414;
+  --switch: #CCC9C6; --skeleton: #E7E5E3; --seg: #EEEDEB;
+  --shadow: 0 12px 32px #16151424, 0 1px 3px #1615141A;
+  --page: #EFEDEA;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  color-scheme: dark;
+  --bg: #131211; --fg: #F4F3F2; --border: #F4F3F214; --sidebar: #1D1C1B; --sidebar-accent: #F4F3F21A;
+  --group: #242322; --popover: #242322; --list: #161514; --muted-bg: #2B2A28; --muted-fg: #A39F9B;
+  --btn: #242322; --btn-hover: #2B2A28; --primary: #F26A21; --primary-fg: #1A0B03;
+  --accent-bg: #F26A211F; --brand: #FF641F; --link: #FF9A62; --ring: #FF9A62;
+  --info: #5CA7A5; --success: #55B985; --warning: #D99A3B; --danger: #E76673;
+  --input-border: #F4F3F226; --overlay: #00000070; --window-border: #F4F3F226; --row-border: #F4F3F212;
+  --switch: #44423F; --skeleton: #353331; --seg: #1F1E1C;
+  --shadow: 0 12px 32px #00000080, 0 1px 3px #00000066;
+  --page: #0B0A0A;
+} }
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #131211; --fg: #F4F3F2; --border: #F4F3F214; --sidebar: #1D1C1B; --sidebar-accent: #F4F3F21A;
+  --group: #242322; --popover: #242322; --list: #161514; --muted-bg: #2B2A28; --muted-fg: #A39F9B;
+  --btn: #242322; --btn-hover: #2B2A28; --primary: #F26A21; --primary-fg: #1A0B03;
+  --accent-bg: #F26A211F; --brand: #FF641F; --link: #FF9A62; --ring: #FF9A62;
+  --info: #5CA7A5; --success: #55B985; --warning: #D99A3B; --danger: #E76673;
+  --input-border: #F4F3F226; --overlay: #00000070; --window-border: #F4F3F226; --row-border: #F4F3F212;
+  --switch: #44423F; --skeleton: #353331; --seg: #1F1E1C;
+  --shadow: 0 12px 32px #00000080, 0 1px 3px #00000066;
+  --page: #0B0A0A;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--page); color: var(--fg); font: 13px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif; -webkit-font-smoothing: antialiased; }
+p { margin: 0; }
+a { color: var(--link); }
+code { font: 12px ui-monospace, "SF Mono", Menlo, monospace; }
+
+/* ---------- document chrome (not product UI) ---------- */
+.topbar { position: sticky; top: 0; z-index: 20; background: color-mix(in srgb, var(--page) 88%, transparent); backdrop-filter: blur(12px); border-bottom: 1px solid var(--border); }
+.topbar .in { max-width: 1320px; margin: 0 auto; padding: 10px 24px; display: flex; gap: 16px; align-items: center; }
+.topbar .brand { display: flex; gap: 8px; align-items: center; font-weight: 600; margin-right: auto; }
+.topbar nav { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; }
+.topbar nav a { color: var(--muted-fg); text-decoration: none; }
+.topbar nav a:hover { color: var(--fg); }
+.seg { display: inline-flex; background: var(--seg); border-radius: 8px; padding: 2px; gap: 2px; font-size: 12px; }
+.seg span { padding: 2px 10px; border-radius: 6px; color: var(--muted-fg); cursor: pointer; }
+.seg .on { background: var(--group); color: var(--fg); box-shadow: 0 1px 2px #0000001a; }
+.doc { max-width: 1320px; margin: 0 auto; padding: 48px 24px 120px; }
+.hero h1 { font-size: 34px; line-height: 1.15; letter-spacing: -.02em; margin: 0 0 10px; font-weight: 700; }
+.hero p { color: var(--muted-fg); font-size: 15px; max-width: 800px; }
+.hero p + p { margin-top: 8px; }
+.principles { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-top: 28px; }
+.pr { background: var(--bg); border: 1px solid var(--border); border-radius: 14px; padding: 16px 18px; }
+.pr b { display: block; margin-bottom: 4px; font-size: 14px; }
+.pr span { color: var(--muted-fg); }
+.flows { margin-top: 28px; background: var(--bg); border: 1px solid var(--border); border-radius: 14px; padding: 6px 18px; }
+.flow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 12px 0; border-top: 1px solid var(--row-border); }
+.flow:first-child { border-top: 0; }
+.flow .fl { width: 170px; font-weight: 600; flex: none; }
+.chip { display: inline-flex; gap: 6px; align-items: center; border: 1px solid var(--border); background: var(--group); border-radius: 999px; padding: 2px 10px 2px 4px; text-decoration: none; color: var(--fg); font-size: 12px; white-space: nowrap; }
+.chip i { font-style: normal; background: var(--muted-bg); color: var(--muted-fg); border-radius: 999px; padding: 0 6px; font-size: 11px; font-weight: 600; }
+.chip.alt { border-style: dashed; }
+.arrow { color: var(--muted-fg); }
+h2.sec { font-size: 22px; letter-spacing: -.01em; margin: 72px 0 6px; font-weight: 700; }
+.sec-lede { color: var(--muted-fg); max-width: 800px; margin-bottom: 24px; }
+.frame { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 28px; align-items: start; margin-top: 36px; }
+@media (max-width: 1120px) { .frame { grid-template-columns: 1fr; } }
+.frame h3 { grid-column: 1 / -1; margin: 0 0 -16px; font-size: 14px; font-weight: 600; display: flex; gap: 8px; align-items: center; }
+.frame h3 .id { font-size: 11px; font-weight: 700; color: var(--muted-fg); background: var(--muted-bg); border-radius: 6px; padding: 1px 7px; }
+.ann { display: flex; flex-direction: column; gap: 12px; }
+.notes { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; font-size: 12.5px; color: var(--muted-fg); }
+.notes li { position: relative; padding-left: 28px; }
+.notes b { color: var(--fg); font-weight: 600; }
+.co { position: absolute; left: 0; top: 1px; display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--info); color: #fff; font-size: 10px; font-weight: 700; }
+.states-h { font-size: 11px; font-weight: 600; color: var(--muted-fg); letter-spacing: .02em; margin-top: 4px; }
+.states { display: flex; flex-direction: column; gap: 8px; }
+.st { background: var(--group); border: 1px dashed var(--input-border); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; }
+.st .lbl { font-size: 10.5px; font-weight: 600; color: var(--muted-fg); }
+.st .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.pin { position: absolute; z-index: 9; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--info); color: #fff; font-size: 10px; font-weight: 700; box-shadow: 0 0 0 3px color-mix(in srgb, var(--info) 25%, transparent); }
+table.info { border-collapse: collapse; width: 100%; background: var(--bg); border-radius: 14px; overflow: hidden; border: 1px solid var(--border); }
+table.info th, table.info td { text-align: left; vertical-align: top; padding: 10px 14px; border-bottom: 1px solid var(--row-border); }
+table.info th { color: var(--muted-fg); font-weight: 600; font-size: 12px; background: var(--group); }
+table.info tr:last-child td { border-bottom: 0; }
+.qs { margin: 0; padding-left: 20px; color: var(--muted-fg); display: flex; flex-direction: column; gap: 8px; max-width: 900px; }
+.qs b { color: var(--fg); font-weight: 600; }
+
+/* ---------- product UI: window and sidebar ---------- */
+.win { position: relative; background: var(--bg); border: 1px solid var(--window-border); border-radius: 12px; overflow: hidden; box-shadow: var(--shadow); height: 600px; display: flex; }
+.win.tall { height: 680px; }
+.lights { display: flex; gap: 8px; align-items: center; height: 44px; padding: 0 14px; flex: none; }
+.lights i { width: 12px; height: 12px; border-radius: 50%; background: #FF5F57; display: inline-block; }
+.lights i:nth-child(2) { background: #FEBC2E; } .lights i:nth-child(3) { background: #28C840; }
+.lights .navs { margin-left: auto; display: flex; gap: 12px; color: var(--muted-fg); }
+.side { flex: none; width: 196px; background: var(--sidebar); border-right: 1px solid var(--border); display: flex; flex-direction: column; position: relative; z-index: 2; }
+.side .items { padding: 4px 8px; display: flex; flex-direction: column; gap: 1px; flex: 1; }
+.nav { height: 30px; display: flex; align-items: center; gap: 9px; padding: 0 8px; border-radius: 7px; white-space: nowrap; font-size: 13.5px; position: relative; }
+.nav.on { background: var(--sidebar-accent); }
+.nav .trail { margin-left: auto; color: var(--muted-fg); font-size: 12px; }
+.side .lbl { font-size: 11.5px; color: var(--muted-fg); padding: 6px 8px 2px; }
+.side .rule { height: 1px; background: var(--border); margin: 6px 8px; }
+.side .foot { display: flex; gap: 14px; align-items: center; padding: 12px 16px; color: var(--fg); position: relative; }
+.main { flex: 1; min-width: 0; display: flex; position: relative; }
+.ic { display: inline-flex; flex: none; }
+.ic svg { display: block; }
+.m { color: var(--muted-fg); }
+
+/* ---------- Library list ---------- */
+.ll { width: 300px; flex: none; background: var(--list); border-right: 1px solid var(--border); display: flex; flex-direction: column; position: relative; }
+.ll.wide { width: auto; flex: 1; border-right: 0; }
+.ltb { height: 44px; flex: none; border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 8px; padding: 0 12px 0 14px; white-space: nowrap; position: relative; }
+.ltb .cnt { color: var(--muted-fg); font-size: 12px; }
+.ltb .sp { flex: 1; }
+.tbb { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 7px; border-radius: 7px; }
+.tbb.on { background: var(--muted-bg); }
+.srch { height: 28px; border-radius: 7px; background: var(--muted-bg); display: flex; align-items: center; gap: 6px; padding: 0 9px; color: var(--muted-fg); width: 210px; }
+.fchips { display: flex; gap: 6px; padding: 8px 14px; border-bottom: 1px solid var(--border); flex: none; }
+.fchip { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 5px 0 9px; border-radius: 999px; background: var(--muted-bg); font-size: 12px; }
+.band { display: flex; align-items: center; gap: 8px; padding: 9px 14px; border-bottom: 1px solid var(--border); flex: none; position: relative; }
+.band .sp { flex: 1; }
+.lr { display: flex; gap: 12px; padding: 7px 14px; position: relative; align-items: flex-start; }
+.lr .k { color: var(--muted-fg); margin-top: 10px; }
+.lr .tx { min-width: 0; flex: 1; }
+.lr .nm { font-weight: 600; font-size: 13.5px; }
+.lr .ds { color: var(--muted-fg); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lr .ex { color: var(--fg); }
+.lr .ex.warn { color: var(--warning); }
+.lr.cur { background: var(--accent-bg); box-shadow: inset 3px 0 0 var(--brand); }
+.lr.cur .k { color: var(--primary); }
+.lr.off .k { opacity: .4; }
+.lr .cb { margin-top: 10px; }
+
+/* ---------- inspector ---------- */
+.dt { flex: 1; min-width: 0; display: flex; flex-direction: column; position: relative; background: var(--bg); }
+.dth { height: 52px; display: flex; align-items: center; gap: 12px; padding: 0 14px 0 18px; flex: none; }
+.ktile { width: 30px; height: 30px; border-radius: 8px; background: var(--muted-bg); display: grid; place-items: center; color: var(--muted-fg); flex: none; }
+.dth .nm { font-size: 17px; font-weight: 600; margin-right: auto; }
+.dtb { padding: 0 18px 18px; display: flex; flex-direction: column; gap: 14px; overflow: hidden; flex: 1; min-height: 0; }
+.facts { display: grid; grid-template-columns: max-content 1fr; gap: 5px 18px; font-size: 12.5px; position: relative; }
+.facts .k { color: var(--muted-fg); }
+.facts .v { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; position: relative; }
+.lnk { color: var(--link); text-decoration: underline; text-underline-offset: 2px; white-space: nowrap; }
+.sect { display: flex; flex-direction: column; gap: 3px; }
+.sect .h { color: var(--muted-fg); font-size: 12px; }
+.card { background: var(--muted-bg); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; position: relative; }
+.card .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.skel { height: 12px; border-radius: 6px; background: var(--skeleton); }
+
+/* harness marks: always beside the harness's name */
+.hm { width: 22px; height: 22px; border-radius: 6px; background: var(--muted-bg); display: inline-grid; place-items: center; flex: none; font-size: 11px; font-weight: 700; color: var(--muted-fg); }
+.hm.lg { width: 30px; height: 30px; border-radius: 8px; font-size: 13px; }
+
+/* ---------- controls ---------- */
+.btn { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 11px; border-radius: 7px; border: 1px solid var(--input-border); background: var(--btn); color: var(--fg); font: inherit; font-size: 13px; white-space: nowrap; flex: none; position: relative; }
+.btn.primary { background: var(--primary); border-color: transparent; color: var(--primary-fg); }
+.btn.danger { color: var(--danger); background: color-mix(in srgb, var(--danger) 8%, var(--btn)); border-color: color-mix(in srgb, var(--danger) 45%, transparent); }
+.btn.on { background: var(--muted-bg); }
+.btn.ghost { border-color: transparent; background: transparent; color: var(--link); padding: 0 4px; }
+.btn.sm { height: 22px; font-size: 12px; padding: 0 8px; }
+.input { height: 28px; border: 1px solid var(--input-border); border-radius: 7px; background: var(--list); padding: 0 9px; display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--muted-fg); }
+.input.val { color: var(--fg); }
+.input.err { border-color: var(--danger); }
+.ta { border: 1px solid var(--input-border); border-radius: 7px; background: var(--list); padding: 6px 9px; line-height: 1.45; min-height: 64px; }
+.err-t { color: var(--danger); font-size: 12px; display: flex; gap: 6px; align-items: center; }
+.ok-t { color: var(--success); font-size: 12.5px; display: flex; gap: 6px; align-items: center; }
+.sel { height: 26px; border: 1px solid var(--input-border); border-radius: 7px; background: var(--btn); padding: 0 8px 0 10px; display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; flex: none; }
+.cb { width: 15px; height: 15px; border-radius: 4px; border: 1px solid var(--input-border); background: var(--list); display: inline-grid; place-items: center; flex: none; color: var(--primary-fg); }
+.cb.on, .cb.mix { background: var(--primary); border-color: transparent; }
+.rd { width: 15px; height: 15px; border-radius: 50%; border: 1px solid var(--input-border); background: var(--list); display: inline-block; flex: none; margin-top: 2px; }
+.rd.on { border: 5px solid var(--primary); }
+.sw { width: 28px; height: 16px; border-radius: 999px; background: var(--switch); position: relative; flex: none; }
+.sw:after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px #0003; }
+.sw.on { background: var(--primary); }
+.sw.on:after { left: 14px; }
+.pill { border: 1px solid var(--input-border); border-radius: 999px; padding: 0 8px; font-size: 12px; height: 20px; display: inline-flex; align-items: center; flex: none; }
+.btn.xs { height: 22px; font-size: 12px; padding: 0 8px; gap: 5px; }
+.ib { width: 24px; height: 24px; border-radius: 7px; display: inline-grid; place-items: center; color: var(--muted-fg); flex: none; position: relative; }
+.ib.on { background: var(--muted-bg); color: var(--fg); }
+.tagchip { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 999px; background: var(--muted-bg); font-size: 12px; }
+.tip { background: var(--popover); border: 1px solid var(--window-border); border-radius: 7px; padding: 2px 8px; font-size: 12px; box-shadow: var(--shadow); white-space: nowrap; }
+
+/* choice tiles (RadioGroup) */
+.choices { display: flex; flex-direction: column; gap: 6px; }
+.choice { display: flex; gap: 9px; align-items: flex-start; border: 1px solid var(--input-border); border-radius: 9px; padding: 8px 10px; }
+.choice.on { border-color: var(--primary); background: var(--accent-bg); }
+.choice .t { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.choice .d { color: var(--muted-fg); font-size: 12px; }
+.hgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 14px; margin-top: 8px; }
+.hopt { display: flex; gap: 7px; align-items: center; font-size: 12.5px; }
+.hopt .n { display: block; font-size: 11.5px; color: var(--muted-fg); line-height: 1.3; }
+
+/* popover, menu, sheet */
+.pop { position: absolute; z-index: 6; background: var(--popover); border: 1px solid var(--window-border); border-radius: 12px; box-shadow: var(--shadow); padding: 14px 16px; width: 380px; display: flex; flex-direction: column; gap: 10px; }
+.pop .h { font-weight: 700; font-size: 14px; }
+.est { border-top: 1px solid var(--border); padding-top: 9px; display: flex; flex-direction: column; gap: 2px; font-size: 12.5px; position: relative; }
+.menu { position: absolute; z-index: 7; background: var(--popover); border: 1px solid var(--window-border); border-radius: 9px; box-shadow: var(--shadow); padding: 4px; width: 190px; display: flex; flex-direction: column; font-size: 13px; }
+.menu .mi { padding: 4px 10px; border-radius: 6px; display: flex; gap: 8px; align-items: center; }
+.menu .mi .r { margin-left: auto; color: var(--muted-fg); font-size: 12px; display: inline-flex; }
+.menu .mi.on { background: var(--accent-bg); }
+.menu .rule { height: 1px; background: var(--border); margin: 4px 6px; }
+.scrim { position: absolute; inset: 0; background: var(--overlay); z-index: 5; display: flex; justify-content: center; align-items: flex-start; padding-top: 52px; }
+.sheet { background: var(--popover); border: 1px solid var(--window-border); border-radius: 14px; box-shadow: var(--shadow); width: 560px; max-width: calc(100% - 32px); padding: 20px 24px 16px; display: flex; flex-direction: column; gap: 12px; position: relative; }
+.sheet .h { font-size: 15px; font-weight: 700; }
+.sheet .b { color: var(--muted-fg); margin-top: -6px; }
+.sheet .f { display: flex; justify-content: flex-end; gap: 8px; align-items: center; border-top: 1px solid var(--border); padding-top: 12px; margin-top: 2px; }
+.sheet .f .sp { flex: 1; }
+.form { display: grid; grid-template-columns: 150px 1fr; gap: 10px 12px; align-items: center; position: relative; }
+.form .k { color: var(--muted-fg); align-self: start; padding-top: 4px; }
+.form .v { display: flex; gap: 8px; align-items: center; min-width: 0; }
+.form .v .input { flex: 1; }
+.form .hint { grid-column: 2; margin-top: -6px; font-size: 12px; color: var(--muted-fg); }
+.mono { font: 11.5px/1.55 ui-monospace, "SF Mono", Menlo, monospace; }
+.pre { border: 1px solid var(--border); border-radius: 8px; background: var(--list); padding: 8px 10px; color: var(--muted-fg); white-space: pre-wrap; }
+
+/* diff and versions */
+.diff { border: 1px solid var(--border); border-radius: 8px; background: var(--list); font: 11.5px/1.6 ui-monospace, "SF Mono", Menlo, monospace; overflow: hidden; position: relative; }
+.diff .fh { padding: 5px 10px; border-bottom: 1px solid var(--border); color: var(--muted-fg); font: 12px -apple-system, BlinkMacSystemFont, sans-serif; display: flex; gap: 8px; }
+.dl { padding: 0 10px; white-space: pre; display: flex; gap: 10px; overflow: hidden; }
+.dl .g { width: 10px; color: var(--muted-fg); flex: none; }
+.dl.add { background: color-mix(in srgb, var(--success) 12%, transparent); }
+.dl.add .g { color: var(--success); }
+.dl.del { background: color-mix(in srgb, var(--danger) 10%, transparent); }
+.dl.del .g { color: var(--danger); }
+.dl.gap { color: var(--muted-fg); background: var(--muted-bg); }
+.ver { padding: 9px 0; border-top: 1px solid var(--row-border); display: flex; flex-direction: column; gap: 8px; position: relative; }
+.ver .l { display: flex; align-items: center; gap: 8px; }
+.ver .l .t { display: flex; flex-direction: column; margin-right: auto; }
+.ver .l .t .d { color: var(--muted-fg); font-size: 12px; }
+.files { display: flex; flex-direction: column; gap: 2px; position: relative; }
+.files .f { display: flex; gap: 8px; align-items: center; font-size: 12.5px; }
+.add-n { color: var(--success); } .del-n { color: var(--danger); } .warn { color: var(--warning); }
+
+/* tag page header (as the Project page header) */
+.ph { padding: 14px 18px 12px; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 3px; position: relative; flex: none; }
+.ph .t { display: flex; align-items: center; gap: 8px; font-size: 17px; font-weight: 600; }
+.ph .t .sp { flex: 1; }
+.ph .c { display: flex; gap: 10px; align-items: center; margin-top: 8px; }
+
+/* settings pages */
+.page { flex: 1; overflow: hidden; padding: 40px 32px 24px; position: relative; }
+.page .col { max-width: 600px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; position: relative; }
+.ptitle { font-size: 22px; font-weight: 700; letter-spacing: -.01em; }
+.grp { display: flex; flex-direction: column; gap: 6px; }
+.gt { font-size: 12.5px; font-weight: 600; color: var(--muted-fg); padding: 0 4px; }
+.gb { background: var(--group); border-radius: 10px; padding: 0 14px; border: 1px solid var(--border); position: relative; }
+.r { display: flex; align-items: center; gap: 12px; padding: 10px 0; min-width: 0; position: relative; }
+.gb > .r + .r { border-top: 1px solid var(--row-border); }
+.r .t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.r .d { color: var(--muted-fg); font-size: 12.5px; }
+.about-h { display: flex; gap: 16px; align-items: center; padding: 14px 0; }
+.about-h .fox { width: 56px; height: 56px; }
+.appicon { width: 34px; height: 34px; border-radius: 8px; background: #FFF8ED; display: grid; place-items: center; flex: none; border: 1px solid #0000000f; }
+</style>
+</head>
+<body>
+
+<div class="topbar"><div class="in">
+  <div class="brand"><span class="fox" style="width:20px;height:20px"></span>Where things go</div>
+  <nav><a href="#where">Turn off</a><a href="#tags">Tags</a><a href="#changes">Changes</a><a href="#harnesses">Harnesses</a><a href="#help">Help</a><a href="#links">Add from a link</a><a href="#open">Open questions</a></nav>
+  <div class="seg" role="radiogroup" aria-label="Appearance" id="themeSeg">
+    <span data-t="auto" class="on" role="radio" tabindex="0">Auto</span><span data-t="light" role="radio" tabindex="-1">Light</span><span data-t="dark" role="radio" tabindex="-1">Dark</span>
+  </div>
+</div></div>
+
+<div class="doc">
+<div class="hero">
+  <h1>Control what goes where</h1>
+  <p>Wireframes for the Kitling side of the Skills Manager review (2026-11-28): turning a resource off without deleting it, tags you can act on, seeing what changed, the long tail of AI harnesses, and a way to tell us when something breaks. Each frame is built on the Library, Settings and About screens as they ship today (<code>apps/desktop/tests/visual-baselines</code>), with tokens from <code>theme.json</code>. Numbered dots are design notes, not UI.</p>
+  <p>Not drawn, because they change no screen or already have wireframes: signing and notarization, Windows and Linux, translations, Discover's directory refresh, and sync (<code>design/sync/wireframes.html</code>).</p>
+</div>
+
+<div class="principles">
+  <div class="pr"><b>Everywhere stays the default</b><span>Every Resource already goes to every AI harness on its own. That stays unsaid; only an exception is shown, in words (DESIGN.md, Harness marks).</span></div>
+  <div class="pr"><b>Off is not delete</b><span>Turning something off keeps it, its versions and its evals in your Library. Usage stops offering Delete as the only way to cut idle cost.</span></div>
+  <div class="pr"><b>Tags are labels</b><span>A tag never moves files on its own. Acting on a tag acts once, on what's tagged now.</span></div>
+  <div class="pr"><b>See it before and after</b><span>What an update changed and what someone changed in a harness folder are both readable, and neither is overwritten silently.</span></div>
+  <div class="pr"><b>Buttons, not links</b><span>In the details, an action is a button: an icon button when the icon says it all, a small labelled button when it's a decision. Nothing is underlined.</span></div>
+</div>
+
+<div class="flows">
+  <div class="flow"><span class="fl">Turn off</span><a class="chip" href="#l1"><i>L1</i>Turn off</a><span class="arrow">→</span><a class="chip" href="#l3"><i>L3</i>The list says so</a><span class="arrow">·</span><a class="chip alt" href="#l2"><i>L2</i>Choose AI harnesses</a></div>
+  <div class="flow"><span class="fl">Tags</span><a class="chip" href="#l4"><i>L4</i>Tag several</a><span class="arrow">→</span><a class="chip" href="#l5"><i>L5</i>A tag's page</a></div>
+  <div class="flow"><span class="fl">Changes</span><a class="chip" href="#l6"><i>L6</i>What an update changed</a><span class="arrow">·</span><a class="chip" href="#l7"><i>L7</i>Changed in a harness</a></div>
+  <div class="flow"><span class="fl">Harnesses</span><a class="chip" href="#l8"><i>L8</i>Settings › Harnesses</a><span class="arrow">→</span><a class="chip" href="#l9"><i>L9</i>Add a harness</a></div>
+  <div class="flow"><span class="fl">Help</span><a class="chip" href="#l10"><i>L10</i>About and help</a><span class="arrow">→</span><a class="chip" href="#l11"><i>L11</i>Report a problem</a><span class="arrow">·</span><a class="chip alt" href="#l12"><i>L12</i>What's new</a></div>
+  <div class="flow"><span class="fl">Add from a link</span><a class="chip" href="#l13"><i>L13</i>More kinds of link</a></div>
+</div>
+
+<!-- =============================================================== WHERE IT GOES -->
+<h2 class="sec" id="where">Turning a resource off</h2>
+<p class="sec-lede">Every Resource already reaches every AI harness on its own, and that doesn't change. What's missing is a way to stop without deleting: <b>Turn off</b> keeps a Resource in your Library and loads it nowhere. For the rare Resource that only works in some harnesses, <b>Choose AI harnesses</b> leaves the others out. Both live in the ⋯ menu, next to Delete.</p>
+
+<div class="frame" id="l1">
+  <h3><span class="id">L1</span>Turn off</h3>
+  <div class="win">
+    <div class="side" data-side="library"></div>
+    <div class="main">
+      <div class="ll" data-list="l1"></div>
+      <div class="dt">
+        <div class="dth"><span class="ktile"><span data-i="skill"></span></span><span class="nm">Code Review</span><span>Edit</span><span class="tbb on"><span data-i="dots"></span></span><span data-i="x"></span></div>
+        <div class="dtb">
+          <div class="facts">
+            <span class="k">Source</span><span class="v">acme/skills · up to date</span>
+            <span class="k">Versions</span><span class="v">3 versions · updated Nov 27<span class="ib" title="Version history"><span data-i="history" data-size="14"></span></span></span>
+            <span class="k">Tags</span><span class="v" style="gap:6px"><span class="tagchip">review</span><span class="tagchip">code</span><span class="pin" style="left:-22px;top:1px">3</span></span>
+          </div>
+          <div class="sect"><span class="h">When agents use this</span><span>Review a change for correctness, clarity, and missing tests.</span></div>
+          <div class="sect"><span class="h">Instructions</span><span>Review the change in front of you as a careful senior engineer.</span>
+            <span style="margin-top:8px">1. Read the description and restate the intent in one sentence.<br>2. Check correctness first: edge cases, error handling, and concurrency.<br>3. Check that tests cover the new behaviour and fail without the change.</span></div>
+        </div>
+        <div class="menu" style="right:40px;top:44px;width:200px">
+          <div class="mi">Show files</div>
+          <div class="rule"></div>
+          <div class="mi">Check for updates</div>
+          <div class="mi">Show source</div>
+          <div class="rule"></div>
+          <div class="mi">Add eval</div>
+          <div class="mi">Share</div>
+          <div class="rule"></div>
+          <div class="mi on" style="position:relative">Turn off<span class="pin" style="right:-20px;top:3px">1</span></div>
+          <div class="mi" style="position:relative">Choose AI harnesses<span class="pin" style="right:-20px;top:3px">2</span></div>
+          <div class="rule"></div>
+          <div class="mi">Delete</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="ann">
+    <ol class="notes">
+      <li><span class="co">1</span><b>Turn off</b> sits just above Delete, the gentler choice beside the final one. It removes the copies Kitling wrote from every AI harness and keeps the Resource, its versions and its evals. It applies at once with no confirmation, because Turn on undoes it.</li>
+      <li><span class="co">2</span><b>Choose AI harnesses</b> is for the rare Resource that only works in some, such as a skill that needs Claude Code's subagents. It opens L2. Most people never need it.</li>
+      <li><span class="co">3</span>The details say nothing about where a Resource goes while it goes everywhere, as today. <b>Tags</b> move from the editor's optional field into the facts as chips; each opens its page (L5). Without tags the row is hidden. Versions keeps its text and gains a Version history icon button in place of today's underlined link.</li>
+    </ol>
+    <div class="states-h">States</div>
+    <div class="states">
+      <div class="st"><span class="lbl">After Turn off</span><div class="row"><span data-i="power" data-size="13"></span><span>Off · in your Library only</span><span class="btn xs">Turn on</span></div><span class="m">The first line of the facts. The menu item reads Turn on, and the list row reads “Off” (L3).</span></div>
+      <div class="st"><span class="lbl">Left out of a harness</span><div class="row"><span>Not sent to Cursor</span><span class="btn xs">Send</span></div><span class="m">Today's line and button, unchanged. Several read “Not sent to Cursor or Pi”.</span></div>
+      <div class="st"><span class="lbl">In Usage</span><span class="m">A row's ⋯ menu offers Turn off above Delete, so an unused Resource can stop costing tokens without being lost.</span></div>
+    </div>
+  </div>
+</div>
+
+<div class="frame" id="l2">
+  <h3><span class="id">L2</span>Choose AI harnesses</h3>
+  <div class="win">
+    <div class="side" data-side="library"></div>
+    <div class="main">
+      <div class="ll" data-list="l2"></div>
+      <div class="dt">
+        <div class="dth"><span class="ktile"><span data-i="skill"></span></span><span class="nm">Code Review</span><span>Edit</span><span data-i="dots"></span><span data-i="x"></span></div>
+        <div class="dtb" style="opacity:.55">
+          <div class="facts">
+            <span class="k">Source</span><span class="v">acme/skills · up to date</span>
+            <span class="k">Versions</span><span class="v">3 versions · updated Nov 27<span class="ib"><span data-i="history" data-size="14"></span></span></span>
+            <span class="k" style="grid-column:1/-1;color:var(--fg);display:flex;gap:10px;align-items:center">Not sent to Cursor<span class="btn xs">Send</span></span>
+          </div>
+        </div>
+        <div class="pop" style="right:40px;top:44px;width:280px" role="dialog" aria-label="Send Code Review to">
+          <div class="h">Send Code Review to</div>
+          <div style="display:flex;flex-direction:column;gap:8px;position:relative">
+            <span class="hopt"><span class="cb on"><span data-i="check" data-size="11"></span></span><span data-h="claude"></span>Claude Code</span>
+            <span class="hopt"><span class="cb on"><span data-i="check" data-size="11"></span></span><span data-h="codex"></span>Codex</span>
+            <span class="hopt" style="align-items:flex-start;position:relative"><span class="cb" style="margin-top:3px"></span><span data-h="cursor"></span><span>Cursor<span class="n">Still sees it in Codex's folder</span></span><span class="pin" style="right:0;top:2px">2</span></span>
+            <span class="hopt"><span class="cb on"><span data-i="check" data-size="11"></span></span><span data-h="opencode"></span>OpenCode</span>
+            <span class="hopt"><span class="cb on"><span data-i="check" data-size="11"></span></span><span data-h="deepseek"></span>DeepSeek</span>
+            <span class="hopt"><span class="cb on"><span data-i="check" data-size="11"></span></span><span data-h="pi"></span>Pi</span>
+            <span class="pin" style="left:-30px;top:0">1</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="ann">
+    <ol class="notes">
+      <li><span class="co">1</span>A plain checklist, ticked for every harness that gets it. Each tick applies at once; Escape or a click outside closes it. A harness you turn on later still gets it, as today. Unticking every harness is the same as Turn off.</li>
+      <li><span class="co">2</span>Cursor, DeepSeek and Pi read Codex's <code>~/.agents/skills</code>. Unticking one of them while Codex is ticked says so, in the words Settings › Harnesses already uses, instead of pretending it's gone. To keep it from Cursor, untick Codex too.</li>
+      <li><span class="co">3</span>Afterwards the details show only the exception, with today's “Not sent to Cursor · Send” line. This stays on this Mac, like that line does today: never part of a version, an export or a package.</li>
+    </ol>
+    <div class="states-h">States</div>
+    <div class="states">
+      <div class="st"><span class="lbl">A copy was changed in a harness</span><span class="warn" style="display:flex;gap:6px;align-items:center"><span data-i="alert" data-size="13"></span>Claude Code's copy was changed, so Kitling leaves it there.</span><span class="m">Unticking Claude Code removes nothing until that is answered (L7).</span></div>
+      <div class="st"><span class="lbl">An Instruction</span><span class="m">Lists only the harnesses that take Instructions.</span></div>
+    </div>
+  </div>
+</div>
+
+<div class="frame" id="l3">
+  <h3><span class="id">L3</span>The list says so, and filters by it</h3>
+  <div class="win">
+    <div class="side" data-side="library-tags"></div>
+    <div class="main">
+      <div class="ll wide" data-list="l3"></div>
+    </div>
+  </div>
+  <div class="ann">
+    <ol class="notes">
+      <li><span class="co">1</span>A row states its exception before the description, as “Update waits: checking” does today. “Only in …” when fewer than half the active harnesses get it, “Not in …” otherwise, so the text stays short.</li>
+      <li><span class="co">2</span><b>Off</b> rows keep their place and their name; only the kind icon dims, and the word carries the meaning. Nothing is hidden by default.</li>
+      <li><span class="co">3</span>Filters gains <b>Tag</b> (with <b>Untagged</b>, for tidying up) and <b>Off</b>. Choosing one adds a chip beside Filters, as Harness does. Off rows also count for the Harness filter: “Harness is Cursor” leaves out what Cursor doesn't get.</li>
+    </ol>
+    <div class="states-h">States</div>
+    <div class="states">
+      <div class="st"><span class="lbl">Filters menu, Tag open</span><div class="row" style="align-items:flex-start">
+        <div class="menu" style="position:static;box-shadow:none;width:160px">
+          <div class="mi">Resource<span class="r"><span data-i="chevR" data-size="13"></span></span></div>
+          <div class="mi">Harness<span class="r"><span data-i="chevR" data-size="13"></span></span></div>
+          <div class="mi on">Tag<span class="r"><span data-i="chevR" data-size="13"></span></span></div>
+          <div class="rule"></div>
+          <div class="mi"><span data-i="power" data-size="13"></span>Off</div>
+          <div class="mi"><span data-i="alert" data-size="13"></span>Needs attention</div>
+        </div>
+        <div class="menu" style="position:static;box-shadow:none;width:118px">
+          <div class="mi">code<span class="r">2</span></div>
+          <div class="mi">review<span class="r">4</span></div>
+          <div class="mi">writing<span class="r">3</span></div>
+          <div class="rule"></div>
+          <div class="mi">Untagged<span class="r">4</span></div>
+        </div>
+      </div></div>
+      <div class="st"><span class="lbl">Filtered by a tag</span><div class="row"><span class="fchip">Tag is review<span data-i="x" data-size="12"></span></span><span class="m">4 resources</span></div></div>
+      <div class="st"><span class="lbl">Off, filtered, nothing matches</span><span>Nothing is off.</span><div class="row"><span class="btn">Clear filters</span></div></div>
+    </div>
+  </div>
+</div>
+
+<!-- =============================================================== TAGS -->
+<h2 class="sec" id="tags">Tags you can act on</h2>
+<p class="sec-lede">Skills Manager has tags and presets and spent eight months settling what a preset does. Kitling keeps one idea: a tag. Tag several at once, open a tag to see what it holds and costs, and turn it all off in one step.</p>
+
+<div class="frame" id="l4">
+  <h3><span class="id">L4</span>Tag several</h3>
+  <div class="win">
+    <div class="side" data-side="library"></div>
+    <div class="main">
+      <div class="ll wide" data-list="l4"></div>
+      <div class="pop" style="right:202px;top:40px;width:270px" role="dialog" aria-label="Tag 3 resources">
+        <div class="h">Tag 3 resources</div>
+        <div style="display:flex;flex-direction:column;gap:7px;position:relative">
+          <span class="hopt"><span class="cb mix"><span data-i="minus" data-size="11"></span></span>code<span class="m" style="margin-left:auto;font-size:12px">2 of 3</span></span>
+          <span class="hopt"><span class="cb on"><span data-i="check" data-size="11"></span></span>review</span>
+          <span class="hopt"><span class="cb"></span>writing</span>
+          <span class="pin" style="left:-30px;top:0">2</span>
+        </div>
+        <div style="display:flex;gap:8px"><div class="input" style="flex:1">New tag</div><span class="btn">Add</span></div>
+      </div>
+    </div>
+  </div>
+  <div class="ann">
+    <ol class="notes">
+      <li><span class="co">1</span>Selecting several, as built in Phase 5, gains <b>Tag</b> and <b>Turn off</b> beside Delete. The count stays in Delete's label, as it is today. When everything selected is already off, Turn off reads Turn on.</li>
+      <li><span class="co">2</span>A tag some of them have shows a dash and “2 of 3”. Clicking it gives it to all three; clicking again takes it from all three. Each click applies at once.</li>
+      <li><span class="co">3</span>Tags are part of a Resource's content, so each tagged Resource gets a new version, which Version history can undo. Turn off stays on this Mac and makes no version.</li>
+    </ol>
+    <div class="states-h">States</div>
+    <div class="states">
+      <div class="st"><span class="lbl">New tag</span><span class="m">Lowercase words and hyphens; “Code Review” becomes “code-review” as you type. An existing name ticks that tag instead of making a second.</span></div>
+    </div>
+  </div>
+</div>
+
+<div class="frame" id="l5">
+  <h3><span class="id">L5</span>A tag's page</h3>
+  <div class="win">
+    <div class="side" data-side="tag"></div>
+    <div class="main">
+      <div class="ll wide" data-list="l5"></div>
+    </div>
+  </div>
+  <div class="ann">
+    <ol class="notes">
+      <li><span class="co">1</span>Tags appear in the sidebar under Projects once one exists, by name, with counts. A tag's page is the Library filtered by that tag, with a header built like a Project's.</li>
+      <li><span class="co">2</span>The tag's idle cost: its members' names and descriptions, in the harness where that is largest. This is where Usage's numbers become something you can act on.</li>
+      <li><span class="co">3</span><b>Turn off these 4</b> acts once, on what is tagged now: a Resource tagged later isn't turned off, and nothing follows the tag around. ⋯ has Rename tag and Remove tag (removes the tag from the 4, never deletes them).</li>
+    </ol>
+    <div class="states-h">States</div>
+    <div class="states">
+      <div class="st"><span class="lbl">Some already off</span><div class="row"><span class="m">2 of 4 are off</span><span class="btn">Turn off the other 2</span></div></div>
+      <div class="st"><span class="lbl">All off</span><div class="row"><span class="m">Off · costs nothing now</span><span class="btn">Turn on these 4</span></div></div>
+      <div class="st"><span class="lbl">Last member untagged</span><span class="m">The tag leaves the sidebar and the page goes back to All resources. There is no empty tag.</span></div>
+    </div>
+  </div>
+</div>
+
+<!-- =============================================================== CHANGES -->
+<h2 class="sec" id="changes">Seeing what changed</h2>
+<p class="sec-lede">Updates apply on their own and the review pane stays removed. What's missing is a way to read what an update changed afterwards, and to see that someone edited a copy in a harness folder.</p>
+
+<div class="frame" id="l6">
+  <h3><span class="id">L6</span>What an update changed</h3>
+  <div class="win tall">
+    <div class="side" data-side="library"></div>
+    <div class="main">
+      <div class="ll" data-list="l6"></div>
+      <div class="dt">
+        <div class="dth"><span data-i="arrowL"></span><span class="nm">Code Review</span><span data-i="x"></span></div>
+        <div class="dtb">
+          <span class="m">Version history</span>
+          <div>
+            <div class="ver">
+              <div class="l"><div class="t"><span>Update from acme/skills</span><span class="d">Today, 09:12</span></div><span class="pill">Current</span></div>
+              <div class="files" style="padding-right:26px">
+                <span class="m" style="font-size:12px">Changed from the version before</span>
+                <span class="f"><span data-i="file" data-size="13"></span>SKILL.md<span class="add-n">+3</span><span class="del-n">−1</span></span>
+                <span class="f"><span data-i="file" data-size="13"></span>scripts/check.sh<span class="m">new</span><span class="warn">· runs code · not allowed yet</span><span class="btn xs">Allow</span></span>
+                <span class="pin" style="right:0;top:0">1</span>
+                <span class="pin" style="right:0;top:40px">2</span>
+              </div>
+              <div class="diff">
+                <div class="fh">SKILL.md</div>
+                <div class="dl gap"><span class="g"></span>@@ Instructions</div>
+                <div class="dl"><span class="g"></span>1. Read the description and restate the intent.</div>
+                <div class="dl del"><span class="g">−</span>2. Check correctness first: edge cases and errors.</div>
+                <div class="dl add"><span class="g">+</span>2. Check correctness first: edge cases, error handling,</div>
+                <div class="dl add"><span class="g">+</span>   and concurrency.</div>
+                <div class="dl add"><span class="g">+</span>3. Run scripts/check.sh if the repository has one.</div>
+                <div class="dl"><span class="g"></span>4. Point out naming that will confuse the next reader.</div>
+                <span class="pin" style="right:8px;top:6px">3</span>
+              </div>
+            </div>
+            <div class="ver"><div class="l"><div class="t"><span>Edited in Kitling</span><span class="d">Nov 20</span></div><span class="btn sm">Go back to this</span></div></div>
+            <div class="ver"><div class="l"><div class="t"><span>Added from acme/skills</span><span class="d">Nov 2</span></div></div></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="ann">
+    <ol class="notes">
+      <li><span class="co">1</span>Version history, as shipped, gains one thing: the open version shows what it changed from the one before it, as a file list with line counts and then the text. It is read-only and has no per-file choices.</li>
+      <li><span class="co">2</span>A new script or permission says what state it is in, with its existing Allow as a small button, so an update that brought code can't pass unnoticed.</li>
+      <li><span class="co">3</span>Changes are words, with + and − in the margin; colour only backs them up. Over 200 lines shows the first 200 and Show all. Binary files read “image.png changed”.</li>
+      <li><span class="co">4</span>The details reach this view from the Source line after an update applies: “acme/skills · updated today”, followed by a See changes icon button.</li>
+    </ol>
+    <div class="states-h">States</div>
+    <div class="states">
+      <div class="st"><span class="lbl">Update automatically off</span><div class="row"><span class="m">Source</span><span>acme/skills · update available</span><span class="ib" title="See changes"><span data-i="diff" data-size="14"></span></span><span class="btn xs primary">Update</span></div><span class="m">See changes shows this view for the waiting update, before it applies.</span></div>
+      <div class="st"><span class="lbl">You edited it, an update arrived</span><div class="row"><span>You edited it</span><span class="ib" title="See changes"><span data-i="diff" data-size="14"></span></span><span class="btn xs">Use update</span><span class="btn xs">Keep mine</span></div><span class="m">The existing line, plus See changes.</span></div>
+    </div>
+  </div>
+</div>
+
+<div class="frame" id="l7">
+  <h3><span class="id">L7</span>Changed in a harness folder</h3>
+  <div class="win">
+    <div class="side" data-side="library"></div>
+    <div class="main">
+      <div class="ll" data-list="l7"></div>
+      <div class="dt">
+        <div class="dth"><span class="ktile"><span data-i="skill"></span></span><span class="nm">Code Review</span><span>Edit</span><span data-i="dots"></span><span data-i="x"></span></div>
+        <div class="dtb">
+          <div class="facts">
+            <span class="k">Versions</span><span class="v">3 versions · updated Nov 27<span class="ib"><span data-i="history" data-size="14"></span></span></span>
+          </div>
+          <div class="card">
+            <div class="row"><span class="warn" data-i="alert" data-size="14"></span><span style="flex:1">Claude Code's copy was changed</span><span class="ib on" title="See changes"><span data-i="diff" data-size="14"></span></span><span class="ib" title="Show in Finder"><span data-i="folder" data-size="14"></span></span><span class="pin" style="right:-9px;top:-9px">1</span></div>
+            <div class="diff">
+              <div class="fh">SKILL.md</div>
+              <div class="dl"><span class="g"></span>3. Check that tests cover the new behaviour.</div>
+              <div class="dl add"><span class="g">+</span>4. In this team, flag any change without a ticket number.</div>
+              <div class="dl"><span class="g"></span>5. Point out naming that will confuse the next reader.</div>
+            </div>
+            <div class="row" style="position:relative"><span class="btn xs"><span data-i="check" data-size="13"></span>Keep this edit</span><span class="btn xs"><span data-i="undo" data-size="13"></span>Use Kitling's version</span><span class="pin" style="right:-9px;top:2px">2</span></div>
+          </div>
+          <div class="sect"><span class="h">When agents use this</span><span>Review a change for correctness, clarity, and missing tests.</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="ann">
+    <ol class="notes">
+      <li><span class="co">1</span>Kitling notices when a copy it wrote no longer matches its receipt (installation status “modified”), as soon as it observes the folder, instead of only when you try to delete it. Noticing changes nothing: delivery already leaves a changed copy alone. Two icon buttons sit on the line: <b>See changes</b> (pressed while the diff is open) and <b>Show in Finder</b>. As every <code>icon_button</code>, each one's tooltip is also its accessible name.</li>
+      <li><span class="co">2</span>The decision stays in words, as two small buttons: an icon can't tell “keep this edit” from “use Kitling's version”. <b>Keep this edit</b> saves the copy as a new version (“Edited in Claude Code”) and sends it everywhere else. <b>Use Kitling's version</b> moves the edited copy to the Trash and writes the Library's back.</li>
+      <li><span class="co">3</span>The row says “Changed in Claude Code” in the warning colour with its icon, and Filters › Needs attention includes it.</li>
+      <li><span class="co">4</span>This brings back what was retired on 2026-11-16 (source drift), as a question you answer instead of something adopted on its own. It needs your decision.</li>
+    </ol>
+    <div class="states-h">States</div>
+    <div class="states">
+      <div class="st"><span class="lbl">Tooltip on an icon button</span><div class="row"><span class="ib on"><span data-i="diff" data-size="14"></span></span><span class="tip">See changes</span><span class="ib"><span data-i="folder" data-size="14"></span></span><span class="tip">Show in Finder</span></div></div>
+      <div class="st"><span class="lbl">Changed in two harnesses, differently</span><span>Claude Code's and Cursor's copies were changed.</span><div class="row"><span class="btn xs">Keep Claude Code's</span><span class="btn xs">Keep Cursor's</span><span class="btn xs">Use Kitling's version</span></div></div>
+      <div class="st"><span class="lbl">An agent edited it in place</span><span class="m">Same line. The Kitling skill tells agents to save through <code>kitling mcp</code> instead, so this stays rare.</span></div>
+    </div>
+  </div>
+</div>
+
+<!-- =============================================================== HARNESSES -->
+<h2 class="sec" id="harnesses">More AI harnesses</h2>
+<p class="sec-lede">Six built-ins get the full treatment. Many more apps read nothing but skill folders; those can come as skills-only harnesses, and anyone can add one without writing TOML.</p>
+
+<div class="frame" id="l8">
+  <h3><span class="id">L8</span>Settings › Harnesses</h3>
+  <div class="win tall">
+    <div class="side" data-side="settings-harnesses"></div>
+    <div class="main"><div class="page" style="padding-top:32px"><div class="col">
+      <div class="ptitle">Harnesses</div>
+      <div class="grp"><div class="gt">On this Mac</div>
+        <div class="gb">
+          <div class="r"><span data-h="claude" data-lg="1"></span><div class="t"><span>Claude Code</span><span class="d">Gets 11 resources</span></div><span class="sw on"></span></div>
+          <div class="r"><span data-h="codex" data-lg="1"></span><div class="t"><span>Codex</span><span class="d">Gets 10 resources</span></div><span class="sw on"></span></div>
+          <div class="r"><span data-h="cursor" data-lg="1"></span><div class="t"><span>Cursor</span><span class="d">Gets 9 resources</span></div><span class="sw on"></span></div>
+        </div>
+      </div>
+      <div class="grp"><div class="gt">More AI harnesses · skills only</div>
+        <div class="gb">
+          <div class="r"><span data-h="gemini" data-lg="1"></span><div class="t"><span>Gemini CLI</span><span class="d">On this Mac</span></div><span class="btn">Turn on</span><span class="pin" style="right:-30px;top:14px">2</span></div>
+          <div class="r"><span data-h="copilot" data-lg="1"></span><div class="t"><span>GitHub Copilot</span><span class="d">On this Mac</span></div><span class="btn">Turn on</span></div>
+          <div class="r"><span data-h="windsurf" data-lg="1"></span><div class="t"><span>Windsurf</span><span class="d">Not on this Mac</span></div><span class="lnk" style="display:inline-flex;gap:4px;align-items:center">Get it<span data-i="external" data-size="13"></span></span></div>
+          <div class="r"><span class="lnk">Show 14 more</span></div>
+          <span class="pin" style="right:-30px;top:-26px">1</span>
+        </div>
+      </div>
+      <div class="grp"><div class="gt">Your own</div>
+        <div class="gb"><div class="r"><div class="t"><span>Add a harness</span><span class="d">For another app that reads skill folders.</span></div><span class="btn">Add harness</span><span class="pin" style="right:-30px;top:14px">3</span></div></div>
+      </div>
+    </div></div></div>
+  </div>
+  <div class="ann">
+    <ol class="notes">
+      <li><span class="co">1</span>The long tail ships as built-in specs that bring only Skills: one TOML each, a skills folder, and nothing for agents, commands or instructions. The group title says “skills only” once, instead of a Fit line on every row.</li>
+      <li><span class="co">2</span>A skills-only harness detected on the Mac waits for <b>Turn on</b>; it is never turned on silently. Each spec's folders are checked against the app itself, as the six built-ins are: wrong folders are Skills Manager's most-reported bug, and Codex's folder moved twice there.</li>
+      <li><span class="co">3</span><b>Add harness</b> opens L9. People who want more than skills still drop a spec in <code>~/Library/Application Support/Kitling/harnesses/</code>.</li>
+    </ol>
+    <div class="states-h">States</div>
+    <div class="states">
+      <div class="st"><span class="lbl">One you added</span><div class="row"><span data-h="hermes" data-lg="1"></span><span style="flex:1">Hermes<span class="m" style="display:block;font-size:12px">Yours · ~/.hermes/skills</span></span><span data-i="dots"></span><span class="sw on"></span></div><span class="m">⋯ has Edit and Remove. Removing deletes only copies Kitling wrote there.</span></div>
+      <div class="st"><span class="lbl">A spec file that doesn't load</span><span class="err-t"><span data-i="alert" data-size="13"></span>hermes.toml couldn't be read: line 4, unknown key “skils”.</span></div>
+    </div>
+  </div>
+</div>
+
+<div class="frame" id="l9">
+  <h3><span class="id">L9</span>Add a harness</h3>
+  <div class="win">
+    <div class="side" data-side="settings-harnesses"></div>
+    <div class="main"><div class="page"><div class="col"><div class="ptitle">Harnesses</div><div class="skel" style="width:60%"></div></div></div>
+      <div class="scrim"><div class="sheet" role="dialog" aria-label="Add a harness">
+        <div class="h">Add a harness</div>
+        <p class="b">For an app that reads skills from a folder of <code>SKILL.md</code> folders.</p>
+        <div class="form">
+          <span class="k">Name</span><div class="v"><div class="input val">Hermes</div></div>
+          <span class="k">Skills folder</span><div class="v"><div class="input val mono">~/.hermes/skills</div><span class="btn">Choose</span></div>
+          <span class="k">In each project</span><div class="v"><div class="input val mono">.hermes/skills</div></div>
+          <span class="hint">Optional. Where the app looks inside a project folder.</span>
+          <span class="pin" style="right:-30px;top:44px">1</span>
+        </div>
+        <div class="ok-t" style="position:relative"><span data-i="check" data-size="14"></span>Found 4 skills there. Kitling adds them to your Library, then sends your skills there.<span class="pin" style="right:-30px;top:0">2</span></div>
+        <div class="f"><span class="sp m" style="font-size:12px">Saved as harnesses/hermes.toml</span><span class="btn">Cancel</span><span class="btn primary">Add harness</span></div>
+      </div></div>
+    </div>
+  </div>
+  <div class="ann">
+    <ol class="notes">
+      <li><span class="co">1</span>Three fields, and only the folder is required to be right. Choose opens the folder picker at the home folder, hidden folders shown. The form writes a <code>custom:hermes</code> spec through the same parser and validator as hand-written ones.</li>
+      <li><span class="co">2</span>Kitling reads the folder as you type (with a short pause) and says what it found. The skills already there are adopted like Setup's, so nothing in that folder is overwritten.</li>
+      <li><span class="co">3</span>Add harness is never disabled; a problem shows under its field when pressed.</li>
+    </ol>
+    <div class="states-h">States</div>
+    <div class="states">
+      <div class="st"><span class="lbl">Folder doesn't exist yet</span><span class="m">Doesn't exist yet. Kitling creates it when it sends the first skill.</span></div>
+      <div class="st"><span class="lbl">Another harness's folder</span><span class="err-t"><span data-i="alert" data-size="13"></span>Codex already uses ~/.agents/skills, so this app gets your skills through Codex.</span></div>
+      <div class="st"><span class="lbl">Outside your home folder</span><span class="err-t"><span data-i="alert" data-size="13"></span>Choose a folder in your home folder.</span></div>
+    </div>
+  </div>
+</div>
+
+<!-- =============================================================== HELP -->
+<h2 class="sec" id="help">Help, problems and what's new</h2>
+<p class="sec-lede">The Help icon in the sidebar already opens About. About gains what a person needs to tell us something broke, and to see what changed after an update. Nothing is sent by Kitling: you read it first and send it yourself.</p>
+
+<div class="frame" id="l10">
+  <h3><span class="id">L10</span>About and help</h3>
+  <div class="win tall">
+    <div class="side" data-side="settings-about"></div>
+    <div class="main"><div class="page" style="padding-top:32px"><div class="col">
+      <div class="ptitle">About</div>
+      <div class="gb">
+        <div class="about-h"><span class="fox"></span><div class="t" style="display:flex;flex-direction:column"><b style="font-size:15px">Kitling</b><span class="m">Version 0.2.0</span><span class="m">Keep skills, agents, and commands consistent across your AI harnesses.</span></div></div>
+        <div class="r" style="border-top:1px solid var(--row-border)"><div class="t"><span>Software update</span><span class="d">Kitling is up to date.</span></div><span class="btn">Check now</span></div>
+        <div class="r" style="border-top:1px solid var(--row-border)"><div class="t"><span>What's new in 0.2.0</span><span class="d">Released Nov 27.</span></div><span class="btn">Show</span><span class="pin" style="right:-30px;top:14px">1</span></div>
+      </div>
+      <div class="grp"><div class="gt">Help</div>
+        <div class="gb">
+          <div class="r"><div class="t"><span>Report a problem</span><span class="d">Starts a GitHub issue with your Mac's version, Kitling's version and recent log lines. You see it all first.</span></div><span class="btn">Report</span><span class="pin" style="right:-30px;top:14px">2</span></div>
+          <div class="r"><div class="t"><span>Logs</span><span class="d">Saves the last 3 days of logs as one zip. Your home folder shows as ~ and tokens are removed.</span></div><span class="btn">Save logs</span><span class="pin" style="right:-30px;top:14px">3</span></div>
+        </div>
+      </div>
+      <div class="grp"><div class="gt">Troubleshooting</div>
+        <div class="gb"><div class="r"><div class="t"><span>CLI socket</span><span class="d mono">~/Library/Application Support/Kitling/run/kitling.sock</span></div><span data-i="copy" data-size="14"></span></div></div>
+      </div>
+    </div></div></div>
+  </div>
+  <div class="ann">
+    <ol class="notes">
+      <li><span class="co">1</span><b>What's new</b> opens L12 for this version. The native Help menu gains What's New in Kitling and Report a Problem beside Check for Updates (Title Case there only).</li>
+      <li><span class="co">2</span><b>Report</b> opens L11.</li>
+      <li><span class="co">3</span><b>Save logs</b> writes <code>Kitling-logs-2026-11-29.zip</code> to Downloads and shows it in Finder. Logs are local today (docs/observability.md); this changes nothing about what is logged, only how to hand it over.</li>
+    </ol>
+    <div class="states-h">States</div>
+    <div class="states">
+      <div class="st"><span class="lbl">Saving</span><div class="row"><span class="btn" style="opacity:.6"><span data-i="spinner" data-size="13"></span>Saving</span></div></div>
+      <div class="st"><span class="lbl">Saved</span><div class="row"><span class="ok-t"><span data-i="check" data-size="14"></span>Saved to Downloads.</span><span class="lnk">Show in Finder</span></div></div>
+    </div>
+  </div>
+</div>
+
+<div class="frame" id="l11">
+  <h3><span class="id">L11</span>Report a problem</h3>
+  <div class="win">
+    <div class="side" data-side="settings-about"></div>
+    <div class="main"><div class="page"><div class="col"><div class="ptitle">About</div><div class="skel" style="width:70%"></div><div class="skel" style="width:50%"></div></div></div>
+      <div class="scrim"><div class="sheet" role="dialog" aria-label="Report a problem">
+        <div class="h">Report a problem</div>
+        <div class="ta m" style="position:relative">What happened, and what did you expect?<span class="pin" style="right:-30px;top:4px">1</span></div>
+        <div style="display:flex;flex-direction:column;gap:6px;position:relative">
+          <span class="m" style="font-size:12px">Sent with it</span>
+          <div class="pre mono">Kitling 0.2.0 (arm64) · macOS 26.1
+Library schema 31 · 11 resources · 2 projects
+AI harnesses: Claude Code 2.1.330, Codex 0.98, Cursor 2.3
+Last error: Couldn't read Codex's folder (~/.codex)</div>
+          <span class="hopt"><span class="cb on"><span data-i="check" data-size="11"></span></span>Include the last 200 log lines<span class="lnk" style="margin-left:6px">Show</span></span>
+          <span class="pin" style="right:-30px;top:24px">2</span>
+        </div>
+        <div class="f"><span class="btn">Copy</span><span class="sp"></span><span class="btn">Cancel</span><span class="btn primary" style="position:relative">Open GitHub issue<span class="pin" style="right:-30px;top:4px">3</span></span></div>
+      </div></div>
+    </div>
+  </div>
+  <div class="ann">
+    <ol class="notes">
+      <li><span class="co">1</span>One field, optional: an issue with no words still carries the diagnostics.</li>
+      <li><span class="co">2</span>Everything that goes with it is on screen, with paths shortened to ~ and tokens removed. Resource names and contents never go; counts do.</li>
+      <li><span class="co">3</span>Opens a new issue in the browser with this filled in. When it's too long for a link, the text goes to the clipboard and the issue says “Paste here”. Copy is for people who'd rather email it.</li>
+    </ol>
+    <div class="states-h">States</div>
+    <div class="states">
+      <div class="st"><span class="lbl">After a crash (list banner, next launch)</span><div class="row"><span data-i="info" data-size="14"></span><span style="flex:1">Kitling quit unexpectedly last time.</span><span class="lnk">Report it</span><span data-i="x" data-size="13"></span></div><span class="m">In the slot “No AI harness gets your skills yet” uses, once. Report it opens this sheet with the crash's log lines.</span></div>
+    </div>
+  </div>
+</div>
+
+<div class="frame" id="l12">
+  <h3><span class="id">L12</span>What's new</h3>
+  <div class="win">
+    <div class="side" data-side="library"></div>
+    <div class="main">
+      <div class="ll wide" data-list="plain"></div>
+      <div class="scrim"><div class="sheet" role="dialog" aria-label="What's new in Kitling 0.2.0" style="width:480px">
+        <div style="display:flex;gap:12px;align-items:center;position:relative"><span class="fox" style="width:44px;height:44px"></span><div style="display:flex;flex-direction:column"><span class="h">What's new in Kitling 0.2.0</span><span class="m">Nov 27</span></div><span class="pin" style="right:-30px;top:4px">1</span></div>
+        <ul style="margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px">
+          <li>Turn a resource off without deleting it.</li>
+          <li>Tag several resources at once, and see what a tag costs each session.</li>
+          <li>Version history shows what each update changed.</li>
+          <li>Gemini CLI, GitHub Copilot and 14 more AI harnesses get your skills.</li>
+        </ul>
+        <div class="f"><span class="lnk sp" style="display:inline-flex;gap:4px;align-items:center;position:relative">Read all changes<span data-i="external" data-size="13"></span><span class="pin" style="left:136px;top:2px">2</span></span><span class="btn primary">Done</span></div>
+      </div></div>
+    </div>
+  </div>
+  <div class="ann">
+    <ol class="notes">
+      <li><span class="co">1</span>Shown once, on the first launch after an update, over whatever window opens first; never on a first install. A mascot moment is allowed here, as in About.</li>
+      <li><span class="co">2</span>At most five lines, each one a thing a person can now do. Read all changes opens the release notes on <code>kitling/releases</code>.</li>
+      <li><span class="co">3</span>A launch at login that stays in the menu bar shows it the next time the window opens.</li>
+    </ol>
+  </div>
+</div>
+
+<!-- =============================================================== LINKS -->
+<h2 class="sec" id="links">Add from a link</h2>
+<p class="sec-lede">The links people paste from skills.sh and from websites that publish skills, read by the Add from Git sheet that exists today.</p>
+
+<div class="frame" id="l13">
+  <h3><span class="id">L13</span>More kinds of link</h3>
+  <div class="win">
+    <div class="side" data-side="library"></div>
+    <div class="main">
+      <div class="ll wide" data-list="plain"></div>
+      <div class="scrim"><div class="sheet" role="dialog" aria-label="Add from a link">
+        <div class="h" style="position:relative">Add from a link<span class="pin" style="left:120px;top:2px">2</span></div>
+        <div class="input val mono" style="position:relative">acme/skills@code-review<span class="pin" style="right:-30px;top:4px">1</span></div>
+        <span class="m" style="font-size:12px;margin-top:-6px">A git repository, owner/repo, owner/repo@skill, or a website that publishes skills.</span>
+        <div class="card" style="background:var(--group)">
+          <div class="row"><span data-i="skill" data-size="14"></span><b style="font-weight:600">code-review</b><span class="m">github.com/acme/skills · skills/code-review</span></div>
+          <span class="m">Review a change for correctness, clarity, and missing tests.</span>
+        </div>
+        <div class="f"><span class="btn">Cancel</span><span class="btn primary">Add</span></div>
+      </div></div>
+    </div>
+  </div>
+  <div class="ann">
+    <ol class="notes">
+      <li><span class="co">1</span>One field takes every form. <code>owner/repo</code> and <code>owner/repo@skill</code> (skills.sh's form) become a GitHub URL and path, then go through the same URL rules and preview as a pasted URL. Adding is still one click and leaves scripts and permissions waiting on the Resource.</li>
+      <li><span class="co">2</span>The sheet's title becomes “Add from a link” because a website is not git; the toolbar item that opens it follows.</li>
+    </ol>
+    <div class="states-h">States</div>
+    <div class="states">
+      <div class="st"><span class="lbl">A website</span><div class="row"><span class="mono">https://acme.dev</span></div><span>acme.dev publishes 3 skills.</span><span class="m">Read from <code>/.well-known/agent-skills/index.json</code> over HTTPS, each skill checked against the digest the index gives. Then the multi-skill preview, as for a repository.</span></div>
+      <div class="st"><span class="lbl">Several skills match</span><span class="m">owner/repo with no @skill lists the repository's skills, as a pasted repository does today.</span></div>
+      <div class="st"><span class="lbl">Not a form Kitling reads</span><span class="err-t"><span data-i="alert" data-size="13"></span>Kitling can't add from this link. Paste a git repository, owner/repo, or a website.</span></div>
+    </div>
+  </div>
+</div>
+
+<!-- =============================================================== OPEN -->
+<h2 class="sec" id="open">What it builds on, and open questions</h2>
+<table class="info">
+  <tr><th>Frame</th><th>Builds on</th><th>New</th></tr>
+  <tr><td>L1–L3 Turn off</td><td>Delivery exclusions (“Not sent to … · Send”), the spec's <code>user_readers</code>, the details ⋯ menu, the Harness filter</td><td>Exclusions on every user Target (Off), Turn off and Choose AI harnesses in the menu, the Off line and filter</td></tr>
+  <tr><td>L4–L5 Tags</td><td>Tags in each version, Phase 5 selection, the Project page header, Usage's listing tokens</td><td>Tag and Turn off in the selection bar, the Tag filter, Tags in the sidebar, tag pages</td></tr>
+  <tr><td>L6 What changed</td><td>Version history, pinned revision bytes, file approvals</td><td>A read-only diff between a version and the one before</td></tr>
+  <tr><td>L7 Changed in a harness</td><td>Receipts' digests, status “modified”, “has its own copy” actions, the Trash on delete</td><td>Noticing on observation, Keep this edit</td></tr>
+  <tr><td>L8–L9 Harnesses</td><td>Harness specs, <code>custom:</code> specs, Setup's adoption</td><td>Skills-only built-in specs, the Add a harness form</td></tr>
+  <tr><td>L10–L12 Help</td><td>About, local logs, the updater</td><td>Report a problem, Save logs, What's new, the crash line</td></tr>
+  <tr><td>L13 Links</td><td>Add from Git, URL rules, the multi-skill preview</td><td>owner/repo@skill, a website's skill index as a source</td></tr>
+</table>
+<ol class="qs" style="margin-top:20px">
+  <li><b>L7 reverses a decision.</b> Noticing harness edits was retired on 2026-11-16. This brings it back as a question, never an automatic adoption. Yes or no?</li>
+  <li><b>Should Off sync?</b> It stays on this Mac, like delivery exclusions. Skills Manager backs up per-agent choices. Once personal sync exists, should Off and left-out harnesses travel with the follow list?</li>
+  <li><b>Tags per Project.</b> “This tag only in comfy-app” needs project-scoped Targets for user Resources. Left out here; say if it should come next.</li>
+  <li><b>Where reports go.</b> The code repository is private. Issues on public <code>kitling/releases</code>, or an email address?</li>
+  <li><b>Website sources have no commit.</b> A Pin is <code>{ commit, upstream_digest }</code>. A website skill would be pinned by digest alone; the domain type needs that case.</li>
+  <li><b>Links in the shipped details.</b> Today the details use underlined links (“1 version · added Jan 1”, “Use Kitling's version · Keep theirs”, “Take over these copies”). These frames turn them into buttons too, so the panel has one style. That is a change to <code>resource_detail_facts.rs</code> beyond these features.</li>
+</ol>
+</div>
+
+<script>
+(function () {
+  var FOX = '<svg viewBox="0 0 256 256" aria-hidden="true" width="100%" height="100%"><g transform="translate(14 14) translate(-210 -202)"><path d="M245 359 C223 337 208 298 212 269 Q213 257 225 258 C250 260 274 271 292 282 Q308 274 327 271 C336 241 355 216 377 204 Q383 200 388 208 C407 236 420 277 410 306 Q419 317 431 322 C424 351 400 376 368 390 Q348 402 323 407 C288 406 257 397 238 382 Q235 380 239 375 Z" fill="#FF641F"/><path d="M229 280 Q250 286 268 303 Q257 320 250 341 C238 323 230 302 229 280 Z M361 271 Q367 246 381 229 C391 246 398 269 397 292 Q381 277 361 271 Z" fill="#FFF8ED"/><path d="M250 379 C263 368 265 345 281 334 C304 319 324 340 338 357 C350 354 351 334 358 319 C366 303 378 301 388 310 Q407 329 420 328 C411 350 391 372 364 385 Q341 399 322 399 C292 399 267 391 250 379 Z" fill="#FFF8ED"/><path d="M294 345 C301 341 312 347 317 356 C322 366 310 371 302 368 C294 366 290 352 294 345 Z M370 329 C372 320 381 317 387 323 C392 329 391 341 386 345 C378 352 366 345 370 329 Z" fill="#4B2515"/><path d="M341 358 Q350 353 357 355 Q363 357 359 363 Q355 369 351 369 Q344 366 339 363 Q337 360 341 358 Z" fill="#4B2515"/><path d="M351 367 Q353 378 344 377 Q340 377 338 375" fill="none" stroke="#4B2515" stroke-width="5" stroke-linecap="round"/></g></svg>';
+  var I = {
+    arrowL: '<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>',
+    arrowR: '<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>',
+    gear: '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>',
+    network: '<rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/><path d="M12 12V8"/>',
+    terminal: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="m7 11 2-2-2-2"/><path d="M11 13h4"/>',
+    globe: '<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>',
+    palette: '<circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.9 0 1.6-.7 1.6-1.7 0-.4-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1a1.6 1.6 0 0 1 1.6-1.7h2c3 0 5.6-2.5 5.6-5.6C22 6 17.5 2 12 2z"/>',
+    user: '<circle cx="12" cy="8" r="5"/><path d="M20 21a8 8 0 0 0-16 0"/>',
+    info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
+    grid: '<rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/>',
+    message: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
+    folder: '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
+    chart: '<path d="M3 3v18h18"/><path d="M18 17V9M13 17V5M8 17v-3"/>',
+    flask: '<path d="M9 3h6M10 3v7.4a2 2 0 0 1-.6 1.4L4 18a2 2 0 0 0 1.4 3.4h13.2A2 2 0 0 0 20 18l-5.4-6.2a2 2 0 0 1-.6-1.4V3"/>',
+    help: '<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/>',
+    plus: '<path d="M5 12h14M12 5v14"/>',
+    minus: '<path d="M5 12h14"/>',
+    x: '<path d="M18 6 6 18M6 6l12 12"/>',
+    check: '<path d="M20 6 9 17l-5-5"/>',
+    chevD: '<path d="m6 9 6 6 6-6"/>',
+    chevR: '<path d="m9 18 6-6-6-6"/>',
+    sort: '<path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/>',
+    circleCheck: '<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>',
+    search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+    panel: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/>',
+    pen: '<path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.4 2.6a2 2 0 1 1 3 3L12 15l-4 1 1-4Z"/>',
+    alert: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+    dots: '<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>',
+    file: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/>',
+    copy: '<rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
+    external: '<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h3"/>',
+    power: '<path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/>',
+    tag: '<path d="M12.6 2.6A2 2 0 0 0 11.2 2H4a2 2 0 0 0-2 2v7.2a2 2 0 0 0 .6 1.4l8.7 8.7a2.4 2.4 0 0 0 3.4 0l6.6-6.6a2.4 2.4 0 0 0 0-3.4z"/><circle cx="7.5" cy="7.5" r=".5" fill="currentColor"/>',
+    spinner: '<path d="M21 12a9 9 0 1 1-6.2-8.6"/>',
+    history: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/>',
+    diff: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M9 11h6M12 8v6M9 17h6"/>',
+    undo: '<path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/>',
+    list: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
+    rows: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18M3 15h18"/>',
+    skill: '<path d="M21.42 10.92a1 1 0 0 0-.02-1.84L12.83 5.18a2 2 0 0 0-1.66 0L2.6 9.08a1 1 0 0 0 0 1.83l8.57 3.91a2 2 0 0 0 1.66 0z"/><path d="M22 10v6"/><path d="M6 12.5V16a6 3 0 0 0 12 0v-3.5"/>',
+    agent: '<circle cx="10" cy="7" r="4"/><path d="M10.3 15H7a4 4 0 0 0-4 4v2"/><circle cx="18" cy="18" r="3"/><path d="m21.7 19.4-.9-.3M15.2 16.9l-.9-.3M16.6 21.7l.3-.9M19.1 15.2l.3-.9M19.6 21.7l-.4-1M16.8 15.3l-.4-1M14.3 19.6l1-.4M20.7 16.8l1-.4"/>',
+    cmd: '<path d="M15 6v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3"/>',
+    instr: '<path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/>'
+  };
+  var H = {
+    claude: { svg: '<path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4"/>', color: '#D97757', name: 'Claude Code' },
+    codex: { svg: '<circle cx="12" cy="12" r="8.5"/><path d="M8.5 10.5 11 12l-2.5 1.5M12.5 14.5h3"/>', name: 'Codex' },
+    cursor: { svg: '<path d="M12 2 3 7v10l9 5 9-5V7z"/><path d="M12 22V12L3 7M12 12l9-5"/>', name: 'Cursor' },
+    opencode: { svg: '<rect x="6" y="4" width="12" height="16"/><rect x="9.5" y="8" width="5" height="8"/>', name: 'OpenCode' },
+    deepseek: { svg: '<path d="M3 12c3-5 10-6 15-2l3-2-1 4c-2 5-9 7-14 4"/><circle cx="15" cy="10" r=".8" fill="currentColor"/>', color: '#4D6BFE', name: 'DeepSeek' },
+    pi: { svg: '<path d="M5 6h14M9 6v13M15 6v10q0 3 3 3"/>', name: 'Pi' },
+    gemini: { letter: 'G', name: 'Gemini CLI' },
+    copilot: { letter: 'C', name: 'GitHub Copilot' },
+    windsurf: { letter: 'W', name: 'Windsurf' },
+    hermes: { letter: 'H', name: 'Hermes' }
+  };
+
+  var SIDE = {
+    library: { on: 'all' },
+    'library-tags': { on: 'all', tags: true },
+    tag: { on: 'review', tags: true },
+    'settings-harnesses': { settings: 'Harnesses' },
+    'settings-about': { settings: 'About' }
+  };
+  function nav(icon, label, on, trail) { return '<div class="nav' + (on ? ' on' : '') + '"><span data-i="' + icon + '"></span>' + label + (trail ? '<span class="trail">' + trail + '</span>' : '') + '</div>'; }
+  document.querySelectorAll('[data-side]').forEach(function (el) {
+    var s = SIDE[el.getAttribute('data-side')];
+    var h = '<div class="lights"><i></i><i></i><i></i><span class="navs">' + (s.settings ? '<span data-i="arrowL"></span><span data-i="arrowR"></span>' : '<span data-i="panel"></span><span data-i="arrowL"></span><span data-i="arrowR"></span><span data-i="pen"></span><span data-i="search"></span>') + '</span></div><div class="items">';
+    if (s.settings) {
+      h += nav('arrowL', 'Back to Library') + '<div class="lbl">Settings</div>';
+      [['gear', 'General'], ['network', 'Harnesses'], ['terminal', 'Agent access'], ['flask', 'Evals'], ['globe', 'Sources'], ['palette', 'Appearance'], ['user', 'Account'], ['info', 'About']].forEach(function (n) { h += nav(n[0], n[1], s.settings === n[1]); });
+      h += '</div>';
+    } else {
+      h += nav('grid', 'All resources', s.on === 'all') + nav('message', 'Prompts') + nav('folder', 'Contexts') + nav('globe', 'Discover') + '<div class="lbl">Projects</div>' + nav('folder', 'comfy-app') + nav('plus', 'Add project');
+      if (s.tags) {
+        h += '<div class="lbl" style="position:relative">Tags' + (s.on === 'review' ? '<span class="pin" style="right:-4px;top:4px">1</span>' : '') + '</div>' + nav('tag', 'code', false, '2') + nav('tag', 'review', s.on === 'review', '4') + nav('tag', 'writing', false, '3');
+      }
+      h += '<div class="rule"></div>' + nav('chart', 'Usage') + nav('flask', 'Evals') + '</div>';
+    }
+    h += '<div class="foot"><span data-i="gear"></span><span data-i="help"></span></div>';
+    el.innerHTML = h;
+  });
+
+  var R = {
+    api: ['skill', 'API Design', 'Review an HTTP or library API for consistency and evolution.'],
+    code: ['skill', 'Code Review', 'Review a change for correctness, clarity, and missing tests.'],
+    commit: ['skill', 'Commit Message', 'Write a focused commit message from a staged diff.'],
+    docs: ['agent', 'Docs Writer', 'Drafts and edits developer documentation.'],
+    lint: ['cmd', 'Fix Lint', 'Fix the lint findings reported for the current change.'],
+    conv: ['instr', 'Project Conventions', 'Conventions every agent follows in this repository.'],
+    rel: ['skill', 'Release Notes', 'Summarize merged changes into customer-facing release notes.'],
+    sec: ['agent', 'Security Auditor', 'Audits a change for common security mistakes.'],
+    sql: ['skill', 'SQL Review', 'Check SQL migrations and queries for safety and performance.'],
+    diff: ['cmd', 'Summarize Diff', 'Summarize the current diff in five bullet points.'],
+    test: ['skill', 'Test Plan', 'Turn a feature description into a prioritized test plan.']
+  };
+  var CHK = '<span class="cb on"><span data-i="check" data-size="11"></span></span>';
+  var TB = {
+    narrow: function () { return '<span class="tbb"><span data-i="plus" data-size="14"></span>Filters</span><span class="sp"></span><span data-i="search"></span><span class="tbb"><span data-i="sort" data-size="13"></span>Name</span><span data-i="circleCheck"></span>'; },
+    wide: function (s) { return '<span class="cnt">' + s.count + '</span><span class="tbb' + (s.filtersOn ? ' on' : '') + '" style="position:relative"><span data-i="plus" data-size="14"></span>Filters' + (s.filtersPin ? '<span class="pin" style="right:-12px;top:-6px">' + s.filtersPin + '</span>' : '') + '</span><span class="sp"></span><span class="srch"><span data-i="search" data-size="14"></span>Search resources</span><span class="tbb"><span data-i="sort" data-size="13"></span>Name</span><span class="tbb">Select</span><span class="tbb on"><span data-i="list"></span></span><span class="tbb"><span data-i="rows"></span></span><span class="tbb"><span data-i="grid"></span></span>'; },
+    select: function (s) { return '<span>' + s.sel + ' selected · Select all 11</span><span class="sp"></span><span class="btn on">Tag<span class="pin" style="right:-9px;top:-9px">1</span></span><span class="btn">Turn off<span class="pin" style="right:-9px;top:-9px">3</span></span><span class="btn danger">Delete ' + s.sel + ' resources</span><span class="btn">Done</span>'; }
+  };
+  var LISTS = {
+    l1: { tb: 'narrow', rows: [{ r: 'api' }, { r: 'code', cur: 1 }, { r: 'commit' }, { r: 'docs' }, { r: 'lint' }, { r: 'conv' }, { r: 'rel' }, { r: 'sec' }, { r: 'sql' }] },
+    l2: { tb: 'narrow', rows: [{ r: 'api' }, { r: 'code', cur: 1, ex: 'Not in Cursor' }, { r: 'commit' }, { r: 'docs' }, { r: 'lint' }, { r: 'conv' }, { r: 'rel' }, { r: 'sec' }, { r: 'sql' }] },
+    l3: { tb: 'wide', count: '11 resources', filtersPin: 3, rows: [{ r: 'api' }, { r: 'code', ex: 'Only in Claude Code, Codex and OpenCode', pin: [1, 'left:-9px;top:14px'] }, { r: 'commit' }, { r: 'docs', off: 1, ex: 'Off', pin: [2, 'left:-9px;top:14px'] }, { r: 'lint' }, { r: 'conv' }, { r: 'rel', ex: 'Not in Pi' }, { r: 'sec' }, { r: 'sql' }, { r: 'diff' }] },
+    l4: { tb: 'select', sel: 3, rows: [{ r: 'api', chk: 1 }, { r: 'code', chk: 1 }, { r: 'commit' }, { r: 'docs' }, { r: 'lint' }, { r: 'conv' }, { r: 'rel' }, { r: 'sec', chk: 1 }, { r: 'sql' }, { r: 'diff' }] },
+    l5: { tb: 'wide', count: '4 resources', head: '<div class="ph"><div class="t"><span data-i="tag"></span>review<span class="sp"></span><span data-i="dots"></span></div><span class="m"><span style="position:relative">4 resources · about 520 tokens at the start of every session<span class="pin" style="right:-26px;top:1px">2</span></span></span><div class="c" style="position:relative"><span class="btn">Turn off these 4</span><span class="pin" style="left:128px;top:4px">3</span></div></div>', rows: [{ r: 'api' }, { r: 'code' }, { r: 'sec' }, { r: 'sql' }] },
+    l6: { tb: 'narrow', rows: [{ r: 'api' }, { r: 'code', cur: 1, ex: 'Updated today' }, { r: 'commit' }, { r: 'docs' }, { r: 'lint' }, { r: 'conv' }, { r: 'rel' }, { r: 'sec' }, { r: 'sql' }, { r: 'diff' }, { r: 'test' }] },
+    l7: { tb: 'narrow', rows: [{ r: 'api' }, { r: 'code', cur: 1, ex: 'Changed in Claude Code', warn: 1, pin: [3, 'left:-9px;top:14px'] }, { r: 'commit' }, { r: 'docs' }, { r: 'lint' }, { r: 'conv' }, { r: 'rel' }, { r: 'sec' }, { r: 'sql' }] },
+    plain: { tb: 'wide', count: '11 resources', rows: [{ r: 'api' }, { r: 'code' }, { r: 'commit' }, { r: 'docs' }, { r: 'lint' }, { r: 'conv' }, { r: 'rel' }, { r: 'sec' }, { r: 'sql' }] }
+  };
+  document.querySelectorAll('[data-list]').forEach(function (el) {
+    var s = LISTS[el.getAttribute('data-list')];
+    var h = '<div class="ltb">' + TB[s.tb](s) + '</div>' + (s.head || '');
+    s.rows.forEach(function (o) {
+      var r = R[o.r], cls = 'lr' + (o.cur || o.chk ? ' cur' : '') + (o.off ? ' off' : '');
+      var ds = o.ex ? '<span class="ex' + (o.warn ? ' warn' : '') + '">' + o.ex + '</span> · ' + r[2] : r[2];
+      h += '<div class="' + cls + '">' + (s.tb === 'select' ? (o.chk ? CHK : '<span class="cb"></span>') : '') + '<span class="k" data-i="' + r[0] + '"></span><div class="tx"><div class="nm">' + r[1] + '</div><div class="ds">' + ds + '</div></div>' + (o.pin ? '<span class="pin" style="' + o.pin[1] + '">' + o.pin[0] + '</span>' : '') + '</div>';
+    });
+    el.innerHTML = h;
+  });
+
+  document.querySelectorAll('[data-h]').forEach(function (el) {
+    var m = H[el.getAttribute('data-h')], lg = el.hasAttribute('data-lg');
+    el.className = 'hm' + (lg ? ' lg' : '');
+    el.setAttribute('aria-hidden', 'true');
+    el.title = m.name;
+    if (m.color) el.style.color = m.color;
+    el.innerHTML = m.letter ? m.letter : '<svg viewBox="0 0 24 24" width="' + (lg ? 18 : 14) + '" height="' + (lg ? 18 : 14) + '" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">' + m.svg + '</svg>';
+  });
+  document.querySelectorAll('[data-i]').forEach(function (el) {
+    var s = el.getAttribute('data-size') || 16;
+    el.classList.add('ic');
+    el.innerHTML = '<svg viewBox="0 0 24 24" width="' + s + '" height="' + s + '" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + I[el.getAttribute('data-i')] + '</svg>';
+  });
+  document.querySelectorAll('.fox').forEach(function (el) { el.innerHTML = FOX; el.style.display = 'inline-block'; });
+
+  var root = document.documentElement, items = document.querySelectorAll('#themeSeg [data-t]');
+  function apply(t) {
+    if (t === 'auto') root.removeAttribute('data-theme'); else root.setAttribute('data-theme', t);
+    items.forEach(function (el) { var on = el.getAttribute('data-t') === t; el.classList.toggle('on', on); el.setAttribute('aria-checked', on ? 'true' : 'false'); el.tabIndex = on ? 0 : -1; });
+    try { localStorage.setItem('kitling-wire-theme', t); } catch (e) {}
+  }
+  var saved = 'auto'; try { saved = localStorage.getItem('kitling-wire-theme') || 'auto'; } catch (e) {}
+  apply(saved);
+  items.forEach(function (el, i) {
+    el.addEventListener('click', function () { apply(el.getAttribute('data-t')); });
+    el.addEventListener('keydown', function (e) {
+      var n = null;
+      if (e.key === 'ArrowRight' || e.key === 'ArrowDown') n = items[(i + 1) % items.length];
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') n = items[(i + items.length - 1) % items.length];
+      if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); apply(el.getAttribute('data-t')); }
+      if (n) { e.preventDefault(); apply(n.getAttribute('data-t')); n.focus(); }
+    });
+  });
+})();
+</script>
+</body>
+</html>

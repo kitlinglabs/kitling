@@ -193,6 +193,7 @@ fn source(id: &str, harness: HarnessId, logical: &Path, physical: &Path) -> Nati
         status: SourceStatus::InSync,
         ownership: domain::resource::SourceOwnership::Uncommitted,
         approved_digest: None,
+        observed_digest: None,
     }
 }
 

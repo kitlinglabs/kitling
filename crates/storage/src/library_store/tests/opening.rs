@@ -79,16 +79,15 @@ fn rejects_an_unsupported_index_schema_version() -> Result<(), Box<dyn std::erro
     };
     assert!(matches!(
         &error,
-        LibraryError::Invalid(message)
-            if message.contains("999") && message.contains("newer version of Kitling")
-                && !message.contains("recreate")
+        LibraryError::NewerVersion { version: 999 }
     ));
+    assert!(error.to_string().contains("newer version of Kitling"));
     let Err(projection_error) = LibraryStore::open_projection(root.path()) else {
         return Err("unsupported projection schema must fail closed".into());
     };
     assert!(matches!(
         &projection_error,
-        LibraryError::Invalid(message) if message.contains("newer version of Kitling")
+        LibraryError::NewerVersion { version: 999 }
     ));
 
     let connection = Connection::open(root.path().join(DATABASE_FILE))?;
@@ -238,7 +237,14 @@ fn unsupported_index_version_is_rejected_before_schema_creation()
         let Err(error) = LibraryStore::open(root.path()) else {
             return Err(format!("schema {version} must fail").into());
         };
-        assert!(matches!(error, LibraryError::Invalid(message) if message.contains(version)));
+        assert!(
+            error.to_string().contains(version),
+            "schema {version} is named in {error}"
+        );
+        assert!(matches!(
+            error,
+            LibraryError::Invalid(_) | LibraryError::NewerVersion { .. }
+        ));
         let connection = Connection::open(root.path().join(DATABASE_FILE))?;
         let marker = connection.query_row(
             "SELECT value FROM workspace_meta WHERE key = 'schema_version'",

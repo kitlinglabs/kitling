@@ -1,5 +1,4 @@
-//! The setup page as its own GPUI view over [`SetupRoute`], or the Library error page in its
-//! place while the Library cannot be opened.
+//! The setup page as its own GPUI view over [`SetupRoute`].
 //!
 //! Setup is four steps, one question each: which harnesses share the Library, the plugin name
 //! Claude Code shows, optionally the command-line tool and agent connections, then the Library
@@ -9,7 +8,6 @@
 use crate::actions::{ContinueSetup, SkipSetup};
 use crate::features::harness_icons::icon as harness_icon;
 use crate::features::harness_install::install_link;
-use crate::features::library_error_page::LibraryErrorPage;
 use crate::features::library_file::{LibraryFileView, Placement as LibraryFilePlacement};
 use crate::routes::library::harness_plugins::QueueSummary;
 use crate::routes::library::library_session_controller::LibrarySessionController;
@@ -52,7 +50,7 @@ const LOGO_PATH: &str = "brand/kitling-avatar.png";
 /// Edge of the square the fox art is drawn in, beside the last step's heading.
 const FOX_SIZE: f32 = 88.;
 /// The widest the steps' content grows in a large window.
-const CONTENT_MAX_WIDTH: f32 = 960.;
+pub(crate) const CONTENT_MAX_WIDTH: f32 = 960.;
 /// The widest the no-harness install list grows, so each link stays near its harness's name.
 const INSTALL_LIST_MAX_WIDTH: f32 = 560.;
 const HARNESSES_PLACE: &str = "Settings → Harnesses";
@@ -143,13 +141,11 @@ fn plugin_preview(typed: &str, last_plain: Option<&str>, in_use: &str) -> Plugin
     )
 }
 
-/// Renders Setup from the observed [`SetupRoute`]. It observes the Library session for the
-/// Library error page, and the harness detection for the tools step.
+/// Renders Setup from the observed [`SetupRoute`]. It observes the Library session and the
+/// harness detection for the tools step.
 pub(crate) struct SetupView {
     route: Entity<SetupRoute>,
     library: Entity<LibrarySessionController>,
-    /// Read for the root focus handle the error page dispatches through.
-    shell_state: Entity<ShellState>,
     agents: Entity<SetupAgentsView>,
     sources: Entity<SetupSourcesView>,
     /// "Import a Library file", for starting from another Mac's Library on a first run.
@@ -185,14 +181,14 @@ impl EventEmitter<SetupEvent> for SetupView {}
 impl SetupView {
     pub(crate) fn new(
         library: Entity<LibrarySessionController>,
-        shell_state: Entity<ShellState>,
+        shell_state: &Entity<ShellState>,
         catalog: &engine::harness_catalog::HarnessCatalog,
         cx: &mut Context<Self>,
     ) -> Self {
         let route = library.read(cx).setup_route().clone();
         let mut subscriptions = vec![
             cx.observe(&route, |_, _, cx| cx.notify()),
-            // The Library error page follows the session's open.
+            // The steps follow the session's open and status.
             cx.observe(&library, |_, _, cx| cx.notify()),
         ];
         if let Some(supervisor) = cx.try_global::<desktop_app::supervisor::ApplicationSupervisor>()
@@ -209,7 +205,7 @@ impl SetupView {
         let plugins = library.read(cx).harness_plugins().clone();
         subscriptions.push(cx.observe(&plugins, |_, _, cx| cx.notify()));
         let mut shown = shell_state.read(cx).route() == Route::Setup;
-        subscriptions.push(cx.observe(&shell_state, move |view, shell_state, cx| {
+        subscriptions.push(cx.observe(shell_state, move |view, shell_state, cx| {
             let now_shown = shell_state.read(cx).route() == Route::Setup;
             if now_shown && !shown {
                 view.read_plugin_name(cx);
@@ -226,7 +222,6 @@ impl SetupView {
         let mut view = Self {
             route,
             library,
-            shell_state,
             agents,
             sources,
             library_file,
@@ -1109,10 +1104,6 @@ fn plugin_preview_row(preview: &PluginPreview, cx: &App) -> AnyElement {
 
 impl Render for SetupView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.library.read(cx).library_open_failed() {
-            return LibraryErrorPage::new(self.shell_state.read(cx).root_focus().clone())
-                .into_any_element();
-        }
         let step = self.step(cx);
         if !matches!(
             step,
@@ -1203,7 +1194,7 @@ const fn saved_note(step: SetupStep) -> Option<&'static str> {
 }
 
 /// The Kitling logo and name at the top of every step.
-fn brand_row(cx: &App) -> impl IntoElement {
+pub(crate) fn brand_row(cx: &App) -> impl IntoElement {
     h_flex()
         .gap_2p5()
         .items_center()

@@ -20,7 +20,7 @@ gpui::actions!(
         CloseTry,
         CloseDiscoverDetail,
         ShowSettings,
-        ChooseLibrary,
+        StartNewLibrary,
         ShowSetup,
         SkipSetup,
         ContinueSetup,

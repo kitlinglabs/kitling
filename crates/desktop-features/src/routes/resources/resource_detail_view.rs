@@ -22,8 +22,8 @@ use crate::routes::resources::resource_presenters::{
     TakenFileChoice, delivery_exception, display_home, follow_banner, has_duplicate_leading_title,
     installation_facts, override_file_lines, plugin_lines, render_resource_edit_status,
     resource_detail_not_installed_anywhere, take_over_all_copies, taken_copy_holders,
-    taken_copy_lines, taken_copy_mutations, taken_copy_reasons, taken_file_lines,
-    taken_file_mutation,
+    taken_copy_lines, taken_copy_mutations, taken_copy_reasons, taken_copy_targets,
+    taken_copy_use_labels, taken_file_lines, taken_file_mutation,
 };
 use crate::routes::resources::selection::Selection;
 use crate::routes::resources::version_history::VersionHistory;
@@ -128,8 +128,9 @@ pub(crate) enum ResourceDetailEvent {
     /// stop sending this Instruction there), by the line's position among the detail's taken
     /// files.
     TakenFile(usize, TakenFileChoice),
-    /// One of the user's own copies: Use Kitling's version (`Replace`) or Keep theirs (`Keep`),
-    /// by the line's position among the detail's taken copies.
+    /// One of the user's own copies: Use <Harness>'s version (`UseCopy`), Use Kitling's version
+    /// (`Replace`) or Keep theirs (`Keep`), by the line's position among the detail's taken
+    /// copies.
     TakenCopy(usize, TakenFileChoice),
     /// "Take over these copies (N)": Use Kitling's version for every taken copy.
     TakeOverAllCopies,
@@ -200,15 +201,20 @@ impl DetailDerivations {
                 lines: taken_copy_lines(detail)
                     .into_iter()
                     .zip(taken_copy_reasons(detail))
+                    .zip(taken_copy_use_labels(detail))
                     .zip(taken_copy_holders(detail))
-                    .map(|((text, reason), holder)| facts::TakenCopyLine {
-                        text: text.into(),
-                        reason: reason.map(SharedString::from),
-                        held_by_other: holder.is_some(),
-                    })
+                    .map(
+                        |(((text, reason), use_copy), holder)| facts::TakenCopyLine {
+                            text: text.into(),
+                            reason: reason.map(SharedString::from),
+                            use_copy: use_copy.map(SharedString::from),
+                            held_by_other: holder.is_some(),
+                        },
+                    )
                     .collect(),
                 take_over_all: take_over_all_copies(detail)
                     .map(|(label, _)| SharedString::from(label)),
+                targets: taken_copy_targets(detail).into(),
             },
             override_files: shared(override_file_lines(detail)),
         };
@@ -475,7 +481,7 @@ impl ResourceDetailView {
             ),
             declined_permissions: !detail.declined_permissions.is_empty(),
             excluded_targets: derived.excluded_targets,
-            exception: delivery_exception(&detail, head_origin, &lines),
+            exception: delivery_exception(&detail, head_origin),
             plugin_lines: lines,
             taken_files: derived.taken_files,
             taken_copies: derived.taken_copies,
@@ -1180,8 +1186,8 @@ impl super::ResourceRoute {
         });
     }
 
-    /// Submits Use Kitling's version or Keep theirs for the `index`th taken copy. The line goes
-    /// once the Library's next detail no longer lists the copy.
+    /// Submits Use <Harness>'s version, Use Kitling's version, or Keep theirs for the `index`th
+    /// taken copy. The line goes once the Library's next detail no longer lists the copy.
     fn choose_for_taken_copy(
         &self,
         index: usize,

@@ -132,14 +132,18 @@ pub enum LibraryErrorCause<'a> {
     Registration(&'a SupervisorError),
 }
 
-/// Whether a registration failure keeps the Library from showing at all: it cannot be opened,
-/// owned or watched. Registration is the only open, so such a Library shows the error page.
+/// Whether a registration failure keeps the Library from showing at all.
+///
+/// It cannot be opened, owned or watched, a newer Kitling has used it, or it sits in a synced
+/// folder. Registration is the only open, so such a Library shows the error page.
 #[must_use]
 pub const fn blocks_the_library(error: &SupervisorError) -> bool {
     matches!(
         error,
         SupervisorError::LibraryUnavailable(_)
             | SupervisorError::LibraryInUse(_)
+            | SupervisorError::NewerLibrary(_)
+            | SupervisorError::SyncedFolder(_)
             | SupervisorError::CopiedLibrary { .. }
             | SupervisorError::WatchUnavailable(_)
     )
@@ -219,6 +223,12 @@ impl LibraryOpen {
     #[must_use]
     pub const fn has_first_page(&self) -> bool {
         matches!(self.0, OpenPhase::Attached | OpenPhase::Unusable)
+    }
+
+    /// Whether a registration is in flight and has not answered yet.
+    #[must_use]
+    pub const fn is_registering(&self) -> bool {
+        matches!(self.0, OpenPhase::Registering)
     }
 
     /// Whether the last registration failed.

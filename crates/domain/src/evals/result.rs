@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::canonical_json::CanonicalValue;
 use crate::digest::sha256_hex;
 use crate::errors::ValidationError;
-use crate::eval_suite::{CaseId, SuiteDigest};
+use crate::eval_suite::{CaseId, EvalEffort, SuiteDigest};
 use crate::harness::HarnessId;
 use crate::identifiers::RevisionId;
 
@@ -280,6 +280,10 @@ pub struct EvalResultV1 {
     pub harness: HarnessId,
     pub harness_version: String,
     pub model: String,
+    /// The effort the trials were asked to run at; `None` (the harness's default) is left out of
+    /// the JSON and the canonical encoding, so records without one keep their id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<EvalEffort>,
     pub kitling_version: String,
     pub cases: BTreeMap<CaseId, CaseCounts>,
     pub input_tokens: u64,
@@ -312,7 +316,7 @@ impl EvalResultV1 {
                 ("path", CanonicalValue::string(path.clone())),
             ]),
         };
-        CanonicalValue::object([
+        let mut encoding = CanonicalValue::object([
             ("schema", CanonicalValue::string(Self::SCHEMA)),
             (
                 "revisionId",
@@ -357,7 +361,11 @@ impl EvalResultV1 {
             ("outputTokens", CanonicalValue::Integer(self.output_tokens)),
             ("ranAt", CanonicalValue::string(self.ran_at.clone())),
             ("provenance", provenance),
-        ])
+        ]);
+        if let (Some(effort), CanonicalValue::Object(fields)) = (&self.effort, &mut encoding) {
+            fields.insert("effort".to_owned(), CanonicalValue::string(effort.as_str()));
+        }
+        encoding
     }
 
     /// Reads a record written by [`Self::canonical`] or `serde_json`, refusing unknown fields.
@@ -407,6 +415,7 @@ mod tests {
             harness: HarnessId::ClaudeCode,
             harness_version: "2.1.330".to_owned(),
             model: "haiku".to_owned(),
+            effort: None,
             kitling_version: "0.1.0".to_owned(),
             cases,
             input_tokens: 10,

@@ -273,6 +273,7 @@ fn clearing_source_delivery_digest_keeps_resource_and_source_authority_in_sync()
         status: SourceStatus::InSync,
         ownership: domain::resource::SourceOwnership::Uncommitted,
         approved_digest: None,
+        observed_digest: None,
     };
     resource.replace_sources(vec![source.clone()])?;
     store.publish_authoritative_snapshot(&snapshot, "source-delivery-recorded")?;

@@ -279,21 +279,21 @@ pub(crate) fn resource_locations(facts: &[InstallationFact]) -> Vec<ResourceLoca
 
 /// The disclosure label for the locations list: "1 location" or "5 locations", with the place
 /// when every copy shares one.
-/// How many files need attention that no line already names: an edited copy at a provided
-/// Target is named on its plugin line, and the exception line names the copies its own state
-/// describes in its harness. The strip shows the rest as "N need attention".
+/// How many files need attention that no line already names: an edited copy at a user Target
+/// is named on its taken copy line (`taken_targets`, the Targets those lines name), and the
+/// exception line names the copies its own state describes in its harness. The strip shows the
+/// rest as "N need attention".
 pub(crate) fn unnamed_attention(
     facts: &[InstallationFact],
-    plugin_lines: &[PluginLine],
+    taken_targets: &[String],
     exception: Option<&DeliveryException>,
 ) -> usize {
     let named = |fact: &InstallationFact| {
-        let on_plugin_line = fact.target_id.as_deref().is_some_and(|target_id| {
-            plugin_lines
-                .iter()
-                .any(|line| line.state == PluginLineState::Edited && line.target_id == target_id)
-        });
-        on_plugin_line || exception.is_some_and(|exception| exception_names(exception, fact))
+        let on_taken_line = fact
+            .target_id
+            .as_deref()
+            .is_some_and(|target_id| taken_targets.iter().any(|taken| taken == target_id));
+        on_taken_line || exception.is_some_and(|exception| exception_names(exception, fact))
     };
     let locations = resource_locations(facts);
     locations
@@ -315,19 +315,14 @@ pub(crate) fn unnamed_attention(
 
 /// Whether the exception line describes `fact`: a copy in its harness in the state it names.
 fn exception_names(exception: &DeliveryException, fact: &InstallationFact) -> bool {
-    let changed = installation_status_label(InstallationStatus::Modified);
-    let (harness, statuses): (_, &[&str]) = match exception {
-        DeliveryException::OwnEdits(harness) => (*harness, &[changed]),
-        DeliveryException::NotYet(harness) => (
-            *harness,
-            &[
-                installation_status_label(InstallationStatus::Outdated),
-                installation_status_label(InstallationStatus::Blocked),
-            ],
-        ),
-        DeliveryException::ChangedOutside { .. } => return false,
+    let DeliveryException::NotYet(harness) = exception else {
+        return false;
     };
-    fact.harness == harness && fact.status.is_some_and(|status| statuses.contains(&status))
+    let statuses = [
+        installation_status_label(InstallationStatus::Outdated),
+        installation_status_label(InstallationStatus::Blocked),
+    ];
+    fact.harness == *harness && fact.status.is_some_and(|status| statuses.contains(&status))
 }
 
 pub(crate) fn resource_locations_label(locations: &[ResourceLocation]) -> String {
@@ -369,11 +364,9 @@ pub(crate) const fn harness_resource_status_label(
 }
 
 /// The one line the inspector shows when a Harness did not get the current version as it is.
-/// A normal, delivered save shows none.
+/// A normal, delivered save shows none. An edited copy is not one: it is a taken copy line.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum DeliveryException {
-    /// The Harness's copy was edited outside Kitling and differs from the current version.
-    OwnEdits(domain::harness::HarnessId),
     /// The Harness does not have the current version yet: delivery is pending, paused, or was
     /// blocked.
     NotYet(domain::harness::HarnessId),
@@ -386,39 +379,20 @@ pub(crate) enum DeliveryException {
 }
 
 /// The exception for `detail`, if any. `head_origin` is where the current version came from,
-/// whether it is the Resource's first version, and how long ago it was made. Edited copies come
-/// first, then copies that are only behind, then an adopted outside edit. A first
-/// version came into Kitling, so it is never an outside change, whatever its origin.
+/// whether it is the Resource's first version, and how long ago it was made. Copies that are
+/// behind come first, then an adopted outside edit. A first version came into Kitling, so it
+/// is never an outside change, whatever its origin.
 pub(crate) fn delivery_exception(
     detail: &engine::read_models::ResourceDetail,
     head_origin: Option<(&domain::revision::RevisionOrigin, bool, Option<String>)>,
-    plugin_lines: &[PluginLine],
 ) -> Option<DeliveryException> {
-    // A copy whose harness loads the Resource from a plugin is not Kitling's to keep current,
-    // unless the user edited it; an edited one says so on its own plugin line ("Has its own
-    // edits · Review"), so the strip names only the copies no plugin line shows.
-    let receipts = detail
-        .installation_receipts
-        .iter()
-        .filter(|receipt| {
-            !detail.copy_superseded_by_plugin(receipt)
-                && !plugin_lines.iter().any(|line| {
-                    line.state == PluginLineState::Edited
-                        && line.target_id == receipt.target_id.as_str()
-                })
-        })
-        .collect::<Vec<_>>();
-    if let Some(receipt) = receipts
-        .iter()
-        .find(|receipt| receipt.status == InstallationStatus::Modified)
-    {
-        return Some(DeliveryException::OwnEdits(receipt.harness));
-    }
-    if let Some(receipt) = receipts.iter().find(|receipt| {
-        matches!(
-            receipt.status,
-            InstallationStatus::Outdated | InstallationStatus::Blocked
-        )
+    // A copy whose harness loads the Resource from a plugin is not Kitling's to keep current.
+    if let Some(receipt) = detail.installation_receipts.iter().find(|receipt| {
+        !detail.copy_superseded_by_plugin(receipt)
+            && matches!(
+                receipt.status,
+                InstallationStatus::Outdated | InstallationStatus::Blocked
+            )
     }) {
         return Some(DeliveryException::NotYet(receipt.harness));
     }
@@ -469,10 +443,6 @@ pub(crate) fn delivery_exception_copy(
 ) -> (String, Option<&'static str>) {
     let name = |harness| runtime::harness_catalog::display_name(harness);
     match exception {
-        DeliveryException::OwnEdits(harness) => (
-            format!("{} has its own edits", name(*harness)),
-            Some("Review"),
-        ),
         DeliveryException::NotYet(harness) => (format!("Not in {} yet", name(*harness)), None),
         DeliveryException::ChangedOutside { harness, when } => {
             let place = harness.map_or_else(
@@ -490,6 +460,9 @@ pub(crate) fn delivery_exception_copy(
 /// What the user chose for a taken instruction file or one of their own copies.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum TakenFileChoice {
+    /// Make the user's own copy the Library's version (Use Cursor's version); the version it
+    /// replaces stays in the history. Offered for a taken copy only, never an instruction file.
+    UseCopy,
     /// Write Kitling's version there (Replace, Use Kitling's version); what was there stays in
     /// the Library.
     Replace,
@@ -554,6 +527,7 @@ pub(crate) fn taken_file_mutation(
     let resource_id = detail.resource.id.clone();
     let target_id = taken.target_id.clone();
     Some(match choice {
+        TakenFileChoice::UseCopy => return None,
         TakenFileChoice::Replace => engine::mutations::LibraryMutation::ReplaceInstructionFile {
             resource_id,
             target_id,
@@ -565,12 +539,46 @@ pub(crate) fn taken_file_mutation(
     })
 }
 
+/// The action that makes the user's own copy the Library's version where several harnesses
+/// read it; where one does, it names that harness ([`use_copy_label`]).
+pub(crate) const USE_THEIR_VERSION: &str = "Use their version";
 /// The action that writes Kitling's version over one of the user's own copies.
 pub(crate) const USE_KITLINGS_VERSION: &str = "Use Kitling's version";
 /// The action that leaves the user's own copy as it is.
 pub(crate) const KEEP_THEIRS: &str = "Keep theirs";
 /// The action that opens the other Resource whose copy already uses this one's name.
 pub(crate) const OPEN_OTHER_RESOURCE: &str = "Open";
+
+/// "Use Cursor's version" for a copy one harness reads, [`USE_THEIR_VERSION`] for one several
+/// harnesses read.
+pub(crate) fn use_copy_label(harnesses: &[&str]) -> String {
+    match harnesses {
+        [one] => format!("Use {one}'s version"),
+        _ => USE_THEIR_VERSION.to_owned(),
+    }
+}
+
+/// The harnesses that read `copy`, each once, in the detail's Target order.
+fn copy_harnesses(
+    detail: &engine::read_models::ResourceDetail,
+    copy: &engine::read_models::TakenCopy,
+) -> Vec<&'static str> {
+    copy.target_ids
+        .iter()
+        .filter_map(|id| {
+            detail
+                .targets
+                .iter()
+                .find(|target| target.id.as_str() == id)
+                .map(|target| runtime::harness_catalog::display_name(target.harness))
+        })
+        .fold(Vec::new(), |mut names, name| {
+            if !names.contains(&name) {
+                names.push(name);
+            }
+            names
+        })
+}
 
 /// "Claude Code has its own copy": one line for each of the user's own copies automatic
 /// delivery leaves alone, naming the harnesses that read it, in the detail's order; "Couldn't
@@ -582,22 +590,7 @@ pub(crate) fn taken_copy_lines(detail: &engine::read_models::ResourceDetail) -> 
         .taken_copies
         .iter()
         .map(|copy| {
-            let names = copy
-                .target_ids
-                .iter()
-                .filter_map(|id| {
-                    detail
-                        .targets
-                        .iter()
-                        .find(|target| target.id.as_str() == id)
-                        .map(|target| runtime::harness_catalog::display_name(target.harness))
-                })
-                .fold(Vec::<&str>::new(), |mut names, name| {
-                    if !names.contains(&name) {
-                        names.push(name);
-                    }
-                    names
-                });
+            let names = copy_harnesses(detail, copy);
             let harnesses = match names.as_slice() {
                 [] => "An AI harness".to_owned(),
                 [one] => (*one).to_owned(),
@@ -657,9 +650,59 @@ fn copy_holder(copy: &engine::read_models::TakenCopy) -> Option<domain::identifi
     }
 }
 
-/// What the `index`th taken copy line's `choice` submits, if that line is still there: Use
-/// Kitling's version takes the copy over at every Target that reads it (never another
-/// Resource's copy), and Keep theirs stops sending the Resource to each of those Targets.
+/// The label of each taken copy's Use <Harness>'s version, in [`taken_copy_lines`]'s order;
+/// `None` where the Library would refuse it ([`copy_can_become_version`]).
+pub(crate) fn taken_copy_use_labels(
+    detail: &engine::read_models::ResourceDetail,
+) -> Vec<Option<String>> {
+    detail
+        .taken_copies
+        .iter()
+        .map(|copy| {
+            copy_can_become_version(detail, copy)
+                .then(|| use_copy_label(&copy_harnesses(detail, copy)))
+        })
+        .collect()
+}
+
+/// The Targets the taken copy lines name, so the attention count leaves their copies out.
+pub(crate) fn taken_copy_targets(detail: &engine::read_models::ResourceDetail) -> Vec<String> {
+    detail
+        .taken_copies
+        .iter()
+        .flat_map(|copy| copy.target_ids.iter().cloned())
+        .collect()
+}
+
+/// Whether the Library can make `copy` its version: a copy of the user's own edits it can read,
+/// a tracked source's folder or a delivered copy edited in its harness. Never another
+/// Resource's copy, one Kitling could not update, or files it holds nothing about.
+fn copy_can_become_version(
+    detail: &engine::read_models::ResourceDetail,
+    copy: &engine::read_models::TakenCopy,
+) -> bool {
+    if copy.reason != engine::read_models::TakenCopyReason::OwnEdits {
+        return false;
+    }
+    let tracked = detail.resource.sources.iter().any(|source| {
+        source.status != SourceStatus::Missing
+            && (source.logical_path == copy.path || source.real_path == copy.path)
+    });
+    let edited = detail.installation_receipts.iter().any(|receipt| {
+        receipt.status == InstallationStatus::Modified
+            && receipt.artifact_root == copy.path
+            && copy
+                .target_ids
+                .iter()
+                .any(|target_id| target_id == receipt.target_id.as_str())
+    });
+    tracked || edited
+}
+
+/// What the `index`th taken copy line's `choice` submits, if that line is still there and
+/// offers it: Use <Harness>'s version makes the copy the Library's version, Use Kitling's
+/// version takes the copy over at every Target that reads it (never another Resource's copy),
+/// and Keep theirs stops sending the Resource to each of those Targets.
 pub(crate) fn taken_copy_mutations(
     detail: &engine::read_models::ResourceDetail,
     index: usize,
@@ -670,6 +713,13 @@ pub(crate) fn taken_copy_mutations(
     };
     let resource_id = detail.resource.id.clone();
     match choice {
+        TakenFileChoice::UseCopy if copy_can_become_version(detail, copy) => {
+            vec![engine::mutations::LibraryMutation::UseCopyVersion {
+                resource_id,
+                target_ids: copy.target_ids.clone(),
+            }]
+        }
+        TakenFileChoice::UseCopy => Vec::new(),
         TakenFileChoice::Replace if copy_holder(copy).is_some() => Vec::new(),
         TakenFileChoice::Replace => vec![engine::mutations::LibraryMutation::TakeOverCopies {
             resource_id,
@@ -714,14 +764,16 @@ pub(crate) fn take_over_all_copies(
     })
 }
 
-/// What a delivery choice (Use Kitling's version, Keep theirs, Take over these copies, Replace,
-/// Send) that changed nothing says: the action, then the Library's reason.
+/// What a delivery choice (Use <Harness>'s version, Use Kitling's version, Keep theirs, Take
+/// over these copies, Replace, Send) that changed nothing says: the action, then the Library's
+/// reason.
 pub(crate) fn delivery_choice_failed(
     mutation: &engine::mutations::LibraryMutation,
     reason: &str,
 ) -> String {
     use engine::mutations::LibraryMutation;
     let action = match mutation {
+        LibraryMutation::UseCopyVersion { .. } => "Couldn’t use their version",
         LibraryMutation::TakeOverCopies { .. } => "Couldn’t use Kitling’s version",
         LibraryMutation::ExcludeTarget { .. } => "Couldn’t keep their copy",
         LibraryMutation::ReplaceInstructionFile { .. } => "Couldn’t replace the file",
@@ -745,7 +797,8 @@ pub(crate) const REMOVE_COPY: &str = "Remove copy";
 pub(crate) const REMOVING_COPY: &str = "Removing";
 /// The plugin line once Kitling's copy is gone.
 pub(crate) const COPY_REMOVED: &str = "Copy removed";
-/// The plugin line when Kitling's copy there has the user's own edits.
+/// The plugin line when Kitling's copy there has the user's own edits; its taken copy line
+/// offers the choices.
 pub(crate) const COPY_EDITED: &str = "Has its own edits";
 /// Remove copy found the copy changed, shared, or no longer provided: nothing was removed.
 pub(crate) const COPY_CHANGED: &str = "Copy changed. Nothing removed.";
@@ -781,7 +834,8 @@ pub(crate) enum PluginLineState {
     Removing,
     /// "Copy removed".
     Removed,
-    /// Kitling's copy has the user's edits: "Has its own edits · Review", never Remove copy.
+    /// Kitling's copy has the user's edits: "Has its own edits", never Remove copy; its taken
+    /// copy line offers the choices.
     Edited,
     /// Nothing was removed: the reason, with Try again while the copy is still removable.
     Failed { text: &'static str, retry: bool },

@@ -642,6 +642,31 @@ fn built_in_headless_sections_read_their_tagged_shapes() {
             .windows(2)
             .any(|pair| pair == ["--json-schema", "{}"])
     );
+    assert_eq!(
+        headless(HarnessId::Codex).model_catalog.map(|catalog| (
+            catalog.kind,
+            catalog.args,
+            catalog.stdin
+        )),
+        Some((
+            crate::spec::ModelCatalogKind::CodexDebugModels,
+            vec!["debug".to_owned(), "models".to_owned()],
+            None
+        ))
+    );
+    let Some(claude_catalog) = headless(HarnessId::ClaudeCode).model_catalog else {
+        panic!("Claude Code lists its models");
+    };
+    assert_eq!(
+        claude_catalog.kind,
+        crate::spec::ModelCatalogKind::ClaudeInitialize
+    );
+    assert!(
+        claude_catalog
+            .stdin
+            .is_some_and(|line| line.contains(r#""subtype":"initialize""#))
+    );
+    assert_eq!(headless(HarnessId::Pi).model_catalog, None);
 }
 
 /// A valid `[headless]` section for [`MINIMAL`], each rule's test breaking one line of it.
@@ -651,6 +676,7 @@ command = "example"
 transport = { kind = "print", format = "codex-exec-jsonl", prompt = "stdin" }
 args = ["exec", "-c", "mcp_servers={}", "--settings", "{\"sandbox\":true}"]
 model_args = ["-m", "{model}"]
+model_catalog = { kind = "codex-debug-models", args = ["debug", "models"], stdin = "{}" }
 workspace_args = ["-C", "{workspace}"]
 delivery_args = ["--plugin-dir", "{plugin}", "--skill", "{skill}"]
 budget_args = ["--max-budget-usd", "{budget_usd}"]
@@ -725,6 +751,21 @@ fn validation_rejects_unsafe_headless_sections() {
             r#"login_errors = ["not logged in", "401 unauthorized"]"#,
             r#"login_errors = [""]"#,
             r#"headless login_errors entry "" must be lowercase, trimmed and not empty"#,
+        ),
+        (
+            r#"args = ["debug", "models"]"#,
+            r#"args = ["debug", "{model}"]"#,
+            r#"headless model_catalog argument "{model}" takes no placeholder"#,
+        ),
+        (
+            r#"args = ["debug", "models"]"#,
+            r"args = []",
+            "headless model_catalog args must name the command that lists models",
+        ),
+        (
+            r#"stdin = "{}""#,
+            r#"stdin = "{}\n{}""#,
+            "headless model_catalog stdin must be one line, not empty",
         ),
     ] {
         let section = HEADLESS.replace(from, to);
@@ -813,6 +854,36 @@ fn headless_arguments_fill_each_placeholder_once_and_drop_a_group_without_its_va
         ],
         "the delivery group lacks {{skill}} and the budget group {{budget_usd}}, so both are left out"
     );
+}
+
+#[test]
+fn effort_args_pass_the_effort_and_are_dropped_without_one() {
+    let codex = builtin_specs()
+        .into_iter()
+        .find(|spec| spec.id == "codex")
+        .and_then(|spec| spec.headless.as_ref())
+        .unwrap_or_else(|| panic!("codex has a headless section"));
+    let with = |effort: Option<&'static str>| {
+        codex.trial_arguments(&move |name| match name {
+            "effort" => effort,
+            "workspace" | "model" => Some("x"),
+            _ => None,
+        })
+    };
+    let high = with(Some("high"));
+    assert!(
+        high.windows(2)
+            .any(|pair| pair == ["-c", "model_reasoning_effort=high"]),
+        "{high:?}"
+    );
+    let default = with(None);
+    assert!(
+        !default
+            .iter()
+            .any(|argument| argument.contains("model_reasoning_effort")),
+        "{default:?}"
+    );
+    assert_eq!(default.len() + 2, high.len());
 }
 
 #[test]

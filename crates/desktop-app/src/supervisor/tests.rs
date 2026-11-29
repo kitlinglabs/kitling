@@ -523,6 +523,7 @@ fn missing_source_observation(resource_id: &str) -> engine::read_models::SourceR
                 status: domain::resource::SourceStatus::Missing,
                 ownership: domain::resource::SourceOwnership::Uncommitted,
                 approved_digest: None,
+                observed_digest: None,
             },
         }],
     }

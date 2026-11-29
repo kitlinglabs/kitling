@@ -4,11 +4,10 @@ use gpui_component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 #[cfg(feature = "dev-fps")]
 use crate::actions::ToggleFps;
 use crate::actions::{
-    AddFromGit, CancelEditor, CheckForUpdates, CheckSourcesForUpdates, ChooseLibrary, CloseWindow,
-    FocusSearch, ImportResource, MinimizeWindow, NewAgent, NewCommand, NewContext, NewPrompt,
-    NewResource, OpenGlobalSearch, Quit, RefreshStatus, SaveResource, ShowAbout, ShowContexts,
-    ShowDiscover, ShowEvals, ShowPrompts, ShowResources, ShowSettings, ShowSetup, ShowUsage,
-    ZoomWindow,
+    AddFromGit, CancelEditor, CheckForUpdates, CheckSourcesForUpdates, CloseWindow, FocusSearch,
+    ImportResource, MinimizeWindow, NewAgent, NewCommand, NewContext, NewPrompt, NewResource,
+    OpenGlobalSearch, Quit, RefreshStatus, SaveResource, ShowAbout, ShowContexts, ShowDiscover,
+    ShowEvals, ShowPrompts, ShowResources, ShowSettings, ShowSetup, ShowUsage, ZoomWindow,
 };
 use crate::actions::{HideKitling, HideOtherApps, ShowAllApps};
 use crate::shell::menu_bar::MenuBarHost;
@@ -30,7 +29,6 @@ pub fn install_menus(cx: &mut App) {
         .on_action(|action: &ShowUsage, cx| MenuBarHost::open_window_for(action, cx))
         .on_action(|action: &ShowEvals, cx| MenuBarHost::open_window_for(action, cx))
         .on_action(|action: &ShowSetup, cx| MenuBarHost::open_window_for(action, cx))
-        .on_action(|action: &ChooseLibrary, cx| MenuBarHost::open_window_for(action, cx))
         .on_action(|action: &NewResource, cx| MenuBarHost::open_window_for(action, cx))
         .on_action(|action: &NewAgent, cx| MenuBarHost::open_window_for(action, cx))
         .on_action(|action: &NewCommand, cx| MenuBarHost::open_window_for(action, cx))
@@ -128,7 +126,6 @@ fn app_menus(checking_sources: bool) -> Vec<Menu> {
                 MenuItem::action("New Command", NewCommand),
                 MenuItem::action("New Prompt", NewPrompt),
                 MenuItem::action("New Context", NewContext),
-                MenuItem::action("Choose Library", ChooseLibrary),
                 MenuItem::action("Run Setup Again", ShowSetup),
                 MenuItem::action("Import", ImportResource),
                 MenuItem::action("Add from Git", AddFromGit),

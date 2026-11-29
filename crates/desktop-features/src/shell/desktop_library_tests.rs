@@ -2275,23 +2275,11 @@ fn library_error(view: &Entity<KitlingDesktop>, cx: &VisualTestContext) -> Optio
     })
 }
 
-/// Clicks the error page's Try again button.
-fn try_again(cx: &mut VisualTestContext) {
-    let center = cx.update(|window, _| {
-        desktop_ui::rendered_node(window, "retry-library-open")
-            .bounds()
-            .center()
-    });
-    cx.simulate_click(center, gpui::Modifiers::none());
-    settle_library(cx);
-}
-
-/// A Library another runtime owns cannot be registered, so the window shows the Library error
-/// page. Once the owner lets go, Try again registers it and lists its Resources.
+/// A Library another runtime owns cannot be registered, so the window says it waits for it,
+/// with nothing to press. Once the owner lets go, the next try after the backoff opens it and
+/// lists its Resources.
 #[gpui::test]
-fn a_library_owned_elsewhere_shows_the_error_page_until_try_again_opens_it(
-    cx: &mut gpui::TestAppContext,
-) {
+fn a_library_owned_elsewhere_is_waited_for_and_opens_once_released(cx: &mut gpui::TestAppContext) {
     check((|| {
         let library = TempLibrary::new()?;
         library.create_skill("Review", "# Review")?;
@@ -2306,13 +2294,21 @@ fn a_library_owned_elsewhere_shows_the_error_page_until_try_again_opens_it(
             )
         );
         cx.update(|window, _| {
-            let retry = desktop_ui::rendered_node(window, "retry-library-open");
-            assert_eq!(retry.role(), Some(gpui::Role::Button));
+            assert_eq!(
+                desktop_ui::rendered_node(window, "library-unavailable-heading").label(),
+                Some("Your Library is open somewhere else")
+            );
+            assert!(
+                gpui_base::test_support::find(window, &[], &"retry-library-open".into()).is_none(),
+                "waiting offers nothing to press"
+            );
         });
         assert!(listed_names(&view, cx).is_empty());
 
         drop(owner);
-        try_again(cx);
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        settle_library(cx);
         assert_eq!(library_error(&view, cx), None);
         assert_eq!(listed_names(&view, cx), ["Review"]);
         Ok(())

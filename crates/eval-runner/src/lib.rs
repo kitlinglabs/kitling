@@ -12,6 +12,7 @@
 //!
 //! - `arm`: a skill under eval, from a Revision's files or a skill folder.
 //! - `probe`: whether a harness is installed and new enough.
+//! - `catalog`: the models a harness offers and the efforts each takes, from the harness itself.
 //! - `environment`: the child's allowlisted environment.
 //! - `process`: one child in its own process group, with a deadline, cancel and early stop.
 //! - `stand_ins`: logging stand-ins for the CLIs a case names.
@@ -23,6 +24,7 @@
 //! - `runner`: a whole run, with confirm trials for changed cases.
 
 pub mod arm;
+pub mod catalog;
 pub mod draft;
 mod environment;
 pub mod helper;

@@ -4,6 +4,7 @@
 //! several routes (navigation history, the editor sheet, global search). Each route owns its own behaviour; the shell's other `impl` blocks live beside this file.
 
 use crate::features::collection_route::PaneLayout;
+use crate::features::library_unavailable::LibraryUnavailableView;
 use crate::routes::contexts::context_view::{ContextView, ContextViewEvent};
 use crate::routes::discover::discover_picks::{DiscoverLinkMissed, DiscoverLocation};
 use crate::routes::discover::discover_view::{DiscoverView, DiscoverViewEvent};
@@ -163,6 +164,8 @@ pub struct KitlingDesktop {
     pub(crate) focus_handle: FocusHandle,
     pub(crate) primary_sidebar: Entity<PrimarySidebarView>,
     pub(crate) titlebar_controls: Entity<TitlebarControlsView>,
+    /// The screen shown in place of the sidebar and pages while the Library can't be opened.
+    pub(crate) library_unavailable: Entity<LibraryUnavailableView>,
     /// Window and pane subscriptions, and those of the parts built on first use.
     subscriptions: Vec<Subscription>,
     /// Discover's location when last looked at, so a change can be recorded as where it came from.
@@ -318,6 +321,8 @@ impl KitlingDesktop {
             )
         });
         let titlebar_controls = cx.new(|cx| TitlebarControlsView::new(shell_state.clone(), cx));
+        let library_unavailable =
+            cx.new(|cx| LibraryUnavailableView::new(library.clone(), focus_handle.clone(), cx));
         let mut this = Self {
             shell_state,
             settings_route,
@@ -345,6 +350,7 @@ impl KitlingDesktop {
             focus_handle,
             primary_sidebar,
             titlebar_controls,
+            library_unavailable,
             subscriptions: Vec::new(),
             discover_seen: DiscoverLocation::lists(),
             harnesses_seen: None,
@@ -386,6 +392,7 @@ impl KitlingDesktop {
         // The shell state also notifies on every history step; the shell places only these.
         let state = self.shell_state.read(cx);
         let mut placed = (state.route(), state.sidebar_collapsed());
+        let mut unavailable = self.library.read(cx).unavailable_screen();
         vec![
             cx.observe_window_appearance(window, |_, window, cx| {
                 if desktop_app::preference_writer::theme(cx)
@@ -439,6 +446,21 @@ impl KitlingDesktop {
                 this.release_held_discover_link(window, cx);
                 this.read_numbered_copies(window, cx);
                 this.announce_root_changes(window, cx);
+            }),
+            // The Library's screen replaces the pages while it can't open; the shell redraws
+            // only when that screen comes, goes or changes, and the screen takes focus.
+            cx.observe_in(&self.library, window, move |this, library, window, cx| {
+                let screen = library.read(cx).unavailable_screen();
+                if screen != unavailable {
+                    unavailable = screen;
+                    if screen.is_some() && this.route(cx) != Route::Settings {
+                        this.library_unavailable
+                            .update(cx, |view, cx| view.focus_first(window, cx));
+                    } else if screen.is_none() {
+                        this.focus_initial_route(window, cx);
+                    }
+                    cx.notify();
+                }
             }),
             // A focused element that leaves the frame (a closed editor, a pane that unmounted)
             // leaves the window with no focus path, so it dispatches menu commands and shortcuts
@@ -895,8 +917,7 @@ impl KitlingDesktop {
         }
         let catalog = self.harness_catalog();
         let library = self.library.clone();
-        let shell_state = self.shell_state.clone();
-        let view = cx.new(|cx| SetupView::new(library, shell_state, &catalog, cx));
+        let view = cx.new(|cx| SetupView::new(library, &self.shell_state, &catalog, cx));
         self.subscriptions.push(
             cx.subscribe_in(&view, window, |this, _, event, window, cx| match event {
                 SetupEvent::Retry => {
@@ -950,7 +971,6 @@ impl KitlingDesktop {
                 UsageViewEvent::PeriodChanged(previous) => {
                     this.record_usage_period_step(*previous, cx);
                 }
-                UsageViewEvent::ChooseLibrary => Self::choose_library(window, cx),
             }),
         );
         self.usage_view = Some(view.clone());
@@ -977,7 +997,6 @@ impl KitlingDesktop {
                     let target = GlobalSearchTarget::LibraryResource(resource_id.clone());
                     this.open_global_search_target(target, window, cx);
                 }
-                EvalsViewEvent::ChooseLibrary => Self::choose_library(window, cx),
                 EvalsViewEvent::ReturnToLibrary => {
                     this.navigate_back(&crate::actions::NavigateBack, window, cx);
                 }

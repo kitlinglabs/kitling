@@ -13,16 +13,12 @@ use gpui::{
 };
 use gpui_base::{RadioGroup, TestSupportExt as _};
 use gpui_component::{
-    ActiveTheme as _, Disableable as _, Icon, Sizable as _,
-    checkbox::Checkbox,
-    h_flex,
-    menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
-    popover::Popover,
-    v_flex,
+    ActiveTheme as _, Disableable as _, Icon, checkbox::Checkbox, h_flex, popover::Popover, v_flex,
 };
 
 use super::evals_presenters as copy;
 use super::evals_view::{EvalsView, RUN_POPOVER_CONTEXT};
+use super::model_picker::ModelPicker;
 use super::run_popover::{self, HarnessRow, PopoverAction, RunPopover};
 use crate::actions::ConfirmRunPopover;
 
@@ -51,6 +47,9 @@ impl EvalsView {
         Popover::new("evals-run-popover")
             .open(self.run_popover.is_some())
             .anchor(gpui::Anchor::TopRight)
+            // While a harness's model picker is open over it, a click outside closes the
+            // picker first, not the popover the picker belongs to.
+            .overlay_closable(!self.run_picker_open)
             .on_open_change(move |open, _, cx| {
                 let _ = toggled.update(cx, |view, cx| {
                     if !*open {
@@ -187,7 +186,7 @@ fn popover_content(
             model
                 .harnesses
                 .iter()
-                .map(|harness| harness_row(harness, view)),
+                .map(|harness| harness_row(harness, view, cx)),
         );
         body = body.child(row(run_popover::RUN_IN_ROW, harnesses, cx));
     }
@@ -268,8 +267,8 @@ fn case_choices(model: &RunPopover, view: &WeakEntity<EvalsView>, cx: &App) -> A
         .into_any_element()
 }
 
-/// A harness: its checkbox and, while ticked, its model menu.
-fn harness_row(row: &HarnessRow, view: &WeakEntity<EvalsView>) -> AnyElement {
+/// A harness: its checkbox and, while ticked, its model picker and where its model comes from.
+fn harness_row(row: &HarnessRow, view: &WeakEntity<EvalsView>, cx: &App) -> AnyElement {
     let harness = row.harness;
     let wire = harness.wire_value();
     let tick = view.clone();
@@ -293,55 +292,45 @@ fn harness_row(row: &HarnessRow, view: &WeakEntity<EvalsView>) -> AnyElement {
                 );
             });
         });
-    let menu = row.model.clone().map(|label| {
-        let (entries, view) = (row.menu.clone(), view.clone());
-        app_button(
-            SharedString::from(format!("evals-run-popover-model-{wire}")),
-            ButtonRole::Neutral,
-        )
-        .label(label)
-        .outline()
-        .small()
-        .dropdown_caret(true)
-        .accessibility_label(format!("Model for {}", row.name))
-        .dropdown_menu(move |popup, _, _| model_menu(popup, harness, &entries, &view))
+    let picker = row.picker.clone().map(|picker| {
+        let (chosen, opened) = (view.clone(), view.clone());
+        h_flex()
+            .gap_2()
+            .items_center()
+            .child(
+                ModelPicker::new(
+                    SharedString::from(format!("evals-run-popover-model-{wire}")),
+                    harness,
+                    picker.catalog,
+                    picker.value,
+                    Rc::new(move |value, _, cx| {
+                        let _ = chosen.update(cx, |view, cx| {
+                            view.choose_run_model(harness, &value, cx);
+                        });
+                    }),
+                )
+                .label(picker.label)
+                .without_other()
+                .anchor(gpui::Anchor::TopLeft)
+                .small()
+                .on_open_change(Rc::new(move |open, _, cx| {
+                    let _ = opened.update(cx, |view, cx| view.set_run_picker_open(open, cx));
+                })),
+            )
+            .children(picker.source.map(|source| {
+                div()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(source)
+            }))
     });
     h_flex()
         .gap_2()
         .items_center()
         .flex_wrap()
         .child(checkbox)
-        .children(menu)
+        .children(picker)
         .into_any_element()
-}
-
-/// A harness's models: the eval's own first, then the others it knows.
-fn model_menu(
-    popup: PopupMenu,
-    harness: domain::harness::HarnessId,
-    entries: &[(Option<String>, SharedString)],
-    view: &WeakEntity<EvalsView>,
-) -> PopupMenu {
-    entries.iter().fold(popup, |popup, (model, label)| {
-        let (model, view) = (model.clone(), view.clone());
-        popup.item(PopupMenuItem::new(label.clone()).on_click(move |_, _, cx| {
-            let model = model.clone();
-            let _ = view.update(cx, |view, cx| {
-                view.change_run_choices(
-                    |choices| {
-                        if let Some(choice) = choices
-                            .harnesses
-                            .iter_mut()
-                            .find(|choice| choice.harness == harness)
-                        {
-                            choice.model = model;
-                        }
-                    },
-                    cx,
-                );
-            });
-        }))
-    })
 }
 
 /// Cancel and Run N trials; up to date, the line, Run again and Done.

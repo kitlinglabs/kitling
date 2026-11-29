@@ -46,6 +46,7 @@ use super::evals_presenters::{
     check_failed, evals_page, finish_notice, finish_notification, follow_up_failed, read_failed,
     saved_notice,
 };
+use super::model_picker::ModelValue;
 use super::run_popover::{
     PopoverAction, QueueAhead, RunChoices, RunPopover, RunSetup, run_popover,
 };
@@ -85,8 +86,6 @@ pub(super) struct OpenRunPopover {
 pub(crate) enum EvalsViewEvent {
     /// Open this skill in the Library.
     OpenResource(ResourceId),
-    /// Choose a Library folder, as File > Choose Library does.
-    ChooseLibrary,
     /// The sheet the Library's Add eval opened was cancelled: go back to the Library.
     ReturnToLibrary,
 }
@@ -106,6 +105,10 @@ pub(super) struct Disclosures {
     pub(super) checks: bool,
 }
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag tracks its own page fact; no state combines them"
+)]
 pub(crate) struct EvalsView {
     library: Entity<LibrarySessionController>,
     request_handle: Option<LibraryRequestHandle>,
@@ -161,7 +164,7 @@ pub(crate) struct EvalsView {
     pub(super) picker_search: Option<(Entity<InputState>, Subscription)>,
     /// Whether the header's Add eval picker is open.
     pub(super) picker_open: bool,
-    /// The harnesses evals run in as last probed (installed versions, model aliases): what the
+    /// The harnesses evals run in as last probed (installed versions, their own models): what the
     /// page decides reuse and staleness against. Probed when the page is made and after each
     /// run, never on a frame.
     probed: Rc<[EvalHarness]>,
@@ -170,6 +173,8 @@ pub(crate) struct EvalsView {
     pub(super) run_popover: Option<OpenRunPopover>,
     /// The popover body's focus: it takes focus when the popover opens.
     pub(super) run_popover_focus: FocusHandle,
+    /// A harness's model picker is open in the Run popover: a click outside closes it first.
+    pub(super) run_picker_open: bool,
     /// Switching an automatic run on asks once, in a popover, what each run does and costs
     /// (E11): what it asks while open.
     pub(super) asking: Option<AutomaticRunAsk>,
@@ -260,6 +265,7 @@ impl EvalsView {
             probe_task: None,
             run_popover: None,
             run_popover_focus: cx.focus_handle(),
+            run_picker_open: false,
             asking: None,
             ask_focus: cx.focus_handle(),
             refused: None,
@@ -380,7 +386,7 @@ impl EvalsView {
         };
         self.generation = self.generation.wrapping_add(1);
         let setup = preference_writer::current_eval_setup(cx).0;
-        self.setup_models = RunSetup::of(setup.as_ref());
+        self.setup_models = RunSetup::of(setup.as_ref(), &self.probed);
         let context = runtime::evals::run_context(setup.as_ref(), &self.probed);
         let generation = self.generation;
         let now_ms = crate::features::relative_time::now_ms(cx);
@@ -507,7 +513,6 @@ impl EvalsView {
             self.card(resource_id)?,
             choices,
             &self.setup_models,
-            &self.probed,
             &overview.trial_stats,
             self.queue_ahead(cx).as_ref(),
         ))
@@ -677,8 +682,36 @@ impl EvalsView {
         cx.notify();
     }
 
+    /// `harness`'s model picker in the open popover now holds `value`: this run's model and
+    /// effort for it, as one choice.
+    pub(super) fn choose_run_model(
+        &mut self,
+        harness: HarnessId,
+        value: &ModelValue,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(open) = &self.run_popover else {
+            return;
+        };
+        let Some(card) = self.card(&open.resource_id) else {
+            return;
+        };
+        let mut choices = open.choices.clone();
+        choices.choose(card, &self.setup_models, harness, value);
+        self.change_run_choices(|current| *current = choices, cx);
+    }
+
+    /// A harness's model picker in the popover opened or closed.
+    pub(super) fn set_run_picker_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        if self.run_picker_open != open {
+            self.run_picker_open = open;
+            cx.notify();
+        }
+    }
+
     /// Cancel, Esc, or a click outside: the popover closes and nothing starts.
     pub(super) fn close_run_popover(&mut self, cx: &mut Context<Self>) {
+        self.run_picker_open = false;
         if self.run_popover.take().is_some() {
             cx.notify();
         }
@@ -846,7 +879,9 @@ impl EvalsView {
             .as_deref()
             .map(|overview| overview.trial_stats.clone())
             .unwrap_or_default();
-        let sheet = cx.new(|cx| EvalSheet::new(target, library, handle, stats, window, cx));
+        let probed = Rc::clone(&self.probed);
+        let sheet =
+            cx.new(|cx| EvalSheet::new(target, library, handle, stats, &probed, window, cx));
         let subscription =
             cx.subscribe_in(&sheet, window, |view, _, event, window, cx| match event {
                 EvalSheetEvent::Saved {
@@ -1364,7 +1399,10 @@ impl EvalsView {
         cx: &mut Context<Self>,
     ) {
         self.has_library = true;
-        self.setup_models = RunSetup::of(preference_writer::current_eval_setup(cx).0.as_ref());
+        self.setup_models = RunSetup::of(
+            preference_writer::current_eval_setup(cx).0.as_ref(),
+            &self.probed,
+        );
         self.generation = self.generation.wrapping_add(1);
         self.receive(self.generation, now_ms, Ok(overview), cx);
     }

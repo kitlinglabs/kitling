@@ -681,6 +681,7 @@ fn discovered_claude_command(
         status: domain::resource::SourceStatus::InSync,
         ownership: domain::resource::SourceOwnership::Uncommitted,
         approved_digest: None,
+        observed_digest: None,
     }];
     Ok(Resource::try_from_fields(fields)?)
 }

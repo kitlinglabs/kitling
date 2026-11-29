@@ -35,7 +35,7 @@ const KITLING_PATH_VARIABLES: &[&str] = &[
     runtime::ipc::SOCKET_ENV,
     // Log files.
     "KITLING_LOG_DIR",
-    // Preferences and the default Library.
+    // Preferences and the Library on this Mac.
     "XDG_CONFIG_HOME",
     "XDG_DATA_HOME",
 ];
@@ -219,6 +219,9 @@ impl VerifyApp for KitlingVerify {
         seed_other_harnesses(frame.scenario.seed == Seed::EveryHarness, cx)?;
         if frame.scenario.seed == Seed::TakenCopies {
             seed_taken_copies(frame.data_dir, &home)?;
+        }
+        if frame.scenario.seed == Seed::EditedCopy {
+            seed_edited_copy(frame.data_dir, &home)?;
         }
         if frame.scenario.seed == Seed::BrokenLinks {
             seed_broken_link(&home)?;
@@ -442,7 +445,24 @@ fn seed_data_dir(
     if frame.scenario.seed == Seed::ApprovalLink(ApprovalLinkSeed::WaitingTools) {
         seed_waiting_tools(frame.data_dir)?;
     }
+    if frame.scenario.seed == Seed::DamagedLibrary {
+        damage_library(frame.data_dir)?;
+    }
     Ok(unreadable)
+}
+
+/// Replaces the Library's database, and its write-ahead log, with bytes that are no database,
+/// as a disk error might: the Library can't be opened.
+fn damage_library(library: &Path) -> Result<(), HookError> {
+    let database = library.join("workspace.db");
+    for sidecar in ["workspace.db-wal", "workspace.db-shm"] {
+        let path = library.join(sidecar);
+        if path.exists() {
+            std::fs::remove_file(path)?;
+        }
+    }
+    std::fs::write(database, b"this is not a Kitling database")?;
+    Ok(())
 }
 
 /// Seeds harness folders under the sandboxed supervisor's home, adding any it makes
@@ -481,6 +501,8 @@ fn choose_seeded_harnesses(seed: &Seed, cx: &mut App) {
         // Both chosen, so Kitling would deliver Code Review to each, over their own copies,
         // and checks Pi's folder, where `Seed::BrokenLinks` left a broken link.
         Seed::TakenCopies | Seed::BrokenLinks => &[HarnessId::Cursor, HarnessId::Pi],
+        // Chosen, so Kitling would deliver Code Review there, over the person's edit.
+        Seed::EditedCopy => &[HarnessId::Cursor],
         Seed::ClaudeCodeAndCodex => &[HarnessId::ClaudeCode, HarnessId::Codex],
         Seed::EveryHarness => &HarnessId::BUILT_IN,
         // Codex chosen, so a check reads its folder.
@@ -517,6 +539,7 @@ fn plan(
         | Seed::ClaudeCodeManySessions
         | Seed::ClaudeCodeAndCodex
         | Seed::TakenCopies
+        | Seed::EditedCopy
         | Seed::BrokenLinks
         | Seed::NumberedCopies
         | Seed::NameInUse
@@ -545,6 +568,7 @@ fn plan(
         | Seed::PicksFollowed
         | Seed::ApprovalLink(_)
         | Seed::LibraryFile(_)
+        | Seed::DamagedLibrary
         | Seed::OpenArchive(_)
         | Seed::Marketplace(_) => MountLibrary::Opened(frame.data_dir.to_path_buf()),
         Seed::Fixture(name) => return Err(UnknownFixture(name.clone())),
@@ -942,6 +966,7 @@ fn seeded_trial(
     metrics: domain::eval_result::TrialMetrics,
 ) -> engine::eval_records::EvalTrialRecord {
     engine::eval_records::EvalTrialRecord {
+        effort: None,
         case_id: case.id.clone(),
         kind: domain::eval_suite::TrialKind::of(case),
         trial_no,
@@ -963,6 +988,7 @@ fn seeded_arm(
     trials: Vec<engine::eval_records::EvalTrialRecord>,
 ) -> engine::eval_records::EvalArmRecord {
     engine::eval_records::EvalArmRecord {
+        asked_effort: None,
         arm,
         harness: domain::harness::HarnessId::ClaudeCode,
         model: "haiku".to_owned(),
@@ -1667,6 +1693,7 @@ fn record_run(
                 run_id: run.run_id.clone(),
                 ended_at_ms: run.finished_at_ms,
                 arm: EvalArmKey {
+                    asked_effort: None,
                     arm: arm.arm.clone(),
                     harness: arm.harness,
                     model: arm.model.clone(),
@@ -2131,6 +2158,104 @@ fn seed_taken_copies(library: &Path, home: &Path) -> Result<(), HookError> {
             domain::harness::HarnessId::Pi,
         ],
     )
+}
+
+/// Delivers Code Review to Cursor, moves the Library on to a newer version, then edits the copy
+/// Cursor got and observes it, as a scan does ([`Seed::EditedCopy`]): the copy started from the
+/// older version, so both sides changed and the edit waits for the person.
+fn seed_edited_copy(library: &Path, home: &Path) -> Result<(), HookError> {
+    use domain::harness::HarnessId;
+    use domain::resource::ResourceKind;
+    use engine::commands::{CommandResult, LibraryCommand};
+    std::fs::create_dir_all(home.join(".cursor/skills"))?;
+    let resource_id = storage::library_store::LibraryStore::open(library)?
+        .authoritative_snapshot()?
+        .resources
+        .into_iter()
+        .find(|resource| resource.name == "Code Review")
+        .ok_or("the fixture has no Code Review")?
+        .id
+        .clone();
+    let host = runtime::harness_host::HarnessHost::at_home(home, true, [HarnessId::Cursor]);
+    let runtime = host.open_library(engine::ids::LibraryLocation {
+        id: engine::ids::LibraryId::from_u128(1),
+        root: library.to_path_buf(),
+    })?;
+    let generation = || runtime.coordinator().current_generation();
+    let read = || -> Result<engine::read_models::ResourceDetail, HookError> {
+        let CommandResult::Resource { detail, .. } =
+            runtime.execute(LibraryCommand::ReadResource {
+                generation: generation()?,
+                resource_id: resource_id.clone(),
+            })?
+        else {
+            return Err("reading Code Review returned another result".into());
+        };
+        Ok(*detail)
+    };
+    let detail = read()?;
+    let cursor = detail
+        .targets
+        .iter()
+        .find(|target| {
+            target.harness == HarnessId::Cursor && target.scope == domain::resource::Scope::User
+        })
+        .ok_or("Cursor is not a Target")?;
+    let CommandResult::TargetInstallPlan { plan, .. } =
+        runtime.execute(LibraryCommand::PrepareInstallPlan {
+            generation: generation()?,
+            resource_id: resource_id.clone(),
+            target_id: cursor.id.to_string(),
+            expected_target_root: cursor
+                .install_root(ResourceKind::Skill)
+                .to_string_lossy()
+                .into_owned(),
+            precondition: detail.precondition(),
+            targets: None,
+        })?
+    else {
+        return Err("planning Code Review for Cursor returned another result".into());
+    };
+    runtime.execute(LibraryCommand::Mutate {
+        generation: generation()?,
+        mutation: engine::mutations::LibraryMutation::Install {
+            plan: Box::new(plan.into_plan()),
+        },
+    })?;
+    // The Library moves on without delivering: Cursor's copy is now behind.
+    let resource = &detail.resource;
+    storage::authoring::ResourceAuthoring::default().update_resource(
+        library,
+        domain::inputs::UpdateResourceInput {
+            id: resource_id.clone(),
+            name: resource.name.clone(),
+            description: resource.description.clone(),
+            content: format!(
+                "{}\n\nAlso check the error states.\n",
+                resource.entrypoint_content
+            ),
+            tags: resource.tags.clone(),
+            invocation_policy: resource.invocation_policy,
+        },
+        &detail.precondition(),
+    )?;
+    // The person edits the copy Cursor has, which the next scan finds.
+    let copy = read()?
+        .installation_receipts
+        .into_iter()
+        .find(|receipt| receipt.harness == HarnessId::Cursor)
+        .ok_or("Code Review was not delivered to Cursor")?;
+    let skill = Path::new(&copy.artifact_root).join("SKILL.md");
+    let content = std::fs::read_to_string(&skill)?;
+    std::fs::write(
+        &skill,
+        format!("{content}\nAlways name the file and line.\n"),
+    )?;
+    runtime.execute(LibraryCommand::ObserveSources {
+        generation: generation()?,
+        request: engine::library_runtime::SourceRefreshRequest::full_scan(),
+    })?;
+    Ok(())
 }
 
 /// Leaves `old-notes` in Pi's skills folder as a link to a folder that is gone

@@ -231,6 +231,13 @@ pub(crate) fn supervisor_error_message(error: &SupervisorError) -> String {
             "This Library is open in another copy of Kitling. Close it there, then try again."
                 .to_owned()
         }
+        SupervisorError::NewerLibrary(_) => {
+            "A newer version of Kitling has used this Library. Update Kitling to open it."
+                .to_owned()
+        }
+        SupervisorError::SyncedFolder(_) => {
+            "Kitling can’t keep its Library in a folder a sync service mirrors.".to_owned()
+        }
         SupervisorError::CopiedLibrary { .. } => {
             "This folder is a copy of a Library that’s already open.".to_owned()
         }

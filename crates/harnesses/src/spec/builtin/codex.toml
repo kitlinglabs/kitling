@@ -131,6 +131,11 @@ command = "codex"
 transport = { kind = "print", format = "codex-exec-jsonl" }
 args = ["exec", "--json", "--skip-git-repo-check", "-c", "mcp_servers={}"]
 model_args = ["-m", "{model}"]
+effort_args = ["-c", "model_reasoning_effort={effort}"]
+effort_levels = ["low", "medium", "high", "xhigh"]
+# Its own model list (checked 2026-11-29 with codex-cli 0.144.5): `codex debug models` prints
+# every model with its slug, display name, visibility, priority and reasoning levels, offline.
+model_catalog = { kind = "codex-debug-models", args = ["debug", "models"] }
 workspace_args = ["-C", "{workspace}"]
 sandbox = ["-s", "workspace-write"]
 isolate_env = { CODEX_HOME = "config", HOME = "home" }

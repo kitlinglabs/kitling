@@ -7,7 +7,7 @@ use super::evals_presenters::{
     HarnessGrid, Inspector, Picker, PickerRow, QueuedLine, RowGroup, RowRunMark, ScoreTile,
     SheetAction, StatusKind, StoppedStrip, Tests, TryColumn, TryModel, matching_rows,
 };
-use super::evals_view::{EVALS_CONTEXT, EvalsView, EvalsViewEvent, TRY_VIEWER_CONTEXT};
+use super::evals_view::{EVALS_CONTEXT, EvalsView, TRY_VIEWER_CONTEXT};
 use super::run_strip::{self, RunningStrip};
 use crate::actions::{
     CloseTry, NextTry, OpenTry, PreviousTry, RunEvals, SelectNextResource, SelectPreviousResource,
@@ -1987,23 +1987,6 @@ impl EvalsView {
     }
 
     fn render_body(&self, cx: &Context<Self>) -> AnyElement {
-        if !self.has_library() {
-            let view = cx.weak_entity();
-            return EmptyState::new(
-                "evals-empty-state",
-                copy::NO_LIBRARY_TITLE,
-                copy::NO_LIBRARY_DESCRIPTION,
-            )
-            .action(
-                app_button("evals-choose-library", ButtonRole::Primary)
-                    .label(copy::CHOOSE_LIBRARY)
-                    .icon(IconName::FolderOpen)
-                    .on_click(move |_, _, cx| {
-                        let _ = view.update(cx, |_, cx| cx.emit(EvalsViewEvent::ChooseLibrary));
-                    }),
-            )
-            .into_any_element();
-        }
         // Not set up: Set up evals comes first, whichever way the person came in.
         if let Some((setup, _)) = &self.setup {
             return setup.clone().into_any_element();

@@ -336,9 +336,14 @@ impl WaitingUpdate {
             because,
             head: card.head.as_ref().map_or(0, |(_, number)| *number),
             cases: card.head_regression_cases.len(),
-            runs_on: run_models(&card.models, &harnesses, models)
-                .into_iter()
-                .collect(),
+            runs_on: runtime::evals::chosen_models(&run_models(
+                &card.models,
+                &harnesses,
+                models,
+                &BTreeMap::new(),
+            ))
+            .into_iter()
+            .collect(),
             failing: card.update_check_failing,
             unfinished: card.update_check_unfinished,
         })

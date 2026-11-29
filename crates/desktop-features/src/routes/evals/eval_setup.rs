@@ -1,15 +1,19 @@
 //! Set up evals (E1; docs/evals-plan.md, "What the person chooses"): the form's state and its
 //! copy. Nothing is drafted or run until it is saved: the AI harnesses evals run in, a model for
-//! each with no default, and the model Claude Code drafts and judges on.
+//! each with no default (and the effort it runs at), and the model Claude Code drafts and judges
+//! on.
 //!
 //! [`super::eval_setup_view::EvalSetupView`] draws it; this module decides what it says.
 
 use std::collections::BTreeMap;
 
+use domain::eval_suite::EvalEffort;
 use domain::harness::HarnessId;
 use runtime::evals::EvalHarness;
 use runtime::harness_catalog::display_name;
 use runtime::preferences::eval_setup::{EvalModel, EvalModelError, EvalSetup};
+
+use super::model_picker::{ModelCatalog, ModelValue};
 
 pub(crate) const TITLE: &str = "Set up evals";
 pub(crate) const DESCRIPTION: &str =
@@ -20,7 +24,6 @@ pub(crate) const DRAFTING_DETAIL: &str = "Writes draft cases and checks task res
 pub(crate) const CHANGE: &str = "Change";
 pub(crate) const SAVE: &str = "Save and continue";
 pub(crate) const CHOOSE_MODEL: &str = "Choose a model";
-pub(crate) const FROM_RECENT: &str = "From your recent sessions";
 pub(crate) const OTHER_MODEL: &str = "Other model ID…";
 pub(crate) const NO_HARNESS: &str =
     "No AI harness that can run evals is installed. Evals run in Claude Code or Codex.";
@@ -129,42 +132,6 @@ impl SetupProblem {
     }
 }
 
-/// The models a menu offers: the harness's aliases, then the models Usage saw it run on that
-/// aren't aliases, most recent first.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub(crate) struct ModelMenu {
-    pub(crate) aliases: Vec<String>,
-    pub(crate) recent: Vec<String>,
-}
-
-impl ModelMenu {
-    /// `aliases`, then the models in `seen` that aren't aliases, in `seen`'s order.
-    #[must_use]
-    pub(crate) fn of(aliases: &[String], seen: &[String]) -> Self {
-        Self {
-            aliases: aliases.to_vec(),
-            recent: seen
-                .iter()
-                .filter(|model| !aliases.contains(model))
-                .cloned()
-                .collect(),
-        }
-    }
-
-    /// Lists `model` first among the recent models when the menu doesn't list it yet, so the
-    /// menu can check it.
-    pub(crate) fn offer(&mut self, model: &str) {
-        if !self
-            .aliases
-            .iter()
-            .chain(&self.recent)
-            .any(|known| known == model)
-        {
-            self.recent.insert(0, model.to_owned());
-        }
-    }
-}
-
 /// One installed harness that can run evals.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct HarnessRow {
@@ -173,7 +140,20 @@ pub(crate) struct HarnessRow {
     pub(crate) version: String,
     pub(crate) ticked: bool,
     pub(crate) model: ModelPick,
-    pub(crate) menu: ModelMenu,
+    /// The effort it runs at; `None` is the harness's (or model's) own default.
+    pub(crate) effort: Option<EvalEffort>,
+    pub(crate) catalog: ModelCatalog,
+}
+
+impl HarnessRow {
+    /// What its picker holds.
+    #[must_use]
+    pub(crate) fn value(&self) -> ModelValue {
+        ModelValue {
+            pick: self.model.clone(),
+            effort: self.effort.clone(),
+        }
+    }
 }
 
 /// The harness ticked when the form opens: the one Usage shows in use most when it can run
@@ -202,14 +182,9 @@ pub(crate) enum SetupPage {
 }
 
 impl SetupPage {
-    /// The page for `harnesses` as probed, with what Usage saw: each harness's models, most
-    /// recent first, and the one used most.
+    /// The page for `harnesses` as probed, with the harness Usage saw used most.
     #[must_use]
-    pub(crate) fn of(
-        harnesses: &[EvalHarness],
-        seen: &BTreeMap<HarnessId, Vec<String>>,
-        most_used: Option<HarnessId>,
-    ) -> Self {
+    pub(crate) fn of(harnesses: &[EvalHarness], most_used: Option<HarnessId>) -> Self {
         let installed: Vec<&EvalHarness> = harnesses
             .iter()
             .filter(|harness| harness.probed.is_ok())
@@ -219,7 +194,6 @@ impl SetupPage {
         }
         let ids: Vec<HarnessId> = installed.iter().map(|harness| harness.harness).collect();
         let ticked = ticked_by_default(&ids, most_used);
-        let seen_by = |harness: HarnessId| seen.get(&harness).map_or(&[][..], Vec::as_slice);
         let rows = installed
             .iter()
             .map(|harness| HarnessRow {
@@ -231,7 +205,8 @@ impl SetupPage {
                     .map_or_else(|_| String::new(), Clone::clone),
                 ticked: ticked == Some(harness.harness),
                 model: ModelPick::Unchosen,
-                menu: ModelMenu::of(harness.model_aliases, seen_by(harness.harness)),
+                effort: None,
+                catalog: ModelCatalog::of(harness),
             })
             .collect();
         let claude_code = installed
@@ -240,8 +215,7 @@ impl SetupPage {
         Self::Form(SetupForm {
             rows,
             drafting: ModelPick::Chosen(EvalModel::default_drafting().as_str().to_owned()),
-            drafting_menu: claude_code
-                .map(|claude| ModelMenu::of(claude.model_aliases, seen_by(HarnessId::ClaudeCode))),
+            drafting_menu: claude_code.map(|claude| ModelCatalog::of(claude)),
             attempted: false,
         })
     }
@@ -252,9 +226,9 @@ impl SetupPage {
 pub(crate) struct SetupForm {
     pub(crate) rows: Vec<HarnessRow>,
     pub(crate) drafting: ModelPick,
-    /// Claude Code's model menu; `None` when Claude Code isn't installed, so nothing drafts or
+    /// Claude Code's models; `None` when Claude Code isn't installed, so nothing drafts or
     /// judges.
-    pub(crate) drafting_menu: Option<ModelMenu>,
+    pub(crate) drafting_menu: Option<ModelCatalog>,
     /// Save and continue was pressed: problems show from then on.
     pub(crate) attempted: bool,
 }
@@ -267,29 +241,32 @@ impl SetupForm {
         }
     }
 
-    /// Sets what `slot`'s menu holds.
-    pub(crate) fn pick(&mut self, slot: ModelSlot, pick: ModelPick) {
+    /// Sets what `slot`'s picker holds; drafting and judging takes no effort.
+    pub(crate) fn pick(&mut self, slot: ModelSlot, value: ModelValue) {
         match slot {
             ModelSlot::Harness(harness) => {
                 if let Some(row) = self.rows.iter_mut().find(|row| row.harness == harness) {
-                    row.model = pick;
+                    row.model = value.pick;
+                    row.effort = value.effort;
                 }
             }
-            ModelSlot::Drafting => self.drafting = pick,
+            ModelSlot::Drafting => self.drafting = value.pick,
         }
     }
 
-    /// Shows `setup` as saved: its harnesses ticked on their models, and its drafting model.
-    /// A model no menu lists joins that menu's recent models, so the menu checks it.
+    /// Shows `setup` as saved: its harnesses ticked on their models and efforts, and its
+    /// drafting model. A model no catalog lists joins that catalog, so the picker checks it.
     pub(crate) fn seed(&mut self, setup: &EvalSetup) {
         for row in &mut self.rows {
             if let Some(model) = setup.model_for(row.harness) {
                 row.ticked = true;
                 row.model = ModelPick::Chosen(model.as_str().to_owned());
-                row.menu.offer(model.as_str());
+                row.effort = setup.effort_for(row.harness).cloned();
+                row.catalog.offer(model.as_str());
             } else {
                 row.ticked = false;
                 row.model = ModelPick::Unchosen;
+                row.effort = None;
             }
         }
         let drafting = setup.drafting_model().as_str();
@@ -299,27 +276,18 @@ impl SetupForm {
         }
     }
 
-    /// What `slot`'s menu holds.
+    /// Drafting and judging's button label in Settings: the model's name, Other model ID…, or
+    /// Choose a model.
     #[must_use]
-    pub(crate) fn picked(&self, slot: ModelSlot) -> Option<&ModelPick> {
-        match slot {
-            ModelSlot::Harness(harness) => self
-                .rows
-                .iter()
-                .find(|row| row.harness == harness)
-                .map(|row| &row.model),
-            ModelSlot::Drafting => Some(&self.drafting),
-        }
-    }
-
-    /// The model button's label: the model, Other model ID…, or Choose a model.
-    #[must_use]
-    pub(crate) fn menu_label(&self, slot: ModelSlot) -> String {
-        match self.picked(slot) {
-            Some(ModelPick::Chosen(model)) => model.clone(),
-            Some(ModelPick::Other) => OTHER_MODEL.to_owned(),
-            Some(ModelPick::Unchosen) | None => CHOOSE_MODEL.to_owned(),
-        }
+    pub(crate) fn drafting_label(&self) -> String {
+        let value = ModelValue {
+            pick: self.drafting.clone(),
+            effort: None,
+        };
+        self.drafting_menu.as_ref().map_or_else(
+            || ModelCatalog::default().label(&value),
+            |catalog| catalog.label(&value),
+        )
     }
 
     /// The drafting and judging line: "Claude Code · haiku".
@@ -360,10 +328,14 @@ impl SetupForm {
             problems.push(SetupProblem::NoHarness);
         }
         let mut models = BTreeMap::new();
+        let mut efforts = BTreeMap::new();
         for row in ticked {
             if let Some(chosen) = model(ModelSlot::Harness(row.harness), &row.model, &mut problems)
             {
                 models.insert(row.harness, chosen);
+            }
+            if let Some(effort) = &row.effort {
+                efforts.insert(row.harness, effort.clone());
             }
         }
         let drafting = model(ModelSlot::Drafting, &self.drafting, &mut problems);
@@ -371,7 +343,7 @@ impl SetupForm {
             EvalSetup::new(models, drafting.unwrap_or_else(EvalModel::default_drafting)),
             problems.is_empty(),
         ) {
-            (Ok(setup), true) => Ok(setup),
+            (Ok(setup), true) => Ok(setup.with_efforts(efforts)),
             _ => Err(problems),
         }
     }

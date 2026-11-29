@@ -9,9 +9,8 @@ use super::{
 };
 use crate::features::collection_route::{
     COLLECTION_HEADER_HEIGHT, ListMove, PaneLayout, StackedPane, back_to_list_button,
-    choose_library_empty_state, collection_row, list_box, list_column, list_status,
-    load_more_button, load_more_footer, move_list_focus, refresh_failed_row, search_header,
-    toolbar_drag_band,
+    collection_row, list_box, list_column, list_status, load_more_button, load_more_footer,
+    move_list_focus, refresh_failed_row, search_header, toolbar_drag_band,
 };
 use crate::presenters::token_label;
 use crate::routes::paged_query_collection::{LOAD_FAILED_DESCRIPTION, REFRESH_FAILED, TRY_AGAIN};
@@ -949,15 +948,8 @@ impl ContextView {
             .into_any_element()
     }
 
-    /// The whole route's empty state: the Library prerequisite, or how to make a first Context.
-    fn render_empty_library(has_library: bool, cx: &Context<Self>) -> Div {
-        if !has_library {
-            return div().child(choose_library_empty_state(
-                "contexts-empty-state",
-                "contexts",
-                "choose-library-for-contexts",
-            ));
-        }
+    /// The whole route's empty state: how to make a first Context.
+    fn render_empty_library(cx: &Context<Self>) -> Div {
         let theme = cx.theme();
         v_flex()
             .items_center()
@@ -1109,7 +1101,7 @@ impl Render for ContextView {
                             .child(Alert::error("contexts-error", error)),
                     )
                 })
-                .child(Self::render_empty_library(has_library, cx))
+                .child(Self::render_empty_library(cx))
                 .into_any_element();
         }
         if self.pane_layout == PaneLayout::Stacked {

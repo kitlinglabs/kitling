@@ -343,7 +343,9 @@ pub enum LibraryMutation {
         target_id: String,
     },
     /// Keep: automatic delivery skips `target_id` for this Resource from now on, as if it was
-    /// deselected at install (a taken instruction file the user keeps as it is).
+    /// deselected at install (a taken instruction file the user keeps as it is). A copy there
+    /// Kitling delivered and the user edited since becomes theirs: its receipt is forgotten
+    /// (the files stay), so it no longer counts as needing attention.
     ExcludeTarget {
         resource_id: ResourceId,
         target_id: String,
@@ -361,6 +363,16 @@ pub enum LibraryMutation {
     /// version. The copy is saved as a version first unless the Library already holds its
     /// bytes, and the Library's head stays what it was. Applied as the `Install`s it plans.
     TakeOverCopies {
+        resource_id: ResourceId,
+        target_ids: Vec<String>,
+    },
+    /// Use the copy's version ("Use Cursor's version"): the user's own copy of this Resource at
+    /// `target_ids` (`ResourceDetail::taken_copies`) becomes the Resource's new head, adopted
+    /// from that copy; the old head stays in its history. The copy is then Kitling's to update
+    /// again, in sync with the head, and automatic delivery takes the new head to every other
+    /// Target. Refused, before anything is written, when the copy is no longer taken, another
+    /// Resource's copy holds the place, or the copy cannot be read.
+    UseCopyVersion {
         resource_id: ResourceId,
         target_ids: Vec<String>,
     },
@@ -460,6 +472,7 @@ impl LibraryMutation {
                 | Self::ExcludeTarget { .. }
                 | Self::ReplaceInstructionFile { .. }
                 | Self::TakeOverCopies { .. }
+                | Self::UseCopyVersion { .. }
                 | Self::DeclineFiles { .. }
                 | Self::KeepResource { .. }
                 | Self::UnkeepResource { .. }

@@ -422,9 +422,9 @@ fn enable_write_ahead_log(
 /// Distinguishes a library written by a newer Kitling from an unknown or corrupt marker.
 fn unsupported_schema_version(version: &str) -> LibraryError {
     match version.parse::<u32>() {
-        Ok(found) if found > DATABASE_SCHEMA_VERSION => LibraryError::Invalid(format!(
-            "library index schema version {version} was created by a newer version of Kitling; update Kitling to open this library"
-        )),
+        Ok(found) if found > DATABASE_SCHEMA_VERSION => {
+            LibraryError::NewerVersion { version: found }
+        }
         _ => LibraryError::Invalid(format!(
             "library index schema version {version} is unsupported; recreate the library"
         )),

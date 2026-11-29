@@ -529,6 +529,9 @@ pub struct EvalArmDto {
     pub version: String,
     pub harness: HarnessId,
     pub model: String,
+    /// The effort the run asked for; absent for the harness's or model's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
     pub harness_version: String,
     pub trials: usize,
 }

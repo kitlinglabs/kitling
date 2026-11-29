@@ -855,11 +855,10 @@ fn full_shell_renders_every_route_with_cached_panes(cx: &mut gpui::TestAppContex
 )]
 fn every_app_action_dispatches_to_the_shell(cx: &mut gpui::TestAppContext) {
     use crate::actions::{
-        CancelEditor, ChooseLibrary, ChooseProjectFolder, CloseResourceDetails, CloseWindow,
-        DeleteResource, EditResource, FocusSearch, ImportResource, MinimizeWindow, NavigateBack,
-        NavigateForward, NewAgent, NewCommand, NewContext, NewResource, OpenGlobalSearch,
-        RefreshStatus, RetrySetup, ReturnToLibrary, SaveResource, ShowSetup, SkipSetup,
-        ToggleSidebar, ZoomWindow,
+        CancelEditor, ChooseProjectFolder, CloseResourceDetails, CloseWindow, DeleteResource,
+        EditResource, FocusSearch, ImportResource, MinimizeWindow, NavigateBack, NavigateForward,
+        NewAgent, NewCommand, NewContext, NewResource, OpenGlobalSearch, RefreshStatus, RetrySetup,
+        ReturnToLibrary, SaveResource, ShowSetup, SkipSetup, ToggleSidebar, ZoomWindow,
     };
     let (view, cx) = crate::test_harness::root_shell_window(cx);
     settle(cx);
@@ -879,7 +878,7 @@ fn every_app_action_dispatches_to_the_shell(cx: &mut gpui::TestAppContext) {
         Box::new(crate::actions::ShowUsage),
         Box::new(ShowSettings),
         Box::new(ShowAbout),
-        Box::new(ChooseLibrary),
+        Box::new(crate::actions::StartNewLibrary),
         Box::new(ChooseProjectFolder),
         Box::new(ShowSetup),
         Box::new(SkipSetup),
@@ -1629,6 +1628,7 @@ fn detail_with_sources(
             status: *status,
             ownership: domain::resource::SourceOwnership::Uncommitted,
             approved_digest: None,
+            observed_digest: None,
         })
         .collect();
     detail.resource = domain::resource::Resource::try_from_fields(fields)
@@ -2069,14 +2069,27 @@ fn remove_copy_without_a_library_says_why_on_its_line(cx: &mut gpui::TestAppCont
     });
 }
 
-/// An edited provided copy is named on its plugin line, but a Missing copy at another Target
-/// is not, so the strip still says it needs attention.
+/// `detail` with the copy at `provided_detail`'s Target listed as the user's own, as the read
+/// model lists a delivered copy edited in its harness.
+fn with_edited_copy(
+    mut detail: engine::read_models::ResourceDetail,
+) -> engine::read_models::ResourceDetail {
+    detail.taken_copies = vec![engine::read_models::TakenCopy {
+        target_ids: vec!["target-cc".into()],
+        path: "/installed/.claude/skills/review".into(),
+        reason: engine::read_models::TakenCopyReason::OwnEdits,
+    }];
+    detail
+}
+
+/// An edited copy is named on its taken copy line, but a Missing copy at another Target is
+/// not, so the strip still says it needs attention.
 #[gpui::test]
-fn an_edited_provided_copy_does_not_hide_a_missing_copy_elsewhere(cx: &mut gpui::TestAppContext) {
-    let mut detail = provided_detail(
+fn an_edited_copy_does_not_hide_a_missing_copy_elsewhere(cx: &mut gpui::TestAppContext) {
+    let mut detail = with_edited_copy(provided_detail(
         Some(domain::installation::InstallationStatus::Modified),
         false,
-    );
+    ));
     let mut codex = detail.targets[0].clone();
     codex.id = desktop_app::test_id("target-codex");
     codex.harness = domain::harness::HarnessId::Codex;
@@ -2096,26 +2109,27 @@ fn an_edited_provided_copy_does_not_hide_a_missing_copy_elsewhere(cx: &mut gpui:
     );
 }
 
-/// An edited copy at a provided Target says so on its plugin line, with Review, in place of
-/// Remove copy; the strip's exception line does not repeat it.
+/// An edited copy at a provided Target: its plugin line only says "Has its own edits", with no
+/// action and no Remove copy, and its taken copy line offers Use Claude Code's version, Use
+/// Kitling's version, and Keep theirs, in that order. Nothing on the page offers Review, and
+/// the strip neither repeats the edit nor counts it.
 #[gpui::test]
-fn an_edited_provided_copy_shows_review_on_its_plugin_line(cx: &mut gpui::TestAppContext) {
+fn an_edited_provided_copy_offers_its_choices_and_never_review(cx: &mut gpui::TestAppContext) {
+    use crate::routes::resources::resource_presenters::{KEEP_THEIRS, USE_KITLINGS_VERSION};
     let (_, cx) = show_detail_pane(
-        provided_detail(
+        with_edited_copy(provided_detail(
             Some(domain::installation::InstallationStatus::Modified),
             false,
-        ),
+        )),
         cx,
     );
-    cx.update(|window, _| {
-        let status =
-            desktop_ui::rendered_node(window, ("resource-plugin-provided-status", 0_usize));
+    cx.update(|window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+        let node = |id: &'static str| desktop_ui::rendered_node(window, (id, 0_usize));
+        let status = node("resource-plugin-provided-status");
         assert_eq!(status.role(), Some(gpui::Role::Status));
         assert_eq!(status.label(), Some("Has its own edits"));
-        assert_eq!(
-            desktop_ui::rendered_node(window, ("resource-plugin-provided-review", 0_usize)).label(),
-            Some("Review")
-        );
         assert!(
             gpui_base::test_support::find(
                 window,
@@ -2124,14 +2138,128 @@ fn an_edited_provided_copy_shows_review_on_its_plugin_line(cx: &mut gpui::TestAp
             )
             .is_none()
         );
+        assert_eq!(
+            node("resource-taken-copy").label(),
+            Some("Claude Code has its own copy")
+        );
+        let choices = [
+            "resource-taken-copy-use-copy",
+            "resource-taken-copy-use",
+            "resource-taken-copy-keep",
+        ]
+        .map(node);
+        assert_eq!(
+            choices.each_ref().map(|choice| choice.label()),
+            [
+                Some("Use Claude Code's version"),
+                Some(USE_KITLINGS_VERSION),
+                Some(KEEP_THEIRS),
+            ]
+        );
+        assert!(
+            choices
+                .windows(2)
+                .all(|pair| pair[0].bounds().origin.x < pair[1].bounds().origin.x),
+            "Use Claude Code's version · Use Kitling's version · Keep theirs"
+        );
+        assert!(
+            gpui_base::test_support::snapshots(window)
+                .iter()
+                .all(|node| node.label() != Some("Review")),
+            "nothing offers Review for a copy"
+        );
     });
     assert!(
         !is_rendered("resource-delivery-exception", cx),
-        "said once, on the plugin line"
+        "said once, on the copy's own lines"
     );
     assert!(
         !is_rendered("resource-attention", cx),
         "nor counted as needing attention"
+    );
+}
+
+/// Use Cursor's version submits the copy's version for the copy its line names: the Library,
+/// whose own read lists no such copy, refuses it, and the window says so as that choice.
+#[gpui::test]
+fn use_cursors_version_submits_the_copys_version(cx: &mut gpui::TestAppContext) {
+    use crate::test_harness::{TempLibrary, open_library, settle_library};
+    let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+    let resource_id = library
+        .create_skill("Review", "# Review")
+        .unwrap_or_else(|error| panic!("{error}"));
+    let (view, cx) = open_library(cx, &library);
+    let collection = view.read_with(cx, crate::test_harness::collection_pane);
+    collection.update(cx, |_, cx| {
+        cx.emit(
+            crate::routes::library::library_collection_view::ResourceCollectionEvent::Select {
+                resource_id: resource_id.clone(),
+            },
+        );
+    });
+    settle_library(cx);
+    let mut detail = view
+        .read_with(cx, |view, cx| {
+            view.resource_route.read(cx).selected_detail().cloned()
+        })
+        .unwrap_or_else(|| panic!("the Skill's detail is read"));
+    detail.targets = vec![domain::installation::HarnessTarget {
+        id: desktop_app::test_id("target-cursor"),
+        harness: domain::harness::HarnessId::Cursor,
+        scope: domain::resource::Scope::User,
+        label: "User".into(),
+        root_path: "/installed".into(),
+        install_roots: domain::installation::ResourceInstallRoots::default(),
+        project_id: None,
+        available: true,
+    }];
+    detail.installation_receipts = vec![domain::installation::InstallationReceipt {
+        id: desktop_app::test_id("installation-cursor"),
+        resource_id: resource_id.clone(),
+        target_id: desktop_app::test_id("target-cursor"),
+        harness: domain::harness::HarnessId::Cursor,
+        scope: domain::resource::Scope::User,
+        target_label: "User".into(),
+        absolute_path: "/installed/.cursor/skills/review".into(),
+        artifact_root: "/installed/.cursor/skills/review".into(),
+        digest: "digest".into(),
+        files: Vec::new(),
+        installed_at: "2026-09-10T00:00:00.000Z".into(),
+        status: domain::installation::InstallationStatus::Modified,
+        shared_skill_harnesses: Vec::new(),
+        linked_alias: None,
+    }];
+    detail.taken_copies = vec![engine::read_models::TakenCopy {
+        target_ids: vec!["target-cursor".into()],
+        path: "/installed/.cursor/skills/review".into(),
+        reason: engine::read_models::TakenCopyReason::OwnEdits,
+    }];
+    view.update_in(cx, |view, window, cx| {
+        view.resource_route
+            .update(cx, |route, cx| route.replace_detail(detail, window, cx));
+    });
+    cx.run_until_parked();
+    let bounds = cx.update(|window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+        let use_copy = desktop_ui::rendered_node(window, ("resource-taken-copy-use-copy", 0_usize));
+        assert_eq!(use_copy.label(), Some("Use Cursor's version"));
+        use_copy.bounds()
+    });
+    cx.simulate_click(bounds.center(), gpui::Modifiers::default());
+    settle_library(cx);
+    let alerts = cx.update(|window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+        gpui_base::test_support::snapshots(window)
+            .iter()
+            .filter(|node| node.role() == Some(gpui::Role::Alert))
+            .filter_map(|node| node.label().map(str::to_owned))
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(
+        alerts,
+        ["Couldn’t use their version: the copy is no longer the user's own."]
     );
 }
 
@@ -2358,7 +2486,8 @@ impl gpui::Render for ChromeActionProbe {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let search = std::rc::Rc::clone(&self.seen);
         let create = std::rc::Rc::clone(&self.seen);
-        let choose = std::rc::Rc::clone(&self.seen);
+        let start_over = std::rc::Rc::clone(&self.seen);
+        let retry = std::rc::Rc::clone(&self.seen);
         div()
             .size_full()
             .flex()
@@ -2370,8 +2499,12 @@ impl gpui::Render for ChromeActionProbe {
                 create.borrow_mut().push("NewResource");
                 cx.stop_propagation();
             })
-            .capture_action(move |_: &crate::actions::ChooseLibrary, _, cx| {
-                choose.borrow_mut().push("ChooseLibrary");
+            .capture_action(move |_: &crate::actions::StartNewLibrary, _, cx| {
+                start_over.borrow_mut().push("StartNewLibrary");
+                cx.stop_propagation();
+            })
+            .capture_action(move |_: &crate::actions::RefreshStatus, _, cx| {
+                retry.borrow_mut().push("RefreshStatus");
                 cx.stop_propagation();
             })
             .child(self.shell.clone())
@@ -2487,41 +2620,116 @@ fn titlebar_groups_every_control_beside_the_traffic_lights(cx: &mut gpui::TestAp
     });
 }
 
-/// When the Library can't be opened, Resources and Setup show the Library error page: Try again
-/// leads, and Choose another library reaches the shell with nothing focused.
+/// Start a new Library, once confirmed, moves the Library that couldn't open aside with every
+/// file in it, and opens an empty one in the same folder on Setup.
 #[gpui::test]
-fn library_error_page_chooses_a_library_from_resources_and_setup(cx: &mut gpui::TestAppContext) {
+fn start_a_new_library_sets_the_old_one_aside_and_opens_setup(cx: &mut gpui::TestAppContext) {
+    use crate::features::library_unavailable::UnavailableScreen;
+    use crate::test_harness::{open_library_at, settle_library};
+    let parent = tempfile::tempdir().unwrap_or_else(|error| panic!("temporary folder: {error}"));
+    let root = parent.path().join("Library");
+    std::fs::create_dir_all(&root).unwrap_or_else(|error| panic!("Library folder: {error}"));
+    std::fs::write(root.join("workspace.db"), "not a database")
+        .unwrap_or_else(|error| panic!("damaged database: {error}"));
+    let (view, cx) = open_library_at(cx, &root, |_| {});
+    let screen = |cx: &mut gpui::VisualTestContext| {
+        view.read_with(cx, |view, cx| view.library.read(cx).unavailable_screen())
+    };
+    assert_eq!(screen(cx), Some(UnavailableScreen::CouldNotOpen));
+
+    view.update_in(cx, |view, window, cx| {
+        view.start_new_library(&crate::actions::StartNewLibrary, window, cx);
+    });
+    settle_library(cx);
+    assert!(
+        std::fs::read(root.join("workspace.db")).is_ok_and(|bytes| bytes == b"not a database"),
+        "nothing moves before the person confirms"
+    );
+    cx.simulate_prompt_answer("Start a new Library");
+    settle_library(cx);
+
+    let date = chrono::Local::now().format("%Y-%m-%d");
+    let aside = parent
+        .path()
+        .join(format!("Library (couldn't open {date})"));
+    assert_eq!(
+        std::fs::read_to_string(aside.join("workspace.db"))
+            .ok()
+            .as_deref(),
+        Some("not a database"),
+        "the old Library keeps its files beside the new one"
+    );
+    assert_eq!(screen(cx), None, "the new Library opened");
+    assert!(view.read_with(cx, |view, cx| {
+        view.library.read(cx).request_handle().is_some()
+    }));
+    assert_eq!(view.read_with(cx, KitlingDesktop::route), Route::Setup);
+}
+
+/// A Library that can't be opened replaces the sidebar and every page but Settings with its
+/// screen, whose Try again and Start a new Library reach the shell with nothing focused.
+#[gpui::test]
+fn a_library_that_cannot_open_replaces_every_page_but_settings(cx: &mut gpui::TestAppContext) {
     use desktop_ui::rendered_node;
-    for route in [Route::Resources, Route::Setup] {
-        let (view, probe, cx) = mount(cx, route, 0, ChromeActionProbe::new);
-        view.update(cx, |view, cx| {
-            view.library.update(cx, |library, cx| {
-                *library.session_mut().open_mut() =
-                    desktop_app::library_session::LibraryOpen::no_library();
-                cx.notify();
-            });
+    let (view, probe, cx) = mount(cx, Route::Resources, 0, ChromeActionProbe::new);
+    view.update_in(cx, |view, window, cx| {
+        view.library.update(cx, |library, cx| {
+            library.switch_library("/nonexistent/Kitling/Library".into(), window, cx);
+            let open = library.session_mut().open_mut();
+            open.begin_registration();
+            open.registration_failed(runtime::errors::SupervisorError::LibraryUnavailable(
+                "database disk image is malformed".into(),
+            ));
+            cx.notify();
         });
+    });
+    settle(cx);
+    let sidebar_item = [
+        gpui::ElementId::from("primary-nav-contexts"),
+        gpui::ElementId::from("item"),
+    ];
+    let drawn = |cx: &mut gpui::VisualTestContext, id: &'static str| {
+        cx.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+            gpui_base::test_support::find(window, &[], &id.into()).is_some()
+        })
+    };
+    for route in [Route::Resources, Route::Prompts, Route::Setup] {
+        view.update_in(cx, |view, window, cx| view.set_route(route, window, cx));
         settle(cx);
-        cx.update(Window::blur);
+        assert!(drawn(cx, "library-unavailable-heading"), "{route:?}");
         cx.update(|window, _| {
-            let choose = rendered_node(window, "choose-library");
-            assert_eq!(choose.role(), Some(gpui::Role::Button), "{route:?}");
-            assert_eq!(choose.label(), Some("Choose another library"), "{route:?}");
             assert_eq!(
-                rendered_node(window, "retry-library-open").label(),
-                Some("Try again"),
+                rendered_node(window, "library-unavailable-heading").label(),
+                Some("Kitling couldn’t open your Library"),
                 "{route:?}"
             );
-        });
-        click_rendered(&["choose-library"], cx);
-        cx.update(|_, cx| {
-            assert_eq!(
-                *probe.read(cx).seen.borrow(),
-                vec!["ChooseLibrary"],
-                "{route:?}"
+            assert!(
+                !gpui_base::test_support::snapshots(window)
+                    .into_iter()
+                    .any(|node| node.path().ends_with(&sidebar_item)),
+                "{route:?} still shows the sidebar"
             );
         });
     }
+    cx.update(Window::blur);
+    click_rendered(&["retry-library-open"], cx);
+    click_rendered(&["start-new-library"], cx);
+    cx.update(|_, cx| {
+        assert_eq!(
+            *probe.read(cx).seen.borrow(),
+            vec!["RefreshStatus", "StartNewLibrary"]
+        );
+    });
+    view.update_in(cx, |view, window, cx| {
+        view.set_route(Route::Settings, window, cx);
+    });
+    settle(cx);
+    assert!(
+        !drawn(cx, "library-unavailable-heading"),
+        "Settings shows over the screen"
+    );
 }
 
 /// The sidebar's choices that coordinate several routes reach the shell as events.
@@ -2622,8 +2830,8 @@ fn settings_sidebar_shows_the_page_and_navigates(cx: &mut gpui::TestAppContext) 
     assert_eq!(view.read_with(cx, KitlingDesktop::route), Route::Resources);
 }
 
-/// The General Settings page reads the Library session directly: a watch status change shows
-/// on its badge and offers a retry.
+/// The General Settings page reads the Library session directly: a watch failure shows as a
+/// status line under the Library row and offers a retry.
 #[gpui::test]
 fn settings_general_page_shows_the_library_watch_status(cx: &mut gpui::TestAppContext) {
     use desktop_app::library_session::{LibraryWatchStatus, LibraryWatchStatusError};
@@ -2644,7 +2852,7 @@ fn settings_general_page_shows_the_library_watch_status(cx: &mut gpui::TestAppCo
     cx.update(|window, _| {
         assert_eq!(
             rendered_node(window, "library-status").label(),
-            Some("Folder watcher needs attention")
+            Some("Couldn’t refresh right now. Your existing Library is still available.")
         );
         assert_eq!(
             rendered_node(window, "settings-retry-refresh").role(),

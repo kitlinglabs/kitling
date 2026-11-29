@@ -236,6 +236,7 @@ mod tests {
                 status: SourceStatus::InSync,
                 ownership: crate::resource::SourceOwnership::Uncommitted,
                 approved_digest: None,
+                observed_digest: None,
             }],
         };
         Resource::try_from_fields(fields)

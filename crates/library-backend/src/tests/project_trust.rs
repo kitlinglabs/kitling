@@ -259,7 +259,7 @@ fn project_skill(fixture: &ProjectFixture) -> Result<domain::resource::Resource,
 }
 
 /// An edit made to an adopted Project file stays the repository's: Kitling neither adopts it
-/// nor marks the copy for review.
+/// nor marks the copy for review; it only records the bytes it read there.
 #[cfg(unix)]
 #[test]
 fn a_projects_native_edit_is_not_adopted() -> Result<(), Box<dyn Error>> {
@@ -287,7 +287,28 @@ fn a_projects_native_edit_is_not_adopted() -> Result<(), Box<dyn Error>> {
         .ok_or("the edited copy was not observed")?;
     assert_eq!(edited.candidate.item.status, DiscoveryStatus::Adopted);
     let after = project_skill(&fixture)?;
-    assert_eq!(after, before);
+    assert_eq!(after.bundle_digest, before.bundle_digest);
+    assert_eq!(after.files, before.files);
+    let unread = |resource: &domain::resource::Resource| {
+        resource
+            .sources
+            .iter()
+            .map(|source| domain::resource::NativeSourceRef {
+                observed_digest: None,
+                ..source.clone()
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(unread(&after), unread(&before), "the baselines stay");
+    let read = edited.candidate.item.fingerprint.as_str();
+    assert!(
+        after
+            .sources
+            .iter()
+            .all(|source| source.observed_digest.as_deref() == Some(read)),
+        "{:?}",
+        after.sources
+    );
     assert!(
         after
             .sources

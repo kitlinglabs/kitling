@@ -14,6 +14,7 @@ use crate::debounce::{Debounced, QuietWindow};
 pub(crate) const AUTO_ADOPTION_QUIET: std::time::Duration = std::time::Duration::from_millis(1500);
 /// The longest automatic adoption waits after a scan while scans keep coming.
 pub(crate) const AUTO_ADOPTION_MAX_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+use crate::features::library_unavailable::UnavailableScreen;
 use crate::routes::discover::discover_picks::DiscoverPicks;
 use crate::routes::library::add_from_git::AddFromGitSheet;
 use crate::routes::library::add_from_git_view::AddFromGitView;
@@ -37,8 +38,8 @@ use crate::{
 };
 use desktop_app::library_queries::LibraryQueryKey;
 use desktop_app::library_session::{
-    DEBOUNCE_DELAY, LibraryOpen, LibrarySession, LibraryWatchStatus, LibraryWatchStatusError,
-    MUTATION_RECHECK_DELAY, RefreshGate, ReloadAction, refresh_gate,
+    DEBOUNCE_DELAY, LibraryErrorCause, LibraryOpen, LibrarySession, LibraryWatchStatus,
+    LibraryWatchStatusError, MUTATION_RECHECK_DELAY, RefreshGate, ReloadAction, refresh_gate,
 };
 use desktop_app::library_status::{LibraryDataErrorKind, library_data_error_kind};
 use desktop_app::library_watch::WatchMessage;
@@ -278,6 +279,16 @@ pub(crate) struct LibrarySessionController {
     /// A zip that launched the app before its Library attached waits on the attach; dropped
     /// once it opens the sheet.
     waiting_archive: Option<Subscription>,
+    /// The open has run past [`SLOW_OPEN`] without answering.
+    slow_open: bool,
+    /// Waits out [`SLOW_OPEN`] for the open in flight.
+    slow_open_task: Option<gpui::Task<()>>,
+    /// The screen of the failure an open in flight is retrying, kept until it answers.
+    retrying_screen: Option<UnavailableScreen>,
+    /// How many opens of a Library owned elsewhere have failed in a row, for the backoff.
+    in_use_attempts: u32,
+    /// The next open of a Library owned elsewhere, waiting out its backoff.
+    in_use_retry: Option<gpui::Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -411,6 +422,11 @@ impl LibrarySessionController {
             project_suggestions_for: None,
             project_suggestions_task: None,
             waiting_archive: None,
+            slow_open: false,
+            slow_open_task: None,
+            retrying_screen: None,
+            in_use_attempts: 0,
+            in_use_retry: None,
             _subscriptions: vec![global_search_subscription, discover_subscription],
         }
     }
@@ -527,10 +543,35 @@ impl LibrarySessionController {
         })
     }
 
-    /// Whether Setup and Resources show the Library error page in place of their content: no
-    /// folder is chosen, or the Library could not be opened, owned or watched.
+    /// Whether the Library error screen shows in place of the window's pages: no folder, or the
+    /// Library could not be opened, owned or watched.
     pub(crate) const fn library_open_failed(&self) -> bool {
         self.session.open().error_page().is_some()
+    }
+
+    /// The screen that shows in place of the window's pages, if any: a failed open, or one that
+    /// runs long.
+    pub(crate) const fn unavailable_screen(&self) -> Option<UnavailableScreen> {
+        UnavailableScreen::of(self.session.open(), self.slow_open, self.retrying_screen)
+    }
+
+    /// What the error screen's details say: the failure, the Library's folder, and this build.
+    pub(crate) fn unavailable_detail(&self) -> String {
+        let failure = match self.session.open().error_page() {
+            Some(LibraryErrorCause::Registration(error)) => error.to_string(),
+            Some(LibraryErrorCause::NoLibrary) => {
+                "there is no Library folder: HOME is not set".to_owned()
+            }
+            None => "the Library is opening".to_owned(),
+        };
+        let folder = self
+            .data_root
+            .as_deref()
+            .map_or_else(|| "no folder".to_owned(), |root| root.display().to_string());
+        format!(
+            "{failure}\n{folder} · Kitling {}",
+            env!("CARGO_PKG_VERSION")
+        )
     }
 
     /// The Library data error the Resources collection reports, if any.

@@ -54,6 +54,7 @@ mod agent_changes;
 mod agent_surface;
 mod deletion;
 mod differing_copies;
+mod edited_copies;
 mod file_approvals;
 #[cfg(unix)]
 mod file_declines;
@@ -197,6 +198,7 @@ fn setup_cursor_preview_fixture(
         status: domain::resource::SourceStatus::InSync,
         ownership: domain::resource::SourceOwnership::Uncommitted,
         approved_digest: None,
+        observed_digest: None,
     })?;
     let resource = snapshot.resources[0].clone();
     LibraryStore::open(library.path())?

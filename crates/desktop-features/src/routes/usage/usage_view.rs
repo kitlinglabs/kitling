@@ -48,8 +48,6 @@ pub(crate) enum UsageViewEvent {
     },
     /// The period changed from this one: a step for Back to return to.
     PeriodChanged(ActivityWindow),
-    /// Choose a Library folder, as File > Choose Library does.
-    ChooseLibrary,
 }
 
 /// The column What you can trim is sorted by, largest first.

@@ -15,6 +15,7 @@ use super::eval_sheet::{
 };
 use super::eval_sheet_view::SheetSource;
 use super::evals_view::EvalsView;
+use super::model_picker::ModelCatalogs;
 use crate::actions::ShowEvals;
 use crate::shell::desktop_shell::KitlingDesktop;
 use crate::test_harness::{root_shell_window, settle};
@@ -909,7 +910,7 @@ fn the_sheet_s_models_start_from_the_eval_s_and_save_exactly_the_ticked() {
     )];
     let mut pins = domain::eval_suite::ModelPins::default();
     pins.pin(Codex, "o3");
-    let mut models = SheetModels::new(setup.models(), &pins);
+    let mut models = SheetModels::new(setup.models(), setup.efforts(), &pins);
     let rows: Vec<_> = models
         .rows
         .iter()
@@ -938,18 +939,30 @@ fn the_sheet_s_models_start_from_the_eval_s_and_save_exactly_the_ticked() {
     // The two harnesses run side by side: as long as one harness's 4 trials.
     assert_eq!(
         models
-            .footer_line(&shapes, &stats, one, &resource_id)
+            .footer_line(
+                &shapes,
+                &stats,
+                one,
+                &resource_id,
+                &ModelCatalogs::default()
+            )
             .as_deref(),
-        Some("8 trials · about 3–5 min · Claude Code, sonnet · Codex, o3")
+        Some("8 trials · about 3–5 min · Claude Code (sonnet) · Codex (o3)")
     );
     models.toggle(Codex, false);
     models.set_model(ClaudeCode, "opus");
     assert!(models.changed());
     assert_eq!(
         models
-            .footer_line(&shapes, &stats, one, &resource_id)
+            .footer_line(
+                &shapes,
+                &stats,
+                one,
+                &resource_id,
+                &ModelCatalogs::default()
+            )
             .as_deref(),
-        Some("4 trials · about 3–5 min · Claude Code, opus")
+        Some("4 trials · about 3–5 min · Claude Code (opus)")
     );
     let chosen = models
         .chosen()
@@ -981,7 +994,13 @@ fn the_sheet_s_models_start_from_the_eval_s_and_save_exactly_the_ticked() {
         ["Choose an AI harness for evals to run in."]
     );
     assert_eq!(
-        models.footer_line(&shapes, &stats, one, &resource_id),
+        models.footer_line(
+            &shapes,
+            &stats,
+            one,
+            &resource_id,
+            &ModelCatalogs::default()
+        ),
         None,
         "nothing ticked, no estimate"
     );
@@ -1018,7 +1037,7 @@ fn the_sheet_saves_the_models_changed_in_it(cx: &mut gpui::TestAppContext) {
     });
     assert!(
         line.as_deref()
-            .is_some_and(|line| line.ends_with("· Claude Code, sonnet · Codex, gpt-5-codex")),
+            .is_some_and(|line| line.ends_with("· Claude Code (sonnet) · Codex (gpt-5-codex)")),
         "{line:?}"
     );
     let change = cx.update(|window, _| rendered_node(window, "eval-sheet-change-models"));
@@ -1027,7 +1046,10 @@ fn the_sheet_saves_the_models_changed_in_it(cx: &mut gpui::TestAppContext) {
     sheet.update_in(cx, |sheet, window, cx| {
         sheet.pick_model(
             ClaudeCode,
-            super::eval_setup::ModelPick::Chosen("opus".to_owned()),
+            super::model_picker::ModelValue {
+                pick: super::eval_setup::ModelPick::Chosen("opus".to_owned()),
+                effort: domain::eval_suite::EvalEffort::new("high").ok(),
+            },
             window,
             cx,
         );
@@ -1037,7 +1059,7 @@ fn the_sheet_saves_the_models_changed_in_it(cx: &mut gpui::TestAppContext) {
         assert_eq!(
             rendered_node(window, "eval-sheet-model-menu-claude-code").label(),
             Some("Model for Claude Code"),
-            "each harness picks its model from Set up evals' menu"
+            "each harness picks its model and effort with its picker"
         );
     });
     let codex = cx.update(|window, _| rendered_node(window, "eval-sheet-model-tick-codex"));
@@ -1071,7 +1093,8 @@ fn the_sheet_saves_the_models_changed_in_it(cx: &mut gpui::TestAppContext) {
     });
     assert_eq!(
         config.as_deref(),
-        Some("[models]\nclaude-code = \"opus\"\n")
+        Some("[models]\nclaude-code = \"opus\"\n\n[efforts]\nclaude-code = \"high\"\n"),
+        "the effort is written beside the model"
     );
 }
 

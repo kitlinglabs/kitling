@@ -307,7 +307,6 @@ impl Scan {
                 events: self.events,
                 sessions: self.sessions,
                 offers: Vec::new(),
-                models: Vec::new(),
                 files_scanned: 1,
                 bytes_scanned: 0,
                 truncated: self.resume_from_ms.is_some(),

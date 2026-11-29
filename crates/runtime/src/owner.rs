@@ -56,6 +56,17 @@ pub enum OpenLibraryError {
     Library(#[from] storage::LibraryError),
 }
 
+impl OpenLibraryError {
+    /// Whether a newer Kitling has used the Library, so only updating Kitling opens it.
+    #[must_use]
+    pub const fn is_from_newer_kitling(&self) -> bool {
+        matches!(
+            self,
+            Self::Library(storage::LibraryError::NewerVersion { .. })
+        )
+    }
+}
+
 impl RuntimeOwner {
     /// Takes exclusive ownership of the Library at `location` without waiting.
     ///

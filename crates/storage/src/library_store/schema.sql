@@ -298,13 +298,6 @@ CREATE TABLE usage_session_offers (
 CREATE INDEX usage_session_offers_resource_idx
     ON usage_session_offers (resource_id);
 
-CREATE TABLE usage_session_models (
-    session_key TEXT NOT NULL CHECK (length(CAST(session_key AS BLOB)) = 64),
-    model TEXT NOT NULL CHECK (length(CAST(model AS BLOB)) BETWEEN 1 AND 256),
-    PRIMARY KEY (session_key, model),
-    FOREIGN KEY (session_key) REFERENCES usage_sessions(session_key) ON DELETE CASCADE
-) STRICT, WITHOUT ROWID;
-
 CREATE TABLE usage_first_seen (
     resource_id TEXT NOT NULL,
     harness TEXT NOT NULL CHECK (length(CAST(harness AS BLOB)) BETWEEN 1 AND 512),
@@ -888,7 +881,7 @@ CREATE INDEX eval_runs_resource_idx ON eval_runs (resource_id, started_at_ms);
 
 -- One run's arm on one harness. With the trial's columns, it holds the key a result is reused
 -- under (engine `eval_records`, Reuse key): the delivered files' digest, harness version and
--- model asked for here, the case digest and models on each trial. `model` is the model its
+-- model and effort asked for here, the case digest and models on each trial. `model` is the model its
 -- trials ran on (the harness's report, else the one asked for, else 'default'): results are
 -- compared on it.
 CREATE TABLE eval_arm_runs (
@@ -903,6 +896,8 @@ CREATE TABLE eval_arm_runs (
     delivered_digest TEXT NOT NULL CHECK (length(CAST(delivered_digest AS BLOB)) = 71),
     -- The model the run asked for; NULL when the harness ran on its own default.
     asked_model TEXT CHECK (asked_model IS NULL OR length(CAST(asked_model AS BLOB)) BETWEEN 1 AND 256),
+    -- The reasoning effort the run asked for; NULL for the harness's or model's own default.
+    asked_effort TEXT CHECK (asked_effort IS NULL OR length(CAST(asked_effort AS BLOB)) BETWEEN 1 AND 32),
     PRIMARY KEY (run_id, arm, harness),
     FOREIGN KEY (run_id) REFERENCES eval_runs(run_id) ON DELETE CASCADE
 ) STRICT, WITHOUT ROWID;
@@ -934,6 +929,8 @@ CREATE TABLE eval_trials (
     model TEXT CHECK (model IS NULL OR length(CAST(model AS BLOB)) BETWEEN 1 AND 256),
     -- The model that judged a model-judged case; NULL otherwise.
     judge_model TEXT CHECK (judge_model IS NULL OR length(CAST(judge_model AS BLOB)) BETWEEN 1 AND 256),
+    -- The reasoning effort the trial was asked to run at; NULL for the default.
+    effort TEXT CHECK (effort IS NULL OR length(CAST(effort AS BLOB)) BETWEEN 1 AND 32),
     PRIMARY KEY (run_id, arm, harness, case_id, trial_no),
     FOREIGN KEY (run_id, arm, harness) REFERENCES eval_arm_runs(run_id, arm, harness)
         ON DELETE CASCADE

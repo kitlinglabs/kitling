@@ -36,16 +36,17 @@ Changed from the plan:
   [Checks](#checks-on-save-and-before-an-update)).
 - Checks on save and before an update run their regression cases as a quick check and keep the
   baseline (normally reused), so they can still find a regression.
-- An unknown model is found on the first trial, not before the run: Claude Code has no command
-  that lists its models. Claude Code's message was observed; Codex's wasn't (its login was revoked
-  on the build machine), so a Codex unknown model reads as a harness error on each trial.
+- An unknown model is found on the first trial, not before the run: a typed Other model ID… isn't
+  checked against the harness's catalog. Claude Code's message was observed; Codex's wasn't (its
+  login was revoked on the build machine), so a Codex unknown model reads as a harness error on
+  each trial.
 - Usage limits: Claude Code's message and reset time (`rate_limit_event`) and Codex's "try again
   at" time come from the harness binaries' strings; neither was hit live. The phrases are spec data
   (`limit_errors`). Codex reports tokens only when its turn completes, so a Codex trigger trial
   stopped early records none.
 - The trigger turn cap of 2 (`turn_args`) is not yet measured against a real Claude Code.
-- Models seen in Usage come from Claude Code, Codex and Pi sessions; Cursor's records hold no
-  model, and OpenCode's aren't read.
+- Model catalogs come from Claude Code (its stream-json `initialize` answer) and Codex (`codex
+  debug models`). Pi's `--list-models` needs a login and Cursor's needs auth, so they list none.
 
 Not built yet: Import CSV or evals.json in the sheet, the held-out split in the sheet, Pi and ACP
 harnesses (Phase 6), the description-improvement assistant (Phase 7), committed `Repository`
@@ -882,8 +883,20 @@ run spends their own plan, and a result means something only for the model it ra
     is ticked (decided 2026-11-28): the one Usage shows in use most; with no usage data, the only
     one installed, or none when there are several, so the person picks. Pi, Cursor and OpenCode
     join with Phase 6. Copy says "AI harness" (glossary), never "agent".
-  - **A model for each ticked harness,** with no default. The menu lists the harness's known
-    aliases (from its spec), the models seen in Usage, and **Other model ID…**.
+  - **A model for each ticked harness,** with no default, chosen with the harness's **model
+    picker** (decided 2026-11-29, Orca style): one button labelled with what it holds ("Opus 5.5 ·
+    High", just the model at Default, "Choose a model" before one is chosen) opens a popover with
+    a search field ("Search Claude Code models"), the harness's own model catalog (each its name
+    over a muted description, the current one checked; about six rows show, the rest scroll),
+    then **Other model ID…** under a rule, then an **Effort** row: Default plus only the levels
+    the chosen model takes. The catalog is read from the harness without spending tokens: Claude
+    Code's stream-json `initialize` answer, `codex debug models` (listed models, by priority); a
+    harness with no catalog lists none. Picking a model keeps the popover open for its effort and
+    resets an effort the new model doesn't take to Default; Escape or a click outside closes it.
+    The search takes focus, arrows move through the models, Enter picks, Tab reaches the effort
+    row. Usage's sessions supply no models. The same picker chooses in Settings › Evals, the
+    review sheet's "This eval runs on", and the Run popover's Run in rows (there without Other
+    model ID…).
   - **Drafting and judging:** Claude Code with Haiku (decided 2026-11-28), with **Change**.
   - Settings › Evals holds the same choices afterwards, plus trials at once per harness (1 to 4)
     and a token budget per run. Changing them there never changes an existing eval.
@@ -896,11 +909,25 @@ run spends their own plan, and a result means something only for the model it ra
   newer models. Claude Code reports it when it starts. Codex reports none, and `runner.rs` records
   "default" today, so Kitling reads Codex's configured model instead. When the recorded model
   changes, earlier results are stale.
-- **This run only:** the Run popover's model menu runs one time on another model ("Try on opus").
+- **This run only:** the Run popover's model picker runs one time on another model or effort
+  ("Try on Opus 5.5 · High"); changing only the effort pins the model shown with it.
   The result is labelled with the model and compared only with results on that model (Ground
   rules: never compare across models without saying so).
 - **A model the harness refuses** fails at the start-up check, before any trial runs, with **Change
   model** beside the error.
+- **Reasoning effort goes with the model (decided 2026-11-29).** Each harness's model choice
+  carries an optional effort ("Opus 5.5 · High"); none means the harness's or model's default. It
+  is chosen in Set up evals and Settings › Evals (`effort.<harness>=<level>` in the setup file,
+  version 2), pinned per eval under `[efforts]` in `evals/config.toml` (keyed by harness like
+  `[models]`; it joins the suite digest only when present, so evals without it keep theirs), and
+  overridden for one run in the Run popover. The layer that supplies a harness's model supplies
+  its effort too: this run, else the eval, else Set up evals, else the harness's default. It
+  reaches the harness through the spec's `effort_args` (`--effort` for Claude Code,
+  `-c model_reasoning_effort=` for Codex, `--thinking` for Pi), which are left out without an
+  effort; Cursor and OpenCode take none. Trials and arms record the effort asked for, results are
+  reused and compared only at the same effort, and a change of effort makes earlier results
+  stale. `kitling eval --effort [HARNESS=]LEVEL` reads like `--model`. Drafting and judging stay
+  model-only.
 - **The judge's model** is part of a judged result's key, so changing it reruns the judged cases.
   The popover says so before the run.
 - **Agents over MCP and the CLI:** an MCP request to draft or run before setup is refused with "Set
@@ -1005,7 +1032,7 @@ Tasks (3)
   Write the commit message for the diff in changes.patch                    −
   Passes when: [The message has a type prefix and a summary under 72 chars]
 ──────────────────────────────────────────────────────────────────────────
-13 trials · about 10 min · Claude Code, sonnet                         [Change]
+13 trials · about 10 min · Claude Code (Sonnet 5.5 · High)                [Change]
                                     [Cancel] [Save] [Save and run quick check]
 ```
 
@@ -1015,7 +1042,7 @@ Tasks (3)
 Run eval on v3
 Trials      ● Quick check · 1 per case   ○ Standard · 2 to 3 per case
 Cases       ● All 13   ○ 2 that failed   ○ 4 changed since v2
-Run in      ☑ Claude Code   [sonnet · the eval's model ▾]
+Run in      ☑ Claude Code   [Sonnet 5.5 · High ▾]  the eval's model
             ☐ Codex         (ticking it shows its model menu)
 Compare     v2 · results reused
 ──────────────────────────────────────────

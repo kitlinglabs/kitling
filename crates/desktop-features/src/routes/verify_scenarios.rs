@@ -235,10 +235,6 @@ fn content() -> Result<Vec<Scenario>, InvalidScenarioId> {
             .expect(Expectation::Present(
                 Query::role(RoleName::Textbox).named("Prompt name"),
             )),
-        // Without a Library, Prompts offers the File menu's Choose Library as a button.
-        Scenario::new(ScenarioRoute::Prompts, "no-library", Seed::EmptyLibrary)?.expect(
-            Expectation::Present(Query::role(RoleName::Button).named("Choose Library")),
-        ),
         // A written, unsaved prompt offers Cancel and Save, as the Resource editor does. Beside
         // the list (regular width) it is the list's selected row, by its typed name; the compact
         // width shows the editor alone, so `shell::responsive_layout_tests` checks the row at

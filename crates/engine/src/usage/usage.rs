@@ -12,8 +12,8 @@ use domain::{
 use crate::applications::OperationResult;
 use crate::insights::activity::{
     ActivityContractError, ActivityObservation, MAX_ACTIVITY_OBSERVATIONS_PER_SCAN,
-    MAX_SESSION_MODELS_PER_SCAN, MAX_SESSION_OBSERVATIONS_PER_SCAN, MAX_SESSION_OFFERS_PER_SCAN,
-    SessionModel, SessionObservation, SessionOffer,
+    MAX_SESSION_OBSERVATIONS_PER_SCAN, MAX_SESSION_OFFERS_PER_SCAN, SessionObservation,
+    SessionOffer,
 };
 use crate::operation::OperationContext;
 
@@ -595,8 +595,6 @@ pub struct UsageObservationBatch {
     /// Resources the batch's sessions offered, from the lists the harness recorded. Storage
     /// keeps each pair once, so a rescanned transcript offers nothing twice.
     pub offers: Vec<SessionOffer>,
-    /// Models the batch's sessions ran on, by model id only. Storage keeps each pair once.
-    pub models: Vec<SessionModel>,
     /// Next source checkpoint.
     pub checkpoint: UsageCheckpoint,
     /// Updated source-local file scan state.
@@ -638,7 +636,6 @@ impl UsageObservationBatch {
                 session.harness != self.source.harness || session.source_id != self.source.source_id
             })
             || self.offers.len() > MAX_SESSION_OFFERS_PER_SCAN
-            || self.models.len() > MAX_SESSION_MODELS_PER_SCAN
         {
             return Err(UsageContractError::InvalidBatch);
         }
@@ -650,9 +647,6 @@ impl UsageObservationBatch {
         }
         for offer in &self.offers {
             offer.validate()?;
-        }
-        for model in &self.models {
-            model.validate()?;
         }
         Ok(())
     }
@@ -897,7 +891,6 @@ where
                         observations: Vec::new(),
                         sessions: Vec::new(),
                         offers: Vec::new(),
-                        models: Vec::new(),
                         file_states: scan.file_states.clone(),
                         checkpoint,
                         resume_recommended: false,
@@ -1084,7 +1077,6 @@ mod tests {
                 observations: Vec::new(),
                 sessions: Vec::new(),
                 offers: Vec::new(),
-                models: Vec::new(),
                 file_states: scan.file_states.clone(),
                 checkpoint: UsageCheckpoint {
                     source: scan.source.key.clone(),
@@ -1136,7 +1128,6 @@ mod tests {
                 observations: Vec::new(),
                 sessions: Vec::new(),
                 offers: Vec::new(),
-                models: Vec::new(),
                 file_states: scan.file_states.clone(),
                 checkpoint: UsageCheckpoint {
                     source: scan.source.key.clone(),
@@ -1243,7 +1234,6 @@ mod tests {
             observations: Vec::new(),
             sessions: Vec::new(),
             offers: Vec::new(),
-            models: Vec::new(),
             file_states: Vec::new(),
             checkpoint: UsageCheckpoint {
                 source: scan.source.key.clone(),
@@ -1425,7 +1415,6 @@ mod tests {
             observations: Vec::new(),
             sessions: Vec::new(),
             offers: Vec::new(),
-            models: Vec::new(),
             file_states: vec![state],
             checkpoint: UsageCheckpoint {
                 source: scan.source.key,
@@ -1459,7 +1448,6 @@ mod tests {
             observations: Vec::new(),
             sessions,
             offers: Vec::new(),
-            models: Vec::new(),
             file_states: Vec::new(),
             checkpoint: UsageCheckpoint {
                 source: key.clone(),
@@ -1534,7 +1522,6 @@ mod tests {
                 session_key: session_key.to_owned(),
                 resource_id: crate::test_support::test_id("skill"),
             }],
-            models: Vec::new(),
             file_states: Vec::new(),
             checkpoint: UsageCheckpoint {
                 source: key.clone(),
@@ -1553,84 +1540,6 @@ mod tests {
                 ActivityContractError::InvalidSessionKey
             ))
         );
-    }
-
-    /// A session model is a short plain-text id keyed by its session's digest, and a batch
-    /// carries at most its bound of them.
-    #[test]
-    fn session_models_are_validated_and_bounded() {
-        use crate::insights::activity::{
-            MAX_MODEL_ID_BYTES, MAX_SESSION_MODELS_PER_SCAN, SessionModel,
-        };
-
-        let key = source(HarnessId::Codex, "sessions");
-        let digest = "c".repeat(64);
-        let batch = |models: Vec<SessionModel>| UsageObservationBatch {
-            source: key.clone(),
-            observations: Vec::new(),
-            sessions: Vec::new(),
-            offers: Vec::new(),
-            models,
-            file_states: Vec::new(),
-            checkpoint: UsageCheckpoint {
-                source: key.clone(),
-                observer_version: 1,
-                cursor: "{}".to_owned(),
-                observing_since_ms: 0,
-                last_scan_at_ms: None,
-                coverage: UsageSourceCoverage::Unsupported,
-            },
-            resume_recommended: false,
-        };
-        let model = |session_key: &str, model: &str| SessionModel {
-            session_key: session_key.to_owned(),
-            model: model.to_owned(),
-        };
-        let invalid_model = Err(UsageContractError::Observation(
-            ActivityContractError::InvalidModel,
-        ));
-        for (case, models, expected) in [
-            ("a model id", vec![model(&digest, "gpt-5.5")], Ok(())),
-            (
-                "the longest model id",
-                vec![model(&digest, &"m".repeat(MAX_MODEL_ID_BYTES))],
-                Ok(()),
-            ),
-            (
-                "a path for a key",
-                vec![model("rollout.jsonl", "gpt-5.5")],
-                Err(UsageContractError::Observation(
-                    ActivityContractError::InvalidSessionKey,
-                )),
-            ),
-            (
-                "an empty model",
-                vec![model(&digest, "")],
-                invalid_model.clone(),
-            ),
-            (
-                "an untrimmed model",
-                vec![model(&digest, " gpt-5.5")],
-                invalid_model.clone(),
-            ),
-            (
-                "a control character",
-                vec![model(&digest, "gpt\n5")],
-                invalid_model.clone(),
-            ),
-            (
-                "a model past its bound",
-                vec![model(&digest, &"m".repeat(MAX_MODEL_ID_BYTES + 1))],
-                invalid_model,
-            ),
-            (
-                "more models than a scan may report",
-                vec![model(&digest, "gpt-5.5"); MAX_SESSION_MODELS_PER_SCAN + 1],
-                Err(UsageContractError::InvalidBatch),
-            ),
-        ] {
-            assert_eq!(batch(models).validate(), expected, "{case}");
-        }
     }
 
     #[test]

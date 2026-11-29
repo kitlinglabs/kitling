@@ -42,7 +42,9 @@ use std::time::Duration;
 use domain::eval_drafting::DraftSource;
 use domain::eval_result::{Arm, EvalResultV1, TrialOutcome};
 use domain::eval_run::{EvalRunId, EvalRunStatus, EvalTrigger};
-use domain::eval_suite::{CaseId, DeliveredDigest, EvalCase, EvalSuite, ModelPins, TrialKind};
+use domain::eval_suite::{
+    CaseId, DeliveredDigest, EvalCase, EvalEffort, EvalSuite, ModelChoice, ModelPins, TrialKind,
+};
 use domain::eval_suite_reader::DraftCase;
 use domain::harness::HarnessId;
 use domain::identifiers::{ResourceId, RevisionId};
@@ -68,6 +70,8 @@ use engine::operation::Actor;
 use eval_runner::arm::{
     SkillLoadError, SkillUnderEval, from_revision, revision_arm_and_suite, revision_facts,
 };
+pub use eval_runner::catalog::CatalogModel;
+use eval_runner::catalog::{CatalogError, model_catalog};
 use eval_runner::probe::{HarnessSetup, ProbeError, probe};
 use eval_runner::runner::{ConfirmChanged, EvalProgress, EvalRunRequest, run_eval};
 use eval_runner::trial::ArmInput;
@@ -78,7 +82,7 @@ use crate::preferences::eval_setup::{EvalModel, EvalSetup};
 use crate::scheduling::eval_lane::{EvalLaneRefusal, RunLabel};
 use waits::{RunBudget, RunWaiter, SignedOutRuns, WaitSeams};
 
-pub mod models_seen;
+pub mod most_used;
 pub mod waits;
 
 /// Reads one environment variable.
@@ -86,6 +90,10 @@ type Lookup = dyn Fn(&str) -> Option<OsString> + Send + Sync;
 
 /// How a harness is probed: `probe` with the environment's lookup in production.
 type Probe = dyn Fn(HarnessId, Env<'_>) -> Result<HarnessSetup, ProbeError> + Send + Sync;
+
+/// How a probed harness's model catalog is read: `model_catalog` in production.
+type Catalog =
+    dyn Fn(&HarnessSetup, Env<'_>) -> Result<Vec<CatalogModel>, CatalogError> + Send + Sync;
 
 /// What a run reads from the machine.
 ///
@@ -96,6 +104,7 @@ type Probe = dyn Fn(HarnessId, Env<'_>) -> Result<HarnessSetup, ProbeError> + Se
 pub struct EvalEnvironment {
     lookup: Arc<Lookup>,
     probe: Arc<Probe>,
+    catalog: Arc<Catalog>,
     scratch_root: PathBuf,
     waits: WaitSeams,
     budget: RunBudget,
@@ -108,15 +117,16 @@ impl EvalEnvironment {
         Self {
             lookup: Arc::new(|name| std::env::var_os(name)),
             probe: Arc::new(probe),
+            catalog: Arc::new(model_catalog),
             scratch_root: std::env::temp_dir(),
             waits: WaitSeams::of_process(),
             budget: RunBudget::default(),
         }
     }
 
-    /// An environment whose harnesses are `setups` (any other is not installed), with no
-    /// variables but `PATH`, and scratch folders under `scratch_root`: how tests and embedders
-    /// run trials against stand-in harnesses.
+    /// An environment whose harnesses are `setups` (any other is not installed), listing no
+    /// models, with no variables but `PATH`, and scratch folders under `scratch_root`: how tests
+    /// and embedders run trials against stand-in harnesses.
     #[must_use]
     pub fn with_harnesses(setups: Vec<HarnessSetup>, scratch_root: PathBuf) -> Self {
         Self {
@@ -131,6 +141,7 @@ impl EvalEnvironment {
                         command: harness.wire_value().to_owned(),
                     })
             }),
+            catalog: Arc::new(|_, _| Ok(Vec::new())),
             scratch_root,
             waits: WaitSeams::of_process(),
             budget: RunBudget::default(),
@@ -216,8 +227,11 @@ pub struct EvalRunOptions {
     /// The model each harness runs on when the eval names none for it: Set up evals' choice,
     /// or `kitling eval --model`. The eval's own `[models]` always wins.
     pub models: BTreeMap<HarnessId, EvalModel>,
-    /// Models for this run only, per harness: each wins over the eval's own `[models]`
-    /// (`EvalRunStart::models`, the Run popover's model menu).
+    /// The effort each harness runs at with [`Self::models`]' model, when the eval names no
+    /// model or effort for it: Set up evals' choice, or `kitling eval --effort`.
+    pub efforts: BTreeMap<HarnessId, EvalEffort>,
+    /// Models and efforts for this run only, per harness: each wins over the eval's own
+    /// `[models]` and `[efforts]` (`EvalRunStart::models`, the Run popover's model menu).
     pub this_run: ModelPins,
     /// The model Claude Code judges task results on (Set up evals' drafting and judging model).
     pub judge_model: EvalModel,
@@ -239,13 +253,14 @@ pub struct EvalHarness {
     pub harness: HarnessId,
     /// The version installed here, or why it can't run evals.
     pub probed: Result<String, ProbeError>,
-    /// The model aliases its spec documents, such as `sonnet`, `opus` and `haiku`.
-    pub model_aliases: &'static [String],
+    /// The models the harness itself offers, in its order: empty when it lists none (its spec
+    /// has no `model_catalog`), isn't installed, or couldn't be asked.
+    pub models: Vec<CatalogModel>,
 }
 
 impl EvalHarness {
-    /// `harness` as installed at `version`, or not installed (`None`): how a sandbox without
-    /// harnesses answers a probe.
+    /// `harness` as installed at `version`, or not installed (`None`), listing no models: how a
+    /// sandbox without harnesses answers a probe.
     #[must_use]
     pub fn of(harness: HarnessId, version: Option<String>) -> Self {
         Self {
@@ -254,17 +269,51 @@ impl EvalHarness {
                 harness,
                 command: harness.wire_value().to_owned(),
             }),
-            model_aliases: model_aliases(harness),
+            models: Vec::new(),
         }
+    }
+
+    /// This harness listing `models`, as a sandbox's fixed probe answers.
+    #[must_use]
+    pub fn with_models(mut self, models: Vec<CatalogModel>) -> Self {
+        self.models = models;
+        self
+    }
+
+    /// Whether the harness takes a reasoning effort at all (its spec's `effort_args`).
+    #[must_use]
+    pub fn takes_effort(&self) -> bool {
+        headless_spec(self.harness).is_some_and(|headless| !headless.effort_args.is_empty())
+    }
+
+    /// The effort levels the harness takes, lowest first (its spec's `effort_levels`): what a
+    /// model its catalog doesn't describe, or a typed model id, is offered.
+    #[must_use]
+    pub fn effort_levels(&self) -> Vec<EvalEffort> {
+        headless_spec(self.harness)
+            .into_iter()
+            .flat_map(|headless| &headless.effort_levels)
+            .filter_map(|level| EvalEffort::new(level.as_str()).ok())
+            .collect()
+    }
+
+    /// The efforts `model` takes: its catalog entry's, else the harness's
+    /// [`effort_levels`](Self::effort_levels); none when the harness takes no effort.
+    #[must_use]
+    pub fn efforts_for(&self, model: &str) -> Vec<EvalEffort> {
+        if !self.takes_effort() {
+            return Vec::new();
+        }
+        self.models
+            .iter()
+            .find(|listed| listed.id == model)
+            .and_then(|listed| listed.efforts.clone())
+            .unwrap_or_else(|| self.effort_levels())
     }
 }
 
-/// The model aliases `harness`'s spec documents.
-fn model_aliases(harness: HarnessId) -> &'static [String] {
-    harnesses::spec::spec(harness)
-        .headless
-        .as_ref()
-        .map_or(&[], |headless| headless.model_aliases.as_slice())
+fn headless_spec(harness: HarnessId) -> Option<&'static harnesses::spec::HeadlessSpec> {
+    harnesses::spec::spec(harness).headless.as_ref()
 }
 
 /// Every built-in harness with a headless mode, in the built-in order: the harnesses evals can
@@ -275,16 +324,55 @@ pub fn headless_harnesses() -> impl Iterator<Item = HarnessId> {
         .filter(|harness| harnesses::spec::spec(*harness).headless.is_some())
 }
 
-/// Every harness evals can run in, each probed for its version. It starts each harness's
-/// version command, so it runs off the UI thread.
+/// Every harness evals can run in, each probed for its version and, once found, its models.
+///
+/// It starts each harness's version and catalog commands (each bounded by its own timeout, the
+/// catalogs side by side), so it runs off the UI thread. A catalog that can't be read lists no
+/// models.
 #[must_use]
 pub fn eval_harnesses(environment: &EvalEnvironment) -> Vec<EvalHarness> {
     let lookup = environment.lookup();
-    headless_harnesses()
-        .map(|harness| EvalHarness {
+    let probed: Vec<_> = headless_harnesses()
+        .map(|harness| (harness, (environment.probe)(harness, &lookup)))
+        .collect();
+    let listed: Vec<Vec<CatalogModel>> = std::thread::scope(|scope| {
+        // Collected so every catalog starts before any is joined (they run side by side).
+        #[allow(clippy::needless_collect)]
+        let listing: Vec<_> = probed
+            .iter()
+            .map(|(_, setup)| {
+                setup.as_ref().ok().map(|setup| {
+                    let lookup = &lookup;
+                    scope.spawn(move || (environment.catalog)(setup, lookup))
+                })
+            })
+            .collect();
+        listing
+            .into_iter()
+            .zip(&probed)
+            .map(
+                |(listing, (harness, _))| match listing.map(std::thread::ScopedJoinHandle::join) {
+                    None => Vec::new(),
+                    Some(Ok(Ok(models))) => models,
+                    Some(Ok(Err(error))) => {
+                        tracing::warn!(?harness, %error, "the harness's models couldn't be listed");
+                        Vec::new()
+                    }
+                    Some(Err(_)) => {
+                        tracing::warn!(?harness, "listing the harness's models panicked");
+                        Vec::new()
+                    }
+                },
+            )
+            .collect()
+    });
+    probed
+        .into_iter()
+        .zip(listed)
+        .map(|((harness, setup), models)| EvalHarness {
             harness,
-            probed: (environment.probe)(harness, &lookup).map(|setup| setup.version),
-            model_aliases: model_aliases(harness),
+            probed: setup.map(|setup| setup.version),
+            models,
         })
         .collect()
 }
@@ -648,6 +736,7 @@ fn run_options(
     EvalRunOptions {
         harnesses: start.harnesses.clone(),
         models: setup.models().clone(),
+        efforts: setup.efforts().clone(),
         this_run: start.models.clone(),
         judge_model: setup.drafting_model().clone(),
         cases,
@@ -678,22 +767,39 @@ fn stored_results(
     }
 }
 
-/// The model each of `harnesses` runs on: the eval's own model for it (`pins`), else
-/// `fallback`'s. A harness with neither is left out and runs on its own default.
+/// The model and effort each of `harnesses` runs on, as one choice.
+///
+/// The eval's own (`pins`, already overridden by this run's) when it names a model or effort for
+/// the harness, else `fallback_models`' and `fallback_efforts`' (Set up evals,
+/// `kitling eval --model/--effort`). A harness with neither is left out and runs on its own
+/// default.
 #[must_use]
 pub fn run_models(
     pins: &ModelPins,
     harnesses: &[HarnessId],
-    fallback: &BTreeMap<HarnessId, EvalModel>,
-) -> BTreeMap<HarnessId, String> {
+    fallback_models: &BTreeMap<HarnessId, EvalModel>,
+    fallback_efforts: &BTreeMap<HarnessId, EvalEffort>,
+) -> BTreeMap<HarnessId, ModelChoice> {
     harnesses
         .iter()
         .filter_map(|&harness| {
-            let model = pins
-                .model_for(harness)
-                .or_else(|| fallback.get(&harness).map(EvalModel::as_str))?;
-            Some((harness, model.to_owned()))
+            let choice = pins.choice_for(harness).unwrap_or_else(|| ModelChoice {
+                model: fallback_models
+                    .get(&harness)
+                    .map(|model| model.as_str().to_owned()),
+                effort: fallback_efforts.get(&harness).cloned(),
+            });
+            (choice != ModelChoice::default()).then_some((harness, choice))
         })
+        .collect()
+}
+
+/// The models of `choices`: each harness that has one, for estimates and the runner.
+#[must_use]
+pub fn chosen_models(choices: &BTreeMap<HarnessId, ModelChoice>) -> BTreeMap<HarnessId, String> {
+    choices
+        .iter()
+        .filter_map(|(harness, choice)| Some((*harness, choice.model.clone()?)))
         .collect()
 }
 
@@ -718,20 +824,22 @@ fn probe_harnesses(
     Ok((ready, skipped))
 }
 
-/// What each harness runs on now, its probed version and `models`' model: a stored result on
-/// the same is reused.
+/// What each harness runs on now, its probed version and `choices`' model and effort: a stored
+/// result on the same is reused.
 fn run_on(
     harnesses: &[HarnessSetup],
-    models: &BTreeMap<HarnessId, String>,
+    choices: &BTreeMap<HarnessId, ModelChoice>,
 ) -> BTreeMap<HarnessId, RunOn> {
     harnesses
         .iter()
         .map(|setup| {
+            let choice = choices.get(&setup.harness);
             (
                 setup.harness,
                 RunOn {
                     harness_version: setup.version.clone(),
-                    model: models.get(&setup.harness).cloned(),
+                    model: choice.and_then(|choice| choice.model.clone()),
+                    effort: choice.and_then(|choice| choice.effort.clone()),
                 },
             )
         })
@@ -760,17 +868,23 @@ fn plan_arms(
         .collect();
     let depth = options.depth;
     let judge = judge(&suite, &options.judge_model, environment, &lookup);
-    let models = run_models(
+    let choices = run_models(
         &suite.pins().overridden_by(&options.this_run),
         &options.harnesses,
         &options.models,
+        &options.efforts,
     );
+    let models = chosen_models(&choices);
+    let efforts: BTreeMap<HarnessId, EvalEffort> = choices
+        .iter()
+        .filter_map(|(harness, choice)| Some((*harness, choice.effort.clone()?)))
+        .collect();
     let shapes: Vec<CaseShape> = selected.iter().map(|case| CaseShape::of(case)).collect();
     let harness_models: Vec<(HarnessId, Option<String>)> = harnesses
         .iter()
         .map(|setup| (setup.harness, models.get(&setup.harness).cloned()))
         .collect();
-    let run_on = run_on(&harnesses, &models);
+    let run_on = run_on(&harnesses, &choices);
     let stored: Vec<&LatestEvalArm> = stored.iter().collect();
     let reusable = Reusable::index(
         &stored,
@@ -799,36 +913,21 @@ fn plan_arms(
         .iter()
         .map(|(cell, trial)| trial.record(&cell.arm))
         .collect();
-    // A run of only some trials (Finish run) compares nothing on its own; one whose other
-    // trials are reused still does.
-    let confirm = if compared_arms(&stored_arms).is_some() && *cells == RunCells::All {
-        ConfirmChanged::Yes
-    } else {
-        ConfirmChanged::No
-    };
-    let (cells, work) = if reused.is_empty() {
-        let work = match cells {
-            RunCells::All => {
-                PlannedWork::new(&harness_models, RunArms::of(&stored_arms), &shapes, depth)
-            }
-            RunCells::Only(cells) => PlannedWork::of_cells(&harness_models, &shapes, cells),
-        };
-        (cells.clone(), work)
-    } else {
-        let mut work = PlannedWork::of_cells(&harness_models, &shapes, &split.to_run);
-        // Tie breaks and confirm trials follow a whole run, never one of only some trials.
-        if *cells == RunCells::All && !split.to_run.is_empty() {
-            work.confirm_up_to =
-                PlannedWork::new(&harness_models, RunArms::of(&stored_arms), &shapes, depth)
-                    .confirm_up_to;
-        }
-        (RunCells::Only(split.to_run), work)
-    };
+    let (confirm, cells, work) = run_work(
+        cells,
+        reused.is_empty(),
+        split.to_run,
+        &stored_arms,
+        &harness_models,
+        &shapes,
+        depth,
+    );
     Ok(EvalRunPlan {
         request: EvalRunRequest {
             arms,
             harnesses,
             models,
+            efforts,
             cases: options.cases.clone(),
             depth,
             cells,
@@ -848,6 +947,44 @@ fn plan_arms(
         library,
         own_cases: None,
     })
+}
+
+/// Whether a run confirms changes, the trials it runs, and the work they make.
+///
+/// `to_run` are the cells left once reused trials are taken out; when nothing is reused the
+/// run's own `cells` are run as asked.
+fn run_work(
+    cells: &RunCells,
+    nothing_reused: bool,
+    to_run: BTreeSet<EvalCell>,
+    stored_arms: &[Arm],
+    harness_models: &[(HarnessId, Option<String>)],
+    shapes: &[CaseShape],
+    depth: RunDepth,
+) -> (ConfirmChanged, RunCells, PlannedWork) {
+    // A run of only some trials (Finish run) compares nothing on its own; one whose other
+    // trials are reused still does.
+    let confirm = if compared_arms(stored_arms).is_some() && *cells == RunCells::All {
+        ConfirmChanged::Yes
+    } else {
+        ConfirmChanged::No
+    };
+    if nothing_reused {
+        let work = match cells {
+            RunCells::All => {
+                PlannedWork::new(harness_models, RunArms::of(stored_arms), shapes, depth)
+            }
+            RunCells::Only(cells) => PlannedWork::of_cells(harness_models, shapes, cells),
+        };
+        return (confirm, cells.clone(), work);
+    }
+    let mut work = PlannedWork::of_cells(harness_models, shapes, &to_run);
+    // Tie breaks and confirm trials follow a whole run, never one of only some trials.
+    if *cells == RunCells::All && !to_run.is_empty() {
+        work.confirm_up_to =
+            PlannedWork::new(harness_models, RunArms::of(stored_arms), shapes, depth).confirm_up_to;
+    }
+    (confirm, RunCells::Only(to_run), work)
 }
 
 /// What a run produced, and how it ended.
@@ -1361,6 +1498,7 @@ impl<'a> RunRecorder<'a> {
                 harness: trial.harness,
                 model: trial.keyed_model(),
                 asked_model: trial.model.clone(),
+                asked_effort: trial.effort.clone(),
                 harness_version: trial.harness_version.clone(),
                 suite_digest: suite.digest().clone(),
                 delivered_digest,
@@ -1375,6 +1513,7 @@ impl<'a> RunRecorder<'a> {
                 steps: steps.clone(),
                 case_digest: trial.case_digest.clone(),
                 model: trial.ran_on.clone(),
+                effort: trial.effort.clone(),
                 judge_model: trial.judge_model.clone(),
             },
         };
@@ -1577,6 +1716,7 @@ pub fn run_context(setup: Option<&EvalSetup>, probed: &[EvalHarness]) -> RunCont
             .iter()
             .map(|(harness, model)| (*harness, model.as_str().to_owned()))
             .collect(),
+        efforts: setup.efforts().clone(),
         judge_model: Some(setup.drafting_model().as_str().to_owned()),
     }
 }

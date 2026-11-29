@@ -1,7 +1,7 @@
 //! Set up evals (E1): the form the Evals page shows until evals are set up. It probes which AI
-//! harnesses can run evals (off the foreground) and reads which models Usage saw each run on,
-//! then saves the person's choice with [`preference_writer::set_eval_setup`]. Its words are
-//! [`super::eval_setup`]'s.
+//! harnesses can run evals and the models each offers (off the foreground), then saves the
+//! person's choice with [`preference_writer::set_eval_setup`]. Each harness's model and effort
+//! are chosen with [`super::model_picker::ModelPicker`]; its words are [`super::eval_setup`]'s.
 
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -12,7 +12,6 @@ use desktop_app::supervisor::LibraryRequestHandle;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
 use desktop_ui::primitives::heading::heading;
 use desktop_ui::primitives::status::{Tone, busy_line, status_line};
-use engine::insights::models_seen::HarnessModelsSeen;
 use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, FontWeight, IntoElement, Render, Role,
     SharedString, Subscription, Task, WeakEntity, Window, div, prelude::*, px,
@@ -28,9 +27,10 @@ use gpui_component::{
 };
 
 use super::eval_setup::{
-    self as copy, HarnessRow, ModelMenu, ModelPick, ModelSlot, SetupForm, SetupMode, SetupPage,
-    SetupProblem, model_menu_label, other_model_label,
+    self as copy, HarnessRow, ModelPick, ModelSlot, SetupForm, SetupMode, SetupPage, SetupProblem,
+    model_menu_label, other_model_label,
 };
+use super::model_picker::{ModelCatalog, ModelPicker, ModelValue};
 use crate::features::harness_icons::icon;
 use crate::routes::settings::settings_view::{settings_panel, settings_row_with_leading};
 use domain::harness::HarnessId;
@@ -81,27 +81,27 @@ impl EvalSetupView {
         view
     }
 
-    /// Probes the harnesses (on a thread of their own) and reads what Usage saw, then shows the
-    /// form; Check again does it again.
+    /// Probes the harnesses and their models (on a thread of their own) and reads the harness
+    /// Usage saw used most, then shows the form; Check again does it again.
     pub(super) fn check(&mut self, cx: &mut Context<Self>) {
         self.page = SetupPage::Checking;
         self.typed.clear();
         let probe = EvalHarnesses::probe(cx);
-        let seen = self.request_handle.as_ref().map(|handle| {
+        let most_used = self.request_handle.as_ref().map(|handle| {
             let since = crate::features::relative_time::now_ms(cx).saturating_sub(USAGE_WINDOW_MS);
-            handle.read_harness_models_seen(since, cx)
+            handle.read_most_used_harness(since, cx)
         });
         self.load = Some(cx.spawn(async move |this, cx| {
             let harnesses = probe.await;
-            let seen = match seen {
+            let most_used = match most_used {
                 Some(read) => read.await.unwrap_or_else(|error| {
-                    tracing::warn!(%error, "Set up evals couldn't read the models Usage saw");
-                    HarnessModelsSeen::default()
+                    tracing::warn!(%error, "Set up evals couldn't read the harness used most");
+                    None
                 }),
-                None => HarnessModelsSeen::default(),
+                None => None,
             };
             let _ = this.update(cx, |view, cx| {
-                view.page = SetupPage::of(&harnesses, &seen.models, seen.most_used);
+                view.page = SetupPage::of(&harnesses, most_used);
                 if view.mode == SetupMode::Settings
                     && let SetupPage::Form(form) = &mut view.page
                     && let (Some(setup), _) = preference_writer::current_eval_setup(cx)
@@ -134,20 +134,20 @@ impl EvalSetupView {
         }
     }
 
-    /// Sets what `slot`'s menu holds; Other model ID… shows a field to type it in, focused.
+    /// Sets what `slot`'s picker holds; Other model ID… shows a field to type it in, focused.
     pub(crate) fn pick(
         &mut self,
         slot: ModelSlot,
-        pick: ModelPick,
+        value: ModelValue,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if pick == ModelPick::Other {
+        if value.pick == ModelPick::Other {
             let field = self.typed_field(slot, window, cx);
             field.update(cx, |field, cx| field.focus(window, cx));
         }
         if let Some(form) = self.form_mut() {
-            form.pick(slot, pick);
+            form.pick(slot, value);
             self.changed(cx);
             cx.notify();
         }
@@ -252,7 +252,6 @@ impl EvalSetupView {
             .children(form.rows.iter().map(|row| {
                 self.render_harness_row(
                     row,
-                    form,
                     problem_for(Some(ModelSlot::Harness(row.harness))),
                     &view,
                     cx,
@@ -275,15 +274,7 @@ impl EvalSetupView {
                 },
                 |menu| {
                     let change = |label: String| {
-                        model_button(
-                            "eval-setup-drafting-change".into(),
-                            label.into(),
-                            ModelSlot::Drafting,
-                            self.mode,
-                            menu,
-                            &form.drafting,
-                            &view,
-                        )
+                        drafting_button(label.into(), self.mode, menu, &form.drafting, &view)
                     };
                     let row = match self.mode {
                         SetupMode::Gate => drafting_row(
@@ -296,7 +287,7 @@ impl EvalSetupView {
                             display_name(HarnessId::ClaudeCode),
                             Some(copy::DRAFTING_DETAIL.into()),
                             icon(HarnessId::ClaudeCode, cx.theme().mode.is_dark()),
-                            change(form.menu_label(ModelSlot::Drafting)),
+                            change(form.drafting_label()),
                             cx,
                         )
                         .into_any_element(),
@@ -330,7 +321,6 @@ impl EvalSetupView {
     fn render_harness_row(
         &self,
         row: &HarnessRow,
-        form: &SetupForm,
         problem: Option<String>,
         view: &WeakEntity<Self>,
         cx: &Context<Self>,
@@ -354,16 +344,17 @@ impl EvalSetupView {
             .items_center()
             .child(checkbox)
             .child(icon(harness, cx.theme().mode.is_dark()));
-        // An unticked harness shows no model menu: nothing on the row acts until it's ticked.
+        // An unticked harness shows no model picker: nothing on the row acts until it's ticked.
         let trailing = if row.ticked {
-            model_button(
+            let view = view.clone();
+            ModelPicker::new(
                 SharedString::from(format!("eval-setup-model-{}", harness.wire_value())),
-                form.menu_label(slot).into(),
-                slot,
-                self.mode,
-                &row.menu,
-                &row.model,
-                view,
+                harness,
+                row.catalog.clone(),
+                row.value(),
+                Rc::new(move |value, window, cx| {
+                    let _ = view.update(cx, |view, cx| view.pick(slot, value, window, cx));
+                }),
             )
             .into_any_element()
         } else {
@@ -477,60 +468,48 @@ fn problem_line(id: impl Into<gpui::ElementId>, message: String, cx: &App) -> An
         .into_any_element()
 }
 
-/// The button that opens a model menu: the model it holds (or Choose a model, or Change). A
-/// harness's menu has a caret; so does drafting and judging's in Settings, where it names the
-/// model instead of Change.
-fn model_button(
-    id: SharedString,
+/// Drafting and judging's button, which opens its model menu: Change beside the drafting line,
+/// or in Settings the model's name with a caret. It takes no effort, so it keeps a plain menu:
+/// Claude Code's models by name, and Other model ID…, the one it holds checked.
+fn drafting_button(
     label: SharedString,
-    slot: ModelSlot,
     mode: SetupMode,
-    menu: &ModelMenu,
+    catalog: &ModelCatalog,
     current: &ModelPick,
     view: &WeakEntity<EvalSetupView>,
 ) -> impl IntoElement {
-    let (menu, current, view) = (menu.clone(), current.clone(), view.clone());
-    let on_pick: OnModelPick = Rc::new(move |pick, window, cx| {
-        let _ = view.update(cx, |view, cx| view.pick(slot, pick, window, cx));
+    let (catalog, current, view) = (catalog.clone(), current.clone(), view.clone());
+    let on_pick = Rc::new(move |pick: ModelPick, window: &mut Window, cx: &mut App| {
+        let value = ModelValue { pick, effort: None };
+        let _ = view.update(cx, |view, cx| {
+            view.pick(ModelSlot::Drafting, value, window, cx);
+        });
     });
-    app_button(id, ButtonRole::Neutral)
+    app_button("eval-setup-drafting-change", ButtonRole::Neutral)
         .label(label)
         .outline()
-        .dropdown_caret(matches!(slot, ModelSlot::Harness(_)) || mode == SetupMode::Settings)
-        .accessibility_label(model_menu_label(slot))
-        .dropdown_menu(move |popup, _, _| model_menu(popup, &menu, &current, &on_pick))
-}
-
-/// What a model menu does with the person's pick.
-pub(super) type OnModelPick = Rc<dyn Fn(ModelPick, &mut Window, &mut App)>;
-
-/// A model menu: the harness's aliases, the models Usage saw it use, and Other model ID…,
-/// `current` checked; Set up evals' and the review sheet's.
-pub(super) fn model_menu(
-    popup: PopupMenu,
-    menu: &ModelMenu,
-    current: &ModelPick,
-    on_pick: &OnModelPick,
-) -> PopupMenu {
-    let item = |popup: PopupMenu, label: &str, pick: ModelPick| {
-        let on_pick = Rc::clone(on_pick);
-        let checked = *current == pick;
-        popup.item(
-            PopupMenuItem::new(label.to_owned())
-                .checked(checked)
-                .on_click(move |_, window, cx| on_pick(pick.clone(), window, cx)),
-        )
-    };
-    let mut popup = menu.aliases.iter().fold(popup, |popup, model| {
-        item(popup, model, ModelPick::Chosen(model.clone()))
-    });
-    if !menu.recent.is_empty() {
-        popup = popup.separator().label(copy::FROM_RECENT);
-        popup = menu.recent.iter().fold(popup, |popup, model| {
-            item(popup, model, ModelPick::Chosen(model.clone()))
-        });
-    }
-    item(popup.separator(), copy::OTHER_MODEL, ModelPick::Other)
+        .dropdown_caret(mode == SetupMode::Settings)
+        .accessibility_label(model_menu_label(ModelSlot::Drafting))
+        .dropdown_menu(move |popup, _, _| {
+            let item = |popup: PopupMenu, label: &str, pick: ModelPick| {
+                let on_pick = Rc::clone(&on_pick);
+                let checked = current == pick;
+                popup.item(
+                    PopupMenuItem::new(label.to_owned())
+                        .checked(checked)
+                        .on_click(move |_, window, cx| on_pick(pick.clone(), window, cx)),
+                )
+            };
+            let popup = catalog.models.iter().fold(popup, |popup, model| {
+                item(popup, &model.name, ModelPick::Chosen(model.id.clone()))
+            });
+            let popup = if catalog.models.is_empty() {
+                popup
+            } else {
+                popup.separator()
+            };
+            item(popup, copy::OTHER_MODEL, ModelPick::Other)
+        })
 }
 
 impl Render for EvalSetupView {

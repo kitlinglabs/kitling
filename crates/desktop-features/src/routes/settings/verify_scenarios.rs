@@ -101,10 +101,11 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
             "Import Library",
             "This Library already has skills. Import into a new Library.",
         )?,
-        // General with an open Library: its location can be revealed and copied.
+        // General: the Library is kept on this Mac, with Show in Finder and no path to choose
+        // or copy.
         Scenario::new(ScenarioRoute::Settings, "general", fixture())?
             .expect(Expectation::Present(button("Show in Finder")))
-            .expect(Expectation::Present(button("Copy path")))
+            .expect(Expectation::Absent(button("Copy path")))
             .expect(Expectation::Present(button("Run setup again")))
             .expect(Expectation::Present(button("Clear history")))
             .expect(Expectation::Present(
@@ -114,10 +115,7 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
             .expect(Expectation::Present(heading("General")))
             .expect(Expectation::Present(heading("Library")))
             .expect(Expectation::Present(heading("Startup")))
-            .expect(Expectation::Selected(button("General")))
-            .expect(Expectation::Present(
-                Query::role(RoleName::Native(gpui::Role::Status)).named("Watching folder"),
-            )),
+            .expect(Expectation::Selected(button("General"))),
         // Setup run again from Settings can be left before anything is saved: Cancel, where a
         // first run offers Set up later. The sandbox has no harness, so its first step says so.
         Scenario::new(ScenarioRoute::Settings, "setup-again", fixture())?

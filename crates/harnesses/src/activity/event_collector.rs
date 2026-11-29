@@ -1,14 +1,10 @@
 //! Bounded event collection shared by transcript formats, and Codex rollout record parsing.
 
 use super::path_matcher::ActivityPathMatcher;
-use super::{
-    ActivityConfidence, ActivityDetectionMethod, ActivityEvent, MAX_MODELS_PER_SESSION,
-    MAX_OFFERED_PER_SESSION,
-};
+use super::{ActivityConfidence, ActivityDetectionMethod, ActivityEvent, MAX_OFFERED_PER_SESSION};
 use crate::fingerprint::sha256;
 use chrono::DateTime;
 use serde::Deserialize;
-use serde::de::IgnoredAny;
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::BufRead;
@@ -72,35 +68,6 @@ struct SessionMetaRecord<'a> {
 struct SessionMetaPayload<'a> {
     #[serde(borrow)]
     timestamp: Option<RolloutTimestamp<'a>>,
-    #[serde(default)]
-    source: Option<SessionSource>,
-}
-
-/// What started a Codex session: a name (`"vscode"`, `"cli"`) for one the person started, or
-/// `{"subagent": …}` for one Codex started itself (a spawned worker, a guardian review).
-#[derive(Debug, Deserialize)]
-#[serde(untagged)]
-enum SessionSource {
-    Subagent {
-        #[expect(dead_code, reason = "the key's presence is what marks a subagent")]
-        subagent: IgnoredAny,
-    },
-    Other(IgnoredAny),
-}
-
-/// A `turn_context` record, read on its own like `session_meta`: only the model id it names.
-#[derive(Debug, Deserialize)]
-struct TurnContextRecord<'a> {
-    #[serde(borrow)]
-    timestamp: Option<RolloutTimestamp<'a>>,
-    #[serde(borrow)]
-    payload: Option<TurnContextPayload<'a>>,
-}
-
-#[derive(Debug, Deserialize)]
-struct TurnContextPayload<'a> {
-    #[serde(borrow)]
-    model: Option<Cow<'a, str>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -143,18 +110,6 @@ impl SessionStart {
                 started_at_ms: timestamp_ms,
             };
         }
-    }
-}
-
-/// Adds the model id a session record names to the session's models, at most
-/// [`MAX_MODELS_PER_SESSION`] of them. Only the trimmed id is kept
-/// ([`engine::insights::activity::model_id`]); an invalid one is skipped.
-pub(super) fn record_model(models: &mut BTreeSet<String>, recorded: &str) {
-    if let Some(model) = engine::insights::activity::model_id(recorded)
-        && models.len() < MAX_MODELS_PER_SESSION
-        && !models.contains(model)
-    {
-        models.insert(model.to_owned());
     }
 }
 
@@ -204,11 +159,6 @@ pub(super) struct CodexRolloutCollector<'scan, 'resources> {
     pub(super) session: SessionStart,
     /// Resource keys the session's `## Skills` sections listed.
     pub(super) offered: &'scan mut BTreeSet<&'resources str>,
-    /// Model ids the session's `turn_context` records named.
-    pub(super) models: &'scan mut BTreeSet<String>,
-    /// Whether `session_meta` said Codex started this session itself (a spawned worker or a
-    /// guardian review), whose models are Codex's choice, not the person's.
-    pub(super) subagent_session: bool,
 }
 
 impl<'scan> RecordInterpreter<'scan> for CodexRolloutCollector<'scan, '_> {
@@ -238,12 +188,6 @@ impl CodexRolloutCollector<'_, '_> {
                     .payload
             })
             .flatten();
-        if session_meta
-            .as_ref()
-            .is_some_and(|meta| matches!(meta.source, Some(SessionSource::Subagent { .. })))
-        {
-            self.subagent_session = true;
-        }
         let session_meta_started = (self.session == SessionStart::Pending)
             .then(|| session_meta.as_ref()?.timestamp.as_ref()?.millis())
             .flatten();
@@ -251,10 +195,6 @@ impl CodexRolloutCollector<'_, '_> {
             .or_else(|| record.timestamp.as_ref().and_then(RolloutTimestamp::millis))
         {
             self.session.observe(started_at_ms);
-        }
-        if record.record_type.as_deref() == Some("turn_context") {
-            self.record_turn_model(line);
-            return AppendOutcome::Ignored;
         }
         if record.record_type.as_deref() != Some("response_item") {
             return AppendOutcome::Ignored;
@@ -285,31 +225,6 @@ impl CodexRolloutCollector<'_, '_> {
             return self.append_confirmed_skill_events(&record, payload);
         }
         self.append_exec_path_event(&record, payload)
-    }
-
-    /// Adds the model a `turn_context` record names to the session's models: Codex writes one
-    /// per turn, so a model switched mid-session is seen too.
-    fn record_turn_model(&mut self, line: &[u8]) {
-        if self.subagent_session {
-            return;
-        }
-        let Ok(TurnContextRecord {
-            timestamp,
-            payload: Some(payload),
-        }) = serde_json::from_slice::<TurnContextRecord<'_>>(line)
-        else {
-            return;
-        };
-        if timestamp
-            .as_ref()
-            .and_then(RolloutTimestamp::millis)
-            .is_some_and(|observed_at_ms| self.since_ms.is_some_and(|since| observed_at_ms < since))
-        {
-            return;
-        }
-        if let Some(model) = payload.model.as_deref() {
-            record_model(self.models, model);
-        }
     }
 
     /// Adds the Resources a developer message's `## Skills` section lists to the session's

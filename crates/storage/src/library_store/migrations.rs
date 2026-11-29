@@ -30,7 +30,20 @@ pub(super) type MigrationStep = fn(&Connection) -> Result<(), LibraryError>;
 
 /// `MIGRATIONS[i]` upgrades a Library from `FIRST_RELEASED_SCHEMA_VERSION + i` to the next
 /// version.
-pub(super) const MIGRATIONS: &[MigrationStep] = &[];
+pub(super) const MIGRATIONS: &[MigrationStep] = &[add_eval_efforts_drop_session_models];
+
+/// 31 → 32: the reasoning effort a run asked for (`eval_arm_runs.asked_effort`) and each trial
+/// ran at (`eval_trials.effort`), `NULL` (the harness's default) for every earlier result; and
+/// no more `usage_session_models`, since model menus list each harness's own catalog.
+fn add_eval_efforts_drop_session_models(connection: &Connection) -> Result<(), LibraryError> {
+    connection
+        .execute_batch(
+            "ALTER TABLE eval_arm_runs ADD COLUMN asked_effort TEXT CHECK (asked_effort IS NULL OR length(CAST(asked_effort AS BLOB)) BETWEEN 1 AND 32);
+             ALTER TABLE eval_trials ADD COLUMN effort TEXT CHECK (effort IS NULL OR length(CAST(effort AS BLOB)) BETWEEN 1 AND 32);
+             DROP TABLE usage_session_models;",
+        )
+        .map_err(|source| sqlite_error("add eval efforts and drop session models", source))
+}
 
 const _: () = assert!(
     MIGRATIONS.len() == (DATABASE_SCHEMA_VERSION - FIRST_RELEASED_SCHEMA_VERSION) as usize,

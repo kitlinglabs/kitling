@@ -22,6 +22,7 @@ fn source(
         status,
         ownership: domain::resource::SourceOwnership::Uncommitted,
         approved_digest: None,
+        observed_digest: None,
     }
 }
 

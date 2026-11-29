@@ -679,7 +679,9 @@ where
 }
 
 /// Replaces the Resource at `resource_index` with the transition's next Resource, marking its
-/// installations outdated when the transition's effect invalidates them.
+/// installations outdated when the transition's effect invalidates them. A copy the user edited
+/// in its harness (`Modified`) stays so: it still waits for them, and automatic delivery never
+/// writes over it.
 pub(super) fn apply_resource_transition(
     snapshot: &mut LibrarySnapshot,
     resource_index: usize,
@@ -697,7 +699,9 @@ pub(super) fn apply_resource_transition(
         }
         if effect.invalidates_installations() {
             for installation in &mut snapshot.installation_receipts {
-                if installation.resource_id == resource.id {
+                if installation.resource_id == resource.id
+                    && installation.status != InstallationStatus::Modified
+                {
                     installation.status = InstallationStatus::Outdated;
                 }
             }

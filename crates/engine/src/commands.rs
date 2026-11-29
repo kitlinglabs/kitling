@@ -411,9 +411,9 @@ library_commands! {
         /// Reads how many times each Resource was seen loaded in the 7 and the 30 days up to
         /// `now_ms` (Unix milliseconds): the Evals picker's usage lines and suggestions.
         ReadRecentLoads { now_ms: i64 } => InteractiveRead, RecentLoads;
-        /// Reads the models each harness's sessions ran on, recent first, and the harness with
-        /// the most sessions started at or after `since_ms` (Unix milliseconds).
-        ReadHarnessModelsSeen { since_ms: i64 } => InteractiveRead, HarnessModelsSeen;
+        /// Reads the harness with the most top-level sessions started at or after `since_ms`
+        /// (Unix milliseconds): the harness Set up evals ticks first.
+        ReadMostUsedHarness { since_ms: i64 } => InteractiveRead, MostUsedHarness;
         /// Reads one trial's kept transcript, or `None` when the Library no longer keeps it.
         ReadEvalTranscript {
             trial: crate::eval_records::TrialAddress,
@@ -531,8 +531,9 @@ library_commands! {
                 crate::eval_overview::RecentLoads,
             >,
         };
-        /// The models each harness's sessions ran on, and the harness used most.
-        HarnessModelsSeen { seen: crate::insights::models_seen::HarnessModelsSeen };
+        /// The harness used most; ties go to the one with the latest session; `None` when
+        /// Usage recorded none.
+        MostUsedHarness { harness: Option<domain::harness::HarnessId> };
         /// One trial's transcript bytes, when kept.
         EvalTranscript { transcript: Option<Vec<u8>> };
         /// A serialized mutation completed for the current generation.
@@ -1080,9 +1081,9 @@ fn execute_application<B: LibraryBackend>(
             backend.read_recent_loads(library, now_ms, operation),
             |loads| ExecutionResult::RecentLoads { loads },
         ),
-        LibraryCommand::ReadHarnessModelsSeen { since_ms, .. } => completed(
-            backend.read_harness_models_seen(library, since_ms, operation),
-            |seen| ExecutionResult::HarnessModelsSeen { seen },
+        LibraryCommand::ReadMostUsedHarness { since_ms, .. } => completed(
+            backend.read_most_used_harness(library, since_ms, operation),
+            |harness| ExecutionResult::MostUsedHarness { harness },
         ),
         LibraryCommand::ReadEvalTranscript { trial, .. } => completed(
             backend.read_eval_transcript(library, &trial, operation),

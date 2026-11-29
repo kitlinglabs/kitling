@@ -391,16 +391,6 @@ pub struct UsageSessionOfferRecord {
     pub resource_id: String,
 }
 
-/// One model a recorded session ran on, kept once per pair. Metadata only: the model id and the
-/// session's digest ([`UsageSessionRecord::session_key`]).
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct UsageSessionModelRecord {
-    /// Lowercase hex SHA-256 key of the session.
-    pub session_key: String,
-    /// The model id ([`engine::insights::activity::model_id`]).
-    pub model: String,
-}
-
 /// A cached rendered token footprint for one Resource revision and harness scope.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ResourceTokenFootprint {

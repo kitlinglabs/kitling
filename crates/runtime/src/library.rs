@@ -575,7 +575,7 @@ const fn is_interactive_read(command: &LibraryCommand) -> bool {
             | LibraryCommand::ReadEvalRevision { .. }
             | LibraryCommand::ReadEvalIncoming { .. }
             | LibraryCommand::ReadEvalTranscript { .. }
-            | LibraryCommand::ReadHarnessModelsSeen { .. }
+            | LibraryCommand::ReadMostUsedHarness { .. }
             | LibraryCommand::ReadRecentLoads { .. }
             | LibraryCommand::ReadTargetArtifactPreview { .. }
             | LibraryCommand::PrepareInstallPlan { .. }

@@ -386,65 +386,69 @@ impl KitlingDesktop {
         })
     }
 
-    /// Switches the window to another Library folder once open edits settle: every route drops
-    /// the old Library's state and the new one opens on the Resources route.
-    pub(crate) fn choose_library(window: &Window, cx: &Context<Self>) {
-        let folder = crate::features::library_file::choose_folder("Choose Library folder", cx);
+    /// Sets the Library that couldn't open aside and starts an empty one in its folder, once the
+    /// person confirms. Nothing is deleted: the old folder is renamed beside it. The new Library
+    /// opens on Setup, as a first launch does.
+    pub(crate) fn start_new_library(
+        &mut self,
+        _: &crate::actions::StartNewLibrary,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let library = self.library.read(cx);
+        let Some(root) = library
+            .library_open_failed()
+            .then(|| library.data_root().map(Path::to_path_buf))
+            .flatten()
+        else {
+            return;
+        };
+        let date = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let aside = runtime::library_folder::aside_path(&root, &date)
+            .and_then(|aside| {
+                aside
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+            })
+            .unwrap_or_else(|| "a new name".to_owned());
+        let answer = window.prompt(
+            PromptLevel::Info,
+            "Start a new Library?",
+            Some(&format!(
+                "Kitling moves this one to “{aside}” beside it and starts an empty one. Nothing is deleted."
+            )),
+            &["Start a new Library", "Cancel"],
+            cx,
+        );
         cx.spawn_in(window, async move |view, cx| {
-            let path = match folder.await {
-                Ok(Some(path)) => path,
-                Ok(None) => return,
-                Err(error) => {
-                    let _ = view.update_in(cx, |_, window, cx| {
-                        window.push_notification(Notification::error(error), cx);
-                    });
-                    return;
-                }
-            };
-            // The OS empties temporary folders on its own, so the Library would lose its files.
-            // Telling resolves the path on disk, so it runs off the main thread.
-            let temporary = {
-                let path = path.clone();
+            if !matches!(answer.await, Ok(0)) {
+                return;
+            }
+            let moved = {
+                let root = root.clone();
                 cx.background_executor()
-                    .spawn(async move { runtime::preferences::is_temporary_folder(&path) })
+                    .spawn(async move { runtime::library_folder::set_aside(&root, &date) })
                     .await
             };
-            if temporary {
-                let _ = view.update_in(cx, |_, window, cx| {
+            let _ = view.update_in(cx, |this, window, cx| match moved {
+                Ok(_) => {
+                    this.switch_to_library(&root, window, cx);
+                    this.show_setup(&crate::actions::ShowSetup, window, cx);
+                }
+                Err(error) => {
+                    tracing::warn!(library = %root.display(), %error, "could not set the Library aside");
                     window.push_notification(
-                        Notification::error(
-                            "Choose a folder outside a temporary folder. Your Mac deletes files there.",
-                        ),
+                        Notification::error("Couldn’t set your Library aside. Nothing was changed."),
                         cx,
                     );
-                });
-                return;
-            }
-            let Ok(guard) = view.update_in(cx, |this, window, cx| {
-                this.confirm_editor_transition(window, cx)
-            }) else {
-                return;
-            };
-            if !guard.await {
-                return;
-            }
-            let saved = {
-                let path = path.clone();
-                cx.background_executor()
-                    .spawn(async move { runtime::preferences::save_last_library(&path) })
-                    .await
-            };
-            if let Err(error) = saved {
-                tracing::warn!(library = %path.display(), %error, "failed to save the selected Library");
-            }
-            let _ = view.update_in(cx, |this, window, cx| {
-                this.switch_to_library(&path, window, cx);
+                }
             });
         })
         .detach();
     }
 
-    /// Drops the old Library's state from every route and opens `path` on the Resources route.
+    /// Drops the old Library's state from every route and opens `path` on the Resources route:
+    /// the empty Library Start a new Library made in the same folder, or another Library in tests.
     pub(crate) fn switch_to_library(
         &mut self,
         path: &Path,

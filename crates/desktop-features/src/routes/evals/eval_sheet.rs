@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use domain::eval_suite::{
-    CaseFixture, CaseId, CaseKind, EvalCase, EvalSuite, Grader, ModelPins, TrialKind,
+    CaseFixture, CaseId, CaseKind, EvalCase, EvalEffort, EvalSuite, Grader, ModelPins, TrialKind,
     TriggerExpectation,
 };
 use domain::eval_suite_reader::{DraftCase, DraftKind, FileCheck};
@@ -27,6 +27,7 @@ use runtime::preferences::eval_setup::EvalModel;
 
 use super::eval_setup::{ModelSlot, SetupProblem};
 use super::evals_presenters::{about_duration, trials};
+use super::model_picker::ModelCatalogs;
 
 pub(super) const DRAFTED: &str = "Drafted from SKILL.md. Edit or remove any before saving.";
 pub(super) const READING: &str = "Reading the skill…";
@@ -741,54 +742,81 @@ pub(super) const MODELS_DETAIL: &str =
 /// Closes the model editor.
 pub(super) const MODELS_DONE: &str = "Done";
 
-/// A model field's accessible name: "Model for Claude Code".
-pub(super) fn sheet_model_label(harness: HarnessId) -> String {
-    format!("Model for {}", display_name(harness))
-}
-
-/// One harness the eval can run in, and the model it runs on there.
+/// One harness the eval can run in, and the model and effort it runs on there.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct SheetModelRow {
     pub(super) harness: HarnessId,
     pub(super) ticked: bool,
     pub(super) model: String,
+    /// `None` is the harness's (or model's) own default.
+    pub(super) effort: Option<EvalEffort>,
 }
 
-/// This eval's harnesses and models (`[models]` in `evals/config.toml`): it starts from the
-/// eval's own, adding Set up evals' model for each set-up harness it names none for, and Save
-/// writes exactly the ticked rows.
+/// What Save writes into `evals/config.toml`: `[models]` and `[efforts]`.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(super) struct SheetChoice {
+    pub(super) models: BTreeMap<HarnessId, String>,
+    pub(super) efforts: BTreeMap<HarnessId, EvalEffort>,
+}
+
+/// This eval's harnesses, models and efforts (`[models]` and `[efforts]` in
+/// `evals/config.toml`): it starts from the eval's own, adding Set up evals' model and effort
+/// for each set-up harness it names none for, and Save writes exactly the ticked rows.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(super) struct SheetModels {
     pub(super) rows: Vec<SheetModelRow>,
     /// What Save would have written before any change here.
-    opened: BTreeMap<HarnessId, String>,
+    opened: SheetChoice,
     /// The editor under the footer line is open.
     pub(super) editing: bool,
 }
 
 impl SheetModels {
-    /// The eval's `pins`, then Set up evals' `setup` model for each harness they don't name.
-    pub(super) fn new(setup: &BTreeMap<HarnessId, EvalModel>, pins: &ModelPins) -> Self {
-        let mut models: BTreeMap<HarnessId, String> = setup
+    /// The eval's `pins`, then Set up evals' `setup` model and `setup_efforts` effort for each
+    /// harness they don't name. A harness the pins choose takes its effort from them alone.
+    pub(super) fn new(
+        setup: &BTreeMap<HarnessId, EvalModel>,
+        setup_efforts: &BTreeMap<HarnessId, EvalEffort>,
+        pins: &ModelPins,
+    ) -> Self {
+        let mut rows: BTreeMap<HarnessId, (String, Option<EvalEffort>)> = setup
             .iter()
-            .map(|(harness, model)| (*harness, model.as_str().to_owned()))
+            .map(|(harness, model)| {
+                (
+                    *harness,
+                    (
+                        model.as_str().to_owned(),
+                        setup_efforts.get(harness).cloned(),
+                    ),
+                )
+            })
             .collect();
-        models.extend(
-            pins.pinned()
-                .map(|(harness, model)| (harness, model.to_owned())),
-        );
-        Self {
-            rows: models
-                .iter()
-                .map(|(harness, model)| SheetModelRow {
-                    harness: *harness,
+        let pinned = pins
+            .pinned()
+            .map(|(harness, _)| harness)
+            .chain(pins.pinned_efforts().map(|(harness, _)| harness));
+        for harness in pinned {
+            let row = rows.entry(harness).or_default();
+            if let Some(model) = pins.model_for(harness) {
+                model.clone_into(&mut row.0);
+            }
+            row.1 = pins.effort_for(harness).cloned();
+        }
+        let mut models = Self {
+            rows: rows
+                .into_iter()
+                .map(|(harness, (model, effort))| SheetModelRow {
+                    harness,
                     ticked: true,
-                    model: model.clone(),
+                    model,
+                    effort,
                 })
                 .collect(),
-            opened: models,
+            opened: SheetChoice::default(),
             editing: false,
-        }
+        };
+        models.opened = models.chosen().unwrap_or_default();
+        models
     }
 
     /// Ticks or unticks `harness`.
@@ -798,58 +826,70 @@ impl SheetModels {
         }
     }
 
-    /// Sets the model typed for `harness`.
+    /// Sets the model chosen or typed for `harness`.
     pub(super) fn set_model(&mut self, harness: HarnessId, model: &str) {
         if let Some(row) = self.rows.iter_mut().find(|row| row.harness == harness) {
             model.clone_into(&mut row.model);
         }
     }
 
-    /// The models Save writes, or why it can't: no harness ticked, or a model that isn't one.
+    /// Sets the effort `harness` runs at; `None` is its own default.
+    pub(super) fn set_effort(&mut self, harness: HarnessId, effort: Option<EvalEffort>) {
+        if let Some(row) = self.rows.iter_mut().find(|row| row.harness == harness) {
+            row.effort = effort;
+        }
+    }
+
+    /// The models and efforts Save writes, or why it can't: no harness ticked, or a model that
+    /// isn't one.
     ///
     /// # Errors
     ///
     /// Returns the problems in row order, the harness list's first.
-    pub(super) fn chosen(&self) -> Result<BTreeMap<HarnessId, String>, Vec<SetupProblem>> {
+    pub(super) fn chosen(&self) -> Result<SheetChoice, Vec<SetupProblem>> {
         let mut problems = Vec::new();
         let ticked: Vec<&SheetModelRow> = self.rows.iter().filter(|row| row.ticked).collect();
         // No rows at all (not set up, no models named) writes none; rows all unticked can't.
         if ticked.is_empty() && !self.rows.is_empty() {
             problems.push(SetupProblem::NoHarness);
         }
-        let mut models = BTreeMap::new();
+        let mut choice = SheetChoice::default();
         for row in ticked {
             match EvalModel::new(row.model.trim()) {
                 Ok(model) => {
-                    models.insert(row.harness, model.as_str().to_owned());
+                    choice.models.insert(row.harness, model.as_str().to_owned());
                 }
                 Err(error) => problems.push(SetupProblem::BadModel(
                     ModelSlot::Harness(row.harness),
                     error,
                 )),
             }
+            if let Some(effort) = &row.effort {
+                choice.efforts.insert(row.harness, effort.clone());
+            }
         }
         if problems.is_empty() {
-            Ok(models)
+            Ok(choice)
         } else {
             Err(problems)
         }
     }
 
-    /// Whether Save would write other models than the sheet opened with.
+    /// Whether Save would write other models or efforts than the sheet opened with.
     pub(super) fn changed(&self) -> bool {
-        self.chosen().is_ok_and(|models| models != self.opened)
+        self.chosen().is_ok_and(|choice| choice != self.opened)
     }
 
     /// The footer line: a quick check of `cases` on the ticked harnesses with `parallelism`
-    /// trials at once, "13 trials · about 10 min · Claude Code, sonnet"; `None` without a case
-    /// or a ticked harness.
+    /// trials at once, each model and effort named as `catalogs` name them: "13 trials · about
+    /// 10 min · Claude Code (Sonnet 5.5 · High)"; `None` without a case or a ticked harness.
     pub(super) fn footer_line(
         &self,
         cases: &[CaseShape],
         stats: &TrialStats,
         parallelism: Parallelism,
         resource_id: &ResourceId,
+        catalogs: &ModelCatalogs,
     ) -> Option<String> {
         let ticked: Vec<&SheetModelRow> = self.rows.iter().filter(|row| row.ticked).collect();
         if cases.is_empty() || ticked.is_empty() {
@@ -875,12 +915,11 @@ impl SheetModels {
         let runs_on = ticked
             .iter()
             .map(|row| {
-                let model = row.model.trim();
-                if model.is_empty() {
-                    display_name(row.harness).to_owned()
-                } else {
-                    format!("{}, {model}", display_name(row.harness))
-                }
+                let model = Some(row.model.trim()).filter(|model| !model.is_empty());
+                let name = display_name(row.harness);
+                catalogs
+                    .choice(row.harness, model, row.effort.as_ref())
+                    .map_or_else(|| name.to_owned(), |choice| format!("{name} ({choice})"))
             })
             .collect::<Vec<_>>()
             .join(" · ");

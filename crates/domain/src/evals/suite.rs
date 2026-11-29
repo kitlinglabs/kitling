@@ -774,56 +774,207 @@ impl EvalCase {
     }
 }
 
-/// The model a suite pins per harness (`evals/config.toml`), so teammates' results line up.
+/// How hard a harness is asked to think on a trial ("reasoning effort").
+///
+/// One lowercase word of `[a-z0-9_-]`, at most 32 bytes, passed to the harness as it is. No
+/// effort means the harness's (or model's) own default.
+#[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct EvalEffort(String);
+
+impl EvalEffort {
+    /// The longest effort word, in bytes.
+    pub const MAX_BYTES: usize = 32;
+
+    /// Checks `word` is one effort word.
+    ///
+    /// # Errors
+    ///
+    /// Returns a validation error when `word` is empty, longer than [`Self::MAX_BYTES`], or holds
+    /// anything but lowercase ASCII letters, digits, `-` and `_`.
+    pub fn new(word: impl Into<String>) -> Result<Self, ValidationError> {
+        let word = word.into();
+        let valid = !word.is_empty()
+            && word.len() <= Self::MAX_BYTES
+            && word.bytes().all(|byte| {
+                byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'-' | b'_')
+            });
+        if valid {
+            Ok(Self(word))
+        } else {
+            Err(ValidationError::new(
+                format!("{word:?} isn't an effort level (one lowercase word)"),
+                "effort",
+            ))
+        }
+    }
+
+    /// The word passed to the harness.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// The level as shown to a person: "High", "Extra high"; an unknown word as it is.
+    #[must_use]
+    pub fn label(&self) -> &str {
+        match self.0.as_str() {
+            "low" => "Low",
+            "medium" => "Medium",
+            "high" => "High",
+            "xhigh" => "Extra high",
+            "max" => "Max",
+            "ultra" => "Ultra",
+            "minimal" => "Minimal",
+            "off" => "Off",
+            other => other,
+        }
+    }
+}
+
+impl TryFrom<String> for EvalEffort {
+    type Error = ValidationError;
+
+    fn try_from(word: String) -> Result<Self, Self::Error> {
+        Self::new(word)
+    }
+}
+
+impl From<EvalEffort> for String {
+    fn from(effort: EvalEffort) -> Self {
+        effort.0
+    }
+}
+
+impl fmt::Display for EvalEffort {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+/// The model and effort one harness runs on, chosen together by one layer (this run, the eval,
+/// Set up evals): either may be absent, for the harness's (or model's) own default.
+#[derive(Clone, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct ModelChoice {
+    pub model: Option<String>,
+    pub effort: Option<EvalEffort>,
+}
+
+/// The model, and optionally the effort, a suite pins per harness (`evals/config.toml`'s
+/// `[models]` and `[efforts]`), so teammates' results line up.
+///
+/// A harness's model and effort are one choice: a layer that names either for a harness (see
+/// [`Self::overridden_by`]) replaces both.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct ModelPins(BTreeMap<String, String>);
+pub struct ModelPins {
+    models: BTreeMap<String, String>,
+    efforts: BTreeMap<String, EvalEffort>,
+}
 
 impl ModelPins {
     /// Pins `model` for `harness`.
     pub fn pin(&mut self, harness: HarnessId, model: impl Into<String>) {
-        self.0.insert(harness.wire_value().to_owned(), model.into());
+        self.models
+            .insert(harness.wire_value().to_owned(), model.into());
+    }
+
+    /// Pins `effort` for `harness`.
+    pub fn pin_effort(&mut self, harness: HarnessId, effort: EvalEffort) {
+        self.efforts.insert(harness.wire_value().to_owned(), effort);
     }
 
     /// The pinned model for `harness`, if the suite names one.
     #[must_use]
     pub fn model_for(&self, harness: HarnessId) -> Option<&str> {
-        self.0.get(harness.wire_value()).map(String::as_str)
+        self.models.get(harness.wire_value()).map(String::as_str)
+    }
+
+    /// The pinned effort for `harness`, if the suite names one.
+    #[must_use]
+    pub fn effort_for(&self, harness: HarnessId) -> Option<&EvalEffort> {
+        self.efforts.get(harness.wire_value())
+    }
+
+    /// Whether `harness` has a model or an effort pinned: the pins choose its model and effort.
+    #[must_use]
+    pub fn chooses(&self, harness: HarnessId) -> bool {
+        self.models.contains_key(harness.wire_value())
+            || self.efforts.contains_key(harness.wire_value())
+    }
+
+    /// The model and effort pinned for `harness`, when the pins choose it ([`Self::chooses`]).
+    #[must_use]
+    pub fn choice_for(&self, harness: HarnessId) -> Option<ModelChoice> {
+        self.chooses(harness).then(|| ModelChoice {
+            model: self.model_for(harness).map(str::to_owned),
+            effort: self.effort_for(harness).cloned(),
+        })
     }
 
     /// Whether no harness has a pin.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.models.is_empty() && self.efforts.is_empty()
     }
 
     /// Each pinned harness with its model, in wire-name order; a pin naming no known harness
     /// is skipped (the reader refuses those).
     pub fn pinned(&self) -> impl Iterator<Item = (HarnessId, &str)> {
-        self.0.iter().filter_map(|(harness, model)| {
+        self.models.iter().filter_map(|(harness, model)| {
             HarnessId::parse(harness)
                 .ok()
                 .map(|harness| (harness, model.as_str()))
         })
     }
 
-    /// These pins with each of `this_run`'s in place of its harness's.
+    /// Each harness with a pinned effort, in wire-name order.
+    pub fn pinned_efforts(&self) -> impl Iterator<Item = (HarnessId, &EvalEffort)> {
+        self.efforts.iter().filter_map(|(harness, effort)| {
+            HarnessId::parse(harness)
+                .ok()
+                .map(|harness| (harness, effort))
+        })
+    }
+
+    /// These pins with `this_run`'s choice in place of each harness's it names: a harness
+    /// `this_run` names takes both its model and its effort from `this_run`, either possibly
+    /// absent.
     #[must_use]
     pub fn overridden_by(&self, this_run: &Self) -> Self {
         let mut pins = self.clone();
-        pins.0.extend(
+        for harness in this_run.models.keys().chain(this_run.efforts.keys()) {
+            pins.models.remove(harness);
+            pins.efforts.remove(harness);
+        }
+        pins.models.extend(
             this_run
-                .0
+                .models
                 .iter()
                 .map(|(harness, model)| (harness.clone(), model.clone())),
+        );
+        pins.efforts.extend(
+            this_run
+                .efforts
+                .iter()
+                .map(|(harness, effort)| (harness.clone(), effort.clone())),
         );
         pins
     }
 
-    fn canonical(&self) -> CanonicalValue {
+    fn canonical_models(&self) -> CanonicalValue {
         CanonicalValue::Object(
-            self.0
+            self.models
                 .iter()
                 .map(|(harness, model)| (harness.clone(), CanonicalValue::string(model.clone())))
+                .collect(),
+        )
+    }
+
+    fn canonical_efforts(&self) -> CanonicalValue {
+        CanonicalValue::Object(
+            self.efforts
+                .iter()
+                .map(|(harness, effort)| (harness.clone(), CanonicalValue::string(effort.as_str())))
                 .collect(),
         )
     }
@@ -863,15 +1014,21 @@ impl EvalSuite {
                 "evals",
             ));
         }
-        let encoding = CanonicalValue::object([
+        let mut encoding = CanonicalValue::object([
             ("schema", CanonicalValue::string("kitling.eval-suite/1")),
             (
                 "cases",
                 CanonicalValue::Array(cases.iter().map(EvalCase::canonical).collect()),
             ),
-            ("models", pins.canonical()),
-        ])
-        .encode();
+            ("models", pins.canonical_models()),
+        ]);
+        // Efforts join the encoding only when pinned, so every suite without them keeps its digest.
+        if !pins.efforts.is_empty()
+            && let CanonicalValue::Object(fields) = &mut encoding
+        {
+            fields.insert("efforts".to_owned(), pins.canonical_efforts());
+        }
+        let encoding = encoding.encode();
         let digest = SuiteDigest(format!("sha256:{}", sha256_hex(encoding)));
         Ok(Self {
             cases,
@@ -985,6 +1142,58 @@ mod tests {
         assert_eq!(
             pinned.pins().model_for(HarnessId::ClaudeCode),
             Some("sonnet")
+        );
+    }
+
+    #[test]
+    fn efforts_change_the_digest_only_when_pinned() {
+        let cases = vec![trigger("a", "haiku", TriggerExpectation::ShouldLoad)];
+        let mut pins = ModelPins::default();
+        pins.pin(HarnessId::ClaudeCode, "sonnet");
+        let plain = EvalSuite::new(cases.clone(), pins.clone())
+            .unwrap_or_else(|error| panic!("{error:?}: {}", "valid"));
+        let encoding = CanonicalValue::object([
+            ("schema", CanonicalValue::string("kitling.eval-suite/1")),
+            (
+                "cases",
+                CanonicalValue::Array(cases.iter().map(EvalCase::canonical).collect()),
+            ),
+            ("models", pins.canonical_models()),
+        ])
+        .encode();
+        assert_eq!(
+            plain.digest().as_str(),
+            format!("sha256:{}", sha256_hex(encoding))
+        );
+        pins.pin_effort(
+            HarnessId::ClaudeCode,
+            EvalEffort::new("high").unwrap_or_else(|error| panic!("{error:?}")),
+        );
+        let with_effort =
+            EvalSuite::new(cases, pins).unwrap_or_else(|error| panic!("{error:?}: {}", "valid"));
+        assert_ne!(plain.digest(), with_effort.digest());
+    }
+
+    #[test]
+    fn a_harness_this_run_names_takes_model_and_effort_from_it() {
+        let high = EvalEffort::new("high").unwrap_or_else(|error| panic!("{error:?}"));
+        let mut eval = ModelPins::default();
+        eval.pin(HarnessId::ClaudeCode, "opus");
+        eval.pin_effort(HarnessId::ClaudeCode, high.clone());
+        eval.pin_effort(HarnessId::Codex, high.clone());
+        let mut this_run = ModelPins::default();
+        this_run.pin(HarnessId::ClaudeCode, "haiku");
+        let pins = eval.overridden_by(&this_run);
+        assert_eq!(pins.model_for(HarnessId::ClaudeCode), Some("haiku"));
+        assert_eq!(pins.effort_for(HarnessId::ClaudeCode), None);
+        assert_eq!(pins.effort_for(HarnessId::Codex), Some(&high));
+        assert!(EvalEffort::new("High").is_err());
+        assert_eq!(
+            EvalEffort::new("xhigh")
+                .map(|e| e.label().to_owned())
+                .ok()
+                .as_deref(),
+            Some("Extra high")
         );
     }
 

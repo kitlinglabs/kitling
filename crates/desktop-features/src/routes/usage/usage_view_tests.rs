@@ -307,41 +307,6 @@ fn thin_history_keeps_the_sections_that_have_data(cx: &mut gpui::TestAppContext)
     assert!(drawn("usage-trim", cx), "what was seen is still listed");
 }
 
-/// Without a Library the page asks for one instead of loading forever.
-#[gpui::test]
-fn without_a_library_the_page_asks_for_one(cx: &mut gpui::TestAppContext) {
-    let (shell, cx) = shell_window(cx);
-    show_usage(&shell, cx);
-    cx.update(|window, _| {
-        assert_eq!(
-            rendered_node(window, "usage-empty-state").label(),
-            Some(
-                "Choose a Library. Usage shows what your AI harnesses load from it, and what you \
-                 could trim."
-            )
-        );
-    });
-    // Its button is File > Choose Library's action, which the shell runs.
-    let view = usage_view(&shell, cx);
-    let chosen = std::rc::Rc::new(std::cell::Cell::new(false));
-    let seen = chosen.clone();
-    let _subscription = cx.update(|_, cx| {
-        cx.subscribe(&view, move |_, event: &UsageViewEvent, _| {
-            if *event == UsageViewEvent::ChooseLibrary {
-                seen.set(true);
-            }
-        })
-    });
-    let button = cx.update(|window, _| rendered_node(window, "usage-choose-library"));
-    assert_eq!(button.label(), Some("Choose Library"));
-    cx.simulate_click(button.bounds().center(), gpui::Modifiers::none());
-    settle(cx);
-    assert!(
-        chosen.get(),
-        "the button asks the shell to choose a Library"
-    );
-}
-
 /// Only the latest read's answer is shown: an older read finishing late is dropped.
 #[gpui::test]
 fn a_stale_answer_never_replaces_a_newer_one(cx: &mut gpui::TestAppContext) {

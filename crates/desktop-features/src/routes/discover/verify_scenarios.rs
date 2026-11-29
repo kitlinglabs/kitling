@@ -40,8 +40,7 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
     Ok(vec![
         offline,
         // An install that cannot fetch says why on its card, as an alert, in plain words: here
-        // no Library is open. Its one action is Choose Library, in Install's place: Try again
-        // could not succeed.
+        // the Library has not opened. Its one action is Try again, in Install's place.
         Scenario::new(
             ScenarioRoute::Discover,
             "install-failed",
@@ -51,19 +50,17 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
             Query::role(RoleName::Button).named("Install find-skills"),
         ))
         .expect(Expectation::Present(
-            Query::role(RoleName::Native(gpui::Role::Alert)).named("Choose a Library first"),
+            Query::role(RoleName::Native(gpui::Role::Alert))
+                .named("Your Library isn’t open yet. Try again in a moment."),
         ))
         .expect(Expectation::Count {
             query: Query::role(RoleName::Button).named("Install find-skills"),
             count: 0,
         })
         .expect(Expectation::Count {
-            query: Query::role(RoleName::Button).named("Choose Library"),
+            query: Query::role(RoleName::Button).named("Try again"),
             count: 1,
-        })
-        .expect(Expectation::Absent(
-            Query::role(RoleName::Button).named("Try again"),
-        )),
+        }),
         // Typing searches the offline catalog; the field offers clearing it. A heading counts the
         // results beside the filter by kind, and the sort, which orders only Popular, goes.
         Scenario::new(ScenarioRoute::Discover, "search", Seed::EmptyLibrary)?

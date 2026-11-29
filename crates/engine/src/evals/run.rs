@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use domain::eval_result::{Arm, CaseCounts, EvalResultV1, Provenance, TrialMetrics, TrialOutcome};
-use domain::eval_suite::{CaseDigest, CaseId, EvalCase, SuiteDigest, TrialKind};
+use domain::eval_suite::{CaseDigest, CaseId, EvalCase, EvalEffort, SuiteDigest, TrialKind};
 use domain::harness::HarnessId;
 
 use crate::eval_statistics::{ComparisonKey, Measure, PairedCase, can_still_flip};
@@ -26,6 +26,8 @@ pub struct TrialRecord {
     pub metrics: TrialMetrics,
     /// The model the run asked for; `None` when the harness ran on its own default.
     pub model: Option<String>,
+    /// The effort the run asked for; `None` for the harness's or model's own default.
+    pub effort: Option<EvalEffort>,
     /// The model the trial ran on: the one the harness reported, else the one asked for;
     /// `None` when neither is known.
     pub ran_on: Option<String>,
@@ -132,6 +134,7 @@ impl EvalRunReport {
                     harness: trial.harness,
                     harness_version: trial.harness_version.clone(),
                     model: trial.keyed_model(),
+                    effort: trial.effort.clone(),
                     kitling_version: kitling_version.to_owned(),
                     cases: BTreeMap::new(),
                     input_tokens: 0,
@@ -190,6 +193,7 @@ impl EvalRunReport {
                 .map(|first| ComparisonKey {
                     harness,
                     model: first.keyed_model(),
+                    effort: first.effort.clone(),
                     harness_version: first.harness_version.clone(),
                 })
         };
@@ -548,6 +552,7 @@ mod tests {
 
     fn trial(arm: &Arm, harness: HarnessId, case: &str, passed: bool) -> TrialRecord {
         TrialRecord {
+            effort: None,
             arm: arm.clone(),
             harness,
             case_id: case_id(case),

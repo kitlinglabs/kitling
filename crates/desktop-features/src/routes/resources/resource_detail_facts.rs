@@ -86,9 +86,9 @@ impl RenderOnce for FactsStrip {
         let is_dark = cx.theme().mode.is_dark();
         let expanded = inspector.read(cx).locations_expanded();
         let locations = resource_locations(&facts);
-        // An edited copy at a provided Target says so on its plugin line, and the exception
-        // line names its own copies: the count is for the rest.
-        let attention = unnamed_attention(&facts, &plugin_lines, exception.as_ref());
+        // An edited copy is named on its taken copy line, and the exception line names its own
+        // copies: the count is for the rest.
+        let attention = unnamed_attention(&facts, &taken_copies.targets, exception.as_ref());
         // A harness that loads the Resource from a plugin has it (S4b). While no harness gets
         // the Library at all, the Library's own line says so once, not every Resource.
         let installed_nowhere =
@@ -157,12 +157,13 @@ impl RenderOnce for FactsStrip {
                     .map(|(index, text)| override_file_line(index, text.clone())),
             )
             .children(
-                plugin_lines.into_iter().enumerate().map(|(index, line)| {
-                    plugin_line(index, line, view.clone(), inspector.clone(), cx)
-                }),
+                plugin_lines
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, line)| plugin_line(index, line, view.clone(), &inspector, cx)),
             )
             .when_some(exception, |this, exception| {
-                this.child(exception_line(&exception, view, inspector.clone(), cx))
+                this.child(exception_line(&exception, view, cx))
             })
             .when(expanded && !locations.is_empty(), |this| {
                 this.child(div().child(resource_locations_label(&locations)))
@@ -916,6 +917,8 @@ pub(super) struct TakenCopies {
     pub(super) lines: Arc<[TakenCopyLine]>,
     /// "Take over these copies (N)" when there is more than one.
     pub(super) take_over_all: Option<SharedString>,
+    /// The Targets the lines name, whose copies the attention count leaves out.
+    pub(super) targets: Arc<[String]>,
 }
 
 /// "Claude Code has its own copy", and why Kitling could not update it when it tried.
@@ -923,22 +926,26 @@ pub(super) struct TakenCopies {
 pub(super) struct TakenCopyLine {
     pub(super) text: SharedString,
     pub(super) reason: Option<SharedString>,
+    /// "Use Cursor's version", where the Library can make the copy its version.
+    pub(super) use_copy: Option<SharedString>,
     /// Another Resource's copy holds the place: the line offers Open (that Resource) in place
     /// of Use Kitling's version.
     pub(super) held_by_other: bool,
 }
 
-/// "Claude Code has its own copy · Use Kitling's version · Keep theirs": automatic delivery
-/// leaves the user's own copy alone. Use Kitling's version keeps their copy as a version and
-/// writes the Library's over it; Keep theirs stops sending the Resource there. A copy Kitling
-/// could not update shows why on hover. Where another Resource's copy holds the place ("Claude
-/// Code: the skill “fix-lint” already uses this name"), Open shows that Resource instead.
+/// "Cursor has its own copy · Use Cursor's version · Use Kitling's version · Keep theirs":
+/// automatic delivery leaves the user's own copy alone. Use Cursor's version makes their copy
+/// the Library's version (offered where the Library can read it); Use Kitling's version keeps
+/// their copy as a version and writes the Library's over it; Keep theirs stops sending the
+/// Resource there. A copy Kitling could not update shows why on hover. Where another
+/// Resource's copy holds the place ("Claude Code: the skill “fix-lint” already uses this
+/// name"), Open shows that Resource instead.
 fn taken_copy_line(
     index: usize,
     line: &TakenCopyLine,
     view: &WeakEntity<ResourceDetailView>,
 ) -> impl IntoElement {
-    let choice = |id: &'static str, label: &'static str, event: ResourceDetailEvent| {
+    let choice = |id: &'static str, label: SharedString, event: ResourceDetailEvent| {
         let view = view.clone();
         Button::new((id, index))
             .link()
@@ -963,24 +970,31 @@ fn taken_copy_line(
             ),
             None => this.child(text),
         })
+        .when_some(line.use_copy.clone(), |this, label| {
+            this.child(choice(
+                "resource-taken-copy-use-copy",
+                label,
+                ResourceDetailEvent::TakenCopy(index, TakenFileChoice::UseCopy),
+            ))
+        })
         .map(|this| {
             if line.held_by_other {
                 this.child(choice(
                     "resource-taken-copy-open",
-                    OPEN_OTHER_RESOURCE,
+                    OPEN_OTHER_RESOURCE.into(),
                     ResourceDetailEvent::OpenTakenCopyHolder(index),
                 ))
             } else {
                 this.child(choice(
                     "resource-taken-copy-use",
-                    USE_KITLINGS_VERSION,
+                    USE_KITLINGS_VERSION.into(),
                     ResourceDetailEvent::TakenCopy(index, TakenFileChoice::Replace),
                 ))
             }
         })
         .child(choice(
             "resource-taken-copy-keep",
-            KEEP_THEIRS,
+            KEEP_THEIRS.into(),
             ResourceDetailEvent::TakenCopy(index, TakenFileChoice::Keep),
         ))
 }
@@ -1017,12 +1031,13 @@ fn override_file_line(index: usize, text: SharedString) -> impl IntoElement {
 /// from its own plugin, so Kitling delivers nothing there. The reason is the ⓘ tooltip, which
 /// keyboard users reach by focusing it. What follows replaces itself in place: Remove copy
 /// (asks first), busy while it runs, then "Copy removed", or why nothing was removed with Try
-/// again; an edited copy says so with Review instead, and offers no removal.
+/// again; an edited copy only says so, and offers no removal: its taken copy line offers the
+/// choices.
 fn plugin_line(
     index: usize,
     line: PluginLine,
     view: WeakEntity<ResourceDetailView>,
-    inspector: Entity<ResourceInspectorView>,
+    inspector: &Entity<ResourceInspectorView>,
     cx: &App,
 ) -> impl IntoElement {
     let PluginLine {
@@ -1092,25 +1107,13 @@ fn plugin_line(
                 IconName::Check,
                 cx,
             )),
-            PluginLineState::Edited => this
-                .child(status_line(
-                    ("resource-plugin-provided-status", index),
-                    COPY_EDITED,
-                    Tone::Warning,
-                    IconName::TriangleAlert,
-                    cx,
-                ))
-                .child(
-                    Button::new(("resource-plugin-provided-review", index))
-                        .link()
-                        .label("Review")
-                        .xsmall()
-                        .on_click(move |_, _, cx| {
-                            inspector.update(cx, |inspector, cx| {
-                                inspector.set_locations_expanded(true, cx);
-                            });
-                        }),
-                ),
+            PluginLineState::Edited => this.child(status_line(
+                ("resource-plugin-provided-status", index),
+                COPY_EDITED,
+                Tone::Warning,
+                IconName::TriangleAlert,
+                cx,
+            )),
             PluginLineState::Failed { text, retry } => this
                 .child(status_line(
                     ("resource-plugin-provided-status", index),
@@ -1123,13 +1126,12 @@ fn plugin_line(
         })
 }
 
-/// The one delivery exception, with its action: Review shows the files for an edited delivered
-/// copy, View change opens the version history. An outside change is information, not a warning, so it reads muted with
-/// View change as its link; accent stays reserved for selection.
+/// The one delivery exception: "Not in Codex yet" in words, or an outside change with View
+/// change, which opens the version history. An outside change is information, not a warning,
+/// so it reads muted with View change as its link; accent stays reserved for selection.
 fn exception_line(
     exception: &DeliveryException,
     view: WeakEntity<ResourceDetailView>,
-    inspector: Entity<ResourceInspectorView>,
     cx: &App,
 ) -> impl IntoElement {
     let (text, action) = delivery_exception_copy(exception);
@@ -1149,22 +1151,17 @@ fn exception_line(
                 .child(text),
         )
         .when_some(action, |this, action| {
-            let button = if changed_outside {
-                Button::new("resource-delivery-exception-action").link()
-            } else {
-                toolbar_button("resource-delivery-exception-action", cx)
-            };
-            this.child(button.label(action).xsmall().on_click(move |_, _, cx| {
-                if changed_outside {
-                    let _ = view.update(cx, |_, cx| {
-                        cx.emit(ResourceDetailEvent::ViewChange);
-                    });
-                } else {
-                    inspector.update(cx, |inspector, cx| {
-                        inspector.set_locations_expanded(true, cx);
-                    });
-                }
-            }))
+            this.child(
+                Button::new("resource-delivery-exception-action")
+                    .link()
+                    .label(action)
+                    .xsmall()
+                    .on_click(move |_, _, cx| {
+                        let _ = view.update(cx, |_, cx| {
+                            cx.emit(ResourceDetailEvent::ViewChange);
+                        });
+                    }),
+            )
         })
 }
 

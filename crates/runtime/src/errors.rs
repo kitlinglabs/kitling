@@ -45,6 +45,12 @@ pub enum SupervisorError {
     /// Another runtime (this or another process) already owns the Library.
     #[error("library is owned by another Kitling runtime: {0}")]
     LibraryInUse(String),
+    /// A newer Kitling has used the Library, and this build cannot read its database.
+    #[error("library was created by a newer version of Kitling: {0}")]
+    NewerLibrary(String),
+    /// The Library folder is inside a folder a file-sync service mirrors, which can damage it.
+    #[error("the library at {} is in a folder a sync service mirrors", .0.display())]
+    SyncedFolder(PathBuf),
     /// This folder holds a copy of a Library already open from another folder. A copy keeps its
     /// Library's identity, so it cannot be registered beside the original.
     #[error("the library at {} is a copy of the library open at {}", .copy.display(), .original.display())]
@@ -93,6 +99,8 @@ impl SupervisorError {
             Self::Request(error) => FailureClass::from_request(error),
             Self::LibraryUnavailable(_)
             | Self::LibraryInUse(_)
+            | Self::NewerLibrary(_)
+            | Self::SyncedFolder(_)
             | Self::CopiedLibrary { .. }
             | Self::WatchUnavailable(_)
             | Self::CoordinatorUnavailable(_)

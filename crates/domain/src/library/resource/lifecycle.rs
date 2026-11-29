@@ -228,6 +228,33 @@ impl Resource {
         Ok(())
     }
 
+    /// Records the bundle digest the latest observation read at one source's location
+    /// ([`super::NativeSourceRef::observed_digest`]). Not a Target artifact input, so this
+    /// produces no effect.
+    ///
+    /// # Errors
+    ///
+    /// Returns a validation error when the source does not exist.
+    pub fn set_source_observed_digest(
+        &mut self,
+        source_id: &str,
+        digest: &str,
+    ) -> Result<(), ValidationError> {
+        let Some(source) = self
+            .fields
+            .sources
+            .iter_mut()
+            .find(|source| source.id == source_id)
+        else {
+            return Err(ValidationError::new(
+                "Native source was not found",
+                "sourceId",
+            ));
+        };
+        source.observed_digest = Some(digest.to_owned());
+        Ok(())
+    }
+
     /// Lets the version the person just saved or restored in Kitling be written over every
     /// committed source of this Resource: it becomes a change in git for them to commit. Any
     /// later version from elsewhere (an agent, an update, sync) is not approved, so Kitling

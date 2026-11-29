@@ -638,6 +638,39 @@ fn states() -> Result<Vec<Scenario>, InvalidScenarioId> {
             .act(Act::Click(row("Code Review, Skill in the Library")))
             .expect(Expectation::Present(alert("resource-detail-load-error")))
             .expect(Expectation::Present(button(TRY_AGAIN))),
+        // A Library whose database is damaged can't open: its screen replaces the sidebar and
+        // the page, with Try again first and Start a new Library beside it.
+        Scenario::new(
+            ScenarioRoute::Resources,
+            "library-couldnt-open",
+            Seed::DamagedLibrary,
+        )?
+        .expect(Expectation::Present(
+            Query::role(RoleName::Heading).named("Kitling couldn’t open your Library"),
+        ))
+        .expect(Expectation::Present(button(TRY_AGAIN)))
+        .expect(Expectation::Present(button("Start a new Library…")))
+        .expect(Expectation::Present(button("Show details")))
+        .expect(Expectation::Absent(button("All resources"))),
+        // Show details names the failure and the folder, to copy for support.
+        Scenario::new(
+            ScenarioRoute::Resources,
+            "library-couldnt-open-details",
+            Seed::DamagedLibrary,
+        )?
+        .act(Act::Click(button("Show details")))
+        .expect(Expectation::Present(button("Copy details")))
+        .expect(Expectation::Present(button("Show in Finder")))
+        .expect(Expectation::Present(button("Hide details"))),
+        // Start a new Library asks first, saying nothing is deleted.
+        Scenario::new(
+            ScenarioRoute::Resources,
+            "library-start-new",
+            Seed::DamagedLibrary,
+        )?
+        .act(Act::Click(button("Start a new Library…")))
+        .expect(Expectation::Present(button("Cancel")))
+        .expect(Expectation::Present(button("Start a new Library"))),
     ])
 }
 
@@ -943,7 +976,8 @@ fn details_and_views() -> Result<Vec<Scenario>, InvalidScenarioId> {
             .expect(Expectation::Focused(button("Cancel")))
             .expect(Expectation::Present(button("Delete skill"))),
         // Cursor's and Pi's own edited copies of Code Review stay theirs: the details list each
-        // with Use Kitling's version and Keep theirs, and offer taking both over at once.
+        // with Use <its harness>'s version, Use Kitling's version, and Keep theirs, and offer
+        // taking both over at once.
         Scenario::new(
             ScenarioRoute::Resources,
             "detail-taken-copies",
@@ -952,6 +986,12 @@ fn details_and_views() -> Result<Vec<Scenario>, InvalidScenarioId> {
         .act(Act::WaitMs(3_000))
         .act(Act::Click(row("Code Review, Skill in the Library")))
         .act(Act::WaitMs(500))
+        .expect(Expectation::Present(
+            Query::role(RoleName::Link).named("Use Cursor's version"),
+        ))
+        .expect(Expectation::Present(
+            Query::role(RoleName::Link).named("Use Pi's version"),
+        ))
         .expect(Expectation::Count {
             query: Query::role(RoleName::Link)
                 .named(crate::routes::resources::resource_presenters::USE_KITLINGS_VERSION),
@@ -960,6 +1000,29 @@ fn details_and_views() -> Result<Vec<Scenario>, InvalidScenarioId> {
         .expect(Expectation::Present(
             Query::role(RoleName::Link).named("Take over these copies (2)"),
         )),
+        // Cursor's delivered copy of Code Review, edited after the Library moved on, waits on
+        // the details as one line with all three choices, and nothing offers Review.
+        Scenario::new(
+            ScenarioRoute::Resources,
+            "detail-edited-copy",
+            Seed::EditedCopy,
+        )?
+        .act(Act::WaitMs(3_000))
+        .act(Act::Click(row("Code Review, Skill in the Library")))
+        .act(Act::WaitMs(500))
+        .expect(Expectation::Present(
+            Query::role(RoleName::Native(gpui::Role::Group)).named("Cursor has its own copy"),
+        ))
+        .expect(Expectation::Present(
+            Query::role(RoleName::Link).named("Use Cursor's version"),
+        ))
+        .expect(Expectation::Present(Query::role(RoleName::Link).named(
+            crate::routes::resources::resource_presenters::USE_KITLINGS_VERSION,
+        )))
+        .expect(Expectation::Present(Query::role(RoleName::Link).named(
+            crate::routes::resources::resource_presenters::KEEP_THEIRS,
+        )))
+        .expect(Expectation::Absent(Query::name("Review"))),
         // A Skill `fix-lint` holds the folder in Kitling's plugin where Claude Code would read
         // the Fix Lint Command: the Command's details name the Skill there, with Open and Keep
         // theirs, and never Use Kitling's version.

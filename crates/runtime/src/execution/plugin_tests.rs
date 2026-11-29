@@ -7,6 +7,9 @@ use domain::harness::HarnessId;
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 const SKILL: &str = "---\nname: release-notes\ndescription: Write release notes\n---\n\n# Notes\n";
+/// The user's edit of [`SKILL`] in a harness that Kitling never adopts on its own: it asks for a
+/// permission (`allowed-tools`), so the copy waits for the user.
+const EDITED_SKILL: &str = "---\nname: release-notes\ndescription: Write release notes\nallowed-tools: Bash\n---\n\n# My edit\n";
 
 struct PluginFixture {
     root: tempfile::TempDir,
@@ -859,10 +862,7 @@ fn a_modified_copy_at_a_provided_target_is_not_removable_and_stays_visible() -> 
             .is_some()
     );
 
-    std::fs::write(
-        fixture.claude_copy().join("SKILL.md"),
-        SKILL.replace("# Notes", "# My edit"),
-    )?;
+    std::fs::write(fixture.claude_copy().join("SKILL.md"), EDITED_SKILL)?;
     fixture.observe();
     let detail = fixture.detail(&resource_id)?;
     assert!(detail.plugin_providing(&target).is_some());
@@ -1138,7 +1138,7 @@ fn a_reverted_copy_at_a_provided_target_reads_in_sync_and_removable() -> TestRes
     let entrypoint = fixture.claude_copy().join("SKILL.md");
     let original = std::fs::read(&entrypoint)?;
 
-    std::fs::write(&entrypoint, SKILL.replace("# Notes", "# My edit"))?;
+    std::fs::write(&entrypoint, EDITED_SKILL)?;
     fixture.observe();
     let detail = fixture.detail(&resource_id)?;
     let target = claude_user_target(&detail).ok_or("no target")?;
@@ -1215,8 +1215,8 @@ fn a_create_is_provided_by_plugin_only_when_every_active_target_is() -> TestResu
     Ok(())
 }
 
-/// A copy the user edited in the harness reads "Changed in AI harness", and a later pass over
-/// every Resource leaves the edit alone: the user decides.
+/// A copy the user edited in the harness that Kitling did not adopt reads "Changed in AI
+/// harness", and a later pass over every Resource leaves the edit alone: the user decides.
 #[test]
 fn a_later_reconciliation_leaves_an_edited_copy_alone() -> TestResult {
     let fixture = PluginFixture::new()?;
@@ -1224,8 +1224,8 @@ fn a_later_reconciliation_leaves_an_edited_copy_alone() -> TestResult {
     let resource_id = fixture.import(SKILL)?;
     fixture.observe();
     let codex_copy = fixture.home.join(".agents/skills/release-notes/SKILL.md");
-    let edited = SKILL.replace("# Notes", "# My edit");
-    std::fs::write(&codex_copy, &edited)?;
+    let edited = EDITED_SKILL;
+    std::fs::write(&codex_copy, edited)?;
     fixture.observe();
     fixture.add_project("other")?;
     fixture.harness.runtime.run_until_idle();

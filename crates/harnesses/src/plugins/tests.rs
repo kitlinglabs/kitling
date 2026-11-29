@@ -921,6 +921,7 @@ fn linked_source(logical: &Path, real: &Path) -> domain::resource::NativeSourceR
         status: domain::resource::SourceStatus::InSync,
         ownership: domain::resource::SourceOwnership::Uncommitted,
         approved_digest: None,
+        observed_digest: None,
     }
 }
 

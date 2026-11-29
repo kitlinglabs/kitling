@@ -293,6 +293,8 @@ where
                 source.adopted_digest = bundle_digest.to_string();
                 source.delivered_bundle_digest = None;
                 source.status = SourceStatus::InSync;
+                // The copy's own bytes as read now, whatever baseline it joins with below.
+                source.observed_digest = Some(bundle_digest.to_string());
                 Ok(source)
             })
             .collect::<Result<Vec<_>, AuthoringError>>()?;
@@ -363,14 +365,15 @@ where
         if let Some(index) = existing_index {
             let mut resource = snapshot.resources[index].clone();
             // A copy with other bytes than the Library version is the user's own. One that joins
-            // by name takes the Library version it was compared with as its baseline, and a
-            // location the Resource already tracks keeps its baseline, so every overwrite and
-            // deletion guard keyed on the baseline treats the difference as their edit. A new
-            // copy that differs only by the fields Kitling writes for each Harness (its
-            // invocation keys) is Kitling's instead: its own digest stays its baseline, so
-            // delivery updates it for as long as it stays as adopted. So is a new copy of a
-            // Command that holds what delivery writes for its Harness, whose format may carry
-            // less than the Library version (a Codex prompt is the body alone).
+            // by name takes the Library version it was compared with as its baseline (its own
+            // digest stays the one it was observed with, so a later edit to it is never adopted
+            // as the Library's next version), and a location the Resource already tracks keeps
+            // its baseline, so every overwrite and deletion guard keyed on the baseline treats
+            // the difference as their edit. A new copy that differs only by the fields Kitling
+            // writes for each Harness (its invocation keys) is Kitling's instead: its own digest
+            // stays its baseline, so delivery updates it for as long as it stays as adopted. So
+            // is a new copy of a Command that holds what delivery writes for its Harness, whose
+            // format may carry less than the Library version (a Codex prompt is the body alone).
             let differs = !bundle_manifests_match(&resource.files, &manifest)
                 && !delivered_by_kitling(snapshot, &resource, &manifest);
             let library_digest = BundleDigest::of_manifest(&resource.files).to_string();

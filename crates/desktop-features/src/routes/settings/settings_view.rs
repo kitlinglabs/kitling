@@ -64,12 +64,13 @@ use gpui_updater::UpdateStatus;
 use runtime::preferences::{
     AgentEvalPolicy, AgentEvalSettings, AgentTranscriptPolicy, AgentWritePolicy,
 };
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 const USAGE_HISTORY_DESCRIPTION: &str =
     "Resets usage counts for your resources, including how often each was used over time.";
-const LIBRARY_PATH_MAX_CHARS: usize = 44;
+/// What the Library row says: where the Library lives is not a choice.
+const LIBRARY_KEPT_ON_THIS_MAC: &str = "Kept on this Mac.";
 /// Settings pages are centred beside the navigation, capped at a readable width.
 const SETTINGS_CONTENT_MAX_WIDTH: f32 = 680.;
 const SETTINGS_PAGE_PADDING: f32 = 32.;
@@ -389,80 +390,6 @@ fn update_error_description(error: &str) -> SharedString {
     .into()
 }
 
-const fn library_watch_status_copy(
-    status: &LibraryWatchStatus,
-    has_load_error: bool,
-) -> &'static str {
-    if has_load_error {
-        return "Library unavailable";
-    }
-    match status {
-        LibraryWatchStatus::Starting => "Opening Library folder",
-        LibraryWatchStatus::WaitingForLibrary => "Waiting for Library folder",
-        LibraryWatchStatus::Watching | LibraryWatchStatus::Pending => "Watching folder",
-        LibraryWatchStatus::Error(_) => "Folder watcher needs attention",
-    }
-}
-
-const fn library_watch_status_is_initializing(status: &LibraryWatchStatus) -> bool {
-    matches!(
-        status,
-        LibraryWatchStatus::Starting | LibraryWatchStatus::WaitingForLibrary
-    )
-}
-
-fn library_path_label(path: &Path) -> String {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    library_path_label_with_home(path, home.as_deref())
-}
-
-fn library_path_label_with_home(path: &Path, home: Option<&Path>) -> String {
-    let path = home
-        .and_then(|home| path.strip_prefix(home).ok())
-        .map_or_else(
-            || path.display().to_string(),
-            |relative| format!("~/{}", relative.display()),
-        );
-
-    middle_truncate_path(&path, LIBRARY_PATH_MAX_CHARS)
-}
-
-fn middle_truncate_path(path: &str, max_chars: usize) -> String {
-    if path.chars().count() <= max_chars {
-        return path.to_owned();
-    }
-
-    let prefix = if path.starts_with("~/") {
-        "~/..."
-    } else {
-        "..."
-    };
-    let prefix_chars = prefix.chars().count() + 1;
-    let mut tail = Vec::new();
-    let mut tail_chars = prefix_chars;
-
-    for component in path
-        .split('/')
-        .rev()
-        .filter(|component| !component.is_empty())
-    {
-        let separator = usize::from(!tail.is_empty());
-        let component_chars = component.chars().count();
-        if tail_chars + separator + component_chars > max_chars {
-            break;
-        }
-        tail.push(component);
-        tail_chars += separator + component_chars;
-    }
-
-    tail.reverse();
-    if tail.is_empty() {
-        return path.chars().take(max_chars).collect();
-    }
-
-    format!("{prefix}/{}", tail.join("/"))
-}
-
 /// Settings navigation the shell carries out and records in history; an open instruction editor
 /// may have to settle first.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -670,10 +597,6 @@ impl SettingsView {
     #[cfg(test)]
     pub(crate) const fn has_instruction_editor(&self) -> bool {
         self.instruction_editor.is_some()
-    }
-
-    fn library_load_error(&self, cx: &App) -> bool {
-        self.library.read(cx).library_open_failed()
     }
 
     fn mutation_busy(&self, cx: &App) -> bool {
@@ -897,28 +820,20 @@ impl SettingsView {
             )
     }
 
-    /// The watch status as a line under the Library path: the row's trailing side keeps only
-    /// actions, so it never outgrows its panel.
-    fn render_library_status(&self, cx: &Context<Self>) -> gpui::AnyElement {
-        let status = self.library.read(cx).session().status();
-        let load_error = self.library_load_error(cx);
-        let library_has_error = load_error || watch_error(status).is_some();
-        let library_is_initializing = library_watch_status_is_initializing(status);
-        let (tone, icon) = if library_has_error {
-            (StatusTone::Error, IconName::TriangleAlert)
-        } else if library_is_initializing {
-            (StatusTone::Warning, IconName::LoaderCircle)
-        } else {
-            (StatusTone::Success, IconName::CircleCheck)
-        };
-        status_line(
-            "library-status",
-            library_watch_status_copy(status, load_error),
-            tone,
-            icon,
-            cx,
+    /// The Library row's status line, shown only while something needs attention: the row's
+    /// trailing side keeps only actions, so it never outgrows its panel.
+    fn render_library_status(&self, cx: &Context<Self>) -> Option<gpui::AnyElement> {
+        let error = watch_error(self.library.read(cx).session().status())?;
+        Some(
+            status_line(
+                "library-status",
+                error,
+                StatusTone::Error,
+                IconName::TriangleAlert,
+                cx,
+            )
+            .into_any_element(),
         )
-        .into_any_element()
     }
 
     fn render_library_actions(&self, cx: &Context<Self>) -> impl IntoElement {
@@ -957,33 +872,21 @@ impl SettingsView {
             })
     }
 
+    /// The Library section. Where the Library lives is not a choice, so the row says it is kept
+    /// on this Mac and offers Show in Finder; its path is in the error screen's details.
     fn render_library_settings(&self, cx: &Context<Self>) -> GroupBox {
-        let library = self.library.read(cx);
-        let data_root = library.data_root();
-        let path_label = data_root.map_or_else(|| "Not configured".to_owned(), library_path_label);
-        let copy_value = data_root.map(|path| SharedString::from(path.display().to_string()));
-        let watch_error = watch_error(library.session().status()).map(SharedString::from);
-        let load_error = self.library_load_error(cx);
-
         settings_panel("Library", None)
-            .child(settings_path_row(
-                "library-location-group",
-                "Location",
-                path_label,
-                copy_value,
-                Some(self.render_library_status(cx)),
-                self.render_library_actions(cx),
-                cx,
-            ))
-            .when(load_error, |this| {
-                this.child(settings_error(
-                    "library-load-error",
-                    "Couldn’t open this Library. Choose a different folder and try again.".into(),
-                ))
-            })
-            .when_some(watch_error, |this, error| {
-                this.child(settings_error("library-watch-error", error))
-            })
+            .child(
+                SettingRow::new("library-location-group", "Your Library")
+                    .description(
+                        v_flex()
+                            .gap_1()
+                            .child(LIBRARY_KEPT_ON_THIS_MAC)
+                            .children(self.render_library_status(cx)),
+                    )
+                    .accessibility_description(LIBRARY_KEPT_ON_THIS_MAC)
+                    .field(self.render_library_actions(cx)),
+            )
             .child(settings_divider())
             .child(settings_row(
                 "setup-again-row",
@@ -1473,32 +1376,10 @@ mod usage_history;
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        library_path_label_with_home, library_watch_status_copy,
-        library_watch_status_is_initializing, update_description,
-    };
-    use desktop_app::library_session::{LibraryWatchStatus, LibraryWatchStatusError};
-    use std::path::Path;
+    use super::update_description;
 
     #[test]
-    fn library_status_stays_stable_during_background_scans() {
-        for status in [LibraryWatchStatus::Watching, LibraryWatchStatus::Pending] {
-            assert_eq!(library_watch_status_copy(&status, false), "Watching folder");
-            assert!(!library_watch_status_is_initializing(&status));
-        }
-        assert!(library_watch_status_is_initializing(
-            &LibraryWatchStatus::Starting
-        ));
-        assert!(library_watch_status_is_initializing(
-            &LibraryWatchStatus::WaitingForLibrary
-        ));
-        assert_eq!(
-            library_watch_status_copy(
-                &LibraryWatchStatus::Error(LibraryWatchStatusError::RegistrationFailed),
-                false
-            ),
-            "Folder watcher needs attention"
-        );
+    fn an_update_check_that_found_nothing_says_so() {
         assert_eq!(
             update_description(&gpui_updater::UpdateStatus::UpToDate, None).as_ref(),
             "Kitling is up to date."
@@ -1568,18 +1449,5 @@ mod tests {
                 update_description(&gpui_updater::UpdateStatus::Errored(error.clone()), None);
             assert_eq!(description.as_ref(), expected, "{error}");
         }
-    }
-
-    #[test]
-    fn library_path_display_keeps_the_home_marker_and_trailing_context() {
-        assert_eq!(
-            library_path_label_with_home(
-                Path::new(
-                    "/Users/kitling/Documents/git/comfyai/apps/desktop/tests/fixtures/library"
-                ),
-                Some(Path::new("/Users/kitling")),
-            ),
-            "~/.../apps/desktop/tests/fixtures/library"
-        );
     }
 }

@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use domain::eval_result::{Arm, TrialMetrics, TrialOutcome};
 use domain::eval_run::EvalRunId;
 use domain::eval_suite::{
-    CaseId, CaseKind, CaseSplit, DeliveredDigest, EvalCase, Grader, SuiteDigest, TrialKind,
-    TriggerExpectation,
+    CaseId, CaseKind, CaseSplit, DeliveredDigest, EvalCase, EvalEffort, Grader, ModelChoice,
+    SuiteDigest, TrialKind, TriggerExpectation,
 };
 use domain::harness::HarnessId;
 use engine::eval_checks::StoredResults;
@@ -18,8 +18,10 @@ use engine::eval_run::{ModelRefusal, RunDepth};
 use engine::eval_statistics::{CaseChange, RunOn};
 use gpui::SharedString;
 
+use super::eval_setup::ModelPick;
 use super::evals_presenters::tests::{card, case, setup, summary};
 use super::evals_presenters::{FooterLine, estimate};
+use super::model_picker::ModelValue;
 use super::run_popover::{
     CaseChoice, Depth, PopoverAction, QueueAhead, RunChoices, model_refused, run_popover, stale,
 };
@@ -55,6 +57,7 @@ fn stored_card(cases: &[EvalCase], trials: u32, judged_on: &str, judge: &str) ->
     let on = BTreeMap::from([(
         HarnessId::ClaudeCode,
         RunOn {
+            effort: None,
             harness_version: VERSION.to_owned(),
             model: Some("sonnet".to_owned()),
         },
@@ -66,6 +69,7 @@ fn stored_card(cases: &[EvalCase], trials: u32, judged_on: &str, judge: &str) ->
         started_at_ms: 1,
         finished_at_ms: 2,
         arm: EvalArmRecord {
+            asked_effort: None,
             arm: Arm::Revision(card.head.clone().unwrap_or_else(|| panic!("a head")).0),
             harness: HarnessId::ClaudeCode,
             model: "sonnet".to_owned(),
@@ -78,6 +82,7 @@ fn stored_card(cases: &[EvalCase], trials: u32, judged_on: &str, judge: &str) ->
                 .iter()
                 .flat_map(|case| {
                     (1..=trials).map(move |trial_no| EvalTrialRecord {
+                        effort: None,
                         case_id: case.id.clone(),
                         kind: TrialKind::of(case),
                         trial_no,
@@ -155,14 +160,7 @@ fn the_popover_reads_its_rows_and_runs_what_they_say() {
     let mut tested = card(summary(Some(86), None, Vec::new()), true);
     tested.models.pin(HarnessId::ClaudeCode, "sonnet");
     let choices = RunChoices::opening(&tested, &offered);
-    let popover = run_popover(
-        &tested,
-        &choices,
-        &models,
-        &[],
-        &TrialStats::default(),
-        None,
-    );
+    let popover = run_popover(&tested, &choices, &models, &TrialStats::default(), None);
     assert_eq!(popover.title.as_ref(), "Run eval on v6");
     assert_eq!(
         popover
@@ -188,13 +186,20 @@ fn the_popover_reads_its_rows_and_runs_what_they_say() {
         popover
             .harnesses
             .iter()
-            .map(|row| (row.name.as_ref(), row.model.as_ref().map(AsRef::as_ref)))
+            .map(|row| {
+                (
+                    row.name.as_ref(),
+                    row.picker
+                        .as_ref()
+                        .map(|picker| (picker.label.as_ref(), picker.source)),
+                )
+            })
             .collect::<Vec<_>>(),
         [
-            ("Claude Code", Some("sonnet · the eval's model")),
+            ("Claude Code", Some(("sonnet", Some("the eval's model")))),
             ("Codex", None)
         ],
-        "an unticked harness shows no model menu"
+        "an unticked harness shows no model picker"
     );
     assert_eq!(popover.compare.as_deref(), Some("v5"));
     assert_eq!(
@@ -236,14 +241,7 @@ fn the_popover_runs_only_the_cases_chosen_and_needs_a_harness() {
     let mut choices = RunChoices::opening(&tested, &offered);
     choices.depth = Depth::QuickCheck;
     choices.cases = CaseChoice::Failed;
-    let popover = run_popover(
-        &tested,
-        &choices,
-        &models,
-        &[],
-        &TrialStats::default(),
-        None,
-    );
+    let popover = run_popover(&tested, &choices, &models, &TrialStats::default(), None);
     assert_eq!(
         popover
             .cases
@@ -273,14 +271,7 @@ fn the_popover_runs_only_the_cases_chosen_and_needs_a_harness() {
     for choice in &mut choices.harnesses {
         choice.ticked = false;
     }
-    let popover = run_popover(
-        &tested,
-        &choices,
-        &models,
-        &[],
-        &TrialStats::default(),
-        None,
-    );
+    let popover = run_popover(&tested, &choices, &models, &TrialStats::default(), None);
     assert_eq!(
         popover.action,
         PopoverAction::Run {
@@ -315,8 +306,11 @@ fn another_model_runs_once_and_says_so() {
         }],
     };
     let mut choices = RunChoices::opening(&tested, &[HarnessId::ClaudeCode]);
-    choices.harnesses[0].model = Some("opus".to_owned());
-    let popover = run_popover(&tested, &choices, &models, &[], &stats, None);
+    choices.harnesses[0].choice = Some(ModelChoice {
+        model: Some("opus".to_owned()),
+        effort: None,
+    });
+    let popover = run_popover(&tested, &choices, &models, &stats, None);
     assert_eq!(
         strings(&popover.notes),
         [
@@ -324,21 +318,66 @@ fn another_model_runs_once_and_says_so() {
             "No trials on opus yet: estimated from sonnet.",
         ]
     );
+    let picker = popover.harnesses[0]
+        .picker
+        .as_ref()
+        .unwrap_or_else(|| panic!("a ticked harness has a picker"));
     assert_eq!(
-        popover.harnesses[0].model.as_deref(),
-        Some("opus"),
-        "the menu shows the model this run is on"
+        (picker.label.as_ref(), picker.source),
+        ("opus", None),
+        "the picker shows the model this run is on"
     );
     assert_eq!(
-        popover.harnesses[0]
-            .menu
+        picker
+            .catalog
+            .models
             .iter()
-            .map(|(model, label)| (model.as_deref(), label.as_ref()))
+            .map(|model| model.id.as_str())
             .collect::<Vec<_>>(),
-        [(None, "sonnet · your default"), (Some("opus"), "opus")]
+        ["sonnet", "opus"],
+        "Set up evals' model and this run's are offered"
     );
     let start = choices.start(&tested).unwrap_or_else(|| panic!("a start"));
     assert_eq!(start.models.model_for(HarnessId::ClaudeCode), Some("opus"));
+}
+
+/// The model and effort go as one: changing only the effort pins the model the picker shows
+/// too, so the harness doesn't fall back to its own model; going back to what the eval runs on
+/// is no run-only choice at all.
+#[test]
+fn changing_only_the_effort_pins_the_model_shown() {
+    let models = setup(&[(HarnessId::ClaudeCode, "sonnet")]);
+    let mut tested = card(summary(Some(86), None, Vec::new()), false);
+    tested.models.pin(HarnessId::ClaudeCode, "haiku");
+    let mut choices = RunChoices::opening(&tested, &[HarnessId::ClaudeCode]);
+    let shown = |choices: &RunChoices| {
+        run_popover(&tested, choices, &models, &TrialStats::default(), None).harnesses[0]
+            .picker
+            .clone()
+            .unwrap_or_else(|| panic!("a ticked harness has a picker"))
+    };
+    let eval_s = shown(&choices).value;
+    assert_eq!(eval_s.pick, ModelPick::Chosen("haiku".to_owned()));
+    let high = EvalEffort::new("high").unwrap_or_else(|error| panic!("{error}"));
+    choices.choose(
+        &tested,
+        &models,
+        HarnessId::ClaudeCode,
+        &ModelValue {
+            effort: Some(high.clone()),
+            ..eval_s.clone()
+        },
+    );
+    let start = choices.start(&tested).unwrap_or_else(|| panic!("a start"));
+    assert_eq!(start.models.model_for(HarnessId::ClaudeCode), Some("haiku"));
+    assert_eq!(start.models.effort_for(HarnessId::ClaudeCode), Some(&high));
+    assert_eq!(shown(&choices).label.as_ref(), "haiku · High");
+    assert_eq!(
+        strings(&run_popover(&tested, &choices, &models, &TrialStats::default(), None).notes)[0],
+        "Runs once on haiku · High. Compared only with runs on haiku · High."
+    );
+    choices.choose(&tested, &models, HarnessId::ClaudeCode, &eval_s);
+    assert_eq!(choices.harnesses[0].choice, None, "the eval's own again");
 }
 
 /// Every case already ran on what a run would run on: the popover says so with Done, and
@@ -350,14 +389,7 @@ fn nothing_to_run_is_up_to_date_with_run_again() {
     let tested = stored_card(&cases, 2, "haiku", "haiku");
     let choices = RunChoices::opening(&tested, &[HarnessId::ClaudeCode]);
     assert_eq!(choices.depth, Depth::Standard);
-    let popover = run_popover(
-        &tested,
-        &choices,
-        &models,
-        &[],
-        &TrialStats::default(),
-        None,
-    );
+    let popover = run_popover(&tested, &choices, &models, &TrialStats::default(), None);
     assert_eq!(
         popover.action,
         PopoverAction::UpToDate {
@@ -380,8 +412,11 @@ fn nothing_to_run_is_up_to_date_with_run_again() {
     );
     // On opus nothing stored is on the card: every trial runs.
     let mut opus = RunChoices::opening(&tested, &[HarnessId::ClaudeCode]);
-    opus.harnesses[0].model = Some("opus".to_owned());
-    let popover = run_popover(&tested, &opus, &models, &[], &TrialStats::default(), None);
+    opus.harnesses[0].choice = Some(ModelChoice {
+        model: Some("opus".to_owned()),
+        effort: None,
+    });
+    let popover = run_popover(&tested, &opus, &models, &TrialStats::default(), None);
     assert_eq!(
         popover.action,
         PopoverAction::Run {
@@ -409,14 +444,7 @@ fn a_changed_judge_reruns_its_tasks_and_says_so() {
     tested.history.clear();
     let choices = RunChoices::opening(&tested, &[HarnessId::ClaudeCode]);
     assert_eq!(choices.depth, Depth::QuickCheck);
-    let popover = run_popover(
-        &tested,
-        &choices,
-        &models,
-        &[],
-        &TrialStats::default(),
-        None,
-    );
+    let popover = run_popover(&tested, &choices, &models, &TrialStats::default(), None);
     assert_eq!(
         strings(&popover.notes),
         ["1 task runs again: the judging model changed since the last run."]
@@ -441,14 +469,7 @@ fn a_long_run_names_the_quicker_option() {
     let mut tested = card(summary(Some(86), None, Vec::new()), true);
     tested.cases = super::evals_presenters::tests::tasks(8);
     let choices = RunChoices::opening(&tested, &models.harnesses());
-    let popover = run_popover(
-        &tested,
-        &choices,
-        &models,
-        &[],
-        &TrialStats::default(),
-        None,
-    );
+    let popover = run_popover(&tested, &choices, &models, &TrialStats::default(), None);
     assert_eq!(
         popover.estimate.as_deref(),
         Some("About 1 h 30 min–2 h 30 min · about 2.9M–4.3M tokens")
@@ -467,14 +488,7 @@ fn finish_run_opens_on_the_missing_trials() {
         super::evals_presenters::tests::stopped(domain::eval_run::EvalRunStatus::Cancelled);
     let choices = RunChoices::finishing(&stopped, &[HarnessId::ClaudeCode])
         .unwrap_or_else(|| panic!("a stopped run"));
-    let popover = run_popover(
-        &stopped,
-        &choices,
-        &models,
-        &[],
-        &TrialStats::default(),
-        None,
-    );
+    let popover = run_popover(&stopped, &choices, &models, &TrialStats::default(), None);
     assert_eq!(
         popover.finishing.as_deref(),
         Some("The 6 trials the stopped run is missing.")
@@ -506,6 +520,7 @@ fn a_stale_result_says_what_changed() {
         false,
     );
     let ran = |version: &str, model: &str| RunOn {
+        effort: None,
         harness_version: version.to_owned(),
         model: Some(model.to_owned()),
     };
@@ -579,7 +594,6 @@ fn a_run_asked_for_while_another_goes_queues() {
         &tested,
         &choices,
         &models,
-        &[],
         &TrialStats::default(),
         Some(&ahead),
     );

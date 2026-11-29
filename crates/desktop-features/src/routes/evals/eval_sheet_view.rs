@@ -6,13 +6,13 @@
 //! case, reports each edit there, and runs the read, the draft and the save. Drafting is the
 //! app's (`desktop_app::eval_drafts`), so tests and the verify sandbox never start Claude Code.
 
-use super::eval_setup::{ModelMenu, ModelPick, SetupProblem};
-use super::eval_setup_view::{OnModelPick, model_menu};
+use super::eval_setup::{ModelPick, ModelSlot, SetupProblem};
 use super::eval_sheet::{
-    self as copy, AfterSave, CaseSection, PassesWhen, SheetCase, SheetModel, SheetModelRow,
-    SheetModels, SheetPhase, SheetProblem,
+    self as copy, AfterSave, CaseSection, PassesWhen, SheetCase, SheetChoice, SheetModel,
+    SheetModelRow, SheetModels, SheetPhase, SheetProblem,
 };
 use super::evals_presenters::change_failed;
+use super::model_picker::{ModelCatalog, ModelCatalogs, ModelPicker, ModelValue};
 use crate::routes::library::library_session_controller::LibrarySessionController;
 use crate::routes::resource_editor::controller::submit_resource_mutation;
 use desktop_app::eval_drafts::{DraftCancel, DraftResult, EvalDrafts};
@@ -22,7 +22,7 @@ use desktop_ui::primitives::status::{Tone, muted_line, status_line, ticking_busy
 use domain::eval_drafting::DraftSource;
 use domain::eval_suite::{EvalSuite, ModelPins};
 use domain::eval_suite_reader::{
-    DraftCase, SuiteFile, SuiteReadError, read_suite, set_models, suite_files,
+    DraftCase, SuiteFile, SuiteReadError, read_suite, set_efforts, set_models, suite_files,
 };
 use domain::harness::HarnessId;
 use domain::identifiers::{ResourceId, RevisionId};
@@ -41,7 +41,6 @@ use gpui_component::{
     checkbox::Checkbox,
     h_flex,
     input::{IndentInline, Input, InputEvent, InputState, OutdentInline, Textarea, TextareaState},
-    menu::DropdownMenu as _,
     v_flex,
 };
 use runtime::harness_catalog::display_name;
@@ -127,13 +126,17 @@ fn suite_inputs(files: &[(String, Vec<u8>)]) -> Vec<SuiteFile<'_>> {
 }
 
 /// The files Save writes: the head's `evals/` folder with `drafts` as its cases, and
-/// `evals/config.toml` naming exactly `models`, so every saved eval names its models.
+/// `evals/config.toml` naming exactly `choice`'s models and efforts, so every saved eval names
+/// its models.
 pub(super) fn saved_files(
     files: &[(String, Vec<u8>)],
     drafts: &[DraftCase],
-    models: &BTreeMap<HarnessId, String>,
+    choice: &SheetChoice,
 ) -> Result<Vec<(String, Vec<u8>)>, SuiteReadError> {
-    set_models(suite_files(&suite_inputs(files), drafts)?, models)
+    set_efforts(
+        set_models(suite_files(&suite_inputs(files), drafts)?, &choice.models)?,
+        &choice.efforts,
+    )
 }
 
 /// What the sheet tells the Evals page.
@@ -176,9 +179,9 @@ pub(crate) struct EvalSheet {
     focus: FocusHandle,
     /// Earlier trials, for the footer's quick-check estimate.
     stats: TrialStats,
-    /// The models Usage saw each harness use, most recent first: the model menus' recent part.
-    seen: BTreeMap<HarnessId, Vec<String>>,
-    seen_task: Option<Task<()>>,
+    /// The models each harness offers, as the Evals page last probed them: each fills its
+    /// model picker and names its models in the footer line.
+    catalogs: ModelCatalogs,
     /// The typed model ID per harness whose menu holds Other model ID…, made when it is chosen.
     other_fields: BTreeMap<HarnessId, (Entity<InputState>, Subscription)>,
 }
@@ -187,12 +190,14 @@ impl EventEmitter<EvalSheetEvent> for EvalSheet {}
 
 impl EvalSheet {
     /// The sheet for `target`; it starts reading the skill's head at once. `stats` are the
-    /// earlier trials its quick-check estimate is measured from.
+    /// earlier trials its quick-check estimate is measured from; `probed` lends each harness's
+    /// models.
     pub(super) fn new(
         target: SheetTarget,
         library: Entity<LibrarySessionController>,
         request_handle: Option<LibraryRequestHandle>,
         stats: TrialStats,
+        probed: &[runtime::evals::EvalHarness],
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -209,47 +214,20 @@ impl EvalSheet {
             task: None,
             focus: cx.focus_handle(),
             stats,
-            seen: BTreeMap::new(),
-            seen_task: None,
+            catalogs: ModelCatalogs::of(probed),
             other_fields: BTreeMap::new(),
         };
         sheet.read(window, cx);
-        sheet.read_models_seen(cx);
         sheet
     }
 
-    /// Reads the models Usage saw each harness use, for the model menus.
-    fn read_models_seen(&mut self, cx: &Context<Self>) {
-        let Some(handle) = self.request_handle.clone() else {
-            return;
-        };
-        let since = crate::features::relative_time::now_ms(cx)
-            .saturating_sub(super::eval_setup_view::USAGE_WINDOW_MS);
-        let read = handle.read_harness_models_seen(since, cx);
-        self.seen_task = Some(cx.spawn(async move |this, cx| match read.await {
-            Ok(seen) => {
-                let _ = this.update(cx, |sheet, cx| {
-                    sheet.seen = seen.models;
-                    cx.notify();
-                });
-            }
-            Err(error) => {
-                tracing::warn!(%error, "the eval sheet couldn't read the models Usage saw");
-            }
-        }));
-    }
-
-    /// `harness`'s model menu: its aliases, the models Usage saw it use, and `model` (the one
-    /// it holds) when neither lists it.
-    fn model_menu(&self, harness: HarnessId, model: &str) -> ModelMenu {
-        let mut menu = ModelMenu::of(
-            runtime::evals::EvalHarness::of(harness, None).model_aliases,
-            self.seen.get(&harness).map_or(&[][..], Vec::as_slice),
-        );
+    /// `harness`'s models: its own, and `model` (the one it holds) when they don't list it.
+    fn model_catalog(&self, harness: HarnessId, model: &str) -> ModelCatalog {
+        let mut catalog = self.catalogs.catalog(harness);
         if !model.is_empty() && !self.other_fields.contains_key(&harness) {
-            menu.offer(model);
+            catalog.offer(model);
         }
-        menu
+        catalog
     }
 
     /// Reads the head: its `SKILL.md` and any cases it has.
@@ -296,8 +274,10 @@ impl EvalSheet {
             _ => ModelPins::default(),
         };
         let setup = desktop_app::preference_writer::current_eval_setup(cx).0;
-        let setup_models = setup.as_ref().map(|setup| setup.models().clone());
-        self.model.models = SheetModels::new(&setup_models.unwrap_or_default(), &pins);
+        self.model.models = setup.as_ref().map_or_else(
+            || SheetModels::new(&BTreeMap::new(), &BTreeMap::new(), &pins),
+            |setup| SheetModels::new(setup.models(), setup.efforts(), &pins),
+        );
         self.other_fields.clear();
         self.source = source.ok();
         self.rebuild_fields(window, cx);
@@ -523,11 +503,11 @@ impl EvalSheet {
         self.model.phase != SheetPhase::Saving
     }
 
-    /// The files Save would write now: the cases and this eval's models.
+    /// The files Save would write now: the cases and this eval's models and efforts.
     pub(super) fn files_to_save(&self) -> Option<Result<SuiteFileBytes, String>> {
         let source = self.source.as_ref()?;
-        let models = match self.model.models.chosen() {
-            Ok(models) => models,
+        let choice = match self.model.models.chosen() {
+            Ok(choice) => choice,
             Err(problems) => {
                 return Some(Err(problems
                     .first()
@@ -536,13 +516,13 @@ impl EvalSheet {
             }
         };
         Some(
-            saved_files(&source.files, &self.model.cases.drafts(), &models)
+            saved_files(&source.files, &self.model.cases.drafts(), &choice)
                 .map_err(|error| error.to_string()),
         )
     }
 
     /// Save (`after` [`AfterSave::Close`]) or Save and run quick check: writes the cases, and
-    /// the eval's models into `evals/config.toml`, into the head's `evals/` folder as a new
+    /// the eval's models and efforts into `evals/config.toml`, into the head's `evals/` folder as a new
     /// version. A new task without its Passes when stops it, saying so under that task.
     pub(super) fn save(&mut self, after: AfterSave, cx: &mut Context<Self>) {
         if !self.model.can_save() {
@@ -605,34 +585,39 @@ impl EvalSheet {
 }
 
 impl EvalSheet {
-    /// Change: opens the model editor, one model menu per harness row.
+    /// Change: opens the model editor, one model picker per harness row.
     pub(super) fn open_models(&mut self, cx: &mut Context<Self>) {
         self.model.models.editing = true;
         cx.notify();
     }
 
-    /// What `harness`'s model menu holds: Other model ID… while its field shows, else its
-    /// model.
-    fn model_pick(&self, harness: HarnessId, model: &str) -> ModelPick {
-        if self.other_fields.contains_key(&harness) {
+    /// What `harness`'s picker holds: Other model ID… while its field shows, else its model,
+    /// with its effort.
+    fn model_value(&self, row: &SheetModelRow) -> ModelValue {
+        let pick = if self.other_fields.contains_key(&row.harness) {
             ModelPick::Other
-        } else if model.is_empty() {
+        } else if row.model.is_empty() {
             ModelPick::Unchosen
         } else {
-            ModelPick::Chosen(model.to_owned())
+            ModelPick::Chosen(row.model.clone())
+        };
+        ModelValue {
+            pick,
+            effort: row.effort.clone(),
         }
     }
 
-    /// Sets what `harness`'s model menu holds; Other model ID… shows a field to type it in,
+    /// Sets what `harness`'s picker holds; Other model ID… shows a field to type it in,
     /// focused.
     pub(super) fn pick_model(
         &mut self,
         harness: HarnessId,
-        pick: ModelPick,
+        value: ModelValue,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        match pick {
+        self.model.models.set_effort(harness, value.effort);
+        match value.pick {
             ModelPick::Chosen(model) => {
                 self.other_fields.remove(&harness);
                 self.model.models.set_model(harness, &model);
@@ -697,6 +682,7 @@ impl EvalSheet {
             &this.stats,
             parallelism,
             &this.target.resource_id,
+            &this.catalogs,
         )?;
         let open = sheet.clone();
         Some(
@@ -805,7 +791,7 @@ impl EvalSheet {
         )
     }
 
-    /// One harness's row in the model editor: its tick, name and model menu, the field for a
+    /// One harness's row in the model editor: its tick, name and model picker, the field for a
     /// model typed by hand, and the problem with it that stops Save.
     fn render_model_row(
         &self,
@@ -816,26 +802,26 @@ impl EvalSheet {
     ) -> impl IntoElement {
         let harness = row.harness;
         let toggle = sheet.clone();
-        let pick = self.model_pick(harness, &row.model);
-        let menu = self.model_menu(harness, &row.model);
-        let label = match &pick {
-            ModelPick::Chosen(model) => model.clone(),
-            ModelPick::Other => super::eval_setup::OTHER_MODEL.to_owned(),
-            ModelPick::Unchosen => super::eval_setup::CHOOSE_MODEL.to_owned(),
-        };
-        let on_pick: OnModelPick = {
+        let picker = row.ticked.then(|| {
             let sheet = sheet.clone();
-            Rc::new(move |pick, window, cx| {
-                sheet.update(cx, |sheet, cx| sheet.pick_model(harness, pick, window, cx));
-            })
-        };
+            ModelPicker::new(
+                SharedString::from(format!("eval-sheet-model-menu-{}", harness.wire_value())),
+                harness,
+                self.model_catalog(harness, &row.model),
+                self.model_value(row),
+                Rc::new(move |value, window, cx| {
+                    sheet.update(cx, |sheet, cx| sheet.pick_model(harness, value, window, cx));
+                }),
+            )
+            .small()
+        });
         let typed = self
             .other_fields
             .get(&harness)
             .map(|(field, _)| field.clone());
         let problem = problems
             .iter()
-            .find(|problem| problem.slot() == Some(super::eval_setup::ModelSlot::Harness(harness)))
+            .find(|problem| problem.slot() == Some(ModelSlot::Harness(harness)))
             .map(SetupProblem::message);
         v_flex()
             .gap_1()
@@ -865,34 +851,14 @@ impl EvalSheet {
                         }),
                     )
                     .child(div().flex_1().min_w_0().child(display_name(harness)))
-                    .when(row.ticked, |this| {
-                        this.child(
-                            app_button(
-                                SharedString::from(format!(
-                                    "eval-sheet-model-menu-{}",
-                                    harness.wire_value()
-                                )),
-                                ButtonRole::Neutral,
-                            )
-                            .label(label)
-                            .outline()
-                            .small()
-                            .dropdown_caret(true)
-                            .accessibility_label(copy::sheet_model_label(harness))
-                            .dropdown_menu(move |popup, _, _| {
-                                model_menu(popup, &menu, &pick, &on_pick)
-                            }),
-                        )
-                    }),
+                    .children(picker),
             )
             .when_some(typed.filter(|_| row.ticked), |this, field| {
                 this.child(
                     div()
                         .pl(gpui::px(28.))
                         .child(Input::new(&field).small().aria_label(
-                            super::eval_setup::other_model_label(
-                                super::eval_setup::ModelSlot::Harness(harness),
-                            ),
+                            super::eval_setup::other_model_label(ModelSlot::Harness(harness)),
                         )),
                 )
             })

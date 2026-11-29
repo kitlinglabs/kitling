@@ -1671,6 +1671,7 @@ mod tests {
             status: SourceStatus::Missing,
             ownership: domain::resource::SourceOwnership::Uncommitted,
             approved_digest: None,
+            observed_digest: None,
         }];
         let resource = Resource::try_from_fields(fields)
             .unwrap_or_else(|error| panic!("project Resource is valid: {error}"));
@@ -1693,6 +1694,7 @@ mod tests {
             status: SourceStatus::InSync,
             ownership: domain::resource::SourceOwnership::Uncommitted,
             approved_digest: None,
+            observed_digest: None,
         }];
         let resource = Resource::try_from_fields(fields)
             .unwrap_or_else(|error| panic!("project Resource is valid: {error}"));
@@ -2104,6 +2106,7 @@ mod tests {
             status: SourceStatus::InSync,
             ownership: domain::resource::SourceOwnership::Uncommitted,
             approved_digest: None,
+            observed_digest: None,
         }];
         let sourced = project_detail(
             Resource::try_from_fields(fields)

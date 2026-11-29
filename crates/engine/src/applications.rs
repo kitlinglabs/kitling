@@ -409,18 +409,18 @@ pub trait LibraryBackend: Send {
         Self::Error,
     >;
 
-    /// The models each harness's recorded sessions ran on, recent first, and the harness with
-    /// the most sessions started at or after `since_ms`.
+    /// The harness with the most top-level sessions started at or after `since_ms`; ties go to
+    /// the one with the latest session; `None` when Usage recorded none.
     ///
     /// # Errors
     ///
     /// Returns the Adapter error when Usage sessions cannot be read.
-    fn read_harness_models_seen(
+    fn read_most_used_harness(
         &mut self,
         library: &LibraryId,
         since_ms: i64,
         operation: &OperationContext,
-    ) -> Result<OperationResult<crate::insights::models_seen::HarnessModelsSeen>, Self::Error>;
+    ) -> Result<OperationResult<Option<domain::harness::HarnessId>>, Self::Error>;
 
     /// One trial's kept transcript, or `None` when the Library no longer keeps it.
     ///

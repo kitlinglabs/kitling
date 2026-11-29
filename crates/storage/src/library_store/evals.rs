@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use domain::eval_result::{Arm, TrialMetrics, TrialOutcome};
 use domain::eval_run::{EvalRunId, EvalRunStatus, EvalTrigger};
-use domain::eval_suite::{CaseDigest, CaseId, DeliveredDigest, SuiteDigest, TrialKind};
+use domain::eval_suite::{CaseDigest, CaseId, DeliveredDigest, EvalEffort, SuiteDigest, TrialKind};
 use domain::harness::HarnessId;
 use domain::identifiers::{ResourceId, RevisionId};
 use engine::eval_estimate::{TrialStats, TrialStatsRow, TrialSums};
@@ -48,7 +48,7 @@ macro_rules! trial_columns {
         "trial.run_id, trial.arm, trial.harness, trial.case_id, trial.trial_no,
          trial.outcome_json, trial.input_tokens, trial.output_tokens, trial.commands,
          trial.duration_ms, trial.transcript_file IS NOT NULL, trial.steps_json, trial.kind,
-         trial.case_digest, trial.model, trial.judge_model"
+         trial.case_digest, trial.model, trial.judge_model, trial.effort"
     };
 }
 
@@ -56,12 +56,12 @@ macro_rules! trial_columns {
 macro_rules! arm_columns {
     () => {
         "arm.run_id, arm.arm, arm.harness, arm.model, arm.harness_version, arm.suite_digest,
-         arm.delivered_digest, arm.asked_model"
+         arm.delivered_digest, arm.asked_model, arm.asked_effort"
     };
 }
 
 /// The number of columns [`arm_columns`] selects.
-const ARM_COLUMNS: usize = 8;
+const ARM_COLUMNS: usize = 9;
 
 /// Each skill's newest trial per (delivered files, harness, case, trial number), of the skill
 /// `?1` or (`NULL`) every skill: the run that recorded it and is the newest to finish, then to
@@ -234,8 +234,8 @@ impl LibraryStore {
         transaction
             .prepare_cached(
                 "INSERT INTO eval_arm_runs (run_id, arm, harness, model, harness_version,
-                     suite_digest, delivered_digest, asked_model)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                     suite_digest, delivered_digest, asked_model, asked_effort)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
                  ON CONFLICT (run_id, arm, harness) DO NOTHING",
             )
             .and_then(|mut statement| {
@@ -247,7 +247,8 @@ impl LibraryStore {
                     arm.harness_version,
                     arm.suite_digest.as_str(),
                     arm.delivered_digest.as_str(),
-                    arm.asked_model.as_deref()
+                    arm.asked_model.as_deref(),
+                    arm.asked_effort.as_ref().map(EvalEffort::as_str)
                 ])
             })
             .map_err(|source| sqlite_error("insert eval arm", source))?;
@@ -262,9 +263,9 @@ impl LibraryStore {
                 "INSERT INTO eval_trials (run_id, arm, harness, case_id, trial_no, outcome,
                      outcome_json, input_tokens, output_tokens, commands, duration_ms,
                      transcript_file, transcript_bytes, steps_json, kind, case_digest, model,
-                     judge_model)
+                     judge_model, effort)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
-                         ?17, ?18)",
+                         ?17, ?18, ?19)",
             )
             .and_then(|mut statement| {
                 statement.execute(params![
@@ -286,6 +287,7 @@ impl LibraryStore {
                     trial.case_digest.as_str(),
                     trial.model.as_deref(),
                     trial.judge_model.as_deref(),
+                    trial.effort.as_ref().map(EvalEffort::as_str),
                 ])
             })
             .map_err(|source| sqlite_error("insert eval trial", source))?;
@@ -1150,6 +1152,7 @@ struct ArmRow {
     suite_digest: String,
     delivered_digest: String,
     asked_model: Option<String>,
+    asked_effort: Option<String>,
 }
 
 /// The arm in a row's first [`ARM_COLUMNS`] columns ([`arm_columns`]).
@@ -1163,6 +1166,7 @@ fn arm_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ArmRow> {
         suite_digest: row.get(5)?,
         delivered_digest: row.get(6)?,
         asked_model: row.get(7)?,
+        asked_effort: row.get(8)?,
     })
 }
 
@@ -1191,6 +1195,9 @@ fn arm_record(
         harness,
         model: row.model,
         asked_model: row.asked_model,
+        asked_effort: row
+            .asked_effort
+            .and_then(|effort| EvalEffort::new(effort).ok()),
         harness_version: row.harness_version,
         suite_digest,
         delivered_digest,
@@ -1229,6 +1236,7 @@ fn trials_by_arm(
                             case_digest: row.get(13)?,
                             model: row.get(14)?,
                             judge_model: row.get(15)?,
+                            effort: row.get(16)?,
                         },
                     ))
                 })?
@@ -1260,6 +1268,7 @@ struct TrialRow {
     case_digest: String,
     model: Option<String>,
     judge_model: Option<String>,
+    effort: Option<String>,
 }
 
 fn trial_record(row: TrialRow) -> Result<EvalTrialRecord, LibraryError> {
@@ -1287,6 +1296,7 @@ fn trial_record(row: TrialRow) -> Result<EvalTrialRecord, LibraryError> {
         case_digest: CaseDigest::try_new(row.case_digest).map_err(validation)?,
         model: row.model,
         judge_model: row.judge_model,
+        effort: row.effort.and_then(|effort| EvalEffort::new(effort).ok()),
     })
 }
 
@@ -1468,6 +1478,7 @@ impl LibraryStore {
             for (trial, word) in outcomes.iter().enumerate() {
                 let outcome = fixture_outcome(word)?;
                 trials.push(EvalTrialRecord {
+                    effort: None,
                     case_id: CaseId::try_new(case.as_str()).map_err(validation)?,
                     kind: run.kinds.get(case).copied().unwrap_or(TrialKind::Task),
                     trial_no: u32::try_from(trial + 1).unwrap_or(u32::MAX),
@@ -1495,6 +1506,7 @@ impl LibraryStore {
         let suite_digest =
             SuiteDigest::try_new(format!("sha256:{}", "0".repeat(64))).map_err(validation)?;
         let mut arm = EvalArmRecord {
+            asked_effort: None,
             arm: Arm::Revision(head.clone()),
             harness: run.harness,
             model: run.model.clone(),
@@ -1554,6 +1566,7 @@ impl LibraryStore {
                     run_id: run.run_id.clone(),
                     ended_at_ms: run.finished_at_ms,
                     arm: engine::eval_records::EvalArmKey {
+                        asked_effort: arm.asked_effort.clone(),
                         arm: arm.arm.clone(),
                         harness: arm.harness,
                         model: arm.model.clone(),

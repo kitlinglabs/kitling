@@ -247,6 +247,15 @@ pub enum ModelRefusal {
         .0.wire_value()
     )]
     NoModel(HarnessId),
+    /// A bare `--effort` while several harnesses run.
+    #[error("--effort {0} names no harness and several run: use --effort <harness>=<level>")]
+    EffortBareWithSeveral(String),
+    /// `--effort` named a harness twice, or gave the only harness two efforts.
+    #[error("--effort gives {} two efforts", display_name(*.0))]
+    EffortTwice(HarnessId),
+    /// `--effort` named a harness that doesn't run.
+    #[error("--effort names {}, which doesn't run: add --harness {}", display_name(*.0), .0.wire_value())]
+    EffortNotRunning(HarnessId),
 }
 
 fn display_name(harness: HarnessId) -> &'static str {
@@ -282,6 +291,7 @@ fn options(
         .models
         .iter()
         .filter_map(|choice| choice.harness)
+        .chain(arguments.efforts.iter().filter_map(|choice| choice.harness))
         .fold(Vec::new(), |mut named, harness| {
             if !named.contains(&harness) {
                 named.push(harness);
@@ -308,6 +318,23 @@ fn options(
             return Err(ModelRefusal::Twice(harness));
         }
     }
+    let mut efforts = BTreeMap::new();
+    for choice in &arguments.efforts {
+        let harness = match (choice.harness, harnesses.as_slice()) {
+            (Some(harness), _) if !harnesses.contains(&harness) => {
+                return Err(ModelRefusal::EffortNotRunning(harness));
+            }
+            (Some(harness), _) | (None, &[harness]) => harness,
+            (None, _) => {
+                return Err(ModelRefusal::EffortBareWithSeveral(
+                    choice.effort.to_string(),
+                ));
+            }
+        };
+        if efforts.insert(harness, choice.effort.clone()).is_some() {
+            return Err(ModelRefusal::EffortTwice(harness));
+        }
+    }
     if let Some(pins) = pins
         && let Some(&missing) = harnesses
             .iter()
@@ -318,6 +345,7 @@ fn options(
     Ok(EvalRunOptions {
         harnesses,
         models,
+        efforts,
         this_run: domain::eval_suite::ModelPins::default(),
         judge_model,
         cases: arguments.cases.clone(),
@@ -784,6 +812,52 @@ mod tests {
         for refused in ["not-a-harness=x", "claude-code= ", "two words"] {
             assert_eq!(
                 parse(&["--model", refused])
+                    .map_err(|error| error.kind())
+                    .err(),
+                Some(clap::error::ErrorKind::ValueValidation),
+                "{refused}"
+            );
+        }
+    }
+
+    /// `--effort` reads like `--model`: per harness, or bare for the only one.
+    #[test]
+    fn efforts_are_read_like_models() {
+        use HarnessId::{ClaudeCode, Codex};
+        let efforts_of = |arguments: &[&str]| {
+            let parsed = parse(arguments).unwrap_or_else(|error| panic!("{error}"));
+            options(&parsed, None, EvalModel::default_drafting()).map(|options| {
+                options
+                    .efforts
+                    .iter()
+                    .map(|(harness, effort)| (*harness, effort.as_str().to_owned()))
+                    .collect::<Vec<_>>()
+            })
+        };
+        assert_eq!(
+            efforts_of(&["--model", "sonnet", "--effort", "high"]),
+            Ok(vec![(ClaudeCode, "high".to_owned())])
+        );
+        assert_eq!(
+            efforts_of(&["--model", "codex=o3", "--effort", "codex=xhigh"]),
+            Ok(vec![(Codex, "xhigh".to_owned())])
+        );
+        let both = ["--harness", "claude-code", "--harness", "codex"];
+        assert_eq!(
+            efforts_of(&[&both[..], &["--effort", "high"]].concat()),
+            Err(ModelRefusal::EffortBareWithSeveral("high".to_owned()))
+        );
+        assert_eq!(
+            efforts_of(&["--harness", "claude-code", "--effort", "codex=low"]),
+            Err(ModelRefusal::EffortNotRunning(Codex))
+        );
+        assert_eq!(
+            efforts_of(&["--effort", "low", "--effort", "claude-code=high"]),
+            Err(ModelRefusal::EffortTwice(ClaudeCode))
+        );
+        for refused in ["not-a-harness=high", "High", "very high"] {
+            assert_eq!(
+                parse(&["--effort", refused])
                     .map_err(|error| error.kind())
                     .err(),
                 Some(clap::error::ErrorKind::ValueValidation),

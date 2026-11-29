@@ -192,55 +192,6 @@ impl SessionOffer {
     }
 }
 
-/// Most distinct models one session may be recorded as running on. A session switches model a
-/// few times at most, so this bounds a pathological transcript, not a real one.
-pub const MAX_MODELS_PER_SESSION: usize = 8;
-/// Most session models one bounded harness scan may report.
-pub const MAX_SESSION_MODELS_PER_SCAN: usize =
-    MAX_SESSION_OBSERVATIONS_PER_SCAN * MAX_MODELS_PER_SESSION;
-/// Most bytes in one model id.
-pub const MAX_MODEL_ID_BYTES: usize = 256;
-
-/// One model a top-level session ran on, as its harness recorded it (`claude-opus-4-1`,
-/// `gpt-5.5`).
-///
-/// Metadata only: the model id, never what the model was sent or said. The session key is the
-/// same digest [`SessionObservation`] carries, so storage keeps each pair once.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct SessionModel {
-    /// The session's key ([`SessionObservation::session_key`]).
-    pub session_key: String,
-    /// The model id ([`model_id`]).
-    pub model: String,
-}
-
-impl SessionModel {
-    /// Validates one session model before it crosses the engine/adapter seam.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ActivityContractError::InvalidSessionKey`] when the key is not a hex digest, and
-    /// [`ActivityContractError::InvalidModel`] when the model is not a [`model_id`].
-    pub fn validate(&self) -> Result<(), ActivityContractError> {
-        if !is_session_key(&self.session_key) {
-            return Err(ActivityContractError::InvalidSessionKey);
-        }
-        if model_id(&self.model) != Some(self.model.as_str()) {
-            return Err(ActivityContractError::InvalidModel);
-        }
-        Ok(())
-    }
-}
-
-/// The model id a harness recorded, trimmed, or `None` when it is empty, longer than
-/// [`MAX_MODEL_ID_BYTES`], or holds a control character: a model id is a short plain name.
-#[must_use]
-pub fn model_id(recorded: &str) -> Option<&str> {
-    let model = recorded.trim();
-    (!model.is_empty() && model.len() <= MAX_MODEL_ID_BYTES && !model.chars().any(char::is_control))
-        .then_some(model)
-}
-
 /// Whether `key` is a lowercase hex SHA-256 digest.
 fn is_session_key(key: &str) -> bool {
     key.len() == SESSION_KEY_BYTES
@@ -276,9 +227,6 @@ pub enum ActivityContractError {
     /// A session key was not a lowercase hex SHA-256 digest.
     #[error("session key is invalid")]
     InvalidSessionKey,
-    /// A session model was empty, too long, or not plain text ([`model_id`]).
-    #[error("session model is invalid")]
-    InvalidModel,
     /// An event or request used an invalid epoch timestamp.
     #[error("activity timestamp is invalid")]
     InvalidTimestamp,

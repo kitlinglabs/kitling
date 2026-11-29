@@ -22,7 +22,7 @@ use protocol::{
     response::{ErrorBody, ErrorCode, Response},
 };
 use runtime::preferences::{
-    AgentWritePolicy, load_agent_write_policy, save_agent_write_policy, startup_library,
+    AgentWritePolicy, library_on_this_mac, load_agent_write_policy, save_agent_write_policy,
 };
 use transport::Target;
 
@@ -54,10 +54,10 @@ fn run(cli: Cli) -> i32 {
         };
     }
     let explicit_library = cli.library.is_some();
-    let Some(library) = cli.library.or_else(startup_library) else {
+    let Some(library) = cli.library.or_else(library_on_this_mac) else {
         return fail(
             ErrorCode::Usage,
-            "no Library selected; pass --library <path> or choose one in the Kitling app",
+            "no Library on this Mac: HOME is not set; pass --library <path>",
             json,
         );
     };

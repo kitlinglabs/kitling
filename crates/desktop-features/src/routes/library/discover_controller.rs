@@ -26,8 +26,9 @@ use std::time::Duration;
 /// How long work runs before its spinner shows (design spec States).
 const SPINNER_DELAY: Duration = Duration::from_millis(300);
 
-/// Why Install on a Discover card failed when no Library is open.
-pub(crate) const NO_LIBRARY_TO_INSTALL: &str = "Choose a Library first";
+/// Why Install on a Discover card failed while the Library has not opened yet.
+pub(crate) const NO_LIBRARY_TO_INSTALL: &str =
+    "Your Library isn’t open yet. Try again in a moment.";
 
 /// How a repository discovery found is fetched: never with the user's credentials (sources
 /// plan, Decisions → Access), with the app's own wait and fetch limits.
@@ -242,19 +243,17 @@ impl LibrarySessionController {
         else {
             return;
         };
-        // Nothing can be installed until a Library is open: say so, rather than a fetch error.
+        // Nothing can be installed until the Library has opened: say so, rather than a fetch
+        // error.
         if self.library_id().is_none() {
             self.discover_picks.update(cx, |picks, cx| {
                 picks.install_failed(
                     &fetch,
                     NO_LIBRARY_TO_INSTALL.to_owned(),
-                    Some(Recovery::ChooseLibrary),
+                    Some(Recovery::Retry),
                     cx,
                 );
             });
-            // And go straight on to choosing one, as File > Choose Library does; the card keeps
-            // Choose Library for a picker that was cancelled.
-            cx.defer(|cx| cx.dispatch_action(&crate::actions::ChooseLibrary));
             return;
         }
         let source = install.source.clone();

@@ -654,6 +654,7 @@ mod tests {
     /// A key on model `letter`: keys of two letters can't be compared.
     fn key(letter: char) -> ComparisonKey {
         ComparisonKey {
+            effort: None,
             harness: HarnessId::ClaudeCode,
             model: format!("model-{letter}"),
             harness_version: "2.1.330".to_owned(),

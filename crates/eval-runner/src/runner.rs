@@ -19,7 +19,7 @@ use std::sync::{Mutex, PoisonError, mpsc};
 use std::time::Duration;
 
 use domain::eval_result::{Arm, InfrastructureReason, TrialOutcome};
-use domain::eval_suite::{CaseId, EvalCase, EvalSuite};
+use domain::eval_suite::{CaseId, EvalCase, EvalEffort, EvalSuite};
 use domain::harness::HarnessId;
 use engine::eval_estimate::{Parallelism, PlannedWork};
 use engine::eval_run::{
@@ -104,6 +104,9 @@ pub struct EvalRunRequest {
     /// The model each harness runs on: the eval's own model for it, else the one chosen in Set
     /// up evals. A harness with none runs on its own default.
     pub models: BTreeMap<HarnessId, String>,
+    /// The effort each harness runs at, chosen with its model; a harness with none runs at its
+    /// (or the model's) own default.
+    pub efforts: BTreeMap<HarnessId, EvalEffort>,
     /// The cases to run; empty means all.
     pub cases: Vec<CaseId>,
     /// How many trials each case gets before confirm trials.
@@ -472,12 +475,14 @@ fn run_one(
     let setup = &request.harnesses[planned.harness];
     let arm_input = &request.arms[planned.arm];
     let model = request.models.get(&setup.harness).map(String::as_str);
+    let effort = request.efforts.get(&setup.harness);
     let run = run_trial(
         &TrialRequest {
             setup,
             case,
             arm: arm_input,
             model,
+            effort: effort.map(EvalEffort::as_str),
             timeout: if case.trigger().is_some() {
                 request.timeout.min(TRIGGER_TRIAL_TIMEOUT)
             } else {
@@ -503,6 +508,7 @@ fn run_one(
         outcome: run.outcome,
         metrics: run.metrics,
         model: model.map(str::to_owned),
+        effort: effort.cloned(),
         ran_on,
         harness_version: setup.version.clone(),
         case_digest: case.digest(),

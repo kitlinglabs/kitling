@@ -19,7 +19,7 @@
 use std::collections::BTreeSet;
 
 use domain::eval_result::CaseCounts;
-use domain::eval_suite::TrialKind;
+use domain::eval_suite::{EvalEffort, TrialKind};
 use domain::harness::HarnessId;
 
 /// Trials added to both arms of a case whose count changed, at most: confirm trials run only
@@ -488,7 +488,7 @@ pub fn verdict(measures: &[MeasureChange], cost: Option<CostChange>) -> ChangeVe
     }
 }
 
-/// The comparison key of a result: two results compare only when all three agree.
+/// The comparison key of a result: two results compare only when all four agree.
 ///
 /// Each cell already ran the current case ([`domain::eval_suite::EvalCase::digest`]), so the
 /// suite as a whole is not part of it.
@@ -497,6 +497,8 @@ pub struct ComparisonKey {
     pub harness: HarnessId,
     /// The model the trials ran on (reported by the harness, else the one asked for).
     pub model: String,
+    /// The effort the trials were asked to run at; `None` for the harness's or model's default.
+    pub effort: Option<EvalEffort>,
     pub harness_version: String,
 }
 
@@ -504,6 +506,7 @@ pub struct ComparisonKey {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NotComparable {
     OtherModel,
+    OtherEffort,
     OtherHarnessVersion,
     OtherHarness,
 }
@@ -518,6 +521,8 @@ pub fn comparable(old: &ComparisonKey, new: &ComparisonKey) -> Result<(), NotCom
         Err(NotComparable::OtherHarness)
     } else if old.model != new.model {
         Err(NotComparable::OtherModel)
+    } else if old.effort != new.effort {
+        Err(NotComparable::OtherEffort)
     } else if old.harness_version != new.harness_version {
         Err(NotComparable::OtherHarnessVersion)
     } else {
@@ -525,16 +530,20 @@ pub fn comparable(old: &ComparisonKey, new: &ComparisonKey) -> Result<(), NotCom
     }
 }
 
-/// What one harness runs on: its version and the model asked for (`None`: its own default).
-/// Results are reused only on what a run runs on now, and a result on anything else is stale.
+/// What one harness runs on.
+///
+/// Its version, the model asked for (`None`: its own default) and the effort asked for (`None`:
+/// its or the model's default). Results are reused only on what a run runs on now, and a result
+/// on anything else is stale.
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct RunOn {
     pub harness_version: String,
     pub model: Option<String>,
+    pub effort: Option<EvalEffort>,
 }
 
-/// A result is stale when the harness version or the model asked for has changed since it
-/// ran (`ran`) to what a run runs on now (`now`).
+/// A result is stale when the harness version, the model or the effort asked for has changed
+/// since it ran (`ran`) to what a run runs on now (`now`).
 #[must_use]
 pub fn is_stale(ran: &RunOn, now: &RunOn) -> bool {
     ran != now
@@ -783,6 +792,7 @@ mod tests {
     #[test]
     fn results_compare_only_on_the_same_key() {
         let key = ComparisonKey {
+            effort: None,
             harness: HarnessId::ClaudeCode,
             model: "claude-haiku-4-5".to_owned(),
             harness_version: "2.1.330".to_owned(),
@@ -797,6 +807,7 @@ mod tests {
             Err(NotComparable::OtherModel)
         );
         let ran = RunOn {
+            effort: None,
             harness_version: "2.1.330".to_owned(),
             model: Some("haiku".to_owned()),
         };

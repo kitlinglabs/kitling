@@ -234,6 +234,10 @@ fn edit_skill(fixture: &Fixture, content: &str) -> TestResult<RevisionId> {
     Ok(*head_revision_id)
 }
 
+fn effort(value: &str) -> EvalEffort {
+    EvalEffort::new(value).unwrap_or_else(|error| panic!("{value}: {error:?}"))
+}
+
 fn model(value: &str) -> EvalModel {
     EvalModel::new(value).unwrap_or_else(|error| panic!("{error}"))
 }
@@ -279,11 +283,24 @@ fn models_come_from_the_eval_then_the_setup_and_the_judge_from_the_setup() -> Te
         run_models(
             pinned.pins(),
             &[HarnessId::ClaudeCode, HarnessId::Pi, HarnessId::Cursor],
-            &fallback
+            &fallback,
+            &BTreeMap::from([(HarnessId::Pi, effort("high"))]),
         ),
         BTreeMap::from([
-            (HarnessId::ClaudeCode, "haiku".to_owned()),
-            (HarnessId::Pi, "gpt-5.5".to_owned()),
+            (
+                HarnessId::ClaudeCode,
+                ModelChoice {
+                    model: Some("haiku".to_owned()),
+                    effort: None,
+                },
+            ),
+            (
+                HarnessId::Pi,
+                ModelChoice {
+                    model: Some("gpt-5.5".to_owned()),
+                    effort: Some(effort("high")),
+                },
+            ),
         ]),
         "the eval's own model wins; a harness with neither runs on its default"
     );
@@ -698,7 +715,12 @@ fn the_desktop_counts_what_the_plan_runs() -> TestResult {
     )
     .ok_or("the skill has a head")?;
     let plan = plan_library(&fixture.runtime, &start, &eval_setup(), &environment)?;
-    let models = run_models(&card.models, &start.harnesses, eval_setup().models());
+    let models = chosen_models(&run_models(
+        &card.models,
+        &start.harnesses,
+        eval_setup().models(),
+        eval_setup().efforts(),
+    ));
     assert_eq!(
         engine::eval_estimate::PlannedWork::of_start(&start, &card.cases, &models),
         plan.work
@@ -1126,6 +1148,7 @@ fn a_run_left_running_reads_as_interrupted_with_its_trials() -> TestResult {
                 run_id,
                 ended_at_ms: 1_010,
                 arm: EvalArmKey {
+                    asked_effort: None,
                     arm: Arm::Revision(fixture.head.clone()),
                     harness: HarnessId::ClaudeCode,
                     model: "claude-sonnet-4-5".to_owned(),
@@ -1135,6 +1158,7 @@ fn a_run_left_running_reads_as_interrupted_with_its_trials() -> TestResult {
                     delivered_digest: plan.request.arms[0].delivered_digest(),
                 },
                 trial: EvalTrialRecord {
+                    effort: None,
                     case_id: case.id.clone(),
                     kind: TrialKind::of(&case),
                     trial_no: 1,
@@ -1279,6 +1303,37 @@ fn probed(version: &str) -> RunContext {
             Some(version.to_owned()),
         )],
     )
+}
+
+/// A model's efforts come from its catalog entry, else the spec's levels; a harness without
+/// `effort_args` takes none.
+#[test]
+fn a_models_efforts_come_from_its_catalog_else_the_spec() {
+    let effort = |word: &str| EvalEffort::new(word).unwrap_or_else(|error| panic!("{error}"));
+    let haiku = CatalogModel {
+        id: "claude-haiku-4-5".to_owned(),
+        name: "Haiku 4.5".to_owned(),
+        description: String::new(),
+        efforts: Some(Vec::new()),
+        default_effort: None,
+    };
+    let opus = CatalogModel {
+        id: "opus".to_owned(),
+        efforts: Some(vec![effort("low"), effort("max")]),
+        ..haiku.clone()
+    };
+    let claude = EvalHarness::of(HarnessId::ClaudeCode, Some("2.1.332".to_owned()))
+        .with_models(vec![opus, haiku]);
+    assert!(claude.takes_effort());
+    assert_eq!(claude.efforts_for("opus"), [effort("low"), effort("max")]);
+    assert!(claude.efforts_for("claude-haiku-4-5").is_empty());
+    let spec_levels = ["low", "medium", "high", "xhigh", "max"].map(effort);
+    assert_eq!(claude.effort_levels(), spec_levels);
+    assert_eq!(claude.efforts_for("typed-model"), spec_levels);
+
+    let cursor = EvalHarness::of(HarnessId::Cursor, None);
+    assert!(!cursor.takes_effort());
+    assert!(cursor.efforts_for("anything").is_empty());
 }
 
 /// Run again runs every trial of `head` against the fixture's head anyway; another model for

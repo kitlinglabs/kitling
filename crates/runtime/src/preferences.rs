@@ -1,8 +1,8 @@
 //! Persisted per-user preferences a Kitling runtime reads before it opens a Library.
 //!
-//! They cover which Harnesses automatic delivery may write to, the last explicitly selected
-//! Library, whether agent callers may change it, and whether they may run evals and on what
-//! budget.
+//! They cover which Harnesses automatic delivery may write to, whether agent callers may change
+//! the Library, and whether they may run evals and on what budget. It also says where the
+//! Library on this Mac lives.
 //!
 //! The desktop setup flow owns the remaining lifecycle fields; they share one file so a single
 //! atomic write keeps every setup choice consistent.
@@ -16,7 +16,6 @@ use std::{
 pub mod eval_setup;
 
 const PREFERENCE_FILE_NAME: &str = "setup-preferences";
-const LAST_WORKSPACE_FILE_NAME: &str = "last-library";
 const AGENT_WRITES_FILE_NAME: &str = "agent-writes";
 const AGENT_EVALS_FILE_NAME: &str = "agent-evals";
 const DAILY_UPDATE_CHECKS_FILE_NAME: &str = "update-checks";
@@ -752,35 +751,15 @@ pub fn save(preferences: SetupPreferences) -> Result<(), PreferenceError> {
     written_to(path, written)
 }
 
-/// Records `library` as the last explicitly selected Library.
-///
-/// # Errors
-///
-/// Returns [`PreferenceError::NoSettingsFolder`], or [`PreferenceError::Write`] when `library`
-/// is not absolute or the write fails.
-pub fn save_last_library(library: &Path) -> Result<(), PreferenceError> {
-    let path = settings_file(LAST_WORKSPACE_FILE_NAME)?;
-    let written = save_last_library_to(&path, library);
-    written_to(path, written)
-}
-
-/// The Library a window opens at startup: the last one chosen, or else the default Library,
-/// which Kitling creates on first use so nobody has to pick a folder.
-///
-/// A saved Library that is missing, malformed, or inside a temporary folder is ignored, so a
-/// login-launched tray host still opens a usable Library without a directory scan.
+/// The Library on this Mac: the one every window and the command line open unless a path is
+/// passed explicitly. Kitling creates it on first use, so nobody chooses a folder.
 #[must_use]
-pub fn startup_library() -> Option<PathBuf> {
-    let path = preference_file_path()?.with_file_name(LAST_WORKSPACE_FILE_NAME);
-    startup_library_from(&path, default_library())
+pub fn library_on_this_mac() -> Option<PathBuf> {
+    default_library()
 }
 
-fn startup_library_from(last_library: &Path, default: Option<PathBuf>) -> Option<PathBuf> {
-    load_last_library_from(last_library).or(default)
-}
-
-/// Where Kitling keeps the Library when nobody chose one: the platform's per-user app data
-/// folder, which the OS neither cleans nor syncs (macOS `~/Library/Application Support`).
+/// Where the Library on this Mac lives: the platform's per-user app data folder, which the OS
+/// neither cleans nor syncs (macOS `~/Library/Application Support`).
 fn default_library() -> Option<PathBuf> {
     refuse_in_unit_tests();
     default_library_for(
@@ -808,26 +787,25 @@ fn default_library_for(home: Option<&Path>, xdg_data_home: Option<&Path>) -> Opt
         .map(|data| data.join("kitling").join("library"))
 }
 
-fn load_last_library_from(path: &Path) -> Option<PathBuf> {
-    let value = fs::read_to_string(path).ok()?;
-    let library = PathBuf::from(value.trim());
-    valid_library_reference(&library).then_some(library)
+/// Whether `path` is inside a folder a file-sync service mirrors: iCloud Drive, a macOS File
+/// Provider folder (Dropbox, Google Drive, `OneDrive` and others), or Dropbox's own folder.
+///
+/// Such a service uploads the Library's database and its write-ahead log separately and can
+/// evict either from the Mac, so a Library there can be damaged. Other Macs get a Library
+/// through sync instead.
+#[must_use]
+pub fn is_synced_folder(path: &Path) -> bool {
+    env::var_os("HOME").is_some_and(|home| is_synced_folder_in(path, Path::new(&home)))
 }
 
-fn save_last_library_to(path: &Path, library: &Path) -> io::Result<()> {
-    if is_temporary_folder(library) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "Choose a folder outside a temporary folder. Your Mac deletes files there.",
-        ));
-    }
-    if !valid_library_reference(library) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "the selected Kitling library must be an absolute path",
-        ));
-    }
-    write_private_file(path, library.to_string_lossy().as_bytes())
+fn is_synced_folder_in(path: &Path, home: &Path) -> bool {
+    [
+        home.join("Library").join("Mobile Documents"),
+        home.join("Library").join("CloudStorage"),
+        home.join("Dropbox"),
+    ]
+    .iter()
+    .any(|synced| path.starts_with(synced))
 }
 
 /// Atomically replaces `path` with `contents` plus a trailing newline, owner-only on Unix.
@@ -851,29 +829,6 @@ fn write_atomically(path: &Path, contents: &[u8]) -> io::Result<()> {
     fs::create_dir_all(parent)?;
     reject_symlink(path)?;
     crate::private_fs::replace_file(path, contents)
-}
-
-fn valid_library_reference(library: &Path) -> bool {
-    library.is_absolute() && !library.as_os_str().is_empty() && !is_temporary_folder(library)
-}
-
-/// Whether `path` is inside a folder the OS empties on its own (macOS deletes files under
-/// `/tmp` that have not been opened for a few days), so a Library there would lose its files.
-#[must_use]
-pub fn is_temporary_folder(path: &Path) -> bool {
-    let system_temporary = env::temp_dir();
-    let resolved_temporary = system_temporary.canonicalize().ok();
-    [
-        Some(Path::new("/tmp")),
-        Some(Path::new("/private/tmp")),
-        Some(Path::new("/var/tmp")),
-        Some(Path::new("/private/var/tmp")),
-        Some(system_temporary.as_path()),
-        resolved_temporary.as_deref(),
-    ]
-    .into_iter()
-    .flatten()
-    .any(|temporary| path.starts_with(temporary))
 }
 
 fn load_from(path: &Path) -> io::Result<SetupPreferences> {
@@ -1436,25 +1391,6 @@ mod tests {
     }
 
     #[test]
-    fn last_library_reference_is_atomic_and_fail_closed() -> io::Result<()> {
-        let temporary = tempdir()?;
-        let path = temporary.path().join("settings").join("last-library");
-        let library = Path::new("/Users/someone/Kitling Library");
-
-        save_last_library_to(&path, library)?;
-        assert_eq!(load_last_library_from(&path), Some(library.to_path_buf()));
-        assert_eq!(
-            save_last_library_to(&path, Path::new("relative/library"))
-                .map_err(|error| error.kind()),
-            Err(io::ErrorKind::InvalidInput)
-        );
-
-        fs::write(&path, "relative/library\n")?;
-        assert_eq!(load_last_library_from(&path), None);
-        Ok(())
-    }
-
-    #[test]
     fn the_default_library_lives_in_the_app_data_folder() {
         let home = Path::new("/Users/someone");
         #[cfg(target_os = "macos")]
@@ -1478,50 +1414,25 @@ mod tests {
         assert_eq!(default_library_for(None, None), None);
     }
 
-    /// macOS empties temporary folders on its own, so a Library there is never used.
+    /// A Library in a folder a sync service mirrors is refused; the app data folder is not one.
     #[test]
-    fn a_temporary_folder_is_never_a_library() -> io::Result<()> {
-        let temporary = tempdir()?;
-        let path = temporary.path().join("settings").join("last-library");
-        fs::create_dir_all(temporary.path().join("settings"))?;
-        for library in [
-            PathBuf::from("/tmp/kitling-library"),
-            PathBuf::from("/private/tmp/kitling-ui-actual"),
-            PathBuf::from("/var/tmp/kitling-library"),
-            std::env::temp_dir().join("kitling-library"),
+    fn synced_folders_are_told_apart_from_the_app_data_folder() {
+        let home = Path::new("/Users/someone");
+        for synced in [
+            "/Users/someone/Library/Mobile Documents/com~apple~CloudDocs/Kitling",
+            "/Users/someone/Library/CloudStorage/Dropbox/Kitling",
+            "/Users/someone/Library/CloudStorage/GoogleDrive-someone@example.com/My Drive",
+            "/Users/someone/Dropbox/Kitling",
         ] {
-            assert_eq!(
-                save_last_library_to(&path, &library).map_err(|error| error.kind()),
-                Err(io::ErrorKind::InvalidInput),
-                "{}",
-                library.display()
-            );
-            fs::write(&path, format!("{}\n", library.display()))?;
-            assert_eq!(load_last_library_from(&path), None, "{}", library.display());
+            assert!(is_synced_folder_in(Path::new(synced), home), "{synced}");
         }
-        Ok(())
-    }
-
-    #[test]
-    fn startup_opens_the_saved_library_or_else_the_default() -> io::Result<()> {
-        let temporary = tempdir()?;
-        let path = temporary.path().join("settings").join("last-library");
-        let default = Some(PathBuf::from("/Users/someone/Default Library"));
-
-        // First launch: nothing saved.
-        assert_eq!(startup_library_from(&path, default.clone()), default);
-
-        // A saved Library that macOS would empty falls back to the default.
-        fs::create_dir_all(temporary.path().join("settings"))?;
-        fs::write(&path, "/private/tmp/kitling-ui-actual\n")?;
-        assert_eq!(startup_library_from(&path, default.clone()), default);
-
-        let chosen = Path::new("/Users/someone/Chosen Library");
-        save_last_library_to(&path, chosen)?;
-        assert_eq!(
-            startup_library_from(&path, default),
-            Some(chosen.to_path_buf())
-        );
-        Ok(())
+        for local in [
+            "/Users/someone/Library/Application Support/Kitling/Library",
+            "/Users/someone/Documents/Kitling",
+            "/Users/someone/DropboxNotes/Kitling",
+            "/Users/other/Dropbox/Kitling",
+        ] {
+            assert!(!is_synced_folder_in(Path::new(local), home), "{local}");
+        }
     }
 }

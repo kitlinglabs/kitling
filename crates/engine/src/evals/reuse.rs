@@ -7,7 +7,7 @@
 //! only trial 3, the arm without the skill is reused across Revisions (it always delivers the
 //! same nothing), and a version that delivers what an earlier one did reuses its trials.
 //!
-//! The model asked for is part of the key, and so is the model it ran on: when an alias such as
+//! The model and effort asked for are part of the key, and so is the model it ran on: when an alias such as
 //! `sonnet` moves to a newer model, the trials that ran on the older one are no longer reused.
 //! The planner and the Evals page decide reuse here alike, so the page's "Up to date" and
 //! counts are what a run plans.
@@ -15,7 +15,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use domain::eval_result::{Arm, TrialOutcome};
-use domain::eval_suite::{CaseDigest, CaseId, DeliveredDigest, EvalCase, ModelPins};
+use domain::eval_suite::{
+    CaseDigest, CaseId, DeliveredDigest, EvalCase, EvalEffort, ModelChoice, ModelPins,
+};
 use domain::harness::HarnessId;
 
 use crate::eval_checks::{EvalRunStart, RunSubject, StoredResults};
@@ -34,27 +36,33 @@ pub struct RunContext {
     pub harnesses: Vec<(HarnessId, Option<String>)>,
     /// The model each harness runs on when the eval names none for it (Set up evals).
     pub models: BTreeMap<HarnessId, String>,
+    /// The effort each harness runs at when the eval names no model or effort for it (Set up
+    /// evals); a harness missing here runs at its own default.
+    pub efforts: BTreeMap<HarnessId, EvalEffort>,
     /// The model that judges model-judged cases; `None` when no judge can run.
     pub judge_model: Option<String>,
 }
 
 impl RunContext {
     /// What each installed harness runs on for an eval whose own models are `pins`: the
-    /// eval's model for it, else this context's, else the harness's own default.
+    /// eval's model and effort for it, else this context's, else the harness's own default.
+    /// Model and effort come from the same layer.
     #[must_use]
     pub fn run_on(&self, pins: &ModelPins) -> BTreeMap<HarnessId, RunOn> {
         self.harnesses
             .iter()
             .filter_map(|(harness, version)| {
-                let model = pins
-                    .model_for(*harness)
-                    .map(str::to_owned)
-                    .or_else(|| self.models.get(harness).cloned());
+                let ModelChoice { model, effort } =
+                    pins.choice_for(*harness).unwrap_or_else(|| ModelChoice {
+                        model: self.models.get(harness).cloned(),
+                        effort: self.efforts.get(harness).cloned(),
+                    });
                 Some((
                     *harness,
                     RunOn {
                         harness_version: version.clone()?,
                         model,
+                        effort,
                     },
                 ))
             })
@@ -71,6 +79,8 @@ pub struct ReusableTrial {
     pub ran_on: String,
     /// The model its run asked for.
     pub asked_model: Option<String>,
+    /// The effort its run asked for.
+    pub asked_effort: Option<EvalEffort>,
     pub trial: EvalTrialRecord,
 }
 
@@ -87,6 +97,7 @@ impl ReusableTrial {
             outcome: self.trial.outcome.clone(),
             metrics: self.trial.metrics,
             model: self.asked_model.clone(),
+            effort: self.asked_effort.clone(),
             ran_on: self.trial.model.clone(),
             harness_version: self.harness_version.clone(),
             case_digest: self.trial.case_digest.clone(),
@@ -112,8 +123,8 @@ impl Reusable {
     /// The trials of `stored` (a skill's newest per cell and trial number) that a run on `on`
     /// (per harness), judging on `judge_model`, would run alike for `cases`.
     ///
-    /// A trial is reused when its harness version and the model asked for are `on`'s, its case
-    /// is one of `cases` with the same digest, a model-judged case was judged on
+    /// A trial is reused when its harness version and the model and effort asked for are `on`'s,
+    /// its case is one of `cases` with the same digest, a model-judged case was judged on
     /// `judge_model`, and it isn't an infrastructure failure (those never measured anything).
     /// Of the trials on the same version and asked model, only those that ran on the model the
     /// newest of them ran on count: an alias that moved leaves the older ones behind.
@@ -132,18 +143,10 @@ impl Reusable {
             on.get(&latest.arm.harness).is_some_and(|now| {
                 latest.arm.harness_version == now.harness_version
                     && latest.arm.asked_model == now.model
+                    && latest.arm.asked_effort == now.effort
             })
         };
-        // The model each harness's newest trials on `on` ran on.
-        let mut newest: BTreeMap<HarnessId, (i64, &str)> = BTreeMap::new();
-        for latest in stored.iter().copied().filter(|latest| runs_on(latest)) {
-            let held = newest
-                .entry(latest.arm.harness)
-                .or_insert((latest.finished_at_ms, &latest.arm.model));
-            if latest.finished_at_ms > held.0 {
-                *held = (latest.finished_at_ms, &latest.arm.model);
-            }
-        }
+        let newest = newest_models(stored, runs_on);
         let mut reusable: BTreeMap<ContentCell, BTreeMap<u32, (i64, ReusableTrial)>> =
             BTreeMap::new();
         let mut rejudged = BTreeSet::new();
@@ -203,6 +206,7 @@ impl Reusable {
                             harness_version: arm.harness_version.clone(),
                             ran_on: arm.model.clone(),
                             asked_model: arm.asked_model.clone(),
+                            asked_effort: arm.asked_effort.clone(),
                             trial: trial.clone(),
                         },
                     ),
@@ -252,6 +256,23 @@ impl Reusable {
         self.trials
             .get(&(delivered.clone(), harness, case_id.clone()))
     }
+}
+
+/// The model each harness's newest trials in `stored` that `runs_on` ran on.
+fn newest_models<'a>(
+    stored: &[&'a LatestEvalArm],
+    runs_on: impl Fn(&LatestEvalArm) -> bool,
+) -> BTreeMap<HarnessId, (i64, &'a str)> {
+    let mut newest: BTreeMap<HarnessId, (i64, &str)> = BTreeMap::new();
+    for latest in stored.iter().copied().filter(|latest| runs_on(latest)) {
+        let held = newest
+            .entry(latest.arm.harness)
+            .or_insert((latest.finished_at_ms, &latest.arm.model));
+        if latest.finished_at_ms > held.0 {
+            *held = (latest.finished_at_ms, &latest.arm.model);
+        }
+    }
+    newest
 }
 
 /// A run's planned cells, split into those it runs and those it reuses.

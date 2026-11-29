@@ -305,6 +305,37 @@ fn a_copy_with_body_edits_is_listed_as_taken_and_left_alone() -> Result<(), Box<
     Ok(())
 }
 
+/// A copy that joined by name with other content and is edited again later is still the
+/// user's own: the edit is never adopted as the Library's version, and the copy is never
+/// written over.
+#[test]
+fn a_joined_copy_edited_again_stays_the_users_own() -> Result<(), Box<dyn Error>> {
+    let fixture = CopyFixture::new(CODEX_COPY, USER_SKILL)?;
+    fixture.scan_and_adopt()?;
+    fixture.deliver_automatically()?;
+    let edited = format!("{USER_SKILL}\nEdited again.\n");
+    fs::write(
+        fixture.home.path().join(CODEX_COPY).join("SKILL.md"),
+        &edited,
+    )?;
+    for _ in 0..2 {
+        fixture.scan_and_adopt()?;
+        fixture.deliver_automatically()?;
+        assert_eq!(fixture.library_text()?, LIBRARY_SKILL, "never adopted");
+        assert_eq!(
+            fs::read_to_string(fixture.home.path().join(CODEX_COPY).join("SKILL.md"))?,
+            edited
+        );
+        let detail = fixture.detail()?;
+        let [copy] = detail.taken_copies.as_slice() else {
+            return Err(format!("one taken copy: {:?}", detail.taken_copies).into());
+        };
+        assert_eq!(copy.reason, engine::read_models::TakenCopyReason::OwnEdits);
+        assert!(copy.path.ends_with(CODEX_COPY), "{copy:?}");
+    }
+    Ok(())
+}
+
 /// Use Kitling's version keeps the user's copy as a version, leaves the Library's head as it
 /// was, and writes the Library's version over the copy, which is then Kitling's to update.
 #[cfg(unix)]

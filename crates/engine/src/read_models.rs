@@ -504,8 +504,10 @@ pub struct ResourceDetail {
     pub instruction_overrides: Vec<InstructionOverride>,
     /// The user's own copies of this Resource (any kind but an Instruction) where automatic
     /// delivery would write, so it leaves them alone (docs/ownership-model-plan.md): beside
-    /// Kitling's plugin, edited since adoption, or one Kitling could not update. The user
-    /// chooses Use Kitling's version (`LibraryMutation::TakeOverCopies`) or Keep theirs
+    /// Kitling's plugin, edited since adoption, a delivered copy edited in its harness in a way
+    /// Kitling did not adopt on its own (its receipt is `Modified`), or one Kitling could not
+    /// update. The user chooses Use the copy's version (`LibraryMutation::UseCopyVersion`), Use
+    /// Kitling's version (`LibraryMutation::TakeOverCopies`) or Keep theirs
     /// (`LibraryMutation::ExcludeTarget`). Decided only by the app's detail read, which inspects
     /// the files on disk; empty otherwise.
     pub taken_copies: Vec<TakenCopy>,

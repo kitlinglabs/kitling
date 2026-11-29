@@ -176,11 +176,18 @@ pub struct HeadlessSpec {
     /// Arguments that choose a model, with `{model}`; left out when no model is pinned.
     #[serde(default)]
     pub model_args: Vec<String>,
-    /// Model aliases the harness takes for `{model}`, in the order Set up evals offers them
-    /// (`sonnet`, `opus`, `haiku`). Empty: the harness documents none, so only model ids seen
-    /// in Usage or typed in are offered.
+    /// How Kitling asks the harness for its own model list, without spending tokens. `None`:
+    /// the harness has no such list, so only typed model ids are offered.
     #[serde(default)]
-    pub model_aliases: Vec<String>,
+    pub model_catalog: Option<ModelCatalogSpec>,
+    /// Arguments that choose a reasoning effort, with `{effort}`; left out when no effort is
+    /// chosen (the harness's or model's default).
+    #[serde(default)]
+    pub effort_args: Vec<String>,
+    /// The effort levels the harness takes for `{effort}`, lowest first, offered for a model its
+    /// catalog doesn't describe. Empty: the harness takes no effort.
+    #[serde(default)]
+    pub effort_levels: Vec<String>,
     /// Arguments that name the workspace, with `{workspace}`.
     #[serde(default)]
     pub workspace_args: Vec<String>,
@@ -258,6 +265,31 @@ pub enum HeadlessTransport {
         #[serde(default)]
         auth_method: Option<String>,
     },
+}
+
+/// The command that prints a harness's own model catalog: `command` with `args`, `stdin`
+/// written as one line and then closed (none: stdin is null), and its output read as `kind`.
+///
+/// ```toml
+/// model_catalog = { kind = "codex-debug-models", args = ["debug", "models"] }
+/// ```
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ModelCatalogSpec {
+    pub kind: ModelCatalogKind,
+    pub args: Vec<String>,
+    #[serde(default)]
+    pub stdin: Option<String>,
+}
+
+/// How a model catalog's output reads.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "kebab-case")]
+pub enum ModelCatalogKind {
+    /// Claude Code's stream-json `initialize` control response: `response.response.models`.
+    ClaudeInitialize,
+    /// `codex debug models`: one JSON object with `models`.
+    CodexDebugModels,
 }
 
 /// The event format a print-mode harness writes.

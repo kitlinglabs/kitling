@@ -14,7 +14,7 @@ use harnesses::spec::{HeadlessAuth, HeadlessSpec};
 use harnesses::trial::Env;
 
 /// Variables passed through from the app's environment unchanged.
-const PASSED_THROUGH: [&str; 6] = ["LANG", "LC_ALL", "TERM", "TMPDIR", "USER", "LOGNAME"];
+pub const PASSED_THROUGH: [&str; 6] = ["LANG", "LC_ALL", "TERM", "TMPDIR", "USER", "LOGNAME"];
 
 /// Where each isolated variable points.
 #[derive(Clone, Copy, Debug)]
@@ -83,7 +83,9 @@ mod tests {
             args: Vec::new(),
             model_args: Vec::new(),
             workspace_args: Vec::new(),
-            model_aliases: Vec::new(),
+            model_catalog: None,
+            effort_args: Vec::new(),
+            effort_levels: Vec::new(),
             delivery_args: Vec::new(),
             budget_args: Vec::new(),
             turn_args: Vec::new(),

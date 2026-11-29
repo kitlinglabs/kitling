@@ -1,19 +1,20 @@
 //! Copies the user keeps where Kitling would deliver: a global instruction file taken by
 //! content Kitling did not write for an Instruction, and any other Resource's own copy in a
-//! harness folder (edited since it was adopted, beside Kitling's plugin, or one Kitling could
-//! not update).
+//! harness folder (edited since it was adopted, a delivered copy edited in its harness that
+//! Kitling did not adopt on its own, beside Kitling's plugin, or one Kitling could not update).
 //!
 //! Nothing records a taken copy: the app's detail read derives it from the Target's plan (no
 //! receipt of this Instruction there, and a plain write would replace a file Kitling did not
-//! write for it; a copy the plan refuses to write over). Keep records a delivery exclusion, as
-//! a Target deselected at install. Replace and Use Kitling's version are planned here and
-//! applied as ordinary `Install`s, so the ledger and recovery see the same operation as any
-//! install.
+//! write for it; a copy the plan refuses to write over) and from a receipt observation found
+//! `Modified`. Keep records a delivery exclusion, as a Target deselected at install, and
+//! forgets an edited copy's receipt. Replace, Use Kitling's version, and Use the copy's version
+//! are planned here and applied as ordinary `Install`s, so the ledger and recovery see the same
+//! operation as any install.
 
 use super::{SqliteLibraryBackend, SqliteLibraryBackendError};
 use domain::{
     identifiers::ResourceId,
-    installation::{HarnessTarget, InstallPlan},
+    installation::{HarnessTarget, InstallPlan, InstallationReceipt, InstallationStatus},
     lineage::Precondition,
     resource::{NativeSourceRef, Resource, ResourceKind, Scope, SourceStatus},
 };
@@ -72,14 +73,31 @@ impl SqliteLibraryBackend {
             .collect()
     }
 
-    /// Keep: automatic delivery skips `target_id` for this Resource from now on.
+    /// Keep: automatic delivery skips `target_id` for this Resource from now on. A copy there
+    /// Kitling delivered and the user edited since (its receipt `Modified`) is theirs from now
+    /// on: the receipt is forgotten and the files stay as they are.
     pub(super) fn exclude_target(
         &self,
         resource_id: &ResourceId,
         target_id: &str,
+        operation: &OperationContext,
     ) -> Result<MutationOutcome, SqliteLibraryBackendError> {
-        self.with_index_store(|store| {
-            store.exclude_delivery_targets(resource_id.as_str(), &[target_id.to_owned()])
+        self.with_authoritative_index_store(|store| {
+            store.exclude_delivery_targets(resource_id.as_str(), &[target_id.to_owned()])?;
+            let mut snapshot = store.authoritative_metadata_snapshot()?;
+            let receipt_count = snapshot.installation_receipts.len();
+            snapshot.installation_receipts.retain(|receipt| {
+                receipt.resource_id != *resource_id
+                    || receipt.target_id.as_str() != target_id
+                    || receipt.status != InstallationStatus::Modified
+            });
+            if snapshot.installation_receipts.len() != receipt_count {
+                store.publish_authoritative_snapshot(
+                    &snapshot,
+                    &format!("keep-theirs-{}", operation.ledger_id()),
+                )?;
+            }
+            Ok(())
         })?;
         Ok(MutationOutcome::Resource {
             resource_id: resource_id.clone(),
@@ -244,7 +262,8 @@ impl SqliteLibraryBackend {
     }
 }
 
-fn same_path(left: &Path, right: &Path) -> bool {
+/// Whether two paths name one file or folder, textually or once resolved.
+pub(super) fn same_path(left: &Path, right: &Path) -> bool {
     left == right
         || matches!(
             (left.canonicalize(), right.canonicalize()),
@@ -287,10 +306,12 @@ pub(super) fn instruction_overrides(detail: &ResourceDetail) -> Vec<InstructionO
 
 impl SqliteLibraryBackend {
     /// The user's own copies of `detail`'s Resource where automatic delivery would write: a
-    /// copy beside Kitling's plugin, a copy the Target's plan refuses to write over (changed
-    /// since it was adopted, or files Kitling holds no receipt for), and a Target whose plan
-    /// failed. Targets that write one folder share one entry. Inspects the files on disk, so
-    /// only the app's detail read asks.
+    /// copy beside Kitling's plugin, a delivered copy the user edited in its harness (its
+    /// receipt `Modified`; whatever else keeps automatic delivery from the Target), a copy the
+    /// Target's plan refuses to write over (changed since it was adopted, or files Kitling holds
+    /// no receipt for), and a Target whose plan failed. A Target the user chose Keep theirs for
+    /// lists nothing. Targets that write one folder share one entry. Inspects the files on disk,
+    /// so only the app's detail read asks.
     pub(super) fn taken_copies(&self, detail: &ResourceDetail) -> Vec<TakenCopy> {
         if detail.resource.kind == ResourceKind::Instruction {
             return Vec::new();
@@ -339,9 +360,13 @@ impl SqliteLibraryBackend {
             )
         };
         let target_id = target.id.as_str();
+        let kept = detail.excluded_target_ids.iter().any(|id| id == target_id);
         if detail.own_copy_targets.iter().any(|own| own == target_id) {
-            let kept = detail.excluded_target_ids.iter().any(|id| id == target_id);
             return (target.available && !kept).then(|| (copy_path(), TakenCopyReason::OwnEdits));
+        }
+        if let Some(receipt) = edited_receipt(detail, target_id) {
+            return (target.available && !kept)
+                .then(|| (receipt.artifact_root.clone(), TakenCopyReason::OwnEdits));
         }
         if !engine::target_application::automatic_target_is_eligible(detail, target) {
             return None;
@@ -441,13 +466,56 @@ impl SqliteLibraryBackend {
     /// Use Kitling's version at each of `target_ids`: every taken copy there is kept as a
     /// version unless the Library already holds its bytes (the head stays the head), becomes
     /// Kitling's to update (a copy beside Kitling's plugin moves into the plugin), and gets the
-    /// Library's version through the `Install`s planned for its Targets. Refused, before
+    /// Library's version through the `Install`s planned for its Targets; a delivered copy the
+    /// user edited is written over through its receipt, which is then in sync. Refused, before
     /// anything is written, when another Resource's copy holds the place.
     pub(super) fn take_over_copies(
         &mut self,
         library: &LibraryId,
         resource_id: &ResourceId,
         target_ids: &[String],
+        operation: &OperationContext,
+    ) -> Result<OperationResult<MutationExecution>, SqliteLibraryBackendError> {
+        self.settle_copies(
+            library,
+            resource_id,
+            target_ids,
+            CopyChoice::KitlingsVersion,
+            operation,
+        )
+    }
+
+    /// Use the copy's version at `target_ids`: the one taken copy there becomes the head,
+    /// adopted from it (the old head stays in the history), and is Kitling's to update again: a
+    /// tracked copy takes the new head as its baseline (one beside Kitling's plugin moves into
+    /// the plugin), and a delivered copy's receipt is refreshed by installing the new head
+    /// there, so it reads in sync. Automatic delivery takes the new head everywhere else.
+    /// Refused, before anything is written, when the copy is no longer taken, the Targets name
+    /// more than one copy, another Resource's copy holds the place, or the copy cannot be read.
+    pub(super) fn use_copy_version(
+        &mut self,
+        library: &LibraryId,
+        resource_id: &ResourceId,
+        target_ids: &[String],
+        operation: &OperationContext,
+    ) -> Result<OperationResult<MutationExecution>, SqliteLibraryBackendError> {
+        self.settle_copies(
+            library,
+            resource_id,
+            target_ids,
+            CopyChoice::CopysVersion,
+            operation,
+        )
+    }
+
+    /// Settles the taken copies at `target_ids` as `choice` says: see
+    /// [`Self::take_over_copies`] and [`Self::use_copy_version`].
+    fn settle_copies(
+        &mut self,
+        library: &LibraryId,
+        resource_id: &ResourceId,
+        target_ids: &[String],
+        choice: CopyChoice,
         operation: &OperationContext,
     ) -> Result<OperationResult<MutationExecution>, SqliteLibraryBackendError> {
         let OperationResult::Completed(detail) =
@@ -479,6 +547,9 @@ impl SqliteLibraryBackend {
                 other.name
             )));
         }
+        if choice == CopyChoice::CopysVersion && copies.len() > 1 {
+            return Err(refused("only one copy can become the Library's version"));
+        }
         let mut last = None;
         for copy in copies {
             let sources = detail
@@ -492,58 +563,46 @@ impl SqliteLibraryBackend {
                 })
                 .cloned()
                 .collect::<Vec<_>>();
-            if let Some(source) = sources.first() {
-                let copy_digest =
-                    self.keep_copy_as_version(library, resource_id, source, operation)?;
-                // Beside Kitling's plugin (a folder Claude Code and Cursor may both read): the
-                // copy leaves its folder as one availability group, and the plugin's copy and
-                // each other Harness's own, installed below, take its place.
-                let beside_plugin = sources.iter().find(|source| {
-                    let spec = harnesses::spec::spec(source.harness);
-                    spec.installs_into_plugin(Scope::User, detail.resource.kind)
-                        && !spec.is_in_plugin(
-                            &self.harness_environment,
-                            Path::new(&source.logical_path),
-                        )
-                });
-                if let Some(source) = beside_plugin {
-                    let plan = self
-                        .native_copy_removal(resource_id, &source.id)?
-                        .ok_or_else(|| refused("the copy changed while it was taken over"))?;
-                    last = Some(self.execute_mutation(
-                        library,
-                        &LibraryMutation::RemoveAvailability {
-                            plan: Box::new(plan),
-                        },
-                        &operation.ledger_step(),
-                    )?);
-                } else {
-                    let bundle_digest = self.current_resource(resource_id)?.bundle_digest.clone();
-                    let source_ids = sources
-                        .iter()
-                        .map(|source| source.id.clone())
-                        .collect::<Vec<_>>();
-                    storage::authoring::LibraryWriteSession::acquire(&self.data_root)?
-                        .record_source_take_over(
-                            resource_id.as_str(),
-                            bundle_digest.as_str(),
-                            &source_ids,
-                            &copy_digest,
-                        )?;
-                }
-            }
-            for target in detail
+            let targets = detail
                 .targets
                 .iter()
                 .filter(|target| copy.target_ids.contains(&target.id.to_string()))
-            {
-                if let Some(installed) = self.install_current(
-                    library,
-                    resource_id,
-                    target,
-                    !sources.is_empty(),
-                    operation,
-                )? {
+                .collect::<Vec<_>>();
+            let edited = targets.iter().find_map(|target| {
+                let receipt = edited_receipt(&detail, target.id.as_str())?;
+                same_path(Path::new(&receipt.artifact_root), Path::new(&copy.path))
+                    .then_some((receipt, *target))
+            });
+            if !sources.is_empty() {
+                if let Some(removed) =
+                    self.settle_tracked_copy(library, resource_id, &sources, choice, operation)?
+                {
+                    last = Some(removed);
+                }
+            } else if let Some((receipt, target)) = edited {
+                let resource = self.current_resource(resource_id)?;
+                let files = read_copy_files(Path::new(&receipt.artifact_root), &resource)?;
+                match choice {
+                    CopyChoice::KitlingsVersion => {
+                        let origin = delivered_copy_origin(receipt, target, &resource);
+                        self.keep_copy_as_version(library, &resource, files, &origin, operation)?;
+                    }
+                    CopyChoice::CopysVersion => {
+                        if let Some(installed) = self.adopt_delivered_copy(
+                            library, &resource, receipt, target, files, operation,
+                        )? {
+                            last = Some(installed);
+                        }
+                    }
+                }
+            } else if choice == CopyChoice::CopysVersion {
+                return Err(refused("the copy could not be read"));
+            }
+            let copy_kept = !sources.is_empty() || edited.is_some();
+            for target in targets {
+                if let Some(installed) =
+                    self.install_current(library, resource_id, target, copy_kept, operation)?
+                {
                     last = Some(installed);
                 }
             }
@@ -551,81 +610,152 @@ impl SqliteLibraryBackend {
         last.ok_or_else(|| refused("the copy already holds Kitling's version"))
     }
 
-    /// Saves the files of `source`'s copy (a skill folder, or an agent's or command's one file,
-    /// kept as the Resource's entrypoint) as a version of `resource_id` unless the Library
-    /// already holds them, leaving the head as it was; returns the copy's bundle digest as
-    /// discovery reads it.
-    fn keep_copy_as_version(
+    /// Keeps or uses (as `choice` says) the copy tracked as `sources`, which then becomes
+    /// Kitling's to update: one beside Kitling's plugin leaves its folder (the removal it
+    /// applied is returned), any other takes the head as its baseline.
+    fn settle_tracked_copy(
         &mut self,
         library: &LibraryId,
         resource_id: &ResourceId,
-        source: &NativeSourceRef,
+        sources: &[NativeSourceRef],
+        choice: CopyChoice,
         operation: &OperationContext,
-    ) -> Result<String, SqliteLibraryBackendError> {
-        let path = Path::new(&source.real_path);
-        let mut copy = harnesses::folder_import::read_copy(path)
-            .map_err(|_| refused("the copy could not be read"))?;
-        let digest = |files: &[domain::discovery::DiscoveryFile]| {
-            harnesses::fingerprint::bundle_fingerprint(
-                &files
-                    .iter()
-                    .map(|file| file.manifest.clone())
-                    .collect::<Vec<_>>(),
-            )
+    ) -> Result<Option<OperationResult<MutationExecution>>, SqliteLibraryBackendError> {
+        let Some(source) = sources.first() else {
+            return Ok(None);
         };
-        let copy_digest = digest(&copy);
         let resource = self.current_resource(resource_id)?;
-        if path.is_file() {
-            for file in &mut copy {
-                file.manifest
-                    .relative_path
-                    .clone_from(&resource.entrypoint_path);
+        let files = read_copy_files(Path::new(&source.real_path), &resource)?;
+        let copy_digest = files.copy_digest.clone();
+        match choice {
+            CopyChoice::KitlingsVersion => {
+                self.keep_copy_as_version(library, &resource, files, source, operation)?;
             }
+            CopyChoice::CopysVersion => self.use_copy_as_head(&resource, files, source)?,
         }
-        let kept_digest = digest(&copy);
-        let files = copy
-            .into_iter()
-            .map(|file| storage::authoring::AdoptedResourceFile {
-                relative_path: file.manifest.relative_path,
-                content: file.content,
-                executable: file.manifest.executable,
-                media_type: file.manifest.media_type,
-            })
+        // Beside Kitling's plugin (a folder Claude Code and Cursor may both read): the copy
+        // leaves its folder as one availability group, and the plugin's copy and each other
+        // Harness's own, installed by the caller, take its place.
+        let beside_plugin = sources.iter().find(|source| {
+            let spec = harnesses::spec::spec(source.harness);
+            spec.installs_into_plugin(Scope::User, resource.kind)
+                && !spec.is_in_plugin(&self.harness_environment, Path::new(&source.logical_path))
+        });
+        if let Some(source) = beside_plugin {
+            let plan = self
+                .native_copy_removal(resource_id, &source.id)?
+                .ok_or_else(|| refused("the copy changed while it was taken over"))?;
+            return Ok(Some(self.execute_mutation(
+                library,
+                &LibraryMutation::RemoveAvailability {
+                    plan: Box::new(plan),
+                },
+                &operation.ledger_step(),
+            )?));
+        }
+        let bundle_digest = self.current_resource(resource_id)?.bundle_digest.clone();
+        let source_ids = sources
+            .iter()
+            .map(|source| source.id.clone())
             .collect::<Vec<_>>();
-        if resource.bundle_digest == kept_digest
-            || self.recoverable_digests(&resource).contains(&kept_digest)
+        storage::authoring::LibraryWriteSession::acquire(&self.data_root)?
+            .record_source_take_over(
+                resource_id.as_str(),
+                bundle_digest.as_str(),
+                &source_ids,
+                &copy_digest,
+            )?;
+        Ok(None)
+    }
+
+    /// Makes the delivered copy `receipt` names at `target`, read as `files`, the head of
+    /// `resource` (adopted from that copy; the old head stays in the history), then installs
+    /// the new head there so the receipt reads in sync. Use the copy's version and an edit
+    /// observation adopts on its own both come here. `None` when the Target already held it.
+    pub(super) fn adopt_delivered_copy(
+        &mut self,
+        library: &LibraryId,
+        resource: &Resource,
+        receipt: &InstallationReceipt,
+        target: &HarnessTarget,
+        files: CopyFiles,
+        operation: &OperationContext,
+    ) -> Result<Option<OperationResult<MutationExecution>>, SqliteLibraryBackendError> {
+        let origin = delivered_copy_origin(receipt, target, resource);
+        self.use_copy_as_head(resource, files, &origin)?;
+        self.install_current(library, &resource.id, target, true, operation)
+    }
+
+    /// Saves a copy's `files` as a version of `resource` unless the Library already holds them,
+    /// leaving the head as it was.
+    fn keep_copy_as_version(
+        &mut self,
+        library: &LibraryId,
+        resource: &Resource,
+        files: CopyFiles,
+        origin: &NativeSourceRef,
+        operation: &OperationContext,
+    ) -> Result<(), SqliteLibraryBackendError> {
+        if resource.bundle_digest == files.kept_digest
+            || self
+                .recoverable_digests(resource)
+                .contains(&files.kept_digest)
         {
-            return Ok(copy_digest);
+            return Ok(());
         }
         let head = self
-            .with_index_store(|store| store.resource_head(resource_id))?
+            .with_index_store(|store| store.resource_head(&resource.id))?
             .ok_or_else(|| refused("the Resource has no current version"))?;
-        storage::authoring::ResourceAuthoring::default().record_copy_revision(
-            &self.data_root,
-            resource_id.as_str(),
-            resource.bundle_digest.as_str(),
-            source,
-            files,
-        )?;
+        self.use_copy_as_head(resource, files, origin)?;
         let recorded = self
-            .with_index_store(|store| store.resource_head(resource_id))?
+            .with_index_store(|store| store.resource_head(&resource.id))?
             .ok_or_else(|| refused("the Resource has no current version"))?;
         self.execute_mutation(
             library,
             &LibraryMutation::RestoreRevision {
-                resource_id: resource_id.clone(),
+                resource_id: resource.id.clone(),
                 revision_id: head.revision_id,
                 expected_head_revision_id: recorded.revision_id,
             },
             &operation.ledger_step(),
         )?;
-        Ok(copy_digest)
+        Ok(())
+    }
+
+    /// Records a copy's `files` as the new head of `resource`, adopted from `origin`, unless
+    /// they already are the head. Refused when the Resource changed since it was read.
+    pub(super) fn use_copy_as_head(
+        &self,
+        resource: &Resource,
+        files: CopyFiles,
+        origin: &NativeSourceRef,
+    ) -> Result<(), SqliteLibraryBackendError> {
+        if resource.bundle_digest == files.kept_digest {
+            return Ok(());
+        }
+        storage::authoring::ResourceAuthoring::default().record_copy_revision(
+            &self.data_root,
+            resource.id.as_str(),
+            resource.bundle_digest.as_str(),
+            origin,
+            files
+                .files
+                .into_iter()
+                .map(|file| storage::authoring::AdoptedResourceFile {
+                    relative_path: file.manifest.relative_path,
+                    content: file.content,
+                    executable: file.manifest.executable,
+                    media_type: file.manifest.media_type,
+                })
+                .collect(),
+        )?;
+        Ok(())
     }
 
     /// Installs the Library's current version at `target` when its plan changes anything;
     /// `None` when the Target already holds it. Files Kitling holds no receipt for are written
     /// over only when `copy_kept` (the copy there is already kept as a version).
-    fn install_current(
+    pub(super) fn install_current(
         &mut self,
         library: &LibraryId,
         resource_id: &ResourceId,
@@ -660,7 +790,7 @@ impl SqliteLibraryBackend {
         )?))
     }
 
-    fn current_resource(
+    pub(super) fn current_resource(
         &self,
         resource_id: &ResourceId,
     ) -> Result<Resource, SqliteLibraryBackendError> {
@@ -671,6 +801,92 @@ impl SqliteLibraryBackend {
 
 fn refused(reason: &str) -> SqliteLibraryBackendError {
     SqliteLibraryBackendError::Index(LibraryError::Conflict(reason.to_owned()))
+}
+
+/// What the user chose for a taken copy.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum CopyChoice {
+    /// Use Kitling's version: the copy is kept as a version, then the head is written over it.
+    KitlingsVersion,
+    /// Use the copy's version: the copy becomes the head.
+    CopysVersion,
+}
+
+/// A copy's files as the Library keeps them: a skill folder, or an agent's or command's one
+/// file kept as the Resource's entrypoint.
+pub(super) struct CopyFiles {
+    /// The copy's bundle digest as discovery reads it, the baseline a tracked copy records.
+    pub(super) copy_digest: String,
+    /// The bundle digest of `files`, comparable with the Resource's.
+    pub(super) kept_digest: String,
+    pub(super) files: Vec<domain::discovery::DiscoveryFile>,
+}
+
+/// Reads the copy at `path` as `resource` would keep it. Refused when it cannot be read.
+pub(super) fn read_copy_files(
+    path: &Path,
+    resource: &Resource,
+) -> Result<CopyFiles, SqliteLibraryBackendError> {
+    let mut files = harnesses::folder_import::read_copy(path)
+        .map_err(|_| refused("the copy could not be read"))?;
+    let digest = |files: &[domain::discovery::DiscoveryFile]| {
+        harnesses::fingerprint::bundle_fingerprint(
+            &files
+                .iter()
+                .map(|file| file.manifest.clone())
+                .collect::<Vec<_>>(),
+        )
+    };
+    let copy_digest = digest(&files);
+    if path.is_file() {
+        for file in &mut files {
+            file.manifest
+                .relative_path
+                .clone_from(&resource.entrypoint_path);
+        }
+    }
+    Ok(CopyFiles {
+        copy_digest,
+        kept_digest: digest(&files),
+        files,
+    })
+}
+
+/// The receipt at `target_id` of `detail`'s Resource whose copy the user edited in its harness.
+fn edited_receipt<'a>(
+    detail: &'a ResourceDetail,
+    target_id: &str,
+) -> Option<&'a InstallationReceipt> {
+    detail.installation_receipts.iter().find(|receipt| {
+        receipt.resource_id == detail.resource.id
+            && receipt.target_id.as_str() == target_id
+            && receipt.status == InstallationStatus::Modified
+    })
+}
+
+/// The origin a revision kept from the delivered copy `receipt` names at `target` records: the
+/// copy's folder or file, in the Target's scope and Project. Only its path, scope, and Project
+/// are read (`RevisionOrigin::AdoptedFromSource`); the Resource tracks no such source.
+fn delivered_copy_origin(
+    receipt: &InstallationReceipt,
+    target: &HarnessTarget,
+    resource: &Resource,
+) -> NativeSourceRef {
+    NativeSourceRef {
+        id: receipt.id.to_string(),
+        harness: receipt.harness,
+        scope: receipt.scope,
+        project_id: target.project_id.clone(),
+        logical_path: receipt.artifact_root.clone(),
+        real_path: receipt.artifact_root.clone(),
+        format: resource.format,
+        adopted_digest: receipt.digest.clone(),
+        delivered_bundle_digest: None,
+        status: SourceStatus::InSync,
+        ownership: domain::resource::SourceOwnership::default(),
+        approved_digest: None,
+        observed_digest: None,
+    }
 }
 
 /// The copy a plan refused to write over because it changed since Kitling adopted it.

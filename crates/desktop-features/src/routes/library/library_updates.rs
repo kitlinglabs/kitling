@@ -4,6 +4,7 @@
 //! query as [`LibrarySessionEvent::Query`] to the entities that follow it.
 
 use super::{LibrarySessionController, LibrarySessionEvent};
+use crate::features::library_unavailable::SLOW_OPEN;
 use crate::routes::library::library_route::{LibraryRoute, ResourcePageAcceptance};
 use crate::shell::menu_bar::MenuBarHost;
 use desktop_app::diagnostics::{self, Milestone};
@@ -180,7 +181,20 @@ impl LibrarySessionController {
             );
             return None;
         };
+        // A retry keeps the screen it retries until it answers; a first open says it is opening
+        // only once it runs long.
+        self.retrying_screen = self.unavailable_screen();
+        self.slow_open = false;
         self.session.open_mut().begin_registration();
+        self.slow_open_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SLOW_OPEN).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.session.open().is_registering() {
+                    this.slow_open = true;
+                    cx.notify();
+                }
+            });
+        }));
         MenuBarHost::bind_library(&data_root, cx);
         let supervisor = cx.global::<ApplicationSupervisor>().handle();
         let registration = supervisor.register_library(cx, &data_root);
@@ -207,8 +221,17 @@ impl LibrarySessionController {
         registered: Result<LibrarySubscription, SupervisorError>,
         cx: &mut Context<Self>,
     ) -> Option<(LibrarySessionEpoch, SubscriberMailboxReceiver)> {
+        // The open answered: it no longer runs long, and its own outcome replaces the screen of
+        // the failure it retried.
+        self.slow_open = false;
+        self.slow_open_task = None;
+        self.retrying_screen = None;
         let subscription = match registered {
-            Ok(subscription) => subscription,
+            Ok(subscription) => {
+                self.in_use_attempts = 0;
+                self.in_use_retry = None;
+                subscription
+            }
             Err(error) => {
                 tracing::warn!(error = %error, "could not open the Library");
                 self.set_status(

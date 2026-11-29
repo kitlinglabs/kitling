@@ -561,6 +561,7 @@ mod tests {
             .flat_map(|case| {
                 arms.iter().flat_map(move |(arm, passes, fails)| {
                     (1..=passes + fails).map(move |trial_no| TrialRecord {
+                        effort: None,
                         arm: (*arm).clone(),
                         harness: HarnessId::ClaudeCode,
                         case_id: case_id(case),
@@ -1081,6 +1082,7 @@ mod tests {
         trials: std::ops::RangeInclusive<u32>,
     ) -> EvalArmRecord {
         EvalArmRecord {
+            asked_effort: None,
             arm: Arm::Revision(revision_id.clone()),
             harness: HarnessId::ClaudeCode,
             model: "claude-haiku-4-5".to_owned(),
@@ -1091,6 +1093,7 @@ mod tests {
                 .unwrap_or_else(|error| panic!("{error:?}: valid")),
             trials: trials
                 .map(|trial_no| EvalTrialRecord {
+                    effort: None,
                     case_id: case_id("asks"),
                     kind: domain::eval_suite::TrialKind::Task,
                     trial_no,

@@ -19,7 +19,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use domain::eval_result::{Arm, CaseCounts, EvalResultV1, TrialOutcome};
 use domain::eval_run::{EvalRunId, EvalRunStatus};
-use domain::eval_suite::{CaseDigest, CaseId, DeliveredDigest, EvalSuite, ModelPins, TrialKind};
+use domain::eval_suite::{
+    CaseDigest, CaseId, DeliveredDigest, EvalEffort, EvalSuite, ModelPins, TrialKind,
+};
 use domain::harness::HarnessId;
 use domain::identifiers::{ResourceId, RevisionId};
 
@@ -121,6 +123,8 @@ pub struct EvalRanOn {
     pub version: String,
     /// The model the trials ran on.
     pub model: String,
+    /// The effort the trials were asked to run at; `None` for the harness's or model's default.
+    pub effort: Option<EvalEffort>,
 }
 
 /// A result on one harness that ran on another harness version or model than a run would now:
@@ -737,6 +741,7 @@ fn key(arm: &EvalArmRecord) -> ComparisonKey {
     ComparisonKey {
         harness: arm.harness,
         model: arm.model.clone(),
+        effort: arm.asked_effort.clone(),
         harness_version: arm.harness_version.clone(),
     }
 }
@@ -788,10 +793,12 @@ fn head_runs(
             harness,
             version: arm.harness_version.clone(),
             model: arm.model.clone(),
+            effort: arm.asked_effort.clone(),
         });
         let ran = RunOn {
             harness_version: arm.harness_version.clone(),
             model: arm.asked_model.clone(),
+            effort: arm.asked_effort.clone(),
         };
         if let Some(now) = run_on.get(&harness)
             && is_stale(&ran, now)
@@ -814,6 +821,7 @@ fn head_runs(
                 harness,
                 version: baseline.newest.harness_version.clone(),
                 model: baseline.newest.model.clone(),
+                effort: baseline.newest.asked_effort.clone(),
             });
         }
         read.tries.extend(try_comparisons(
@@ -1192,6 +1200,7 @@ mod tests {
 
     fn arm_on(arm: Arm, harness: HarnessId, outcomes: &[(&str, bool)]) -> EvalArmRecord {
         EvalArmRecord {
+            asked_effort: None,
             delivered_digest: delivered(&arm),
             arm,
             harness,
@@ -1204,6 +1213,7 @@ mod tests {
                 .iter()
                 .enumerate()
                 .map(|(index, (case, passed))| EvalTrialRecord {
+                    effort: None,
                     case_id: case_id(case),
                     kind: domain::eval_suite::TrialKind::Task,
                     trial_no: u32::try_from(index).unwrap_or_else(|error| panic!("{error}")) + 1,
@@ -1651,6 +1661,7 @@ mod tests {
         let (listed, unlisted) = (revision('a'), revision('z'));
         let skill = skill("haiku", std::slice::from_ref(&listed));
         let record = |revision_id: &RevisionId| EvalResultV1 {
+            effort: None,
             revision_id: revision_id.clone(),
             suite_digest: SuiteDigest::try_new(format!("sha256:{}", "b".repeat(64)))
                 .unwrap_or_else(|error| panic!("{error:?}: valid")),

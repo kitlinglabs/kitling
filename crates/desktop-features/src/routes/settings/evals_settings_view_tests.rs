@@ -12,6 +12,7 @@ use runtime::preferences::eval_setup::{EvalModel, EvalSetup, TrialsAtOnce};
 
 use super::EvalsSettingsView;
 use crate::routes::evals::eval_setup::{ModelPick, ModelSlot};
+use crate::routes::evals::model_picker::ModelValue;
 use crate::routes::settings::evals_settings::BUDGET_PROBLEM;
 
 fn model(name: &str) -> EvalModel {
@@ -65,6 +66,24 @@ fn type_budget(view: &Entity<EvalsSettingsView>, typed: &str, cx: &mut VisualTes
     });
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
+}
+
+/// The trials at once, budget, and setup a page opened again shows.
+fn reopened(cx: &mut VisualTestContext) -> (TrialsAtOnce, Option<NonZeroU64>, Option<EvalSetup>) {
+    let again = cx.update(|window, cx| {
+        let again = cx.new(|cx| EvalsSettingsView::new(None, cx));
+        window.refresh();
+        again
+    });
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        let again = again.read(cx);
+        (
+            again.trials_at_once,
+            again.budget,
+            again.setup.read(cx).chosen(cx),
+        )
+    })
 }
 
 /// Each change saves the whole setup through the writer; a budget that doesn't read and a
@@ -121,11 +140,21 @@ fn settings_save_through_the_writer_and_open_as_saved(cx: &mut gpui::TestAppCont
         saved(cx).map(|setup| setup.harnesses().collect::<Vec<_>>()),
         Some(vec![HarnessId::ClaudeCode])
     );
+    // Codex on a model and effort: the effort is saved with it at once, and opens again.
+    let high = || {
+        BTreeMap::from([(
+            HarnessId::Codex,
+            domain::eval_suite::EvalEffort::new("high").unwrap_or_else(|error| panic!("{error}")),
+        )])
+    };
     cx.update(|window, cx| {
         form.update(cx, |form, cx| {
             form.pick(
                 ModelSlot::Harness(HarnessId::Codex),
-                ModelPick::Chosen("gpt-5-codex".to_owned()),
+                ModelValue {
+                    pick: ModelPick::Chosen("gpt-5-codex".to_owned()),
+                    effort: high().remove(&HarnessId::Codex),
+                },
                 window,
                 cx,
             );
@@ -136,34 +165,24 @@ fn settings_save_through_the_writer_and_open_as_saved(cx: &mut gpui::TestAppCont
         (HarnessId::ClaudeCode, "sonnet"),
         (HarnessId::Codex, "gpt-5-codex"),
     ])
+    .with_efforts(high())
     .with_trials_at_once(three)
     .with_run_token_budget(two_million);
     assert_eq!(saved(cx), Some(both));
 
     // Opened again, the page shows what was saved.
-    let again = cx.update(|window, cx| {
-        let again = cx.new(|cx| EvalsSettingsView::new(None, cx));
-        window.refresh();
-        again
-    });
-    cx.run_until_parked();
-    let (trials, budget, chosen) = cx.update(|_, cx| {
-        let again = again.read(cx);
-        (
-            again.trials_at_once,
-            again.budget,
-            again.setup.read(cx).chosen(cx),
-        )
-    });
     assert_eq!(
-        (trials, budget, chosen),
+        reopened(cx),
         (
             three,
             two_million,
-            Some(setup(&[
-                (HarnessId::ClaudeCode, "sonnet"),
-                (HarnessId::Codex, "gpt-5-codex"),
-            ]))
+            Some(
+                setup(&[
+                    (HarnessId::ClaudeCode, "sonnet"),
+                    (HarnessId::Codex, "gpt-5-codex"),
+                ])
+                .with_efforts(high())
+            )
         )
     );
 }

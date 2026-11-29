@@ -97,6 +97,8 @@ command = "pi"
 transport = { kind = "print", format = "pi-json", prompt = "bare-argument" }
 args = ["-p", "--mode", "json", "--no-session", "--no-skills", "--no-extensions", "--no-context-files", "--offline"]
 model_args = ["--model", "{model}"]
+effort_args = ["--thinking", "{effort}"]
+effort_levels = ["off", "minimal", "low", "medium", "high", "xhigh"]
 delivery_args = ["--skill", "{skill}"]
 sandbox = ["--tools", "read,edit,write,grep,find,ls"]
 isolate_env = { PI_CODING_AGENT_DIR = "config" }

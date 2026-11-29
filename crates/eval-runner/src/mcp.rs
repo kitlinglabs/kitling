@@ -70,6 +70,8 @@ pub struct McpTrialRequest<'a> {
     pub server: &'a McpServer,
     /// The pinned model, or `None` for the harness's default.
     pub model: Option<&'a str>,
+    /// The chosen effort, or `None` for the harness's or model's default.
+    pub effort: Option<&'a str>,
     pub timeout: Duration,
     pub budget_usd: Option<&'a str>,
     /// Where the trial's temporary folder is made; it is deleted after the trial.
@@ -136,6 +138,7 @@ pub fn run_mcp_trial(request: &McpTrialRequest<'_>, cancel: &AtomicBool) -> McpT
             case: &case,
             arm: &ArmInput::NoSkill,
             model: request.model,
+            effort: request.effort,
             timeout: request.timeout,
             budget_usd: request.budget_usd,
             scratch: request.scratch,

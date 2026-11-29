@@ -68,6 +68,12 @@ pub enum LibraryError {
     },
     #[error("invalid library: {0}")]
     Invalid(String),
+    /// The database's schema marker is newer than this build knows: a newer Kitling has used the
+    /// Library. Updating Kitling is the only fix.
+    #[error(
+        "invalid library: library index schema version {version} was created by a newer version of Kitling; update Kitling to open this library"
+    )]
+    NewerVersion { version: u32 },
     /// An optimistic precondition failed because durable state changed after it was read.
     ///
     /// Callers should refresh and retry. It displays exactly like [`LibraryError::Invalid`] so

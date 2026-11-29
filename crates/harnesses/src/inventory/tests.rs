@@ -53,6 +53,7 @@ fn snapshot(home: &Path, project: &Path) -> LibrarySnapshot {
                     status: SourceStatus::InSync,
                     ownership: domain::resource::SourceOwnership::Uncommitted,
                     approved_digest: None,
+                    observed_digest: None,
                 },
                 NativeSourceRef {
                     id: "codex-review".into(),
@@ -67,6 +68,7 @@ fn snapshot(home: &Path, project: &Path) -> LibrarySnapshot {
                     status: SourceStatus::Missing,
                     ownership: domain::resource::SourceOwnership::Uncommitted,
                     approved_digest: None,
+                    observed_digest: None,
                 },
             ],
         }) {
@@ -387,6 +389,7 @@ fn shared_agents_source_remains_compatible_without_activating_cursor_target()
         status: SourceStatus::InSync,
         ownership: domain::resource::SourceOwnership::Uncommitted,
         approved_digest: None,
+        observed_digest: None,
     };
 
     assert!(!target.available);
@@ -444,6 +447,7 @@ fn harness_managed_copies_have_no_removal_roots_and_take_no_delivery()
         status: SourceStatus::InSync,
         ownership: domain::resource::SourceOwnership::Uncommitted,
         approved_digest: None,
+        observed_digest: None,
     };
     let mut sources = vec![
         source(HarnessId::ClaudeCode, &synced),

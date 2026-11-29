@@ -180,7 +180,7 @@ fn main() {
     let explicit_data_dir = flag_path(std::env::args_os(), "--data-dir");
     let data_root = match data_root_or_fallback(
         explicit_data_dir.clone(),
-        runtime::preferences::startup_library(),
+        runtime::preferences::library_on_this_mac(),
     ) {
         Ok(data_root) => data_root,
         Err(error) => {

@@ -354,8 +354,9 @@ impl HarnessSpec {
 }
 
 /// The placeholders the headless runner fills (`eval_runner::trial::harness_arguments`).
-const HEADLESS_PLACEHOLDERS: [&str; 6] = [
+const HEADLESS_PLACEHOLDERS: [&str; 7] = [
     "model",
+    "effort",
     "workspace",
     "plugin",
     "skill",
@@ -382,6 +383,7 @@ impl HeadlessSpec {
         let arguments = [
             &self.args,
             &self.model_args,
+            &self.effort_args,
             &self.workspace_args,
             &self.delivery_args,
             &self.budget_args,
@@ -426,18 +428,7 @@ impl HeadlessSpec {
                 "headless helper_args must pass {schema}, or the answer has no shape".to_owned(),
             ));
         }
-        for alias in &self.model_aliases {
-            if alias.is_empty()
-                || alias.len() > 256
-                || alias
-                    .chars()
-                    .any(|character| character.is_whitespace() || character.is_control())
-            {
-                return Err(invalid(format!(
-                    "headless model_aliases entry {alias:?} must be one word of 1 to 256 bytes"
-                )));
-            }
-        }
+        self.validate_models().map_err(invalid)?;
         for (key, phrases) in [
             ("login_errors", &self.login_errors),
             ("model_errors", &self.model_errors),
@@ -460,6 +451,45 @@ impl HeadlessSpec {
                     "headless isolate_env {name:?} must be an environment variable name ([A-Z_][A-Z0-9_]*)"
                 )));
             }
+        }
+        Ok(())
+    }
+
+    /// Checks the effort levels are effort words and the model catalog's command is fixed; the
+    /// message names the first that isn't.
+    fn validate_models(&self) -> Result<(), String> {
+        if let Some(level) = self
+            .effort_levels
+            .iter()
+            .find(|level| domain::eval_suite::EvalEffort::new(level.as_str()).is_err())
+        {
+            return Err(format!(
+                "headless effort_levels entry {level:?} must be one lowercase word"
+            ));
+        }
+        let Some(catalog) = &self.model_catalog else {
+            return Ok(());
+        };
+        if catalog.args.is_empty() {
+            return Err(
+                "headless model_catalog args must name the command that lists models".to_owned(),
+            );
+        }
+        if let Some(argument) = catalog
+            .args
+            .iter()
+            .find(|argument| placeholders(argument).next().is_some())
+        {
+            return Err(format!(
+                "headless model_catalog argument {argument:?} takes no placeholder"
+            ));
+        }
+        if catalog
+            .stdin
+            .as_deref()
+            .is_some_and(|line| line.is_empty() || line.contains(['\n', '\r']))
+        {
+            return Err("headless model_catalog stdin must be one line, not empty".to_owned());
         }
         Ok(())
     }

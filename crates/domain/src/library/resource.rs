@@ -261,6 +261,14 @@ pub struct NativeSourceRef {
     /// moves the Resource past it, and the committed files are left alone again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approved_digest: Option<String>,
+    /// The copy's own bundle digest when Kitling last read it (as discovery computes it,
+    /// comparable with the Resource's), recorded at adoption, by each observation, and by each
+    /// write Kitling makes there. A copy that held the Library's head when last read and has
+    /// changed since is an edit to that version, which observation may adopt as the new head.
+    /// `None` until the first observation of a source tracked before this was recorded.
+    /// Machine-local observation state: never part of a revision or a portable package.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed_digest: Option<String>,
 }
 
 impl NativeSourceRef {

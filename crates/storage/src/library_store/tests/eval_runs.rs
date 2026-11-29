@@ -36,6 +36,7 @@ fn run(resource_id: &ResourceId, run_id: &str, started_at_ms: i64) -> EvalRunRec
             .unwrap_or_else(|error| panic!("{error:?}: {}", "valid revision id")),
     );
     let trial = |trial_no: u32, outcome: TrialOutcome| EvalTrialRecord {
+        effort: None,
         case_id: CaseId::try_new("asks")
             .unwrap_or_else(|error| panic!("{error:?}: {}", "valid case id")),
         kind: TrialKind::Task,
@@ -67,6 +68,7 @@ fn run(resource_id: &ResourceId, run_id: &str, started_at_ms: i64) -> EvalRunRec
         status: EvalRunStatus::Done,
         reused: Vec::new(),
         arms: vec![EvalArmRecord {
+            asked_effort: None,
             delivered_digest: delivered(&revision),
             arm: revision,
             harness: HarnessId::ClaudeCode,
@@ -188,6 +190,7 @@ fn trial_write(
         run_id: run.run_id.clone(),
         ended_at_ms,
         arm: engine::eval_records::EvalArmKey {
+            asked_effort: None,
             arm: arm.arm.clone(),
             harness: arm.harness,
             model: arm.model.clone(),
@@ -556,6 +559,7 @@ fn arm_record(
             outcomes.iter().enumerate().map(move |(index, passed)| {
                 let trial_no = u32::try_from(index + 1).unwrap_or(u32::MAX);
                 EvalTrialRecord {
+                    effort: None,
                     case_id: CaseId::try_new(*case)
                         .unwrap_or_else(|error| panic!("{error:?}: valid case id")),
                     kind: TrialKind::Task,
@@ -596,6 +600,7 @@ fn arm_record(
         })
         .collect();
     EvalArmRecord {
+        asked_effort: None,
         delivered_digest: delivered(&arm),
         arm,
         harness,

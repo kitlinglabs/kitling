@@ -219,6 +219,7 @@ mod tests {
             status,
             ownership: domain::resource::SourceOwnership::Uncommitted,
             approved_digest: None,
+            observed_digest: None,
         };
         Resource::try_from_fields(domain::resource::ResourceFields {
             invocation_policy: domain::resource::InvocationPolicy::default(),

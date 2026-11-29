@@ -42,8 +42,6 @@ pub(crate) enum Recovery {
     ChooseFolder,
     /// Open Branch and folder and focus the branch field.
     ChooseBranch,
-    /// Run the File menu's Choose Library: nothing installs until a Library is open.
-    ChooseLibrary,
 }
 
 impl Recovery {
@@ -54,7 +52,6 @@ impl Recovery {
             Self::ChangeUrl => "Change URL",
             Self::ChooseFolder => "Choose a folder",
             Self::ChooseBranch => "Choose a branch",
-            Self::ChooseLibrary => "Choose Library",
         }
     }
 
@@ -550,7 +547,7 @@ impl AddFromGitSheet {
             self.details_open = false;
         }
         match recovery {
-            Recovery::Retry | Recovery::InstallTools | Recovery::ChooseLibrary => {}
+            Recovery::Retry | Recovery::InstallTools => {}
             Recovery::ChangeUrl => self.focus = Some(FieldFocus::Url),
             Recovery::ChooseFolder => {
                 self.branch_open = true;
@@ -643,9 +640,7 @@ impl AddFromGitSheet {
             Some(Recovery::ChangeUrl) | None => FieldFocus::Url,
             Some(Recovery::ChooseBranch) => FieldFocus::Branch,
             Some(Recovery::ChooseFolder) => FieldFocus::Folder,
-            Some(Recovery::Retry | Recovery::InstallTools | Recovery::ChooseLibrary) => {
-                FieldFocus::Recovery
-            }
+            Some(Recovery::Retry | Recovery::InstallTools) => FieldFocus::Recovery,
         });
         if error.field != ErrorField::Url {
             self.branch_open = true;

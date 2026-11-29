@@ -129,6 +129,7 @@ fn source(harness: domain::harness::HarnessId, path: &str) -> domain::resource::
         status: domain::resource::SourceStatus::InSync,
         ownership: domain::resource::SourceOwnership::Uncommitted,
         approved_digest: None,
+        observed_digest: None,
     }
 }
 

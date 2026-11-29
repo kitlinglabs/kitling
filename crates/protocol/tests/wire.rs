@@ -1468,6 +1468,7 @@ fn eval_results_encode_to_the_documented_object() -> TestResult {
         version: "new".to_owned(),
         harness: HarnessId::ClaudeCode,
         model: "m".to_owned(),
+        effort: None,
         harness_version: "1.0".to_owned(),
         trials: 3,
     }]);

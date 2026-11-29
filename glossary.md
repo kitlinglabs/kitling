@@ -4,7 +4,7 @@ The naming contract for Rust types, documentation, and product copy. How the pie
 
 ## Library
 
-- **Library**: one explicit Kitling data root holding the SQLite authority, verified Resource files, Source capsules, Revisions, and operation records. Not a Project or a harness directory.
+- **Library**: one Kitling data root holding the SQLite authority, verified Resource files, Source capsules, Revisions, and operation records. Not a Project or a harness directory. Every Mac has one, **the Library on this Mac** (`~/Library/Application Support/Kitling/Library`), which Kitling creates on first launch; nobody chooses or moves its folder, and other Macs get it through sync, never a shared folder. Say "the Library on this Mac", never "the default Library".
 - **Resource**: a Skill, Agent, Command, or Instruction owned by a Library. An **Instruction** is a standalone ambient file such as `CLAUDE.md` or `AGENTS.md`.
 - **Canonical resource**: the Library-owned portable representation of a Resource, as opposed to any harness-native one.
 - **Invocation policy**: whether the model may invoke a Resource on its own, and whether users may (inherit, allow, deny). A Skill the model may invoke on its own needs a description: harnesses read it to decide when to load the Skill.
@@ -62,7 +62,8 @@ The naming contract for Rust types, documentation, and product copy. How the pie
 - **Lookalike**: a flag on a name or owner spelled like a known one (a known marketplace, an owner the user follows, or a harness maker's) once case, separators, and ASCII confusables are folded. Say "⚑ Lookalike"; never "fake" or "malicious".
 - **Source capsule**: the preserved bytes kept as a baseline: an upstream member's bundle at its Pin. Capsules for Native sources were retired on 2026-11-16.
 - **Source tracking**: whether a discovered source has a Kitling-tracked copy: tracked or untracked. Serialized as `managed` / `external` for compatibility; never say "managed" in product copy.
-- **Source drift**: retired on 2026-11-16. Kitling no longer notices edits made to a copy in a harness folder.
+- **Source drift**: retired on 2026-11-16. Its replacement is **Edits made outside Kitling**.
+- **Edits made outside Kitling**: a change to a harness copy that held the Resource's current version is adopted as its new version and delivered everywhere. Any other changed copy is one of the user's own copies and waits on the Resource with **Use Cursor's version** (their copy becomes the version; "Use their version" when several harnesses read it), **Use Kitling's version** (their copy is kept as a version, then written over), or **Keep theirs** (Kitling stops sending it there). Never offer "Review" for a copy.
 - **Approvals**: removed on 2026-11-18. There is no Approvals page or menu item. A Resource's own requests (permissions left waiting, tools an agent's change asked for) show on its row ("Wants more tools") and as a banner in its details; a proposed source shows in Settings › Sources, and a command-line trust request in Settings › Agents. Only the user answers them, in the app.
 - **Name clash**: an install whose member has the same name and kind as a Library Resource but different files. The member installs under a derived name (`review-acme`, then `review-2`) and waits on the Resource: Keep yours, Use theirs, or Keep both. Same files link automatically. Machine-local; the Resource that was there first is never renamed.
 - **Source review**: removed. It was the pane that showed an update's three-way plan file by file, with Skip this update. Updates now apply on their own, and an edited member waits on the Resource.

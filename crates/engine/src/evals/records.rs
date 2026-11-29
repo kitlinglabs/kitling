@@ -9,26 +9,27 @@
 //! # Reuse key
 //!
 //! A stored trial's result depends only on what its arm delivered, the case, the harness and
-//! its version, and the model; each is stored where it is constant:
+//! its version, the model and the effort; each is stored where it is constant:
 //!
 //! - the arm row: `delivered_digest` ([`domain::eval_suite::DeliveredDigest`]: the files a
 //!   harness receives, `evals/` excluded, with the fields that shape the delivered `SKILL.md`;
 //!   one fixed value for the arm without the skill), `harness_version`, `asked_model` (the
-//!   model the run asked for; `NULL` for the harness's own default) and `model` (the model its
-//!   trials ran on, what results are compared on);
+//!   model the run asked for; `NULL` for the harness's own default), `asked_effort` (the
+//!   effort the run asked for; `NULL` for the harness's or model's own default) and `model` (the
+//!   model its trials ran on, what results are compared on with `asked_effort`);
 //! - the trial row: `case_digest` ([`domain::eval_suite::EvalCase::digest`]), `model` (the
 //!   model the trial ran on: the one the harness reported, else the one asked for; `NULL` when
-//!   neither is known, never "default") and `judge_model` (the model that judged a model-judged
-//!   case, else `NULL`).
+//!   neither is known, never "default"), `effort` (the effort it was asked to run at, else
+//!   `NULL`) and `judge_model` (the model that judged a model-judged case, else `NULL`).
 //!
 //! A result is reused for (resource, harness, harness version, delivered digest, case digest,
-//! model asked for, judge model), and only while the model asked for still runs on the model it
+//! model asked for, effort asked for, judge model), and only while the model asked for still runs on the model it
 //! ran on (`crate::eval_reuse`). Storage reads the newest trial per (resource, delivered digest,
 //! harness, case, trial number) for that lookup, the resource coming from the run.
 
 use domain::eval_result::{Arm, CaseCounts, TrialMetrics, TrialOutcome};
 use domain::eval_run::{EvalRunId, EvalRunStatus, EvalTrigger};
-use domain::eval_suite::{CaseDigest, CaseId, DeliveredDigest, SuiteDigest, TrialKind};
+use domain::eval_suite::{CaseDigest, CaseId, DeliveredDigest, EvalEffort, SuiteDigest, TrialKind};
 use domain::harness::HarnessId;
 use domain::identifiers::{BundleDigest, ResourceId};
 
@@ -63,6 +64,8 @@ pub struct EvalTrialRecord {
     /// The model the trial ran on: the one the harness reported, else the one asked for;
     /// `None` when neither is known.
     pub model: Option<String>,
+    /// The effort the trial was asked to run at; `None` for the harness's or model's default.
+    pub effort: Option<EvalEffort>,
     /// The model that judged it, for a model-judged case; `None` otherwise.
     pub judge_model: Option<String>,
 }
@@ -117,6 +120,9 @@ pub struct EvalArmRecord {
     pub model: String,
     /// The model the run asked for; `None` when the harness ran on its own default.
     pub asked_model: Option<String>,
+    /// The effort the run asked for; `None` for the harness's or model's default. Results are
+    /// compared and reused only at the same effort.
+    pub asked_effort: Option<EvalEffort>,
     pub harness_version: String,
     pub suite_digest: SuiteDigest,
     /// What the arm delivered to the harness: part of the reuse key.
@@ -273,6 +279,8 @@ pub struct EvalArmKey {
     pub model: String,
     /// The model the run asked for; `None` for the harness's own default.
     pub asked_model: Option<String>,
+    /// The effort the run asked for; `None` for the harness's or model's default.
+    pub asked_effort: Option<EvalEffort>,
     pub harness_version: String,
     pub suite_digest: SuiteDigest,
     pub delivered_digest: DeliveredDigest,

@@ -21,6 +21,16 @@ fn native(role: gpui::Role, name: &str) -> Query {
     Query::role(RoleName::Native(role)).named(name)
 }
 
+/// A model in an open model picker's list.
+fn option(name: &str) -> Query {
+    Query::role(RoleName::Option).named(name)
+}
+
+/// An effort in an open model picker's effort row.
+fn effort(name: &str) -> Query {
+    Query::role(RoleName::Radio).named(name)
+}
+
 /// The fixture's Evals page with Test Plan's sheet open from the header's Add eval, drafted
 /// with the sandbox's cases (five, five and three).
 fn test_plan_sheet(id: &str) -> Result<Scenario, InvalidScenarioId> {
@@ -166,16 +176,31 @@ fn saved_sheet_scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
             .expect(Expectation::Present(button("Model for Claude Code")))
             .expect(Expectation::Present(button("Done")))
             .expect(Expectation::Present(button("Save 13 cases"))),
-        // Each harness's model menu is Set up evals' own: its aliases and Other model ID….
+        // Each harness's model picker: a search over its own models by name, the one it holds
+        // checked, Other model ID…, and the efforts that model takes.
         test_plan_sheet("sheet-model-menu")?
             .act(Act::Click(button(
                 "Change this eval's AI harnesses and models",
             )))
             .act(Act::Click(button("Model for Claude Code")))
-            .expect(Expectation::Present(
-                Query::role(RoleName::Menuitem).named("opus"),
+            .expect(Expectation::Focused(
+                Query::role(RoleName::Textbox).named("Search Claude Code models"),
             ))
-            .expect(Expectation::Present(Query::name("Other model ID…"))),
+            .expect(Expectation::Present(option("Opus 5.5")))
+            .expect(Expectation::Present(option("Other model ID…")))
+            .expect(Expectation::Selected(effort("Default"))),
+        // An effort picked for this eval: the footer line names it with the model, and Save
+        // writes it beside the model.
+        test_plan_sheet("sheet-model-effort")?
+            .act(Act::Click(button(
+                "Change this eval's AI harnesses and models",
+            )))
+            .act(Act::Click(button("Model for Claude Code")))
+            .act(Act::Click(effort("High")))
+            .expect(Expectation::Selected(effort("High")))
+            .expect(Expectation::Present(Query::name(
+                "13 trials · about 3–4 min · Claude Code (Haiku 5.5 · High)",
+            ))),
     ])
 }
 
@@ -211,15 +236,26 @@ fn run_popover_scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
                 "If Claude Code hits its usage limit, the run pauses until it resets.",
             )))
             .expect(Expectation::Present(button("Cancel"))),
-        // Another model runs this one time, and says so before the run.
+        // Another model runs this one time, and says so (by its name) before the run. Picking
+        // it keeps the picker open for its effort.
         run_popover("run-popover-other-model")?
             .act(Act::Click(button("Model for Claude Code")))
-            .act(Act::Click(Query::role(RoleName::Menuitem).named("opus")))
+            .act(Act::Click(option("Opus 5.5")))
             .expect(Expectation::Present(Query::name(
-                "Runs once on opus. Compared only with runs on opus.",
+                "Runs once on Opus 5.5. Compared only with runs on Opus 5.5.",
             )))
             .expect(Expectation::Present(Query::name(
-                "No trials on opus yet: estimated from haiku.",
+                "No trials on Opus 5.5 yet: estimated from Haiku 5.5.",
+            )))
+            .expect(Expectation::Present(effort("Max"))),
+        // Only the effort changed for this run: the model shown goes with it, and the run says
+        // so.
+        run_popover("run-popover-effort")?
+            .act(Act::Click(button("Model for Claude Code")))
+            .act(Act::Click(effort("High")))
+            .expect(Expectation::Selected(effort("High")))
+            .expect(Expectation::Present(Query::name(
+                "Runs once on Haiku 5.5 · High. Compared only with runs on Haiku 5.5 · High.",
             ))),
         // A quick check of the case that failed, which already ran: nothing to run, Done, and
         // Run again. (The judged task would run: the fixture's trials name no judging model.)
@@ -657,10 +693,6 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
             .expect(Expectation::Present(Query::name(
                 "Kitling can't read this skill's eval.",
             ))),
-        // Without a Library the page offers the File menu's Choose Library as a button.
-        Scenario::new(ScenarioRoute::Evals, "no-library", Seed::EmptyLibrary)?.expect(
-            Expectation::Present(Query::role(RoleName::Button).named("Choose Library")),
-        ),
     ]
     .into_iter()
     .chain(sheet_scenarios()?)
@@ -670,12 +702,12 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
     .collect())
 }
 
-/// Set up evals (E1): the form before evals are set up, its model menu, a missing model, and no
-/// AI harness that can run evals.
+/// Set up evals (E1): the form before evals are set up, its model picker, a missing model, and
+/// no AI harness that can run evals.
 fn setup_scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
     let claude_code = || Query::role(RoleName::Checkbox).named("Claude Code");
     Ok(vec![
-        // Two harnesses and no usage: none is ticked, so neither shows a model menu.
+        // Two harnesses and no usage: none is ticked, so neither shows a model picker.
         Scenario::new(ScenarioRoute::Evals, "setup", Seed::EvalsNotSetUp)?
             .expect(Expectation::Present(
                 Query::role(RoleName::Heading).named("Set up evals"),
@@ -687,7 +719,8 @@ fn setup_scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
             .expect(Expectation::Absent(button("Model for Claude Code")))
             .expect(Expectation::Present(Query::name("Claude Code · haiku")))
             .expect(Expectation::Present(button("Save and continue"))),
-        // Ticked, Claude Code's model menu: its aliases and Other model ID….
+        // Ticked, Claude Code's model picker: its own models by name with what each is for,
+        // Other model ID…, and the efforts it takes (Default until one is chosen).
         Scenario::new(
             ScenarioRoute::Evals,
             "setup-model-menu",
@@ -695,7 +728,24 @@ fn setup_scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         )?
         .act(Act::Click(claude_code()))
         .act(Act::Click(button("Model for Claude Code")))
-        .expect(Expectation::Present(Query::name("Other model ID…"))),
+        .expect(Expectation::Present(option("Opus 5.5")))
+        .expect(Expectation::Present(option("Haiku 5.5")))
+        .expect(Expectation::Present(option("Other model ID…")))
+        .expect(Expectation::Selected(effort("Default")))
+        .expect(Expectation::Present(effort("Extra high"))),
+        // A model and an effort chosen: the picker stays open for the effort, and its button
+        // reads "Opus 5.5 · High".
+        Scenario::new(
+            ScenarioRoute::Evals,
+            "setup-model-effort",
+            Seed::EvalsNotSetUp,
+        )?
+        .act(Act::Click(claude_code()))
+        .act(Act::Click(button("Model for Claude Code")))
+        .act(Act::Click(option("Opus 5.5")))
+        .act(Act::Click(effort("High")))
+        .expect(Expectation::Selected(effort("High")))
+        .expect(Expectation::Present(option("Opus 5.5"))),
         // Save and continue with Claude Code ticked and no model: the error under its row.
         Scenario::new(
             ScenarioRoute::Evals,

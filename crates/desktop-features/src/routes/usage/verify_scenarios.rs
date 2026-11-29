@@ -214,10 +214,6 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
             .expect(Expectation::Present(
                 Query::role(RoleName::Native(gpui::Role::Group)).named("Code Review"),
             )),
-        // Without a Library the page offers the File menu's Choose Library as a button.
-        Scenario::new(ScenarioRoute::Usage, "no-library", Seed::EmptyLibrary)?.expect(
-            Expectation::Present(Query::role(RoleName::Button).named("Choose Library")),
-        ),
         usage_meter_unreported()?,
     ];
     scenarios.extend(states()?);

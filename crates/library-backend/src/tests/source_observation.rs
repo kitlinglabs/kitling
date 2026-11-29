@@ -363,8 +363,11 @@ fn symlinked_claude_skill_adds_a_harness_source_to_the_existing_resource()
     Ok(())
 }
 
+/// An edit made in the harness to a tracked copy that held the head is an edit to that version:
+/// observation adopts it as the head, the source takes it as its baseline, and nothing waits for
+/// the user.
 #[test]
-fn observe_sources_leaves_a_native_edit_with_the_user() -> Result<(), Box<dyn Error>> {
+fn observe_sources_adopts_a_native_edit_to_a_copy_holding_the_head() -> Result<(), Box<dyn Error>> {
     let library = tempdir()?;
     let home = tempdir()?;
     let native_skill = home.path().join(".cursor/skills/baseline");
@@ -391,6 +394,11 @@ fn observe_sources_leaves_a_native_edit_with_the_user() -> Result<(), Box<dyn Er
         adopted.sources[0].adopted_digest, adopted.bundle_digest,
         "adoption must establish the source baseline"
     );
+    assert_eq!(
+        adopted.sources[0].observed_digest.as_deref(),
+        Some(adopted.bundle_digest.as_str()),
+        "adoption records the bytes it read"
+    );
 
     fs::write(
         native_skill.join("SKILL.md"),
@@ -416,14 +424,27 @@ fn observe_sources_leaves_a_native_edit_with_the_user() -> Result<(), Box<dyn Er
         .find(|candidate| candidate.candidate.item.name == "baseline")
         .ok_or("native-edit candidate missing")?
         .candidate;
-    // The edited copy is still the tracked copy; Kitling does not notice the edit.
+    // The edited copy is still the tracked copy.
     assert_eq!(candidate.item.status, DiscoveryStatus::Adopted);
     assert_eq!(
         candidate.item.linked_resource_id.as_deref(),
         Some(adopted.id.as_str())
     );
     let settled = load_test_snapshot(library.path())?.resources[0].clone();
-    assert_eq!(settled, adopted, "the Library and the source baseline stay");
+    assert_eq!(settled.id, adopted.id);
+    assert_eq!(
+        settled.entrypoint_content,
+        "---\nname: baseline\ndescription: Baseline\n---\n\n# Changed in tool\n"
+    );
+    assert_eq!(settled.bundle_digest.as_str(), candidate.item.fingerprint);
+    let [source] = settled.sources.as_slice() else {
+        return Err(format!("one source: {:?}", settled.sources).into());
+    };
+    assert_eq!(source.adopted_digest, settled.bundle_digest.as_str());
+    assert_eq!(
+        source.observed_digest.as_deref(),
+        Some(settled.bundle_digest.as_str())
+    );
     assert!(fs::read_to_string(native_skill.join("SKILL.md"))?.contains("# Changed in tool"));
     Ok(())
 }

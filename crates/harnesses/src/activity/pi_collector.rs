@@ -12,16 +12,14 @@
 //!   skill file is not proof it was followed;
 //! - a `bash` tool call whose command contains an exact registered native path is inferred;
 //! - prompt templates expand into plain text and Pi records neither the context files nor the
-//!   Skills a session offered, so Commands, Instructions and offers leave no evidence;
-//! - each assistant message names the model that wrote it (`message.model`): the session's
-//!   models ([`super::ActivityModel`]), by id only.
+//!   Skills a session offered, so Commands, Instructions and offers leave no evidence.
 //!
 //! An event's identity is the record's `id`, so an entry is counted once however the tree
 //! branches; a v1 entry without one falls back to its line's byte offset, stable because Pi only
 //! appends.
 
 use super::event_collector::{
-    AppendOutcome, EventSink, RecordInterpreter, RolloutTimestamp, SessionStart, record_model,
+    AppendOutcome, EventSink, RecordInterpreter, RolloutTimestamp, SessionStart,
 };
 use super::path_matcher::ActivityPathMatcher;
 use super::{ActivityConfidence, ActivityDetectionMethod, ActivityEvent};
@@ -29,7 +27,6 @@ use crate::fingerprint::sha256;
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 use std::borrow::Cow;
-use std::collections::BTreeSet;
 
 const SKILL_BLOCK_PREFIX: &str = "<skill name=\"";
 const SKILL_BLOCK_LOCATION: &str = "\" location=\"";
@@ -53,9 +50,6 @@ struct PiMessage<'a> {
     role: Option<Cow<'a, str>>,
     #[serde(borrow, default)]
     content: PiContent<'a>,
-    /// The model that wrote an assistant message.
-    #[serde(borrow)]
-    model: Option<Cow<'a, str>>,
 }
 
 /// Message content: an array of blocks, a plain string (a user message), or anything else.
@@ -106,8 +100,6 @@ pub(super) struct PiSessionCollector<'scan, 'resources> {
     pub(super) since_ms: Option<i64>,
     pub(super) sink: EventSink<'scan>,
     pub(super) session: SessionStart,
-    /// Model ids the session's assistant messages named.
-    pub(super) models: &'scan mut BTreeSet<String>,
 }
 
 impl<'scan> RecordInterpreter<'scan> for PiSessionCollector<'scan, '_> {
@@ -135,12 +127,7 @@ impl<'scan> RecordInterpreter<'scan> for PiSessionCollector<'scan, '_> {
             .map_or_else(|| Cow::Owned(format!("@{line_start}")), Cow::Borrowed);
         match message.role.as_deref() {
             Some("user") => self.append_skill_block(&record_id, message, observed_at_ms),
-            Some("assistant") => {
-                if let Some(model) = message.model.as_deref() {
-                    record_model(self.models, model);
-                }
-                self.append_tool_calls(&record_id, message, observed_at_ms)
-            }
+            Some("assistant") => self.append_tool_calls(&record_id, message, observed_at_ms),
             _ => AppendOutcome::Ignored,
         }
     }

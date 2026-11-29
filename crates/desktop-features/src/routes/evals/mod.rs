@@ -10,6 +10,7 @@ mod eval_sheet_view;
 mod evals_presenters;
 mod evals_render;
 pub(crate) mod evals_view;
+pub(crate) mod model_picker;
 mod run_popover;
 mod run_popover_render;
 #[cfg(test)]

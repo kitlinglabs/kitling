@@ -8,13 +8,13 @@ use crate::shell::layout::{DesktopShellOptions, desktop_shell};
 use crate::shell::shell_state::ShellState;
 use crate::{
     actions::AddFromGit, actions::CancelEditor, actions::CheckSourcesForUpdates,
-    actions::ChooseLibrary, actions::ChooseProjectFolder, actions::ClearLibraryFilters,
-    actions::DeleteResource, actions::EditResource, actions::FocusSearch, actions::ImportResource,
-    actions::MinimizeWindow, actions::NavigateBack, actions::NavigateForward, actions::NewAgent,
-    actions::NewCommand, actions::NewContext, actions::NewPrompt, actions::NewResource,
-    actions::OfferTeamPlugins, actions::OpenGlobalSearch, actions::RefreshStatus,
-    actions::RemoveSelectedProject, actions::RetrySetup, actions::ReviewProjectTrust,
-    actions::SaveResource, actions::ToggleFps, actions::ToggleSidebar, actions::ZoomWindow,
+    actions::ChooseProjectFolder, actions::ClearLibraryFilters, actions::DeleteResource,
+    actions::EditResource, actions::FocusSearch, actions::ImportResource, actions::MinimizeWindow,
+    actions::NavigateBack, actions::NavigateForward, actions::NewAgent, actions::NewCommand,
+    actions::NewContext, actions::NewPrompt, actions::NewResource, actions::OfferTeamPlugins,
+    actions::OpenGlobalSearch, actions::RefreshStatus, actions::RemoveSelectedProject,
+    actions::RetrySetup, actions::ReviewProjectTrust, actions::SaveResource, actions::ToggleFps,
+    actions::ToggleSidebar, actions::ZoomWindow,
 };
 use desktop_app::navigation::Route;
 use desktop_ui::primitives::button::{icon_button, keyshortcut};
@@ -584,7 +584,8 @@ impl KitlingDesktop {
         }
     }
 
-    /// The window frame for the route: Setup's bare window, or the sidebar, titlebar, and content
+    /// The window frame for the route: the Library's screen while it can't open (every page but
+    /// Settings needs the Library), Setup's bare window, or the sidebar, titlebar, and content
     /// that take dropped files to import.
     fn render_frame(
         &self,
@@ -592,14 +593,27 @@ impl KitlingDesktop {
         sidebar_collapsed: bool,
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
-        let content = self.render_route_content(route, cx);
-        if route == Route::Setup {
+        let unavailable =
+            route != Route::Settings && self.library.read(cx).unavailable_screen().is_some();
+        if unavailable || route == Route::Setup {
+            let content = if unavailable {
+                self.library_unavailable
+                    .clone()
+                    .cached(StyleRefinement::default().size_full())
+                    .into_any_element()
+            } else {
+                self.render_route_content(route, cx)
+            };
             return div()
-                .id("setup-window")
+                .id(if unavailable {
+                    "library-unavailable-window"
+                } else {
+                    "setup-window"
+                })
                 .size_full()
                 .flex()
                 .flex_col()
-                // Opaque, so setup reads the same on every desktop instead of tinting with it.
+                // Opaque, so it reads the same on every desktop instead of tinting with it.
                 .bg(cx.theme().background)
                 .child(
                     TitleBar::new()
@@ -610,6 +624,7 @@ impl KitlingDesktop {
                 .child(content)
                 .into_any_element();
         }
+        let content = self.render_route_content(route, cx);
         let drop_background = cx.theme().accent.opacity(0.35);
         let shell_state = self.shell_state().read(cx);
         // Settings' sidebar does not collapse; it ignores the primary sidebar's toggle.
@@ -721,9 +736,7 @@ impl KitlingDesktop {
                 },
             ))
             .on_action(cx.listener(Self::show_settings))
-            .on_action(cx.listener(|_, _: &ChooseLibrary, window, cx| {
-                Self::choose_library(window, cx);
-            }))
+            .on_action(cx.listener(Self::start_new_library))
             .on_action(cx.listener(|this, _: &ChooseProjectFolder, window, cx| {
                 this.choose_project_folder(window, cx);
             }))

@@ -44,7 +44,6 @@ fn activity_checkpoints_are_per_source_and_confirmed_evidence_upgrades_inferred(
             &[inferred.clone()],
             &[],
             &[],
-            &[],
             Some(&first_cursor),
             std::slice::from_ref(&file_scan),
         )?,
@@ -633,7 +632,6 @@ fn out_of_range_file_scan_positions_are_rejected_instead_of_saturated()
                 &[],
                 &[],
                 &[],
-                &[],
                 Some(&cursor),
                 std::slice::from_ref(&file_scan),
             )
@@ -681,6 +679,7 @@ fn usage_evidence_reads_loads_deliveries_footprints_and_sessions()
         status: SourceStatus::InSync,
         ownership: domain::resource::SourceOwnership::Uncommitted,
         approved_digest: None,
+        observed_digest: None,
     });
     sourced.replace_sources(native_sources)?;
     let target = |id: &str, harness: HarnessId| HarnessTarget {
@@ -772,7 +771,6 @@ fn usage_evidence_reads_loads_deliveries_footprints_and_sessions()
                 started_at_ms: now - 50 * DAY_MS,
             },
         ],
-        &[],
         &[],
         None,
         &[],
@@ -905,6 +903,7 @@ fn first_seen_never_moves_later_and_offers_count_once() -> Result<(), Box<dyn st
         status: SourceStatus::InSync,
         ownership: domain::resource::SourceOwnership::Uncommitted,
         approved_digest: None,
+        observed_digest: None,
     });
     skill.replace_sources(native_sources)?;
     let mut snapshot = empty_library_snapshot();
@@ -950,9 +949,9 @@ fn first_seen_never_moves_later_and_offers_count_once() -> Result<(), Box<dyn st
         session('d', born - 2 * DAY_MS),
     ];
     let offers = [offer('a'), offer('b'), offer('c')];
-    store.record_activity_batch(&[], &sessions, &offers, &[], None, &[])?;
+    store.record_activity_batch(&[], &sessions, &offers, None, &[])?;
     // A rescan records the same pairs again.
-    store.record_activity_batch(&[], &sessions, &offers, &[], None, &[])?;
+    store.record_activity_batch(&[], &sessions, &offers, None, &[])?;
     assert_eq!(
         since(&store)?,
         Some(born - 60 * DAY_MS),
@@ -1002,24 +1001,16 @@ fn usage_session(key: &str, harness: &str, started_at_ms: i64) -> UsageSessionRe
     }
 }
 
-fn usage_model(key: &str, model: &str) -> UsageSessionModelRecord {
-    UsageSessionModelRecord {
-        session_key: format!("{key:0>64}"),
-        model: model.into(),
-    }
-}
-
-/// Each harness's models come back recent first, each once, and the harness used most is the
-/// one with the most sessions since the cutoff, the latest session breaking a tie.
+/// The harness used most is the one with the most sessions since the cutoff, the latest session
+/// breaking a tie.
 #[test]
-fn harness_models_seen_lists_recent_models_and_the_harness_used_most()
--> Result<(), Box<dyn std::error::Error>> {
+fn most_used_harness_counts_sessions_since_the_cutoff() -> Result<(), Box<dyn std::error::Error>> {
     let root = tempdir()?;
     let mut store = LibraryStore::open(root.path())?;
     assert_eq!(
-        store.harness_models_seen(0)?,
-        engine::insights::models_seen::HarnessModelsSeen::default(),
-        "no sessions: no models and no harness used most"
+        store.most_used_harness(0)?,
+        None,
+        "no sessions: none used most"
     );
     let sessions = [
         usage_session("a1", "claude-code", 100),
@@ -1031,126 +1022,25 @@ fn harness_models_seen_lists_recent_models_and_the_harness_used_most()
         usage_session("e2", "Not a harness", 41),
         usage_session("e3", "Not a harness", 42),
     ];
-    let models = [
-        usage_model("a1", "claude-sonnet-4-5"),
-        usage_model("a1", "claude-opus-4-1"),
-        usage_model("a2", "claude-opus-4-1"),
-        usage_model("a2", "claude-haiku-4-5"),
-        usage_model("c1", "gpt-5.5"),
-        usage_model("c2", "gpt-6"),
-        usage_model("c2", "gpt-5.5"),
-        usage_model("e1", "old-model"),
-        // A session never recorded keeps no model.
-        usage_model("f1", "ghost-model"),
-    ];
-    store.record_activity_batch(&[], &sessions, &[], &models, None, &[])?;
-    // A rescan records the same pairs again; each is kept once.
-    store.record_activity_batch(&[], &sessions, &[], &models, None, &[])?;
+    store.record_activity_batch(&[], &sessions, &[], None, &[])?;
 
-    let seen = store.harness_models_seen(0)?;
     assert_eq!(
-        seen.models,
-        std::collections::BTreeMap::from([
-            (
-                HarnessId::ClaudeCode,
-                vec![
-                    // Both last ran at 300: ordered by id.
-                    "claude-haiku-4-5".to_owned(),
-                    "claude-opus-4-1".to_owned(),
-                    "claude-sonnet-4-5".to_owned(),
-                ]
-            ),
-            (
-                HarnessId::Codex,
-                vec!["gpt-5.5".to_owned(), "gpt-6".to_owned()]
-            ),
-        ])
-    );
-    assert_eq!(seen.models_for(HarnessId::Cursor), [] as [String; 0]);
-    assert_eq!(
-        seen.most_used,
+        store.most_used_harness(0)?,
         Some(HarnessId::ClaudeCode),
         "two sessions each: Claude Code's latest is newer"
     );
     assert_eq!(
-        store.harness_models_seen(200)?.most_used,
+        store.most_used_harness(200)?,
         Some(HarnessId::Codex),
         "a session starting at the cutoff counts"
     );
-    assert_eq!(store.harness_models_seen(301)?.most_used, None);
-    let stored: i64 =
-        store
-            .connection
-            .query_row("SELECT count(*) FROM usage_session_models", [], |row| {
-                row.get(0)
-            })?;
-    assert_eq!(
-        stored, 8,
-        "each recorded pair once, none for the unrecorded session"
-    );
+    assert_eq!(store.most_used_harness(301)?, None);
 
     store.clear_activity_history(chrono::Utc::now().timestamp_millis())?;
     assert_eq!(
-        store.harness_models_seen(0)?,
-        engine::insights::models_seen::HarnessModelsSeen::default(),
-        "Clear history removes models"
+        store.most_used_harness(0)?,
+        None,
+        "Clear history removes sessions"
     );
-    Ok(())
-}
-
-/// A harness keeps only its most recently used models.
-#[test]
-fn harness_models_seen_keeps_each_harness_most_recent_models()
--> Result<(), Box<dyn std::error::Error>> {
-    let root = tempdir()?;
-    let mut store = LibraryStore::open(root.path())?;
-    let count = engine::insights::models_seen::MAX_MODELS_SEEN_PER_HARNESS + 2;
-    let sessions = (0..count)
-        .zip(1_000_i64..)
-        .map(|(index, started_at_ms)| usage_session(&format!("{index:x}"), "codex", started_at_ms))
-        .collect::<Vec<_>>();
-    let models = (0..count)
-        .map(|index| usage_model(&format!("{index:x}"), &format!("model-{index:02}")))
-        .collect::<Vec<_>>();
-    store.record_activity_batch(&[], &sessions, &[], &models, None, &[])?;
-
-    assert_eq!(
-        store.harness_models_seen(0)?.models_for(HarnessId::Codex),
-        (2..count)
-            .rev()
-            .map(|index| format!("model-{index:02}"))
-            .collect::<Vec<_>>()
-    );
-    Ok(())
-}
-
-/// A batch's models must be model ids of recorded-shape session keys.
-#[test]
-fn session_models_are_validated_before_they_are_recorded() -> Result<(), Box<dyn std::error::Error>>
-{
-    let root = tempdir()?;
-    let mut store = LibraryStore::open(root.path())?;
-    let sessions = [usage_session("a1", "codex", 1)];
-    for (case, model) in [
-        (
-            "a path for a key",
-            UsageSessionModelRecord {
-                session_key: "rollout.jsonl".into(),
-                model: "gpt-5.5".into(),
-            },
-        ),
-        ("an empty model", usage_model("a1", "")),
-        ("a control character", usage_model("a1", "gpt\u{7}")),
-        (
-            "a model past its bound",
-            usage_model("a1", &"m".repeat(257)),
-        ),
-    ] {
-        let result = store.record_activity_batch(&[], &sessions, &[], &[model], None, &[]);
-        assert!(
-            matches!(result, Err(LibraryError::Invalid(_))),
-            "{case}: {result:?}"
-        );
-    }
     Ok(())
 }

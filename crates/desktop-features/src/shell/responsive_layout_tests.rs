@@ -236,25 +236,6 @@ fn a_focused_sidebar_item_draws_its_ring_inside_itself(cx: &mut gpui::TestAppCon
     );
 }
 
-/// Without a Library, Prompts and Contexts offer the File menu's Choose Library as a button.
-#[gpui::test]
-fn choose_a_library_offers_the_action_as_a_button(cx: &mut gpui::TestAppContext) {
-    for (route, id) in [
-        (Route::Prompts, "choose-library-for-prompts"),
-        (Route::Contexts, "choose-library-for-contexts"),
-    ] {
-        let (_, _, cx) = mount(cx, route, 0, ShellFrame::cached);
-        settle(cx);
-        assert!(painted(id, cx), "{route:?} shows {id}");
-        click(id, cx);
-        assert!(
-            cx.did_prompt_for_paths(),
-            "{route:?}'s button chooses a Library"
-        );
-        cx.update(|window, _| window.remove_window());
-    }
-}
-
 /// The Harnesses page's plugin-name field and Save fit a 720 px window.
 #[gpui::test]
 fn the_plugin_name_save_button_fits_a_narrow_window(cx: &mut gpui::TestAppContext) {

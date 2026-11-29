@@ -91,6 +91,8 @@ pub(crate) struct TrialRequest<'a> {
     pub arm: &'a ArmInput,
     /// The pinned model, or `None` for the harness's default.
     pub model: Option<&'a str>,
+    /// The chosen effort, or `None` for the harness's or model's default.
+    pub effort: Option<&'a str>,
     pub timeout: Duration,
     pub budget_usd: Option<&'a str>,
     /// Where the trial's temporary folder is made.
@@ -572,6 +574,7 @@ pub(super) fn harness_arguments(
     request.setup.spec.trial_arguments(&|name| match name {
         "workspace" => Some(workspace_text.as_str()),
         "model" => request.model,
+        "effort" => request.effort,
         "plugin" => plugin_text.as_deref(),
         "skill" => skill_text.as_deref(),
         "budget_usd" => request.budget_usd,

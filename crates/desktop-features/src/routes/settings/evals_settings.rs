@@ -93,9 +93,9 @@ pub(crate) fn format_run_tokens(budget: Option<NonZeroU64>) -> String {
     })
 }
 
-/// The setup a Settings change saves: the form's `chosen` harnesses and models, plus any
-/// `previous` harness the form doesn't list (not installed now, so not shown or dropped), with
-/// the Runs group's `trials_at_once` and `budget`.
+/// The setup a Settings change saves: the form's `chosen` harnesses, models and efforts, plus
+/// any `previous` harness the form doesn't list (not installed now, so not shown or dropped)
+/// with its model and effort, with the Runs group's `trials_at_once` and `budget`.
 #[must_use]
 pub(crate) fn settings_setup(
     chosen: &EvalSetup,
@@ -105,15 +105,19 @@ pub(crate) fn settings_setup(
     budget: Option<NonZeroU64>,
 ) -> EvalSetup {
     let mut models = chosen.models().clone();
+    let mut efforts = chosen.efforts().clone();
     if let Some(previous) = previous {
         for (harness, model) in previous.models() {
             if !listed.contains(harness) {
                 models.entry(*harness).or_insert_with(|| model.clone());
+                if let Some(effort) = previous.effort_for(*harness) {
+                    efforts.entry(*harness).or_insert_with(|| effort.clone());
+                }
             }
         }
     }
     EvalSetup::new(models, chosen.drafting_model().clone())
-        .unwrap_or_else(|_| chosen.clone())
+        .map_or_else(|_| chosen.clone(), |setup| setup.with_efforts(efforts))
         .with_trials_at_once(trials_at_once)
         .with_run_token_budget(budget)
 }

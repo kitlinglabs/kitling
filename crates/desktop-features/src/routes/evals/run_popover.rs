@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use domain::eval_result::Arm;
+use domain::eval_suite::{EvalEffort, ModelChoice};
 use domain::harness::HarnessId;
 use engine::eval_checks::{EvalRunStart, StoredResults, finish_run, manual_run};
 use engine::eval_estimate::{self, Parallelism, PlannedWork, RunEstimate, TrialStats};
@@ -21,8 +22,10 @@ use runtime::evals::{EvalHarness, run_models};
 use runtime::harness_catalog::display_name;
 use runtime::preferences::eval_setup::{EvalModel, EvalSetup};
 
+use super::eval_setup::ModelPick;
 use super::eval_sheet::capitalised;
 use super::evals_presenters::{about_duration, token_range, trials};
+use super::model_picker::{ModelCatalog, ModelCatalogs, ModelValue, with_effort};
 
 pub(super) const TRIALS_ROW: &str = "Trials";
 pub(super) const CASES_ROW: &str = "Cases";
@@ -31,24 +34,39 @@ pub(super) const COMPARE_ROW: &str = "Compare";
 pub(super) const CANCEL: &str = "Cancel";
 pub(super) const DONE: &str = "Done";
 pub(super) const CHANGE_MODEL: &str = "Change model";
+/// A harness's button when no layer names a model: it runs on its own default.
+pub(super) const OWN_MODEL: &str = "Its own model";
 /// A run longer than this is never the default: the popover leads with its time.
 const LONG_RUN: Duration = Duration::from_mins(30);
 
-/// What runs go on, from Set up evals: each harness's model, and how many trials go at once
-/// (every harness side by side, each with its trials at once).
+/// What runs go on, from Set up evals: each harness's model and effort, and how many trials go
+/// at once (every harness side by side, each with its trials at once); and the models each
+/// harness offers, to name them.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct RunSetup {
     pub(super) models: BTreeMap<HarnessId, EvalModel>,
+    pub(super) efforts: BTreeMap<HarnessId, EvalEffort>,
     pub(super) parallelism: Parallelism,
+    pub(super) catalogs: ModelCatalogs,
 }
 
 impl RunSetup {
-    /// `setup`'s choices; no harness, one trial at a time, before evals are set up.
-    pub(super) fn of(setup: Option<&EvalSetup>) -> Self {
-        setup.map_or_else(Self::default, |setup| Self {
-            models: setup.models().clone(),
-            parallelism: setup.parallelism(),
-        })
+    /// `setup`'s choices, with `probed`'s models; no harness, one trial at a time, before
+    /// evals are set up.
+    pub(super) fn of(setup: Option<&EvalSetup>, probed: &[EvalHarness]) -> Self {
+        let catalogs = ModelCatalogs::of(probed);
+        match setup {
+            Some(setup) => Self {
+                models: setup.models().clone(),
+                efforts: setup.efforts().clone(),
+                parallelism: setup.parallelism(),
+                catalogs,
+            },
+            None => Self {
+                catalogs,
+                ..Self::default()
+            },
+        }
     }
 
     /// The harnesses runs are offered in, in order.
@@ -61,7 +79,9 @@ impl Default for RunSetup {
     fn default() -> Self {
         Self {
             models: BTreeMap::new(),
+            efforts: BTreeMap::new(),
             parallelism: Parallelism::ONE_PER_HARNESS,
+            catalogs: ModelCatalogs::default(),
         }
     }
 }
@@ -104,8 +124,8 @@ pub(super) enum CaseChoice {
 pub(super) struct HarnessChoice {
     pub(super) harness: HarnessId,
     pub(super) ticked: bool,
-    /// The model for this run only; `None` runs on the eval's own.
-    pub(super) model: Option<String>,
+    /// The model and effort for this run only; `None` runs on the eval's own.
+    pub(super) choice: Option<ModelChoice>,
 }
 
 /// What the person chose in the open popover.
@@ -123,13 +143,14 @@ pub(super) struct RunChoices {
 impl RunChoices {
     /// What the popover opens with for `card`, offering `offered` (Set up evals' harnesses):
     /// a quick check until the skill has a result, then standard; every case; the harnesses
-    /// the eval names a model for (all of them when it names none), each on the eval's model.
+    /// the eval names a model or effort for (all of them when it names none), each on the
+    /// eval's model and effort.
     #[must_use]
     pub(super) fn opening(card: &EvalSkillCard, offered: &[HarnessId]) -> Self {
         let named: Vec<HarnessId> = offered
             .iter()
             .copied()
-            .filter(|harness| card.models.model_for(*harness).is_some())
+            .filter(|harness| card.models.chooses(*harness))
             .collect();
         Self {
             depth: if card.ran_at_ms.is_none() && card.history.is_empty() {
@@ -143,7 +164,7 @@ impl RunChoices {
                 .map(|&harness| HarnessChoice {
                     harness,
                     ticked: named.is_empty() || named.contains(&harness),
-                    model: None,
+                    choice: None,
                 })
                 .collect(),
             stored: StoredResults::Reuse,
@@ -201,8 +222,14 @@ impl RunChoices {
             CaseChoice::Changed => card.changed_cases.clone(),
         };
         for choice in self.harnesses.iter().filter(|choice| choice.ticked) {
-            if let Some(model) = &choice.model {
+            let Some(run_only) = &choice.choice else {
+                continue;
+            };
+            if let Some(model) = &run_only.model {
                 start.models.pin(choice.harness, model.clone());
+            }
+            if let Some(effort) = &run_only.effort {
+                start.models.pin_effort(choice.harness, effort.clone());
             }
         }
         start.stored = self.stored;
@@ -219,6 +246,36 @@ impl RunChoices {
             choice.ticked = true;
         }
     }
+
+    /// `harness` runs on what its picker now holds (`value`). The model and effort go as one
+    /// unit: changing only the effort pins the model shown too, so the harness doesn't fall
+    /// back to its own model. A choice equal to what `card` and `setup` would run on is no
+    /// run-only choice at all.
+    pub(super) fn choose(
+        &mut self,
+        card: &EvalSkillCard,
+        setup: &RunSetup,
+        harness: HarnessId,
+        value: &ModelValue,
+    ) {
+        let chosen = ModelChoice {
+            model: match &value.pick {
+                ModelPick::Chosen(model) => Some(model.clone()),
+                ModelPick::Other | ModelPick::Unchosen => None,
+            },
+            effort: value.effort.clone(),
+        };
+        let default = default_choice(card, harness, setup)
+            .map(|(choice, _)| choice)
+            .unwrap_or_default();
+        if let Some(choice) = self
+            .harnesses
+            .iter_mut()
+            .find(|choice| choice.harness == harness)
+        {
+            choice.choice = (chosen != default).then_some(chosen);
+        }
+    }
 }
 
 /// A run's start, the cells it runs (the rest reused) and what it takes.
@@ -227,13 +284,14 @@ pub(super) struct PlannedRun {
     pub(super) start: EvalRunStart,
     pub(super) to_run: BTreeSet<EvalCell>,
     pub(super) estimate: RunEstimate,
-    /// The model each harness runs on: this run's, else the eval's, else Set up evals'.
-    pub(super) models: BTreeMap<HarnessId, String>,
+    /// The model and effort each harness runs on: this run's, else the eval's, else Set up
+    /// evals'.
+    pub(super) models: BTreeMap<HarnessId, ModelChoice>,
 }
 
 /// Plans `start` on `card` as the runtime will: only the cells nothing stored fills, each
-/// harness on its model (`setup`'s when neither the run nor the eval names one), estimated from
-/// `stats` with `setup`'s trials at once.
+/// harness on its model and effort (`setup`'s when neither the run nor the eval names one),
+/// estimated from `stats` with `setup`'s trials at once.
 #[must_use]
 pub(super) fn plan(
     card: &EvalSkillCard,
@@ -246,8 +304,14 @@ pub(super) fn plan(
         &card.models.overridden_by(&start.models),
         &start.harnesses,
         &setup.models,
+        &setup.efforts,
     );
-    let work = PlannedWork::reusing(&start, &card.cases, &models, &to_run);
+    let work = PlannedWork::reusing(
+        &start,
+        &card.cases,
+        &runtime::evals::chosen_models(&models),
+        &to_run,
+    );
     let estimate = eval_estimate::estimate(&work, stats, &card.resource_id, setup.parallelism);
     PlannedRun {
         start,
@@ -345,10 +409,22 @@ pub(super) struct HarnessRow {
     pub(super) harness: HarnessId,
     pub(super) name: SharedString,
     pub(super) ticked: bool,
-    /// The model menu's button, "sonnet · the eval's model"; only on a ticked harness.
-    pub(super) model: Option<SharedString>,
-    /// The menu: each model (`None` is the eval's own) and its label.
-    pub(super) menu: Vec<(Option<String>, SharedString)>,
+    /// Its model picker; only on a ticked harness.
+    pub(super) picker: Option<RunPicker>,
+}
+
+/// A ticked harness's model picker in the Run in row.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct RunPicker {
+    /// The harness's models, with the ones this run, the eval and Set up evals name.
+    pub(super) catalog: ModelCatalog,
+    /// The model and effort this run is on.
+    pub(super) value: ModelValue,
+    /// The button: "Sonnet 5.5 · High", or "Its own model".
+    pub(super) label: SharedString,
+    /// Beside it, where that choice comes from when this run picked none: "the eval's model",
+    /// "your default".
+    pub(super) source: Option<&'static str>,
 }
 
 /// The popover's buttons.
@@ -384,70 +460,75 @@ pub(super) struct RunPopover {
     pub(super) action: PopoverAction,
 }
 
-/// The model `harness` runs on for `card` unless this run picks another, and where it comes
-/// from: the eval's `[models]`, else Set up evals'.
-fn default_model(
+/// The model and effort `harness` runs on for `card` unless this run picks others, and where
+/// they come from: the eval's `[models]` and `[efforts]`, else Set up evals'.
+fn default_choice(
     card: &EvalSkillCard,
     harness: HarnessId,
     setup: &RunSetup,
-) -> Option<(String, &'static str)> {
-    card.models.model_for(harness).map_or_else(
+) -> Option<(ModelChoice, &'static str)> {
+    card.models.choice_for(harness).map_or_else(
         || {
-            setup
-                .models
-                .get(&harness)
-                .map(|model| (model.as_str().to_owned(), "your default"))
+            let choice = ModelChoice {
+                model: setup
+                    .models
+                    .get(&harness)
+                    .map(|model| model.as_str().to_owned()),
+                effort: setup.efforts.get(&harness).cloned(),
+            };
+            (choice != ModelChoice::default()).then_some((choice, "your default"))
         },
-        |model| Some((model.to_owned(), "the eval's model")),
+        |choice| Some((choice, "the eval's model")),
     )
 }
 
-fn harness_row(
-    card: &EvalSkillCard,
-    choice: &HarnessChoice,
-    setup: &RunSetup,
-    probed: &[EvalHarness],
-) -> HarnessRow {
-    let default = default_model(card, choice.harness, setup);
-    let mut menu: Vec<(Option<String>, SharedString)> = Vec::new();
-    if let Some((model, source)) = &default {
-        menu.push((None, format!("{model} · {source}").into()));
-    }
-    let aliases = probed
-        .iter()
-        .find(|probe| probe.harness == choice.harness)
-        .map_or(&[][..], |probe| probe.model_aliases);
-    let others = aliases
-        .iter()
-        .map(String::as_str)
-        .chain(setup.models.get(&choice.harness).map(EvalModel::as_str))
-        .chain(choice.model.as_deref());
-    for model in others {
-        let listed = default.as_ref().is_some_and(|(own, _)| own == model)
-            || menu
-                .iter()
-                .any(|(listed, _)| listed.as_deref() == Some(model));
-        if !listed {
-            menu.push((Some(model.to_owned()), model.to_owned().into()));
-        }
-    }
-    let model = choice.ticked.then(|| {
-        choice.model.as_ref().map_or_else(
+fn harness_row(card: &EvalSkillCard, choice: &HarnessChoice, setup: &RunSetup) -> HarnessRow {
+    let harness = choice.harness;
+    let picker = choice.ticked.then(|| {
+        let default = default_choice(card, harness, setup);
+        let (current, source) = choice.choice.clone().map_or_else(
             || {
-                default.as_ref().map_or_else(
-                    || SharedString::from("the harness's own model"),
-                    |(model, source)| format!("{model} · {source}").into(),
+                default.clone().map_or_else(
+                    || (ModelChoice::default(), None),
+                    |(choice, source)| (choice, Some(source)),
                 )
             },
-            |model| SharedString::from(model.clone()),
-        )
+            |run_only| (run_only, None),
+        );
+        let mut catalog = setup.catalogs.catalog(harness);
+        let named = [
+            default.and_then(|(choice, _)| choice.model),
+            setup
+                .models
+                .get(&harness)
+                .map(|model| model.as_str().to_owned()),
+            current.model.clone(),
+        ];
+        for model in named.iter().flatten() {
+            catalog.offer(model);
+        }
+        let label = with_effort(
+            current
+                .model
+                .as_deref()
+                .map_or(OWN_MODEL, |model| catalog.name(model)),
+            current.effort.as_ref(),
+        );
+        RunPicker {
+            value: ModelValue {
+                pick: current.model.map_or(ModelPick::Unchosen, ModelPick::Chosen),
+                effort: current.effort,
+            },
+            label: label.into(),
+            source,
+            catalog,
+        }
     });
     HarnessRow {
-        harness: choice.harness,
-        name: display_name(choice.harness).into(),
+        harness,
+        name: display_name(harness).into(),
         ticked: choice.ticked,
-        model,
-        menu,
+        picker,
     }
 }
 
@@ -460,15 +541,13 @@ pub(super) struct QueueAhead {
 }
 
 /// The popover for `choices` on `card`: its rows, what the run takes on `setup`'s models
-/// estimated from `stats`, and its buttons. `probed` lends each harness's model aliases. While
-/// another run goes (`ahead`), the run queues: "Queue 13 trials", "Starts after api-design, in
-/// about 6 min.".
+/// estimated from `stats`, and its buttons. While another run goes (`ahead`), the run queues:
+/// "Queue 13 trials", "Starts after api-design, in about 6 min.".
 #[must_use]
 pub(super) fn run_popover(
     card: &EvalSkillCard,
     choices: &RunChoices,
     setup: &RunSetup,
-    probed: &[EvalHarness],
     stats: &TrialStats,
     ahead: Option<&QueueAhead>,
 ) -> RunPopover {
@@ -490,7 +569,7 @@ pub(super) fn run_popover(
     let (depths, cases, harnesses) = if finishing.is_some() {
         (Vec::new(), Vec::new(), Vec::new())
     } else {
-        rows(card, choices, setup, probed)
+        rows(card, choices, setup)
     };
     let compare = planned.as_ref().and_then(|planned| {
         let baseline = planned.start.baseline.as_ref()?;
@@ -546,7 +625,7 @@ pub(super) fn run_popover(
             },
         };
     }
-    let notes = run_notes(card, choices, &planned);
+    let notes = run_notes(card, choices, setup, &planned);
     let details = run_details(card, choices, setup, stats, &planned, ahead);
     RunPopover {
         title: title.into(),
@@ -570,25 +649,39 @@ pub(super) fn run_popover(
     }
 }
 
-/// What the popover notes about `planned`: a model this run alone uses, an estimate from
-/// another model's trials, and tasks the judging model runs again.
+/// What the popover notes about `planned`: a model and effort this run alone uses, an estimate
+/// from another model's trials, and tasks the judging model runs again. Models and efforts are
+/// named as `setup`'s catalogs name them.
 fn run_notes(
     card: &EvalSkillCard,
     choices: &RunChoices,
+    setup: &RunSetup,
     planned: &PlannedRun,
 ) -> Vec<SharedString> {
     let mut notes: Vec<SharedString> = choices
         .harnesses
         .iter()
         .filter(|choice| choice.ticked && choices.finish.is_none())
-        .filter_map(|choice| choice.model.as_ref())
-        .map(|model| format!("Runs once on {model}. Compared only with runs on {model}.").into())
+        .filter_map(|choice| {
+            let run_only = choice.choice.as_ref()?;
+            let on = match (&run_only.model, &run_only.effort) {
+                (None, Some(effort)) => format!("at {} effort", effort.label()),
+                (model, effort) => format!(
+                    "on {}",
+                    setup
+                        .catalogs
+                        .choice(choice.harness, model.as_deref(), effort.as_ref())?
+                ),
+            };
+            Some(format!("Runs once {on}. Compared only with runs {on}.").into())
+        })
         .collect();
     if let Some(basis) = &planned.estimate.basis {
         notes.push(
             format!(
                 "No trials on {} yet: estimated from {}.",
-                basis.model, basis.from
+                setup.catalogs.name(basis.harness, &basis.model),
+                setup.catalogs.name(basis.harness, &basis.from)
             )
             .into(),
         );
@@ -680,7 +773,6 @@ fn rows(
     card: &EvalSkillCard,
     choices: &RunChoices,
     setup: &RunSetup,
-    probed: &[EvalHarness],
 ) -> (Vec<Choice<Depth>>, Vec<Choice<CaseChoice>>, Vec<HarnessRow>) {
     let depths = [Depth::QuickCheck, Depth::Standard]
         .into_iter()
@@ -712,14 +804,16 @@ fn rows(
     let harnesses = choices
         .harnesses
         .iter()
-        .map(|choice| harness_row(card, choice, setup, probed))
+        .map(|choice| harness_row(card, choice, setup))
         .collect();
     (depths, cases, harnesses)
 }
 
-/// The result page's stale line, when the head's results ran on another harness version or
-/// model than a run would now: "Ran on Claude Code 2.1.329, now 2.1.331.", with "Run again ·
-/// about 10 min" (which opens the popover) estimated as the popover would open.
+/// The result page's stale line, when the head's results ran on another harness version,
+/// model or effort than a run would now: "Ran on Claude Code 2.1.329, now 2.1.331.", "Ran on
+/// Claude Code · Haiku 5.5, now Opus 5.5 · High.", "Ran on Claude Code · Haiku 5.5 at High
+/// effort, now at Max effort.", with "Run again · about 10 min" (which opens the popover)
+/// estimated as the popover would open.
 #[must_use]
 pub(super) fn stale(
     card: &EvalSkillCard,
@@ -736,16 +830,35 @@ pub(super) fn stale(
         .map(|stale| {
             let name = display_name(stale.harness);
             let (ran, now) = (&stale.ran, &stale.now);
-            if ran.harness_version == now.harness_version {
-                format!(
-                    "Ran on {name} · {}, now {}.",
-                    ran.model.as_deref().unwrap_or("its own model"),
-                    now.model.as_deref().unwrap_or("its own model")
+            let model = |model: Option<&str>| {
+                model.map_or_else(
+                    || "its own model".to_owned(),
+                    |model| setup.catalogs.name(stale.harness, model).to_owned(),
                 )
-            } else {
+            };
+            let effort = |effort: Option<&EvalEffort>| {
+                effort.map_or_else(
+                    || "the default effort".to_owned(),
+                    |effort| format!("{} effort", effort.label()),
+                )
+            };
+            if ran.harness_version != now.harness_version {
                 format!(
                     "Ran on {name} {}, now {}.",
                     ran.harness_version, now.harness_version
+                )
+            } else if ran.model != now.model {
+                format!(
+                    "Ran on {name} · {}, now {}.",
+                    with_effort(&model(ran.model.as_deref()), ran.effort.as_ref()),
+                    with_effort(&model(now.model.as_deref()), now.effort.as_ref())
+                )
+            } else {
+                format!(
+                    "Ran on {name} · {} at {}, now at {}.",
+                    model(ran.model.as_deref()),
+                    effort(ran.effort.as_ref()),
+                    effort(now.effort.as_ref())
                 )
             }
         })

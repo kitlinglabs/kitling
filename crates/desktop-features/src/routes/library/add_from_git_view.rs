@@ -302,9 +302,6 @@ impl AddFromGitView {
                     Recovery::InstallTools => {
                         LibrarySessionController::install_command_line_tools(cx);
                     }
-                    Recovery::ChooseLibrary => {
-                        window.dispatch_action(Box::new(crate::actions::ChooseLibrary), cx);
-                    }
                     Recovery::ChangeUrl | Recovery::ChooseFolder | Recovery::ChooseBranch => {}
                 });
             })

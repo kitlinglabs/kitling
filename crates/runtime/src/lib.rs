@@ -39,6 +39,7 @@ pub mod host;
 pub mod ipc;
 pub mod kitling_skill;
 pub mod library;
+pub mod library_folder;
 pub mod marketplace_follows;
 pub mod marketplace_publish;
 pub mod opened_archives;

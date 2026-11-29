@@ -193,6 +193,7 @@ fn projection_read_can_retry(error: &LibraryError) -> bool {
         | LibraryError::Write { .. }
         | LibraryError::Decode { .. }
         | LibraryError::Invalid(_)
+        | LibraryError::NewerVersion { .. }
         | LibraryError::Conflict(_)
         | LibraryError::NotFound(_)
         | LibraryError::Validation(_) => false,

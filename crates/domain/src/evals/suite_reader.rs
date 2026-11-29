@@ -4,7 +4,8 @@
 //! - **Native** (`claude plugin eval`'s layout): `evals/<case>/prompt.md` (frontmatter and
 //!   prompt), `evals/<case>/graders/*.md` (one grader each) and an optional
 //!   `evals/<case>/case.yaml`. Files under `evals/<case>/fixtures/` are copied into the trial
-//!   workspace. `evals/config.toml` pins a model per harness.
+//!   workspace. `evals/config.toml` pins a model per harness (`[models]`) and optionally an
+//!   effort (`[efforts]`).
 //! - **skill-creator** `evals/evals.json` (`{"evals": [{"id", "prompt", "files"}]}`) and its
 //!   trigger queries `evals/trigger-evals.json` (`[{"query", "should_trigger"}]`).
 //! - **`OpenAI`** `evals/*.csv` with the columns `id,should_trigger,prompt`.
@@ -19,8 +20,8 @@ use yaml_rust2::{Yaml, YamlLoader};
 
 use crate::errors::ValidationError;
 use crate::eval_suite::{
-    CaseFixture, CaseId, CaseKind, CaseSplit, EVALS_FOLDER, EvalCase, EvalSuite, Grader,
-    MAX_PROMPT_BYTES, MatchExpectation, ModelPins, RegexPattern, RegexTarget, StandIn,
+    CaseFixture, CaseId, CaseKind, CaseSplit, EVALS_FOLDER, EvalCase, EvalEffort, EvalSuite,
+    Grader, MAX_PROMPT_BYTES, MatchExpectation, ModelPins, RegexPattern, RegexTarget, StandIn,
     TriggerExpectation, WorkspacePath,
 };
 use crate::harness::HarnessId;
@@ -161,6 +162,30 @@ fn read_pins(bytes: &[u8]) -> Result<ModelPins, SuiteReadError> {
             SuiteReadError::suite(format!("evals/config.toml: unknown harness {harness:?}"))
         })?;
         pins.pin(harness, model.clone());
+    }
+    match table.get("efforts") {
+        Some(toml::Value::Table(efforts)) => {
+            for (harness, effort) in efforts {
+                let toml::Value::String(effort) = effort else {
+                    return Err(SuiteReadError::suite(format!(
+                        "evals/config.toml: the effort for {harness:?} isn't a string"
+                    )));
+                };
+                let harness = HarnessId::parse(harness).map_err(|_| {
+                    SuiteReadError::suite(format!("evals/config.toml: unknown harness {harness:?}"))
+                })?;
+                let effort = EvalEffort::new(effort.clone()).map_err(|error| {
+                    SuiteReadError::suite(format!("evals/config.toml: {}", error.message))
+                })?;
+                pins.pin_effort(harness, effort);
+            }
+        }
+        Some(_) => {
+            return Err(SuiteReadError::suite(
+                "evals/config.toml: [efforts] isn't a table",
+            ));
+        }
+        None => {}
     }
     Ok(pins)
 }
@@ -1037,7 +1062,7 @@ pub fn suite_files(
 }
 
 /// `files` (as [`suite_files`] wrote them) with `evals/config.toml` naming exactly `models`:
-/// one model per harness, so every eval names its models.
+/// one model per harness, so every eval names its models. Its `[efforts]` are kept.
 ///
 /// See docs/evals-plan.md, "What the person chooses". A model the eval already names the same
 /// is kept, and so is the rest of `config.toml`, byte for byte: a changed or dropped model's
@@ -1049,8 +1074,68 @@ pub fn suite_files(
 /// Returns an error when `config.toml` can't be read as TOML, its models aren't a table, or
 /// what was written wouldn't read back as exactly `models`.
 pub fn set_models(
-    mut files: Vec<(String, Vec<u8>)>,
+    files: Vec<(String, Vec<u8>)>,
     models: &BTreeMap<HarnessId, String>,
+) -> Result<Vec<(String, Vec<u8>)>, SuiteReadError> {
+    set_config_table(files, ConfigTable::Models, models)
+}
+
+/// `files` with `evals/config.toml`'s `[efforts]` naming exactly `efforts`.
+///
+/// Written the way [`set_models`] writes `[models]`: unchanged lines are kept byte for byte, and
+/// the table is added at the end when missing. Its models are kept.
+///
+/// # Errors
+///
+/// Returns an error when `config.toml` can't be read, or what was written wouldn't read back as
+/// exactly `efforts`.
+pub fn set_efforts(
+    files: Vec<(String, Vec<u8>)>,
+    efforts: &BTreeMap<HarnessId, EvalEffort>,
+) -> Result<Vec<(String, Vec<u8>)>, SuiteReadError> {
+    let words: BTreeMap<HarnessId, String> = efforts
+        .iter()
+        .map(|(harness, effort)| (*harness, effort.as_str().to_owned()))
+        .collect();
+    set_config_table(files, ConfigTable::Efforts, &words)
+}
+
+/// A per-harness table of `evals/config.toml`.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum ConfigTable {
+    /// `[models]`, or top-level keys when there is no such table.
+    Models,
+    /// `[efforts]`.
+    Efforts,
+}
+
+impl ConfigTable {
+    const fn header(self) -> &'static str {
+        match self {
+            Self::Models => "[models]",
+            Self::Efforts => "[efforts]",
+        }
+    }
+
+    /// The table's harness and value pairs in `pins`.
+    fn values(self, pins: &ModelPins) -> BTreeMap<HarnessId, String> {
+        match self {
+            Self::Models => pins
+                .pinned()
+                .map(|(harness, model)| (harness, model.to_owned()))
+                .collect(),
+            Self::Efforts => pins
+                .pinned_efforts()
+                .map(|(harness, effort)| (harness, effort.as_str().to_owned()))
+                .collect(),
+        }
+    }
+}
+
+fn set_config_table(
+    mut files: Vec<(String, Vec<u8>)>,
+    table: ConfigTable,
+    wanted: &BTreeMap<HarnessId, String>,
 ) -> Result<Vec<(String, Vec<u8>)>, SuiteReadError> {
     const CONFIG: &str = "evals/config.toml";
     let existing = files.iter().position(|(path, _)| path == CONFIG);
@@ -1058,39 +1143,47 @@ pub fn set_models(
         .and_then(|index| files.get(index))
         .map_or_else(Vec::new, |(_, content)| content.clone());
     let pins = read_pins(&config)?;
-    let mut wanted = ModelPins::default();
-    for (harness, model) in models {
-        wanted.pin(*harness, model.clone());
-    }
-    if pins == wanted {
+    let now = table.values(&pins);
+    if &now == wanted {
         return Ok(files);
     }
-    let lines: String = models
+    let lines: String = wanted
         .iter()
-        .filter(|(harness, model)| pins.model_for(**harness) != Some(model.as_str()))
-        .fold(String::new(), |mut lines, (harness, model)| {
+        .filter(|(harness, value)| now.get(*harness) != Some(*value))
+        .fold(String::new(), |mut lines, (harness, value)| {
             use std::fmt::Write as _;
             let _ = writeln!(
                 lines,
                 "{} = {}",
                 toml_key(harness.wire_value()),
-                toml::Value::String(model.clone())
+                toml::Value::String(value.clone())
             );
             lines
         });
     let text = std::str::from_utf8(&config)
         .map_err(|_| SuiteReadError::suite("evals/config.toml isn't UTF-8"))?;
-    let kept = models_kept(text, models);
+    let kept = table_kept(text, table, wanted);
     let written = if lines.is_empty() {
         kept.into_bytes()
     } else {
-        models_written(&kept, &lines).into_bytes()
+        table_written(&kept, table, &lines).into_bytes()
     };
-    // What was written reads back as exactly `models`: a config this can't change is refused.
-    if read_pins(&written)? != wanted {
-        return Err(SuiteReadError::suite(
-            "evals/config.toml: Kitling couldn't write the eval's models into it",
-        ));
+    // What was written reads back as exactly `wanted`, the rest unchanged: a config this can't
+    // change is refused.
+    let reread = read_pins(&written)?;
+    let other = match table {
+        ConfigTable::Models => ConfigTable::Efforts,
+        ConfigTable::Efforts => ConfigTable::Models,
+    };
+    if &table.values(&reread) != wanted || other.values(&reread) != other.values(&pins) {
+        return Err(SuiteReadError::suite(match table {
+            ConfigTable::Models => {
+                "evals/config.toml: Kitling couldn't write the eval's models into it"
+            }
+            ConfigTable::Efforts => {
+                "evals/config.toml: Kitling couldn't write the eval's efforts into it"
+            }
+        }));
     }
     match existing.and_then(|index| files.get_mut(index)) {
         Some((_, content)) => *content = written,
@@ -1099,25 +1192,25 @@ pub fn set_models(
     Ok(files)
 }
 
-/// `text` without the model lines `models` doesn't name as they are: in `[models]` when it has
-/// that table, else at the top level before the first table.
-fn models_kept(text: &str, models: &BTreeMap<HarnessId, String>) -> String {
+/// `text` without the lines of `table` that `wanted` doesn't name as they are: in the table when
+/// it has it, else (for models only) at the top level before the first table.
+fn table_kept(text: &str, table: ConfigTable, wanted: &BTreeMap<HarnessId, String>) -> String {
     let header = |line: &str| line.split('#').next().unwrap_or("").trim().to_owned();
-    let has_table = text.lines().any(|line| header(line) == "[models]");
-    let mut in_models = !has_table;
+    let has_table = text.lines().any(|line| header(line) == table.header());
+    let mut in_table = !has_table && table == ConfigTable::Models;
     let mut kept = String::with_capacity(text.len());
     for line in text.split_inclusive('\n') {
         let bare = header(line);
         if bare.starts_with('[') {
-            in_models = bare == "[models]";
-        } else if in_models && let Some((key, value)) = bare.split_once('=') {
+            in_table = bare == table.header();
+        } else if in_table && let Some((key, value)) = bare.split_once('=') {
             let key = key.trim().trim_matches('"');
             if let Ok(harness) = HarnessId::parse(key) {
                 let same = format!("v = {}", value.trim())
                     .parse::<toml::Table>()
                     .ok()
                     .and_then(|table| table.get("v").and_then(|v| v.as_str().map(str::to_owned)))
-                    .is_some_and(|value| models.get(&harness) == Some(&value));
+                    .is_some_and(|value| wanted.get(&harness) == Some(&value));
                 if !same {
                     continue;
                 }
@@ -1128,20 +1221,20 @@ fn models_kept(text: &str, models: &BTreeMap<HarnessId, String>) -> String {
     kept
 }
 
-/// `text` with `lines` added to its models: into `[models]` after its header, else, when it
-/// has no `[models]` table, as top-level keys before everything if it names models at the top
-/// level, else in a new `[models]` table at its end.
-fn models_written(text: &str, lines: &str) -> String {
-    let is_models_header = |line: &str| {
+/// `text` with `lines` added to `table`: after its header, else for models, when it has no
+/// `[models]` table, as top-level keys before everything if it names models at the top level,
+/// else in a new table at its end.
+fn table_written(text: &str, table: ConfigTable, lines: &str) -> String {
+    let is_header = |line: &str| {
         line.split('#')
             .next()
-            .is_some_and(|line| line.trim() == "[models]")
+            .is_some_and(|line| line.trim() == table.header())
     };
     let mut written = String::with_capacity(text.len() + lines.len() + 10);
     let mut added = false;
     for line in text.split_inclusive('\n') {
         written.push_str(line);
-        if !added && is_models_header(line) {
+        if !added && is_header(line) {
             if !line.ends_with('\n') {
                 written.push('\n');
             }
@@ -1152,11 +1245,12 @@ fn models_written(text: &str, lines: &str) -> String {
     if added {
         return written;
     }
-    let top_level_models = text
-        .lines()
-        .map(|line| line.split('#').next().unwrap_or("").trim())
-        .take_while(|line| !line.starts_with('['))
-        .any(|line| !line.is_empty());
+    let top_level_models = table == ConfigTable::Models
+        && text
+            .lines()
+            .map(|line| line.split('#').next().unwrap_or("").trim())
+            .take_while(|line| !line.starts_with('['))
+            .any(|line| !line.is_empty());
     if top_level_models {
         return format!("{lines}{text}");
     }
@@ -1167,7 +1261,7 @@ fn models_written(text: &str, lines: &str) -> String {
     } else {
         "\n\n"
     };
-    format!("{text}{separator}[models]\n{lines}")
+    format!("{text}{separator}{}\n{lines}", table.header())
 }
 
 /// `key` as a TOML key: bare when it can be, else quoted.
@@ -1920,6 +2014,30 @@ mod model_tests {
         let quoted = config_after(None, &[(ClaudeCode, "a\"b")]).unwrap_or_default();
         let pins = read_pins(quoted.as_bytes()).unwrap_or_else(|error| panic!("{error:?}"));
         assert_eq!(pins.model_for(ClaudeCode), Some("a\"b"));
+    }
+
+    /// Efforts round-trip through `[efforts]` beside the models, each writer keeping the other's
+    /// table.
+    #[test]
+    fn efforts_round_trip_beside_the_models() {
+        use HarnessId::{ClaudeCode, Codex};
+        let effort = |word: &str| EvalEffort::new(word).unwrap_or_else(|error| panic!("{error:?}"));
+        let files = vec![("evals/config.toml".to_owned(), b"codex = \"o3\"\n".to_vec())];
+        let efforts = BTreeMap::from([(ClaudeCode, effort("high")), (Codex, effort("low"))]);
+        let files = set_efforts(files, &efforts).unwrap_or_else(|error| panic!("{error:?}"));
+        assert_eq!(
+            String::from_utf8_lossy(&files[0].1),
+            "codex = \"o3\"\n\n[efforts]\nclaude-code = \"high\"\ncodex = \"low\"\n"
+        );
+        let models = BTreeMap::from([(Codex, "gpt-5".to_owned())]);
+        let files = set_models(files, &models).unwrap_or_else(|error| panic!("{error:?}"));
+        let files = set_efforts(files, &BTreeMap::from([(Codex, effort("xhigh"))]))
+            .unwrap_or_else(|error| panic!("{error:?}"));
+        let pins = read_pins(&files[0].1).unwrap_or_else(|error| panic!("{error:?}"));
+        assert_eq!(pins.model_for(Codex), Some("gpt-5"));
+        assert_eq!(pins.effort_for(Codex), Some(&effort("xhigh")));
+        assert_eq!(pins.effort_for(ClaudeCode), None);
+        assert!(read_pins(b"[efforts]\ncodex = \"Very High\"\n").is_err());
     }
 
     #[test]

@@ -1,8 +1,8 @@
 //! Collection pieces shared by the Prompts and Contexts routes.
 //!
 //! They are the borderless search field and the list header that holds it, the list column with
-//! its keyboard moves, refresh failure and status lines, a list row, the "Choose a Library"
-//! prerequisite, the paged "Load more" action, the one-pane layout of a narrow window with its
+//! its keyboard moves, refresh failure and status lines, a list row, the paged "Load more"
+//! action, the one-pane layout of a narrow window with its
 //! back control, and the message a finished save leaves. Routes own the collection state and pass
 //! it in.
 
@@ -18,13 +18,12 @@ use gpui_component::{
 };
 
 use crate::actions::{
-    ChooseLibrary, OpenSelectedResource, SelectFirstResource, SelectLastResource,
-    SelectNextResource, SelectPreviousResource,
+    OpenSelectedResource, SelectFirstResource, SelectLastResource, SelectNextResource,
+    SelectPreviousResource,
 };
 use crate::routes::paged_query_collection::{REFRESH_FAILED, TRY_AGAIN};
 use desktop_app::content_authoring::AuthoringCompletion;
 use desktop_ui::primitives::button::{ButtonRole, CONTROL_HEIGHT, button, icon_button};
-use desktop_ui::primitives::empty_state::EmptyState;
 use desktop_ui::primitives::refresh_status::RefreshStatus;
 use desktop_ui::primitives::window_drag::WindowDrag;
 use desktop_ui::tokens::{LIBRARY_COMPACT_WIDTH, WINDOW_TOOLBAR_HEIGHT};
@@ -167,29 +166,6 @@ pub fn collection_row(
                     .bg(theme.list_active_border),
             )
         })
-}
-
-/// The blocking prerequisite shown before a Library is chosen.
-///
-/// `items` names what the route
-/// creates, such as "prompts". Its button, `action_id`, dispatches the File menu's
-/// `ChooseLibrary` from itself: a pressed button holds focus, so the action bubbles to the shell.
-pub fn choose_library_empty_state(
-    id: impl Into<ElementId>,
-    items: &str,
-    action_id: impl Into<ElementId>,
-) -> EmptyState {
-    EmptyState::new(
-        id,
-        "Choose a Library",
-        format!("Your {items} are kept in a Library folder."),
-    )
-    .action(
-        button(action_id, ButtonRole::Primary)
-            .icon(IconName::FolderOpen)
-            .label("Choose Library")
-            .on_click(|_, window, cx| window.dispatch_action(Box::new(ChooseLibrary), cx)),
-    )
 }
 
 /// The narrowest content column that holds a list beside its open item: the list's 200 px
@@ -501,11 +477,6 @@ mod tests {
                     self.loading,
                     |_, _, _| {},
                 ))
-                .child(choose_library_empty_state(
-                    "empty",
-                    "prompts",
-                    "choose-library",
-                ))
         }
     }
 
@@ -537,7 +508,7 @@ mod tests {
 
     /// A list row is a named, selectable option, as the Library's rows are.
     #[gpui::test]
-    fn scaffold_names_load_more_and_the_library_prerequisite(cx: &mut gpui::TestAppContext) {
+    fn scaffold_names_rows_and_load_more(cx: &mut gpui::TestAppContext) {
         cx.update(gpui_component::init);
         let (view, cx) = cx.add_window_view(|_, _| Harness { loading: false });
         cx.update(|window, cx| {
@@ -549,13 +520,6 @@ mod tests {
             let load_more = rendered_node(window, "load-more");
             assert_eq!(load_more.role(), Some(Role::Button));
             assert_eq!(load_more.label(), Some("Load more"));
-            assert_eq!(
-                rendered_node(window, "empty").label(),
-                Some("Choose a Library. Your prompts are kept in a Library folder.")
-            );
-            let choose = rendered_node(window, "choose-library");
-            assert_eq!(choose.role(), Some(Role::Button));
-            assert_eq!(choose.label(), Some("Choose Library"));
         });
         view.update(cx, |view, cx| {
             view.loading = true;

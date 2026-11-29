@@ -9,7 +9,7 @@ use std::sync::OnceLock;
 use uuid::Uuid;
 
 /// The schema version this build creates and opens. The stored marker is its decimal text.
-pub(super) const DATABASE_SCHEMA_VERSION: u32 = 31;
+pub(super) const DATABASE_SCHEMA_VERSION: u32 = 32;
 
 /// The DDL of [`DATABASE_SCHEMA_VERSION`].
 const SCHEMA: &str = include_str!("schema.sql");

@@ -793,17 +793,16 @@ impl LibraryBackend for SqliteLibraryBackend {
             .map(OperationResult::Completed)
     }
 
-    fn read_harness_models_seen(
+    fn read_most_used_harness(
         &mut self,
         _library: &LibraryId,
         since_ms: i64,
         operation: &OperationContext,
-    ) -> Result<OperationResult<engine::insights::models_seen::HarnessModelsSeen>, Self::Error>
-    {
+    ) -> Result<OperationResult<Option<HarnessId>>, Self::Error> {
         if operation.is_cancelled() {
             return Ok(OperationResult::Cancelled);
         }
-        self.with_index_store(|store| store.harness_models_seen(since_ms))
+        self.with_index_store(|store| store.most_used_harness(since_ms))
             .map(OperationResult::Completed)
     }
 
@@ -974,6 +973,10 @@ impl LibraryBackend for SqliteLibraryBackend {
             &vanished.deselected,
             &self.harness_environment,
         );
+        // An edit made in a harness to a copy that held the head (delivered or tracked) becomes
+        // the new head before the reviewed copies and the bytes read at each tracked source are
+        // persisted, so the copy it refreshed never reads as changed.
+        let edits_adopted = self.adopt_edited_copies(library, operation);
         let statuses_persisted = self.persist_source_statuses(
             &result.missing_sources,
             &recovered_sources,
@@ -990,12 +993,15 @@ impl LibraryBackend for SqliteLibraryBackend {
                 false
             }
         };
-        let indexed_model =
-            if statuses_persisted || echoes_removed || !result.missing_sources.is_empty() {
-                self.indexed_read_model()?
-            } else {
-                indexed_model
-            };
+        let indexed_model = if statuses_persisted
+            || echoes_removed
+            || edits_adopted
+            || !result.missing_sources.is_empty()
+        {
+            self.indexed_read_model()?
+        } else {
+            indexed_model
+        };
         let read_model = resource_queries::compact_read_model(
             library,
             operation.generation(),
@@ -1644,8 +1650,8 @@ impl LibraryBackend for SqliteLibraryBackend {
     ) -> Result<OperationResult<MutationExecution>, Self::Error> {
         #[cfg(feature = "test-hooks")]
         super::test_hooks::panic_if_armed();
-        // Replace and Use Kitling's version are applied as the `Install`s they plan
-        // (`taken_instruction`).
+        // Replace, Use Kitling's version and Use the copy's version are applied as the
+        // `Install`s they plan (`taken_instruction`).
         match mutation {
             LibraryMutation::ReplaceInstructionFile {
                 resource_id,
@@ -1655,6 +1661,10 @@ impl LibraryBackend for SqliteLibraryBackend {
                 resource_id,
                 target_ids,
             } => return self.take_over_copies(library, resource_id, target_ids, operation),
+            LibraryMutation::UseCopyVersion {
+                resource_id,
+                target_ids,
+            } => return self.use_copy_version(library, resource_id, target_ids, operation),
             _ => {}
         }
         self.execute_mutation(library, mutation, operation)

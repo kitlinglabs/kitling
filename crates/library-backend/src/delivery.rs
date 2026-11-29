@@ -54,6 +54,7 @@ pub(crate) fn adopted_input(
                 status: SourceStatus::InSync,
                 ownership: location.ownership,
                 approved_digest: None,
+                observed_digest: Some(candidate.item.fingerprint.clone()),
             })
         })
         .collect::<Result<Vec<_>, AdoptionInputError>>()?;

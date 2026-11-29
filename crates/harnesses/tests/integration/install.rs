@@ -279,6 +279,7 @@ fn gateway_reads_a_linked_target_as_present_without_relaxing_install_safety()
         status: SourceStatus::InSync,
         ownership: domain::resource::SourceOwnership::Uncommitted,
         approved_digest: None,
+        observed_digest: None,
     };
     let gateway = NativeHarnessTargetGateway::new(HarnessEnvironment::for_home(temporary.path()));
     let planned = gateway.render_preview(&resource, &bundle, &target, None)?;
@@ -334,6 +335,7 @@ fn gateway_previews_linked_targets_for_every_harness() -> Result<(), Box<dyn std
             status: SourceStatus::InSync,
             ownership: domain::resource::SourceOwnership::Uncommitted,
             approved_digest: None,
+            observed_digest: None,
         };
         let gateway =
             NativeHarnessTargetGateway::new(HarnessEnvironment::for_home(temporary.path()));
@@ -392,6 +394,7 @@ fn gateway_previews_a_shared_agents_source_for_cursor_without_a_cursor_copy()
         status: SourceStatus::InSync,
         ownership: domain::resource::SourceOwnership::Uncommitted,
         approved_digest: None,
+        observed_digest: None,
     };
     let gateway = NativeHarnessTargetGateway::new(HarnessEnvironment::for_home(temporary.path()));
 
@@ -1247,6 +1250,7 @@ fn a_skill_the_repository_tracks_is_never_written_over() -> Result<(), Box<dyn s
             status: SourceStatus::InSync,
             ownership,
             approved_digest: None,
+            observed_digest: None,
         })?;
         Ok(resource)
     };

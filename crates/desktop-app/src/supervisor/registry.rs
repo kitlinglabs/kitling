@@ -133,8 +133,12 @@ pub(super) struct RefusedOpen {
 }
 
 /// Creates the Library folder and returns its canonical root, the one key every alias of the
-/// folder shares. The folder has to exist first: only an existing path canonicalizes. Blocking.
+/// folder shares. The folder has to exist first: only an existing path canonicalizes. A folder a
+/// sync service mirrors is refused before anything is written there. Blocking.
 pub(super) fn prepare_root(data_root: &Path) -> Result<PathBuf, SupervisorError> {
+    if runtime::preferences::is_synced_folder(data_root) {
+        return Err(SupervisorError::SyncedFolder(data_root.to_path_buf()));
+    }
     std::fs::create_dir_all(data_root)
         .map_err(|error| SupervisorError::LibraryUnavailable(error.to_string()))?;
     Ok(canonical_root(data_root))
@@ -223,6 +227,9 @@ fn acquire_owner(root: &Path) -> Result<OwnedLibrary, SupervisorError> {
             }
             Err(OpenLibraryError::Owned(error)) => {
                 return Err(SupervisorError::LibraryInUse(error.to_string()));
+            }
+            Err(error) if error.is_from_newer_kitling() => {
+                return Err(SupervisorError::NewerLibrary(error.to_string()));
             }
             Err(OpenLibraryError::Library(error)) => {
                 return Err(SupervisorError::LibraryUnavailable(error.to_string()));

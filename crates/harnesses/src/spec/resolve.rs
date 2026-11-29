@@ -131,6 +131,7 @@ impl super::HeadlessSpec {
             &self.args,
             &self.sandbox,
             &self.model_args,
+            &self.effort_args,
             &self.workspace_args,
             &self.delivery_args,
             &self.budget_args,

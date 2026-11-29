@@ -467,6 +467,15 @@ pub(crate) fn open_library_with<'a>(
     library: &TempLibrary,
     prepare: impl FnOnce(&desktop_app::supervisor::SupervisorHandle),
 ) -> (Entity<KitlingDesktop>, &'a mut VisualTestContext) {
+    open_library_at(cx, library.path(), prepare)
+}
+
+/// [`open_library_with`] on the Library folder `data_root`, which need not hold a Library.
+pub(crate) fn open_library_at<'a>(
+    cx: &'a mut TestAppContext,
+    data_root: &Path,
+    prepare: impl FnOnce(&desktop_app::supervisor::SupervisorHandle),
+) -> (Entity<KitlingDesktop>, &'a mut VisualTestContext) {
     cx.update(|cx| {
         init(cx);
         desktop_app::supervisor::ApplicationSupervisor::install_for_test(cx);
@@ -475,7 +484,7 @@ pub(crate) fn open_library_with<'a>(
                 .handle(),
         );
     });
-    let data_root = library.path().to_path_buf();
+    let data_root = data_root.to_path_buf();
     let shell = Rc::new(RefCell::new(None));
     let slot = Rc::clone(&shell);
     let (_, cx) = cx.add_window_view(move |window, cx| {

@@ -15,14 +15,10 @@
 //! - a `Bash` tool call whose command contains an exact registered native path is inferred;
 //! - a session's `skill_listing` attachments name the Skills it offered. They are offers, not
 //!   loads ([`super::ActivityOffer`]): a name resolves to the one Resource listed under it, with
-//!   or without a plugin prefix, and a name two Resources share resolves to neither;
-//! - each assistant record names the model that wrote it (`message.model`), so a session's
-//!   records name the models it ran on ([`super::ActivityModel`]). Only the id is kept, and
-//!   Claude Code's placeholder for a reply it wrote itself ([`CLAUDE_SYNTHETIC_MODEL`]) is not a
-//!   model.
+//!   or without a plugin prefix, and a name two Resources share resolves to neither.
 
 use super::event_collector::{
-    AppendOutcome, EventSink, RecordInterpreter, RolloutTimestamp, SessionStart, record_model,
+    AppendOutcome, EventSink, RecordInterpreter, RolloutTimestamp, SessionStart,
 };
 use super::path_matcher::{ActivityPathMatcher, NameMatcher};
 use super::{ActivityConfidence, ActivityDetectionMethod, ActivityEvent, MAX_OFFERED_PER_SESSION};
@@ -34,8 +30,6 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 const SKILL_BASE_DIRECTORY_MARKER: &str = "Base directory for this skill: ";
-/// The model Claude Code names on an assistant record it wrote itself, not a model's reply.
-const CLAUDE_SYNTHETIC_MODEL: &str = "<synthetic>";
 
 #[derive(Debug, Deserialize)]
 struct ClaudeRecord<'a> {
@@ -60,9 +54,6 @@ struct ClaudeRecord<'a> {
 struct ClaudeMessage<'a> {
     #[serde(borrow, default)]
     content: ClaudeContent<'a>,
-    /// The model that wrote an assistant message.
-    #[serde(borrow)]
-    model: Option<Cow<'a, str>>,
 }
 
 /// Message content: Claude Code writes either a plain string or an array of content blocks.
@@ -165,8 +156,6 @@ pub(super) struct ClaudeSessionCollector<'scan, 'resources> {
     pub(super) session: SessionStart,
     /// Resource keys the session's skill listings named.
     pub(super) offered: &'scan mut BTreeSet<&'resources str>,
-    /// Model ids the session's assistant records named.
-    pub(super) models: &'scan mut BTreeSet<String>,
 }
 
 impl<'scan> RecordInterpreter<'scan> for ClaudeSessionCollector<'scan, '_> {
@@ -189,10 +178,7 @@ impl<'scan> RecordInterpreter<'scan> for ClaudeSessionCollector<'scan, '_> {
                 self.record_skill_listing(&record);
                 self.append_instructions(&record, observed_at_ms)
             }
-            Some("assistant") => {
-                self.record_model(&record);
-                self.append_tool_calls(&record, observed_at_ms)
-            }
+            Some("assistant") => self.append_tool_calls(&record, observed_at_ms),
             _ => AppendOutcome::Ignored,
         }
     }
@@ -207,18 +193,6 @@ impl<'scan> RecordInterpreter<'scan> for ClaudeSessionCollector<'scan, '_> {
 }
 
 impl<'resources> ClaudeSessionCollector<'_, 'resources> {
-    /// Adds the model an assistant record names to the session's models.
-    fn record_model(&mut self, record: &ClaudeRecord<'_>) {
-        if let Some(model) = record
-            .message
-            .as_ref()
-            .and_then(|message| message.model.as_deref())
-            && model != CLAUDE_SYNTHETIC_MODEL
-        {
-            record_model(self.models, model);
-        }
-    }
-
     /// Adds the Resources a `skill_listing` attachment names to the session's offers. Claude Code
     /// writes one when a session starts and another when its Skills change.
     fn record_skill_listing(&mut self, record: &ClaudeRecord<'_>) {

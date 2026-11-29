@@ -14,13 +14,13 @@ use super::proposals::execute_direct;
 use super::{LibraryRequestHandle, SupervisorRequestError};
 use async_channel::Receiver;
 use domain::eval_run::EvalRunId;
+use domain::harness::HarnessId;
 use domain::identifiers::{ResourceId, RevisionId};
 use engine::commands::{CommandResult, LibraryCommand};
 use engine::eval_checks::EvalRunStart;
 use engine::eval_estimate::PlannedWork;
 use engine::eval_overview::EvalOverview;
 use engine::eval_records::{EvalRevision, EvalRunRecord};
-use engine::insights::models_seen::HarnessModelsSeen;
 use engine::mutations::LibraryMutation;
 use gpui::{App, AppContext as _, Task};
 use runtime::evals::waits::RunBudget;
@@ -64,18 +64,18 @@ impl LibraryRequestHandle {
         })
     }
 
-    /// What Usage saw of each AI harness: the models its sessions ran on, and the one used most
-    /// since `since_ms`; for Set up evals.
-    pub fn read_harness_models_seen(
+    /// The harness Usage saw used most since `since_ms`; `None` when it saw none. Set up evals
+    /// ticks it first.
+    pub fn read_most_used_harness(
         &self,
         since_ms: i64,
         cx: &App,
-    ) -> Task<Result<HarnessModelsSeen, SupervisorRequestError>> {
+    ) -> Task<Result<Option<HarnessId>, SupervisorRequestError>> {
         let Some(runtime) = self.handle.registered_runtime(&self.library) else {
             return SupervisorRequestError::not_open();
         };
         cx.background_spawn(async move {
-            runtime::evals::models_seen::harness_models_seen(&runtime, since_ms)
+            runtime::evals::most_used::most_used_harness(&runtime, since_ms)
                 .map_err(|error| SupervisorRequestError::Failed(error.to_string()))
         })
     }

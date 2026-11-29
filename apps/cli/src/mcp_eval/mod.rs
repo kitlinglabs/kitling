@@ -74,6 +74,9 @@ pub struct McpEvalReport {
     pub harness_version: String,
     /// The `--model` asked for, else what the harness reported, else `default`.
     pub model: String,
+    /// The `--effort` asked for; absent for the harness's default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
     pub kitling_version: &'static str,
     pub ran_at_unix: u64,
     pub trials_per_case: u32,
@@ -84,6 +87,7 @@ pub struct McpEvalReport {
 pub struct RunOptions<'a> {
     pub trials: u32,
     pub model: Option<&'a str>,
+    pub effort: Option<&'a str>,
     pub timeout: Duration,
     pub budget_usd: Option<&'a str>,
     /// The `kitling` binary the trials' server runs.
@@ -127,6 +131,10 @@ pub fn run(arguments: &McpEvalArgs, json: bool) -> i32 {
     let options = RunOptions {
         trials: arguments.trials,
         model: arguments.model.as_deref(),
+        effort: arguments
+            .effort
+            .as_ref()
+            .map(domain::eval_suite::EvalEffort::as_str),
         timeout: Duration::from_secs(arguments.timeout),
         budget_usd: arguments.budget_usd.as_deref(),
         kitling: &kitling,
@@ -222,6 +230,7 @@ pub fn run_suite(
             .map(str::to_owned)
             .or(reported_model)
             .unwrap_or_else(|| "default".to_owned()),
+        effort: options.effort.map(str::to_owned),
         kitling_version: env!("CARGO_PKG_VERSION"),
         ran_at_unix: SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -270,6 +279,7 @@ fn run_one(
             prompt: &case.prompt,
             server: &server,
             model: options.model,
+            effort: options.effort,
             timeout: options.timeout,
             budget_usd: options.budget_usd,
             scratch: options.scratch,

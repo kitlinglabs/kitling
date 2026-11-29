@@ -17,6 +17,7 @@ use tray_icon::{
 };
 
 use crate::actions::{NewResource, Quit, RefreshStatus, ShowResources, ShowSettings};
+use crate::features::library_unavailable::UnavailableScreen;
 use desktop_app::supervisor::ApplicationSupervisor;
 use desktop_app::supervisor::{LibrarySubscription, LibrarySubscriptionInterest};
 use runtime::errors::SupervisorError;
@@ -140,10 +141,20 @@ impl MenuBarAction {
     }
 }
 
+/// How often the menu bar tries again to open a Library another copy of Kitling owns, when no
+/// window is open to do it.
+const IN_USE_RETRY: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// Process-lifetime host for the `Kitling` status item.
 pub struct MenuBarHost {
-    _tray_icon: tray_icon::TrayIcon,
+    tray_icon: tray_icon::TrayIcon,
+    menu: Menu,
     refresh_item: MenuItem,
+    /// The first entry while the Library can't be opened, saying why; out of the menu otherwise.
+    unavailable_item: MenuItem,
+    unavailable_separator: PredefinedMenuItem,
+    /// Why the Library can't be opened, once the last open failed.
+    unavailable: Option<UnavailableScreen>,
     library: Option<PathBuf>,
     fresh_library: bool,
     status_subscription: Option<LibrarySubscription>,
@@ -243,7 +254,7 @@ impl MenuBarHost {
             }
         }));
         let (menu, refresh_item) = Self::build_menu()?;
-        let tray_icon = Self::build_status_item(menu)?;
+        let tray_icon = Self::build_status_item(menu.clone())?;
         let event_task = Self::spawn_event_pump(receiver, cx);
 
         cx.on_system_notification_response(|response, cx| {
@@ -253,8 +264,12 @@ impl MenuBarHost {
         let thermal_subscription = Self::follow_thermal_state(cx);
 
         cx.set_global(Self {
-            _tray_icon: tray_icon,
+            tray_icon,
+            menu,
             refresh_item,
+            unavailable_item: MenuItem::new("", false, None),
+            unavailable_separator: PredefinedMenuItem::separator(),
+            unavailable: None,
             library: None,
             status_subscription: None,
             status_task: None,
@@ -408,20 +423,35 @@ impl MenuBarHost {
                 Ok(subscription) => subscription,
                 Err(error) => {
                     tracing::warn!(%error, "could not bind the Library to the menu bar");
-                    cx.update_global::<Self, _>(|host, _| {
+                    let screen = UnavailableScreen::for_error(&error);
+                    cx.update_global::<Self, _>(|host, cx| {
                         if host.library.as_ref() == Some(&bound) {
                             host.library = None;
+                            host.show_unavailable(Some(screen), cx);
                         }
                     });
+                    // With no window to wait for it, the menu bar opens it again itself.
+                    if screen == UnavailableScreen::InUse {
+                        cx.background_executor().timer(IN_USE_RETRY).await;
+                        cx.update(|cx| {
+                            let waiting = cx.global::<Self>().library.is_none()
+                                && cx.global::<Self>().unavailable
+                                    == Some(UnavailableScreen::InUse);
+                            if waiting && cx.windows().is_empty() {
+                                Self::bind_library(&bound, cx);
+                            }
+                        });
+                    }
                     return;
                 }
             };
             let mailbox = subscription.mailbox();
-            cx.update_global::<Self, _>(|host, _| {
+            cx.update_global::<Self, _>(|host, cx| {
                 // The registration's empty model is no status yet; the first delivery sets the
                 // notification baseline.
                 host.refresh_item.set_enabled(true);
                 host.status_subscription = Some(subscription);
+                host.show_unavailable(None, cx);
             });
             // A status-only subscription's deliveries carry nothing but status.
             while let Some(update) = mailbox.recv().await.and_then(|delivery| delivery.status) {
@@ -438,6 +468,58 @@ impl MenuBarHost {
             host.notification_snapshot = None;
             host.status_task = Some(status_task);
         });
+    }
+
+    /// Says in the status item why the Library can't be opened, or stops saying it: a mark on
+    /// the icon, the cause as the menu's first entry, and the icon's tooltip. A failure other
+    /// than a Library owned elsewhere (which resolves itself) posts one notification, the first
+    /// time it is seen; outside Setup, as every host notification.
+    fn show_unavailable(&mut self, screen: Option<UnavailableScreen>, cx: &mut App) {
+        if self.unavailable == screen {
+            return;
+        }
+        let was_shown = self.unavailable.is_some();
+        self.unavailable = screen;
+        let icon = if screen.is_some() {
+            marked_status_icon()
+        } else {
+            status_icon()
+        };
+        match icon {
+            // A new icon is a template only when it says so, so macOS tints it like the others.
+            Ok(icon) => {
+                if let Err(error) = self.tray_icon.set_icon_with_as_template(Some(icon), true) {
+                    tracing::warn!(%error, "could not change the menu-bar icon");
+                }
+            }
+            Err(error) => tracing::warn!(%error, "could not draw the menu-bar icon"),
+        }
+        let Some(screen) = screen else {
+            let _ = self.tray_icon.set_tooltip(Some("Kitling"));
+            let _ = self.menu.remove(&self.unavailable_item);
+            let _ = self.menu.remove(&self.unavailable_separator);
+            return;
+        };
+        let (title, _) = screen.copy();
+        self.unavailable_item.set_text(title);
+        let _ = self
+            .tray_icon
+            .set_tooltip(Some(format!("Kitling: {title}")));
+        if !was_shown {
+            let inserted = self
+                .menu
+                .prepend(&self.unavailable_separator)
+                .and_then(|()| self.menu.prepend(&self.unavailable_item));
+            if let Err(error) = inserted {
+                tracing::warn!(%error, "could not say in the menu bar why the Library is closed");
+            }
+        }
+        // A window shows the screen itself; the notification is for the login launch.
+        if cx.windows().is_empty()
+            && let Some(notification) = unavailable_notification(screen)
+        {
+            crate::shell::editor_lifecycle::announce_unless_setup(notification, cx);
+        }
     }
 
     fn apply_read_model_update(
@@ -516,6 +598,7 @@ pub(crate) fn route_notification_response(response: &SystemNotificationResponse,
         // Open on the attention notification lists what needs a fix.
         Box::new(crate::actions::ShowResourcesNeedingAttention)
     } else if response.tag == "kitling-host-error"
+        || response.tag == LIBRARY_UNAVAILABLE_TAG
         || response.action_id.as_deref() == Some(OPEN_ACTION)
     {
         Box::new(ShowResources)
@@ -533,6 +616,59 @@ const STATUS_ICON_PNG: &[u8] =
 fn status_icon() -> Result<Icon, MenuBarError> {
     let (rgba, width, height) = decode_status_icon()?;
     Icon::from_rgba(rgba, width, height).map_err(|error| MenuBarError::Icon(error.to_string()))
+}
+
+/// The status icon with a mark at its top right, while the Library can't be opened. It stays a
+/// template: the mark is a solid dot cut out from the glyph by a clear ring, so macOS tints it
+/// with the rest.
+fn marked_status_icon() -> Result<Icon, MenuBarError> {
+    let (mut rgba, width, height) = decode_status_icon()?;
+    mark_icon(&mut rgba, width, height);
+    Icon::from_rgba(rgba, width, height).map_err(|error| MenuBarError::Icon(error.to_string()))
+}
+
+/// Draws the unavailable mark into `rgba`, a `width` by `height` template image.
+fn mark_icon(rgba: &mut [u8], width: u32, height: u32) {
+    let radius = f64::from(height) / 6.;
+    let ring = radius + f64::from(height) / 18.;
+    let centre_x = f64::from(width) - ring;
+    let centre_y = ring;
+    let (pixels, _) = rgba.as_chunks_mut::<4>();
+    for (index, pixel) in pixels.iter_mut().enumerate() {
+        let index = u32::try_from(index).unwrap_or(u32::MAX);
+        let dx = f64::from(index % width) + 0.5 - centre_x;
+        let dy = f64::from(index / width) + 0.5 - centre_y;
+        let distance = dx.hypot(dy);
+        if distance <= radius {
+            *pixel = [0, 0, 0, 255];
+        } else if distance <= ring {
+            *pixel = [0, 0, 0, 0];
+        }
+    }
+}
+
+/// The tag of the notification that says the Library can't be opened.
+const LIBRARY_UNAVAILABLE_TAG: &str = "kitling-library-unavailable";
+
+/// The one notification a Library that can't be opened posts, with Open; none while another
+/// copy of Kitling owns it, which resolves itself, or while it is only opening.
+fn unavailable_notification(screen: UnavailableScreen) -> Option<SystemNotification> {
+    let body = match screen {
+        UnavailableScreen::Opening | UnavailableScreen::InUse => return None,
+        UnavailableScreen::NewerKitling => "Update Kitling to open it.",
+        UnavailableScreen::SyncedFolder | UnavailableScreen::CouldNotOpen => {
+            "Open Kitling to see why."
+        }
+    };
+    Some(SystemNotification {
+        tag: LIBRARY_UNAVAILABLE_TAG.into(),
+        title: "Kitling couldn’t open your Library".into(),
+        body: body.into(),
+        actions: vec![SystemNotificationAction {
+            id: OPEN_ACTION.into(),
+            label: "Open".into(),
+        }],
+    })
 }
 
 /// The status icon as RGBA pixels with its width and height.
@@ -602,8 +738,9 @@ fn sparse_notification_payload(
 }
 
 /// The title and body of the attention notification: which Library items need a fix (a
-/// skill's folder gone, a harness copy out of date), named when `named` knows them ("pdf, xlsx
-/// and 3 more need a fix"), else counted, and how many interrupted changes wait for review.
+/// skill's folder gone, a harness copy changed or out of date), named when `named` knows them
+/// ("pdf, xlsx and 3 more need a fix"), else counted, and how many interrupted changes wait for
+/// review.
 fn attention_copy(snapshot: NotificationSnapshot, named: &AttentionNames) -> (String, String) {
     let recoveries = snapshot.recovery_count;
     let items = snapshot.attention_count.saturating_sub(recoveries);
@@ -623,7 +760,8 @@ fn attention_copy(snapshot: NotificationSnapshot, named: &AttentionNames) -> (St
     match (items, recoveries) {
         (items, 0) => (
             items_title(items),
-            "A skill's folder is missing, or a copy in an AI harness is out of date.".to_owned(),
+            "A skill's folder is missing, or a copy in an AI harness changed or is out of date."
+                .to_owned(),
         ),
         (0, recoveries) => (
             recoveries_phrase(recoveries),
@@ -661,6 +799,40 @@ mod tests {
         );
         assert!(pixels.iter().any(|pixel| pixel[3] == 0));
         Ok(())
+    }
+
+    /// While the Library can't be opened the icon carries a dot at its top right, cut out from
+    /// the glyph by a clear ring, and stays a template macOS tints.
+    #[test]
+    fn the_unavailable_mark_is_a_template_dot_at_the_top_right() -> Result<(), super::MenuBarError>
+    {
+        let (mut rgba, width, height) = super::decode_status_icon()?;
+        super::mark_icon(&mut rgba, width, height);
+        let alpha = |x: u32, y: u32| rgba[((y * width + x) * 4 + 3) as usize];
+        // 40 by 36: the dot's radius is 6 and its ring 2 more, so its centre is at (32, 8).
+        assert_eq!(alpha(32, 8), 255, "the dot is drawn");
+        assert_eq!(alpha(39, 8), 0, "the ring clears the glyph around it");
+        let (pixels, _) = rgba.as_chunks::<4>();
+        assert!(
+            pixels
+                .iter()
+                .filter(|pixel| pixel[3] > 0)
+                .all(|pixel| pixel[..3] == [0, 0, 0])
+        );
+        Ok(())
+    }
+
+    /// A Library owned elsewhere waits quietly; any other reason it can't be opened posts one
+    /// notification whose Open shows the window.
+    #[test]
+    fn only_a_library_that_needs_the_person_notifies() {
+        use crate::features::library_unavailable::UnavailableScreen;
+        assert!(super::unavailable_notification(UnavailableScreen::InUse).is_none());
+        assert!(super::unavailable_notification(UnavailableScreen::Opening).is_none());
+        let notification = super::unavailable_notification(UnavailableScreen::CouldNotOpen)
+            .unwrap_or_else(|| panic!("a Library that couldn't open notifies"));
+        assert_eq!(notification.tag.as_ref(), super::LIBRARY_UNAVAILABLE_TAG);
+        assert_eq!(notification.actions[0].id.as_ref(), super::OPEN_ACTION);
     }
 
     #[test]
@@ -784,7 +956,7 @@ mod tests {
             copy(1, 0),
             (
                 "1 Library item needs a fix".to_owned(),
-                "A skill's folder is missing, or a copy in an AI harness is out of date."
+                "A skill's folder is missing, or a copy in an AI harness changed or is out of date."
                     .to_owned()
             )
         );

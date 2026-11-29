@@ -34,7 +34,6 @@ use super::discover_view::{
     DISCOVER_RESULTS_CONTEXT, DiscoverView, DiscoverViewEvent, RepositoryInstall, RowText,
     SourceAddress, flag_pills, spinner,
 };
-use crate::actions::ChooseLibrary;
 use crate::routes::library::add_from_git::{GETTING_FILES, Recovery};
 use crate::routes::library::install_sheet_presenters::{KITLING_PICK, RETRY};
 use crate::routes::library::library_session_controller::LibrarySessionController;
@@ -628,12 +627,7 @@ impl DiscoverView {
         let recovery = recovery.map(|recovery| {
             app_button("discover-install-recovery", ButtonRole::Neutral)
                 .label(recovery.label())
-                .on_click(cx.listener(move |_, _, window, cx| match recovery {
-                    // A pressed button holds focus, so the File menu's action bubbles to the
-                    // shell, which shows the folder picker.
-                    Recovery::ChooseLibrary => {
-                        window.dispatch_action(Box::new(ChooseLibrary), cx);
-                    }
+                .on_click(cx.listener(move |_, _, _, cx| match recovery {
                     Recovery::Retry => cx.emit(DiscoverViewEvent::InstallRepository(Box::new(
                         retry.clone(),
                     ))),

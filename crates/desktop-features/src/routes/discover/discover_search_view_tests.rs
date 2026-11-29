@@ -460,10 +460,6 @@ fn a_directory_result_is_flagged_detailed_and_installed(cx: &mut TestAppContext)
 /// marketplace result carries them to the marketplace's scope, Install on a plugin result to
 /// the Install sheet, and a recovery that edits the address to Add from Git.
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one walk through every route a flagged result takes"
-)]
 fn a_flagged_result_carries_its_flags_on(cx: &mut TestAppContext) {
     use engine::marketplace::CatalogFlag;
     let owner = CatalogFlag::LookalikeOwner {
@@ -550,34 +546,6 @@ fn a_flagged_result_carries_its_flags_on(cx: &mut TestAppContext) {
         "{:?}",
         events.borrow()
     );
-
-    // With no Library open, the recovery is the File menu's Choose Library, not Try again.
-    let chosen = std::rc::Rc::new(std::cell::Cell::new(0));
-    let seen = std::rc::Rc::clone(&chosen);
-    cx.update(|_, cx| {
-        cx.on_action(move |_: &crate::actions::ChooseLibrary, _| seen.set(seen.get() + 1));
-    });
-    picks.update(cx, |picks, cx| {
-        let fetch = picks
-            .begin_install(&result, cx)
-            .unwrap_or_else(|| panic!("the fetch did not start"));
-        picks.install_failed(
-            &fetch,
-            "Choose a Library first".into(),
-            Some(Recovery::ChooseLibrary),
-            cx,
-        );
-    });
-    redraw(&view, cx);
-    events.borrow_mut().clear();
-    focus(&view, cx, "discover-install-recovery");
-    desktop_ui::press(cx, "enter");
-    assert_eq!(
-        chosen.get(),
-        1,
-        "Choose Library runs the File menu's action"
-    );
-    assert!(events.borrow().is_empty(), "{:?}", events.borrow());
 }
 
 /// A marketplace result is titled by its catalog's name with its repository under it; the

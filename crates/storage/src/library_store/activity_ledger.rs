@@ -7,12 +7,11 @@
 use super::{
     ActivityObserverCursor, ActivityObserverFileScan, ActivityWindow, LibraryError, LibraryStore,
     MAX_ACTIVITY_DAY_BUCKETS, MAX_ACTIVITY_EVENTS, ResourceActivityDay, ResourceActivityEvent,
-    ResourceTokenFootprint, UsageSessionModelRecord, UsageSessionOfferRecord, UsageSessionRecord,
+    ResourceTokenFootprint, UsageSessionOfferRecord, UsageSessionRecord,
 };
 use chrono::Utc;
 use domain::harness::HarnessId;
 use engine::insights::activity::{ActivityCoverage, HarnessSessionCount, ResourceInsightSummary};
-use engine::insights::models_seen::{HarnessModelsSeen, MAX_MODELS_SEEN_PER_HARNESS};
 use rusqlite::{OptionalExtension as _, params};
 
 impl LibraryStore {
@@ -30,21 +29,19 @@ impl LibraryStore {
         events: &[ResourceActivityEvent],
         cursor: Option<&ActivityObserverCursor>,
     ) -> Result<usize, LibraryError> {
-        self.record_activity_batch(events, &[], &[], &[], cursor, &[])
+        self.record_activity_batch(events, &[], &[], cursor, &[])
     }
 
     /// Records observations, the sessions they were read with, the Resources those sessions
-    /// offered and the models they ran on, a source cursor, and its returned bounded file-state
-    /// metadata atomically.
+    /// offered, a source cursor, and its returned bounded file-state metadata atomically.
     ///
     /// An event without its own per-load token estimate takes the current footprint's
     /// ([`load_tokens_for_event`]). Session keys are kept once, so a rescanned transcript never
-    /// counts twice; so are offers, per session and Resource, and models, per session and model.
-    /// An offer of a Resource the Library no longer holds is dropped, as is an offer or model of
-    /// a session not recorded. Events and sessions before the history baseline are skipped. A
-    /// cursor whose observer version is newer than the stored one first drops the source's
-    /// recorded events: newer rules read its history again. Returns how many events and sessions
-    /// were newly recorded.
+    /// counts twice; so are offers, per session and Resource. An offer of a Resource the Library
+    /// no longer holds is dropped, as is an offer of a session not recorded. Events and sessions
+    /// before the history baseline are skipped. A cursor whose observer version is newer than the
+    /// stored one first drops the source's recorded events: newer rules read its history again.
+    /// Returns how many events and sessions were newly recorded.
     ///
     /// # Errors
     ///
@@ -56,7 +53,6 @@ impl LibraryStore {
         events: &[ResourceActivityEvent],
         sessions: &[UsageSessionRecord],
         offers: &[UsageSessionOfferRecord],
-        models: &[UsageSessionModelRecord],
         cursor: Option<&ActivityObserverCursor>,
         file_scans: &[ActivityObserverFileScan],
     ) -> Result<usize, LibraryError> {
@@ -64,7 +60,6 @@ impl LibraryStore {
         super::activity::validate_activity_events(events)?;
         super::activity::validate_usage_sessions(sessions)?;
         super::activity::validate_usage_session_offers(offers)?;
-        super::activity::validate_usage_session_models(models)?;
         if let Some(cursor) = cursor {
             super::activity::validate_activity_cursor(cursor)?;
         }
@@ -184,19 +179,6 @@ impl LibraryStore {
                     statement.execute(params![offer.session_key, offer.resource_id])
                 })
                 .map_err(|source| super::sqlite_error("record usage session offer", source))?;
-        }
-        for model in models {
-            transaction
-                .prepare_cached(
-                    "INSERT INTO usage_session_models (session_key, model)
-                     SELECT ?1, ?2
-                     WHERE EXISTS (SELECT 1 FROM usage_sessions WHERE session_key = ?1)
-                     ON CONFLICT (session_key, model) DO NOTHING",
-                )
-                .and_then(|mut statement| {
-                    statement.execute(params![model.session_key, model.model])
-                })
-                .map_err(|source| super::sqlite_error("record usage session model", source))?;
         }
         if let Some(cursor) = cursor {
             transaction
@@ -330,9 +312,6 @@ impl LibraryStore {
         transaction
             .execute("DELETE FROM usage_session_offers", [])
             .map_err(|source| super::sqlite_error("clear usage session offers", source))?;
-        transaction
-            .execute("DELETE FROM usage_session_models", [])
-            .map_err(|source| super::sqlite_error("clear usage session models", source))?;
         transaction
             .execute("DELETE FROM usage_context_snapshots", [])
             .map_err(|source| super::sqlite_error("clear context snapshots", source))?;
@@ -587,49 +566,15 @@ impl LibraryStore {
             .collect()
     }
 
-    /// The models each harness's recorded sessions ran on, and the harness used most since
-    /// `since_ms`.
-    ///
-    /// A harness's models are ordered by the latest start of a session that ran each, recent
-    /// first (ties by model id), at most [`MAX_MODELS_SEEN_PER_HARNESS`]. The harness used most
-    /// started the most sessions at or after `since_ms`; a tie goes to the one whose latest such
-    /// session started last. Rows naming a harness this build does not know are skipped.
+    /// The harness with the most recorded sessions started at or after `since_ms`; a tie goes to
+    /// the one whose latest such session started last. `None` when there is none; rows naming a
+    /// harness this build does not know are skipped.
     ///
     /// # Errors
     ///
-    /// Returns a storage error when the session tables cannot be read.
-    pub fn harness_models_seen(&self, since_ms: i64) -> Result<HarnessModelsSeen, LibraryError> {
+    /// Returns a storage error when the session table cannot be read.
+    pub fn most_used_harness(&self, since_ms: i64) -> Result<Option<HarnessId>, LibraryError> {
         self.ensure_library_ready()?;
-        let mut seen = HarnessModelsSeen::default();
-        let models = self
-            .connection
-            .prepare_cached(
-                "SELECT harness, model FROM (
-                     SELECT session.harness AS harness, used.model AS model,
-                            ROW_NUMBER() OVER (
-                                PARTITION BY session.harness
-                                ORDER BY MAX(session.started_at_ms) DESC, used.model
-                            ) AS position
-                     FROM usage_session_models AS used
-                     JOIN usage_sessions AS session ON session.session_key = used.session_key
-                     GROUP BY session.harness, used.model
-                 )
-                 WHERE position <= ?1
-                 ORDER BY harness, position",
-            )
-            .map_err(|source| super::sqlite_error("prepare harness models seen", source))?
-            .query_map(
-                params![i64::try_from(MAX_MODELS_SEEN_PER_HARNESS).unwrap_or(i64::MAX)],
-                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
-            )
-            .map_err(|source| super::sqlite_error("query harness models seen", source))?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|source| super::sqlite_error("decode harness model seen", source))?;
-        for (harness, model) in models {
-            if let Ok(harness) = HarnessId::parse(&harness) {
-                seen.models.entry(harness).or_default().push(model);
-            }
-        }
         let used_most = self
             .connection
             .prepare_cached(
@@ -644,10 +589,9 @@ impl LibraryStore {
             .map_err(|source| super::sqlite_error("query most used harness", source))?
             .collect::<Result<Vec<_>, _>>()
             .map_err(|source| super::sqlite_error("decode most used harness", source))?;
-        seen.most_used = used_most
+        Ok(used_most
             .iter()
-            .find_map(|harness| HarnessId::parse(harness).ok());
-        Ok(seen)
+            .find_map(|harness| HarnessId::parse(harness).ok()))
     }
 
     /// Reads all observer statuses so callers can derive honest cross-harness coverage.

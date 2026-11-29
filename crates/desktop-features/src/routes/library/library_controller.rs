@@ -1,7 +1,8 @@
-//! Opening and watching the Library, folder picking, project adding, and Setup's automatic
-//! adoption of discovered resources, on the window's Library session.
+//! Opening and watching the Library, project adding, and Setup's automatic adoption of
+//! discovered resources, on the window's Library session.
 
 use super::{LibrarySessionController, LibrarySessionEvent};
+use crate::features::library_unavailable::UnavailableScreen;
 use crate::presenters::user_operation_error;
 use crate::routes::library::library_route::LibraryRoute;
 use crate::shell::desktop_shell::MutationState;
@@ -21,6 +22,12 @@ use gpui::{App, AppContext as _, Context, Window};
 use gpui_component::{WindowExt as _, notification::Notification};
 use runtime::outcomes::LibraryMutationUpdate;
 use std::path::Path;
+use std::time::Duration;
+
+/// The first wait before opening again a Library another copy of Kitling owns.
+const IN_USE_RETRY_FIRST: Duration = Duration::from_secs(1);
+/// The longest wait between those opens.
+const IN_USE_RETRY_MAX: Duration = Duration::from_secs(30);
 
 impl LibrarySessionController {
     pub(crate) fn choose_project_folder(window: &Window, cx: &Context<Self>) {
@@ -185,6 +192,7 @@ impl LibrarySessionController {
                 let Some((epoch, mailbox)) =
                     this.attach_library_subscription(exists, registered, cx)
                 else {
+                    this.retry_when_released(window, cx);
                     return;
                 };
                 let task = Self::spawn_library_subscription_task(window, cx, epoch, mailbox);
@@ -208,6 +216,27 @@ impl LibrarySessionController {
         });
         self.library_route
             .update(cx, |route, _| route.set_registration_task(task));
+    }
+
+    /// After an open refused because another copy of Kitling (or the `kitling` command) owns
+    /// the Library, opens it again once a backoff passes: 1 s, doubling to at most 30 s. The
+    /// screen keeps saying it waits; nothing needs pressing.
+    fn retry_when_released(&mut self, window: &Window, cx: &Context<Self>) {
+        if self.unavailable_screen() != Some(UnavailableScreen::InUse) {
+            return;
+        }
+        let delay = IN_USE_RETRY_FIRST
+            .saturating_mul(1 << self.in_use_attempts.min(5))
+            .min(IN_USE_RETRY_MAX);
+        self.in_use_attempts = self.in_use_attempts.saturating_add(1);
+        self.in_use_retry = Some(cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(delay).await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if this.unavailable_screen() == Some(UnavailableScreen::InUse) {
+                    this.open_library(window, cx);
+                }
+            });
+        }));
     }
 
     pub(super) fn receive_source_refresh(

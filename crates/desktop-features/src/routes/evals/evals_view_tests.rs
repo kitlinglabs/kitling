@@ -74,6 +74,7 @@ fn two_harness_skill() -> EvalSkillCard {
         true,
     );
     card.ran_on.push(EvalRanOn {
+        effort: None,
         harness: HarnessId::Codex,
         version: "0.140.0".to_owned(),
         model: "gpt".to_owned(),
@@ -317,7 +318,10 @@ fn add_eval_from_the_library_sets_up_evals_first(cx: &mut gpui::TestAppContext) 
     setup.update_in(cx, |setup, window, cx| {
         setup.pick(
             super::super::eval_setup::ModelSlot::Harness(HarnessId::ClaudeCode),
-            super::super::eval_setup::ModelPick::Chosen("sonnet".to_owned()),
+            super::super::model_picker::ModelValue {
+                pick: super::super::eval_setup::ModelPick::Chosen("sonnet".to_owned()),
+                effort: None,
+            },
             window,
             cx,
         );
@@ -718,7 +722,14 @@ fn run_n_trials_starts_the_chosen_run(cx: &mut gpui::TestAppContext) {
             |choices| {
                 choices.depth = Depth::QuickCheck;
                 choices.cases = CaseChoice::Failed;
-                choices.harnesses[0].model = Some("opus".to_owned());
+            },
+            cx,
+        );
+        view.choose_run_model(
+            HarnessId::ClaudeCode,
+            &super::super::model_picker::ModelValue {
+                pick: super::super::eval_setup::ModelPick::Chosen("opus".to_owned()),
+                effort: domain::eval_suite::EvalEffort::new("high").ok(),
             },
             cx,
         );
@@ -741,6 +752,14 @@ fn run_n_trials_starts_the_chosen_run(cx: &mut gpui::TestAppContext) {
     assert_eq!(
         started[0].models.model_for(HarnessId::ClaudeCode),
         Some("opus")
+    );
+    assert_eq!(
+        started[0]
+            .models
+            .effort_for(HarnessId::ClaudeCode)
+            .map(domain::eval_suite::EvalEffort::as_str),
+        Some("high"),
+        "this run's effort goes with its model"
     );
 }
 

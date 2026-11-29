@@ -3,6 +3,12 @@
 //! This module owns discovery classification, source identity matching, and watcher-root
 //! derivation. It is deliberately read-only; authoritative writes remain in the backend façade's
 //! mutation lane.
+//!
+//! A copy that held exactly a Library version and has since changed is an edit to that version,
+//! whether Kitling delivered it (its receipt) or adopted it (a tracked source, which records the
+//! bytes Kitling last read there). This module finds both; observation then adopts an edit to a
+//! copy that held the head as the new head when nothing else asks the person to choose
+//! (`SqliteLibraryBackend::adopt_edited_copies`).
 
 use std::{
     collections::{HashMap, HashSet},
@@ -51,6 +57,9 @@ pub struct SourceInventory {
     /// Delivered copies the last observation found changed against their receipts, persisted
     /// with that observation's source statuses.
     reviewed_copies: Vec<ReviewedCopy>,
+    /// Tracked sources whose copy the last observation read with other bytes than recorded,
+    /// persisted with that observation's source statuses.
+    observed_copies: Vec<ObservedSourceCopy>,
     /// Each Harness's diagnostics as last reported, so a scan warns only about new ones.
     reported_diagnostics: HashMap<HarnessId, Vec<(DiscoveryDiagnosticKind, Option<PathBuf>)>>,
 }
@@ -232,6 +241,10 @@ impl SourceInventory {
 
     pub(crate) fn reviewed_copies(&self) -> &[ReviewedCopy] {
         &self.reviewed_copies
+    }
+
+    pub(crate) fn observed_copies(&self) -> &[ObservedSourceCopy] {
+        &self.observed_copies
     }
 
     #[cfg(test)]
@@ -480,10 +493,11 @@ pub(crate) struct ReviewedCopy {
 /// Discovery leaves a copy at a receipt's location to that receipt
 /// ([`suppress_managed_installations`]), so this is how an edit made in the harness reaches it:
 /// a changed copy becomes `Modified`, and a `Modified` one that matches its receipt again, or is
-/// gone, becomes `InSync` or `Missing`. Nothing else changes. A copy at an adopted source's
-/// location is that source's to report. A localized request reviews only the copies under its
-/// changed paths (a linked alias also under its owner's), so a watcher event re-hashes no more
-/// than the copies it names.
+/// gone, becomes `InSync` or `Missing`. Nothing else changes here: observation then adopts an
+/// edit to a copy that held the head as the new head when it can (`adopt_edited_copies`), and
+/// any other edit waits for the user. A copy at an adopted source's location is that source's
+/// to report. A localized request reviews only the copies under its changed paths (a linked
+/// alias also under its owner's), so a watcher event re-hashes no more than the copies it names.
 fn review_delivered_copies(
     snapshot: &LibrarySnapshot,
     environment: &HarnessEnvironment,
@@ -697,6 +711,7 @@ pub(crate) fn refresh_snapshot_resources(
     for candidate in &mut scan.candidates {
         classify_candidate_with_index(&mut candidate.item, snapshot, &index);
     }
+    inventory.observed_copies = observed_source_copies(snapshot, &index, &scan.candidates);
     scan.report.items = scan
         .candidates
         .iter()
@@ -1063,6 +1078,64 @@ pub(crate) fn source_ownership_changes(
     changes
 }
 
+/// A tracked source whose copy one observation read with other bytes than Kitling last read
+/// there ([`NativeSourceRef::observed_digest`]), which that observation records.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct ObservedSourceCopy {
+    pub(crate) resource_id: String,
+    pub(crate) source_id: String,
+    /// The copy's bundle digest as discovery read it.
+    pub(crate) digest: String,
+    /// Whether the copy held its Resource's head when last read: then it is an edit to that
+    /// version, which observation adopts as the new head when it can
+    /// (`SqliteLibraryBackend::adopt_edited_copies`). A copy read for the first time, one that
+    /// already differed (joined by name with other bytes, or edited from an older version),
+    /// and one reappearing after it went missing are only recorded.
+    pub(crate) edited: bool,
+}
+
+/// Finds the tracked sources whose copy this refresh read with other bytes than recorded,
+/// among its classified `candidates`. Only a readable candidate whose locations its Resource all
+/// tracks (classified `Adopted`) is evidence.
+fn observed_source_copies(
+    snapshot: &LibrarySnapshot,
+    index: &ReconciliationIndex,
+    candidates: &[DiscoveryCandidate],
+) -> Vec<ObservedSourceCopy> {
+    let mut copies = Vec::<ObservedSourceCopy>::new();
+    for candidate in candidates {
+        let item = &candidate.item;
+        if !matches!(item.status, DiscoveryStatus::Adopted) {
+            continue;
+        }
+        for location in &item.locations {
+            for SourceMatch {
+                resource_index,
+                source_index,
+            } in index.source_matches(location)
+            {
+                let resource = &snapshot.resources[resource_index];
+                let source = &resource.sources[source_index];
+                if item.linked_resource_id.as_deref() != Some(resource.id.as_str())
+                    || source.observed_digest.as_deref() == Some(item.fingerprint.as_str())
+                    || copies.iter().any(|copy| copy.source_id == source.id)
+                {
+                    continue;
+                }
+                copies.push(ObservedSourceCopy {
+                    resource_id: resource.id.to_string(),
+                    source_id: source.id.clone(),
+                    digest: item.fingerprint.clone(),
+                    edited: source.status != SourceStatus::Missing
+                        && source.observed_digest.as_deref()
+                            == Some(resource.bundle_digest.as_str()),
+                });
+            }
+        }
+    }
+    copies
+}
+
 fn classify_candidate_with_index(
     item: &mut DiscoveredResource,
     snapshot: &LibrarySnapshot,
@@ -1084,8 +1157,10 @@ fn classify_candidate_with_index(
         let resource = &snapshot.resources[resource_index];
         item.linked_resource_id = Some(resource.id.to_string());
         if !requires_review {
-            // A tracked location is the user's copy whatever its bytes: Kitling does not notice
-            // edits made inside a harness.
+            // A tracked location stays its Resource's copy whatever its bytes; adoption never
+            // reads it again. An edit made there is the source's to report: observation adopts
+            // one to a copy that held the head as the new head ([`observed_source_copies`]), and
+            // any other edit leaves the copy the person's own.
             let all_locations_tracked = location_matches.iter().all(|matches| {
                 matches
                     .iter()
@@ -1226,6 +1301,7 @@ mod observation_tests {
             status: SourceStatus::InSync,
             ownership: domain::resource::SourceOwnership::Uncommitted,
             approved_digest: None,
+            observed_digest: None,
         };
         assert!(source_path_exists(&source));
         fs::remove_dir_all(&target)?;

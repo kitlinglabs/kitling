@@ -148,8 +148,12 @@ command = "claude"
 transport = { kind = "print", format = "claude-stream-json" }
 args = ["-p", "--output-format", "stream-json", "--verbose", "--setting-sources", "project", "--strict-mcp-config", "--no-session-persistence", "--permission-prompts", "none"]
 model_args = ["--model", "{model}"]
-# Aliases `--model` takes; each follows Anthropic's latest model of that family.
-model_aliases = ["sonnet", "opus", "haiku"]
+effort_args = ["--effort", "{effort}"]
+effort_levels = ["low", "medium", "high", "xhigh", "max"]
+# Its own model list (checked 2026-11-29 with Claude Code 2.1.332): the stream-json `initialize`
+# control request answers with `models` (value, displayName, description,
+# supportedEffortLevels) and the process exits when stdin closes, without a turn or any tokens.
+model_catalog = { kind = "claude-initialize", args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--setting-sources", "project", "--strict-mcp-config", "--no-session-persistence"], stdin = "{\"type\":\"control_request\",\"request_id\":\"catalog\",\"request\":{\"subtype\":\"initialize\"}}" }
 delivery_args = ["--plugin-dir", "{plugin}"]
 budget_args = ["--max-budget-usd", "{budget_usd}"]
 # Trigger trials only: the skill loads, or not, within the first turns; a trial past the cap

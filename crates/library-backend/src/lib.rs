@@ -45,6 +45,7 @@ mod backend;
 mod content;
 mod deletion;
 mod delivery;
+mod edited_copies;
 mod file_approvals;
 mod folder_install;
 mod index;
@@ -155,9 +156,13 @@ impl SqliteLibraryBackend {
     /// `Missing`, and `Missing` sources that reappeared are in sync again. Sources take the
     /// ownership git now gives their files, and `forgotten` sources (gone from a folder a harness
     /// manages itself, or beside another live copy) stop being tracked. Each `deselected`
-    /// Resource stops being sent to those Targets. The
-    /// delivered copies that observation re-checked take their reviewed receipt status, so an
-    /// edit made in the harness reads "Changed in AI harness" and waits for the user.
+    /// Resource stops being sent to those Targets. Tracked sources record the bytes that
+    /// observation read there, so a restart never reads an edit adopted or left as the person's
+    /// own as new again. The delivered copies that observation re-checked take their reviewed
+    /// receipt status, so an edit made in the harness that was not adopted as the new head
+    /// ([`Self::adopt_edited_copies`], which runs first and refreshes the receipts it adopts, so
+    /// they no longer match) reads as the user's own copy, listed for them to choose what
+    /// becomes of it.
     fn persist_source_statuses(
         &self,
         missing_sources: &[MissingTrackedSource],
@@ -168,9 +173,11 @@ impl SqliteLibraryBackend {
         operation_id: u64,
     ) -> Result<bool, SqliteLibraryBackendError> {
         let reviewed_copies = self.source_inventory.reviewed_copies();
+        let observed = self.source_inventory.observed_copies();
         if missing_sources.is_empty()
             && recovered_sources.is_empty()
             && ownership_changes.is_empty()
+            && observed.is_empty()
             && forgotten.is_empty()
             && reviewed_copies.is_empty()
         {
@@ -212,10 +219,21 @@ impl SqliteLibraryBackend {
                     .map(|recovered| (recovered.source_id.as_str(), SourceStatus::InSync));
                 let source_changes = missing_changes.chain(recovered_changes).collect::<Vec<_>>();
                 let resource_id = resource.id.to_string();
+                // A Resource whose Library files are gone keeps the bytes it last read: nothing
+                // can be published for a Library missing a head, so recording them would fail
+                // every observation until the files are restored.
+                let observed = if observed.iter().any(|copy| copy.resource_id == resource_id)
+                    && store.resource_files_missing(resource).unwrap_or(false)
+                {
+                    &[]
+                } else {
+                    observed
+                };
                 changed |= apply_source_membership_changes(
                     resource,
                     &resource_id,
                     ownership_changes,
+                    observed,
                     forgotten,
                 )?;
                 if source_changes.is_empty() {
@@ -1016,12 +1034,13 @@ impl SqliteLibraryBackend {
     }
 }
 
-/// Applies observed ownership changes and forgets sources for one Resource; returns whether
-/// anything changed.
+/// Applies observed ownership changes and the bytes read at each source, and forgets sources,
+/// for one Resource; returns whether anything changed.
 fn apply_source_membership_changes(
     resource: &mut domain::resource::Resource,
     resource_id: &str,
     ownership_changes: &[source_reconciliation::SourceOwnershipChange],
+    observed: &[source_reconciliation::ObservedSourceCopy],
     forgotten: &[source_reconciliation::ForgottenTrackedSource],
 ) -> Result<bool, LibraryError> {
     let mut changed = false;
@@ -1037,6 +1056,22 @@ fn apply_source_membership_changes(
         if current.is_some_and(|ownership| ownership != change.ownership) {
             resource
                 .set_source_ownership(&change.source_id, change.ownership)
+                .map_err(|error| LibraryError::Validation(Box::new(error)))?;
+            changed = true;
+        }
+    }
+    for copy in observed
+        .iter()
+        .filter(|copy| copy.resource_id == resource_id)
+    {
+        let current = resource
+            .sources
+            .iter()
+            .find(|source| source.id == copy.source_id)
+            .map(|source| source.observed_digest.as_deref());
+        if current.is_some_and(|digest| digest != Some(copy.digest.as_str())) {
+            resource
+                .set_source_observed_digest(&copy.source_id, &copy.digest)
                 .map_err(|error| LibraryError::Validation(Box::new(error)))?;
             changed = true;
         }

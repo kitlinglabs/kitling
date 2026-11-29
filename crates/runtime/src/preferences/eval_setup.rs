@@ -12,6 +12,7 @@ use std::num::NonZeroU64;
 use std::path::Path;
 use std::{fs, io};
 
+use domain::eval_suite::EvalEffort;
 use domain::harness::HarnessId;
 
 use super::{PreferenceError, preference_file_path, settings_file, write_private_file, written_to};
@@ -129,6 +130,9 @@ pub enum EvalSetupError {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct EvalSetup {
     harnesses: BTreeMap<HarnessId, EvalModel>,
+    /// The effort each chosen harness runs at with its model; a harness missing here runs at
+    /// its (or the model's) own default.
+    efforts: BTreeMap<HarnessId, EvalEffort>,
     drafting_model: EvalModel,
     trials_at_once: TrialsAtOnce,
     run_token_budget: Option<NonZeroU64>,
@@ -150,10 +154,20 @@ impl EvalSetup {
         }
         Ok(Self {
             harnesses,
+            efforts: BTreeMap::new(),
             drafting_model,
             trials_at_once: TrialsAtOnce::ONE,
             run_token_budget: None,
         })
+    }
+
+    /// This setup with each chosen harness at its effort in `efforts`; an effort for a harness
+    /// that wasn't chosen is dropped.
+    #[must_use]
+    pub fn with_efforts(mut self, mut efforts: BTreeMap<HarnessId, EvalEffort>) -> Self {
+        efforts.retain(|harness, _| self.harnesses.contains_key(harness));
+        self.efforts = efforts;
+        self
     }
 
     /// This setup with `trials_at_once` per harness.
@@ -187,6 +201,18 @@ impl EvalSetup {
         self.harnesses.get(&harness)
     }
 
+    /// The chosen harnesses' efforts; a harness missing here runs at its own default.
+    #[must_use]
+    pub const fn efforts(&self) -> &BTreeMap<HarnessId, EvalEffort> {
+        &self.efforts
+    }
+
+    /// The effort `harness` runs at, when one was chosen.
+    #[must_use]
+    pub fn effort_for(&self, harness: HarnessId) -> Option<&EvalEffort> {
+        self.efforts.get(&harness)
+    }
+
     /// The model Claude Code drafts cases and judges task results on.
     #[must_use]
     pub const fn drafting_model(&self) -> &EvalModel {
@@ -216,9 +242,17 @@ impl EvalSetup {
 
     fn to_file(&self) -> String {
         use std::fmt::Write as _;
-        let mut text = String::from("version=1");
+        // Version 2 adds effort lines; a setup without efforts stays version 1, as before.
+        let mut text = String::from(if self.efforts.is_empty() {
+            "version=1"
+        } else {
+            "version=2"
+        });
         for (harness, model) in &self.harnesses {
             let _ = write!(text, "\nmodel.{}={model}", harness.wire_value());
+        }
+        for (harness, effort) in &self.efforts {
+            let _ = write!(text, "\neffort.{}={effort}", harness.wire_value());
         }
         let _ = write!(
             text,
@@ -236,6 +270,7 @@ impl EvalSetup {
     fn parse(value: &str) -> Option<Self> {
         let mut fields = BTreeMap::new();
         let mut harnesses = BTreeMap::new();
+        let mut efforts = BTreeMap::new();
         for line in value.lines().filter(|line| !line.is_empty()) {
             let (key, value) = line.split_once('=')?;
             if let Some(harness) = key.strip_prefix("model.") {
@@ -244,11 +279,25 @@ impl EvalSetup {
                 if model.as_str() != value || harnesses.insert(harness, model).is_some() {
                     return None;
                 }
+            } else if let Some(harness) = key.strip_prefix("effort.") {
+                let harness = HarnessId::built_in(harness)?;
+                let effort = EvalEffort::new(value).ok()?;
+                if efforts.insert(harness, effort).is_some() {
+                    return None;
+                }
             } else if fields.insert(key, value).is_some() {
                 return None;
             }
         }
-        if fields.len() != 4 || fields.get("version").copied() != Some("1") {
+        let version = fields.get("version").copied();
+        let readable = match version {
+            Some("1") => efforts.is_empty(),
+            Some("2") => efforts
+                .keys()
+                .all(|harness| harnesses.contains_key(harness)),
+            _ => false,
+        };
+        if fields.len() != 4 || !readable {
             return None;
         }
         let drafting_model = EvalModel::new(fields.get("drafting_model")?).ok()?;
@@ -260,6 +309,7 @@ impl EvalSetup {
         Some(
             Self::new(harnesses, drafting_model)
                 .ok()?
+                .with_efforts(efforts)
                 .with_trials_at_once(trials_at_once)
                 .with_run_token_budget(run_token_budget),
         )
@@ -339,6 +389,31 @@ mod tests {
         Ok(())
     }
 
+    /// A setup with efforts saves them as version 2; a version 1 file (no efforts) still loads.
+    #[test]
+    fn efforts_round_trip_and_a_version_1_file_still_loads() -> io::Result<()> {
+        let temporary = tempdir()?;
+        let path = temporary.path().join("eval-setup");
+        fs::write(
+            &path,
+            "version=1\nmodel.claude-code=sonnet\ndrafting_model=haiku\ntrials_at_once=1\nrun_tokens=\n",
+        )?;
+        let old = load_eval_setup_from(&path).unwrap_or_else(|| panic!("a version 1 file loads"));
+        assert!(old.efforts().is_empty());
+        let high = EvalEffort::new("high").unwrap_or_else(|error| panic!("{error}"));
+        let setup = both().with_efforts(BTreeMap::from([
+            (HarnessId::Codex, high.clone()),
+            (HarnessId::Cursor, high.clone()),
+        ]));
+        assert_eq!(setup.effort_for(HarnessId::Codex), Some(&high));
+        assert_eq!(setup.effort_for(HarnessId::Cursor), None, "not chosen");
+        save_eval_setup_to(&path, &setup)?;
+        let saved = fs::read_to_string(&path)?;
+        assert!(saved.starts_with("version=2\n") && saved.contains("\neffort.codex=high"));
+        assert_eq!(load_eval_setup_from(&path), Some(setup));
+        Ok(())
+    }
+
     /// A damaged file is "not set up": evals never start on choices it can't read.
     #[test]
     fn a_damaged_setup_file_reads_as_not_set_up() -> io::Result<()> {
@@ -349,7 +424,16 @@ mod tests {
         let too_long = "m".repeat(MAX_MODEL_BYTES + 1);
         for damaged in [
             "sonnet\n".to_owned(),
-            saved.replace("version=1", "version=2"),
+            saved.replace("version=1", "version=3"),
+            format!("{saved}effort.codex=high\n"),
+            format!(
+                "{}effort.cursor=high\n",
+                saved.replace("version=1", "version=2")
+            ),
+            format!(
+                "{}effort.codex=Very High\n",
+                saved.replace("version=1", "version=2")
+            ),
             saved
                 .replace("model.codex=gpt-5-codex\n", "")
                 .replace("model.claude-code=sonnet\n", ""),

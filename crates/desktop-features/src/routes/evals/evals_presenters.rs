@@ -31,6 +31,7 @@ use engine::eval_summary::{Comparison, Rating, SummaryStatus};
 use gpui::SharedString;
 use runtime::evals::{EvalRunFailure, EvalRunFailureKind, EvalRunFinished, SkippedHarness};
 
+use super::model_picker::{ModelCatalogs, with_effort};
 use super::run_popover::{
     self, RunChoices, RunSetup, model_refused, more_where_results_disagree, up_to_date,
 };
@@ -43,9 +44,6 @@ use std::rc::Rc;
 use std::time::Duration;
 
 pub(super) const PAGE_TITLE: &str = "Evals";
-pub(super) const NO_LIBRARY_TITLE: &str = "Choose a Library";
-pub(super) const NO_LIBRARY_DESCRIPTION: &str = "Evals score the skills in your Library.";
-pub(super) const CHOOSE_LIBRARY: &str = "Choose Library";
 pub(super) const EMPTY_TITLE: &str = "No skills have evals yet";
 /// No skill at all to add an eval to.
 pub(super) const EMPTY_DESCRIPTION: &str =
@@ -923,10 +921,14 @@ const fn change_word(change: CaseChange) -> Option<&'static str> {
     }
 }
 
-/// Where and on what the latest run ran, with its age: "Ran on Claude Code 2.1.330 · haiku, 3
-/// minutes ago.". When the result's label already names the harness and model, only the age:
-/// "Ran 3 minutes ago.".
-pub(super) fn ran_on(card: &EvalSkillCard, now_ms: i64) -> Option<String> {
+/// Where and on what the latest run ran, with its age: "Ran on Claude Code 2.1.330 · Haiku 5.5
+/// · High, 3 minutes ago.", each model named as `catalogs` name it. When the result's label
+/// already names the harness and model, only the age: "Ran 3 minutes ago.".
+pub(super) fn ran_on(
+    card: &EvalSkillCard,
+    now_ms: i64,
+    catalogs: &ModelCatalogs,
+) -> Option<String> {
     let ran_at = card.ran_at_ms?;
     let age = ago(ran_at, now_ms, AgoStyle::Words);
     if result_label(card).is_some() {
@@ -940,7 +942,7 @@ pub(super) fn ran_on(card: &EvalSkillCard, now_ms: i64) -> Option<String> {
                 "{} {} · {}",
                 display_name(ran.harness),
                 ran.version,
-                ran.model
+                with_effort(catalogs.name(ran.harness, &ran.model), ran.effort.as_ref())
             )
         })
         .collect::<Vec<_>>()
@@ -1013,10 +1015,16 @@ pub(super) fn estimate(
         .harnesses
         .iter()
         .map(|harness| {
-            planned.models.get(harness).map_or_else(
-                || display_name(*harness).to_owned(),
-                |model| format!("{} ({model})", display_name(*harness)),
-            )
+            let name = display_name(*harness);
+            planned
+                .models
+                .get(harness)
+                .and_then(|choice| {
+                    setup
+                        .catalogs
+                        .choice(*harness, choice.model.as_deref(), choice.effort.as_ref())
+                })
+                .map_or_else(|| name.to_owned(), |choice| format!("{name} ({choice})"))
         })
         .collect::<Vec<_>>()
         .join(" and ");
@@ -1041,7 +1049,8 @@ pub(super) fn estimate(
     if let Some(basis) = &estimate.basis {
         lines.push(FooterLine::whole(format!(
             "No trials on {} yet: estimated from {}.",
-            basis.model, basis.from
+            setup.catalogs.name(basis.harness, &basis.model),
+            setup.catalogs.name(basis.harness, &basis.from)
         )));
     }
     lines
@@ -1946,7 +1955,12 @@ pub(super) fn automatic_run_ask(
     } else {
         format!("the cases {version} passed every time")
     };
-    let models = runtime::evals::run_models(&card.models, &setup.harnesses(), &setup.models);
+    let models = runtime::evals::chosen_models(&runtime::evals::run_models(
+        &card.models,
+        &setup.harnesses(),
+        &setup.models,
+        &BTreeMap::new(),
+    ));
     let on = models
         .iter()
         .map(|(harness, model)| format!("{}, {model}", display_name(*harness)))
@@ -2482,7 +2496,7 @@ fn footer(
     stats: &TrialStats,
 ) -> Vec<FooterLine> {
     let mut lines = Vec::new();
-    if let Some(ran) = ran_on(card, now_ms) {
+    if let Some(ran) = ran_on(card, now_ms, &setup.catalogs) {
         lines.push(FooterLine::whole(format!("{ran} {TRANSCRIPTS_NOTE}")));
     }
     if let Some((actor, tokens)) = &card.started_by_agent {
@@ -2703,7 +2717,7 @@ pub(super) mod tests {
                     )
                 })
                 .collect(),
-            parallelism: engine::eval_estimate::Parallelism::ONE_PER_HARNESS,
+            ..RunSetup::default()
         }
     }
 
@@ -2809,6 +2823,7 @@ pub(super) mod tests {
             }],
             history: vec![(5, 97), (6, 86)],
             ran_on: vec![EvalRanOn {
+                effort: None,
                 harness: HarnessId::ClaudeCode,
                 version: "2.1.330".to_owned(),
                 model: "haiku".to_owned(),
@@ -3084,6 +3099,7 @@ pub(super) mod tests {
             "See trials of asks for a haiku"
         );
         card.ran_on.push(EvalRanOn {
+            effort: None,
             harness: HarnessId::Codex,
             version: "0.140.0".to_owned(),
             model: "gpt".to_owned(),
@@ -3273,6 +3289,7 @@ pub(super) mod tests {
         other.summary.comparison = Comparison::NotComparable(NotComparable::OtherModel);
         other.ran_on[0].model = "opus".to_owned();
         other.previous_ran_on = vec![EvalRanOn {
+            effort: None,
             harness: HarnessId::ClaudeCode,
             version: "2.1.330".to_owned(),
             model: "sonnet".to_owned(),
@@ -3422,13 +3439,13 @@ pub(super) mod tests {
             Some("v6 · Claude Code, haiku")
         );
         assert_eq!(
-            ran_on(&first, 3 * 60_000).as_deref(),
+            ran_on(&first, 3 * 60_000, &ModelCatalogs::default()).as_deref(),
             Some("Ran 3 minutes ago.")
         );
         let mut unscored = first.clone();
         unscored.summary.scored = None;
         assert_eq!(
-            ran_on(&unscored, 3 * 60_000).as_deref(),
+            ran_on(&unscored, 3 * 60_000, &ModelCatalogs::default()).as_deref(),
             Some("Ran on Claude Code 2.1.330 · haiku, 3 minutes ago."),
             "with no label to name them, the footer does"
         );

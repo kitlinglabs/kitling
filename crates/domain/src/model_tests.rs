@@ -262,6 +262,7 @@ fn authored_preconditions_ignore_metadata_but_not_authored_changes()
             status: SourceStatus::InSync,
             ownership: crate::resource::SourceOwnership::Uncommitted,
             approved_digest: None,
+            observed_digest: None,
         }];
         fields.origin = ResourceOrigin::Created;
         fields.updated_at = "2026-08-09T00:00:00.000Z".into();
@@ -450,6 +451,7 @@ fn resources_reject_misplaced_instruction_config_and_duplicate_source_ids() {
         status: SourceStatus::InSync,
         ownership: crate::resource::SourceOwnership::Uncommitted,
         approved_digest: None,
+        observed_digest: None,
     };
     let mut fields = resource().into_fields();
     fields.sources = vec![source.clone(), source];
@@ -613,6 +615,7 @@ fn source_statuses_and_timestamp_change_in_one_transition() {
             status: SourceStatus::InSync,
             ownership: crate::resource::SourceOwnership::Uncommitted,
             approved_digest: None,
+            observed_digest: None,
         },
         NativeSourceRef {
             id: "source-2".into(),
@@ -627,6 +630,7 @@ fn source_statuses_and_timestamp_change_in_one_transition() {
             status: SourceStatus::InSync,
             ownership: crate::resource::SourceOwnership::Uncommitted,
             approved_digest: None,
+            observed_digest: None,
         },
     ];
     let resource = Resource::try_from_fields(fields)
