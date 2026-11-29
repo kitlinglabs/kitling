@@ -95,6 +95,7 @@ fn overview_of(cards: Vec<EvalSkillCard>) -> EvalOverview {
         skills: cards,
         untested: Vec::new(),
         trial_stats: engine::eval_estimate::TrialStats::default(),
+        context: engine::eval_reuse::RunContext::default(),
     }
 }
 
@@ -516,14 +517,17 @@ impl desktop_app::eval_runs::EvalLibrary for StartRecorder {
     }
 }
 
-/// A stopped run shows how far it got, and Finish run starts exactly the trials it is missing.
-#[gpui::test]
-fn finish_run_starts_exactly_the_missing_trials(cx: &mut gpui::TestAppContext) {
-    use crate::routes::evals::evals_presenters::tests::{stopped, stopped_cells};
-    use domain::eval_run::EvalRunStatus;
-    use engine::eval_run::RunCells;
-
+/// A view following runs that `library` starts (and records), showing `overview`.
+fn recording_view(
+    overview: EvalOverview,
+    cx: &mut gpui::TestAppContext,
+) -> (
+    Entity<EvalsView>,
+    Rc<std::cell::RefCell<Vec<engine::eval_checks::EvalRunStart>>>,
+    &mut VisualTestContext,
+) {
     let (shell, cx) = shell_window(cx);
+    cx.update(|_, cx| cx.bind_keys(crate::keymap::app_key_bindings()));
     set_up(cx);
     let view = show_evals(&shell, cx);
     let started = Rc::new(std::cell::RefCell::new(Vec::new()));
@@ -532,13 +536,32 @@ fn finish_run_starts_exactly_the_missing_trials(cx: &mut gpui::TestAppContext) {
     view.update(cx, |view, cx| {
         let runs = cx.new(|cx| EvalRuns::new(library, cx));
         view.follow_runs(runs, cx);
-        view.show_overview_for_test(
-            overview_of(vec![stopped(EvalRunStatus::Interrupted)]),
-            0,
-            cx,
-        );
+        view.show_overview_for_test(overview, 0, cx);
     });
     settle(cx);
+    (view, started, cx)
+}
+
+fn click(id: &'static str, cx: &mut VisualTestContext) {
+    let node = cx.update(|window, _| rendered_node(window, id));
+    cx.simulate_click(node.bounds().center(), gpui::Modifiers::none());
+    settle(cx);
+}
+
+fn popover_open(view: &Entity<EvalsView>, cx: &VisualTestContext) -> bool {
+    view.read_with(cx, |view, _| view.run_popover.is_some())
+}
+
+/// A stopped run shows how far it got, and Finish run opens the popover set to exactly the
+/// trials it is missing.
+#[gpui::test]
+fn finish_run_starts_exactly_the_missing_trials(cx: &mut gpui::TestAppContext) {
+    use crate::routes::evals::evals_presenters::tests::{stopped, stopped_cells};
+    use domain::eval_run::EvalRunStatus;
+    use engine::eval_run::RunCells;
+
+    let (_view, started, cx) =
+        recording_view(overview_of(vec![stopped(EvalRunStatus::Interrupted)]), cx);
     let finish = cx.update(|window, _| {
         assert_eq!(
             rendered_node(window, "evals-run-stopped-line").label(),
@@ -551,8 +574,22 @@ fn finish_run_starts_exactly_the_missing_trials(cx: &mut gpui::TestAppContext) {
         rendered_node(window, "evals-finish-run")
     });
     assert_eq!(finish.label(), Some("Finish run · 6 trials"));
-    cx.simulate_click(finish.bounds().center(), gpui::Modifiers::none());
-    settle(cx);
+    click("evals-finish-run", cx);
+    assert!(
+        started.borrow().is_empty(),
+        "the popover opens; nothing starts yet"
+    );
+    cx.update(|window, _| {
+        assert_eq!(
+            rendered_node(window, "evals-run-popover-finishing").label(),
+            Some("The 6 trials the stopped run is missing.")
+        );
+        assert_eq!(
+            rendered_node(window, "evals-run-popover-start").label(),
+            Some("Run 6 trials")
+        );
+    });
+    click("evals-run-popover-start", cx);
     let started = started.borrow();
     assert_eq!(started.len(), 1, "one run starts");
     assert_eq!(
@@ -562,5 +599,87 @@ fn finish_run_starts_exactly_the_missing_trials(cx: &mut gpui::TestAppContext) {
     assert_eq!(
         Some(&started[0]),
         engine::eval_checks::finish_run(&stopped(EvalRunStatus::Interrupted)).as_ref()
+    );
+}
+
+/// Run eval and ⌘R open the Run popover with focus in it; Cancel and Esc close it; none of
+/// them starts a run. Options with no cases aren't offered.
+#[gpui::test]
+fn run_eval_opens_the_popover_and_starts_nothing_alone(cx: &mut gpui::TestAppContext) {
+    let tested = card(summary(Some(86), None, Vec::new()), true);
+    let (view, started, cx) = recording_view(overview_of(vec![tested]), cx);
+    click("evals-run", cx);
+    assert!(popover_open(&view, cx));
+    cx.update(|window, _| {
+        assert_eq!(
+            rendered_node(window, "evals-run-popover-title").label(),
+            Some("Run eval on v6")
+        );
+        assert_eq!(
+            rendered_node(window, "evals-run-popover-start").label(),
+            Some("Run 12 trials")
+        );
+        assert!(
+            gpui_base::test_support::find(
+                window,
+                &[],
+                &("evals-run-popover-cases-option", 1usize).into()
+            )
+            .is_none(),
+            "no case failed or changed: only All is offered"
+        );
+    });
+    click("evals-run-popover-cancel", cx);
+    assert!(!popover_open(&view, cx));
+
+    view.update_in(cx, |view, window, cx| {
+        window.focus(&view.focus, cx);
+    });
+    cx.simulate_keystrokes("cmd-r");
+    settle(cx);
+    assert!(popover_open(&view, cx), "⌘R opens it too");
+    cx.simulate_keystrokes("escape");
+    settle(cx);
+    assert!(!popover_open(&view, cx), "Esc closes it");
+    assert!(started.borrow().is_empty(), "nothing started");
+}
+
+/// Run N trials (or Return) starts what the popover says: the depth, cases, harnesses and
+/// this run's model.
+#[gpui::test]
+fn run_n_trials_starts_the_chosen_run(cx: &mut gpui::TestAppContext) {
+    use crate::routes::evals::run_popover::{CaseChoice, Depth};
+    let mut tested = card(summary(Some(86), None, Vec::new()), true);
+    tested.failed_cases = vec![case_id("task-1")];
+    let (view, started, cx) = recording_view(overview_of(vec![tested]), cx);
+    click("evals-run", cx);
+    view.update(cx, |view, cx| {
+        view.change_run_choices(
+            |choices| {
+                choices.depth = Depth::QuickCheck;
+                choices.cases = CaseChoice::Failed;
+                choices.harnesses[0].model = Some("opus".to_owned());
+            },
+            cx,
+        );
+    });
+    settle(cx);
+    cx.update(|window, _| {
+        assert_eq!(
+            rendered_node(window, "evals-run-popover-start").label(),
+            Some("Run 1 trial")
+        );
+    });
+    cx.simulate_keystrokes("enter");
+    settle(cx);
+    assert!(!popover_open(&view, cx));
+    let started = started.borrow();
+    assert_eq!(started.len(), 1, "Return starts the run");
+    assert_eq!(started[0].depth, engine::eval_run::RunDepth::QuickCheck);
+    assert_eq!(started[0].cases, [case_id("task-1")]);
+    assert_eq!(started[0].harnesses, [HarnessId::ClaudeCode]);
+    assert_eq!(
+        started[0].models.model_for(HarnessId::ClaudeCode),
+        Some("opus")
     );
 }

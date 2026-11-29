@@ -420,7 +420,6 @@ fn cost_change(input: &SummaryInput, runs: &[&HarnessRun], now: u32, before: u32
 mod tests {
     use super::*;
     use crate::eval_scoring::QualityCheck;
-    use domain::eval_suite::SuiteDigest;
 
     fn quality(passed: usize) -> Vec<QualityResult> {
         QualityCheck::ALL
@@ -433,13 +432,12 @@ mod tests {
             .collect()
     }
 
+    /// A key on model `letter`: keys of two letters can't be compared.
     fn key(letter: char) -> ComparisonKey {
         ComparisonKey {
             harness: HarnessId::ClaudeCode,
-            model: "haiku".to_owned(),
+            model: format!("model-{letter}"),
             harness_version: "2.1.330".to_owned(),
-            suite_digest: SuiteDigest::try_new(format!("sha256:{}", letter.to_string().repeat(64)))
-                .unwrap_or_else(|error| panic!("{error:?}: valid")),
         }
     }
 
@@ -532,7 +530,7 @@ mod tests {
     }
 
     #[test]
-    fn other_tests_are_not_compared() {
+    fn results_on_another_model_are_not_compared() {
         let summary = summarize(&input(vec![HarnessRun {
             key: key('b'),
             current: arm(&[("a", 0, 8)]),
@@ -541,7 +539,7 @@ mod tests {
         }]));
         assert_eq!(
             summary.comparison,
-            Comparison::NotComparable(NotComparable::OtherTests)
+            Comparison::NotComparable(NotComparable::OtherModel)
         );
         assert_eq!(summary.status(), SummaryStatus::OlderTests);
         assert_eq!(summary.cases[0].change, CaseChange::NoBaseline);

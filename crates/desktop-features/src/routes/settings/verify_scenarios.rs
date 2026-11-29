@@ -1,6 +1,7 @@
 //! Verify scenarios for the Settings route (docs/agent-verification.md). The sandbox has no AI
 //! harness installed and no account signed in.
 
+use crate::routes::evals::eval_setup::NEW_EVALS_RUN_ON;
 use crate::routes::library::library_session_controller::one_click::UNDO_REPLACE;
 use crate::routes::paged_query_collection::TRY_AGAIN;
 use crate::routes::settings::agent_setup_view::SHOW_SETUP_COMMAND;
@@ -8,6 +9,7 @@ use crate::routes::settings::agents_settings::{
     AGENT_EVALS_LABEL, AGENT_TRANSCRIPTS_LABEL, CLI_NOT_INCLUDED, DOLLARS_PER_DAY, DOLLARS_PER_RUN,
     KITLING_SKILL_LABEL, TOKENS_PER_DAY, TOKENS_PER_RUN, TOKENS_PROBLEM,
 };
+use crate::routes::settings::evals_settings;
 use crate::routes::settings::harnesses_view::NONE_FOUND_NOTE;
 use crate::verify::scenario::{LIBRARY_FIXTURE, LibraryFileSeed, Scenario, ScenarioRoute, Seed};
 use desktop_app::verify_faults::{FaultAnswer, ReadFault};
@@ -345,6 +347,31 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
                 Query::role(RoleName::Native(gpui::Role::Status))
                     .named("Used today: 1.2M of 10M tokens"),
             )),
+        // Settings › Evals (E13): what new evals run on (the seeded setup: Claude Code on
+        // haiku, Codex unticked with no model menu), drafting and judging, and Runs.
+        page("evals", "Evals")?
+            .expect(Expectation::Present(heading(NEW_EVALS_RUN_ON)))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Checkbox).named("Claude Code"),
+            ))
+            .expect(Expectation::Present(button("Model for Claude Code")))
+            .expect(Expectation::Absent(button("Model for Codex")))
+            .expect(Expectation::Present(heading("Drafting and judging")))
+            .expect(Expectation::Present(heading(evals_settings::RUNS)))
+            .expect(Expectation::Present(button(evals_settings::TRIALS_AT_ONCE)))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Textbox).named(evals_settings::TOKEN_BUDGET),
+            )),
+        // A token budget that doesn't read says why under its row and isn't saved.
+        page("evals-budget-invalid", "Evals")?
+            .act(Act::Type {
+                target: Query::role(RoleName::Textbox).named(evals_settings::TOKEN_BUDGET),
+                text: "lots".to_owned(),
+            })
+            .act(Act::keys("enter"))
+            .expect(Expectation::Present(Query::name(
+                evals_settings::BUDGET_PROBLEM,
+            ))),
         // A budget that isn't a number says why under its row and isn't saved.
         page("agents-budget-invalid", "Agent access")?
             .act(Act::Click(

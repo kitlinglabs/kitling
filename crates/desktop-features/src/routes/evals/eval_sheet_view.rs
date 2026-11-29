@@ -6,8 +6,9 @@
 //! reports each edit there, and runs the read, the draft and the save. Drafting is the app's
 //! (`desktop_app::eval_drafts`), so tests and the verify sandbox never start Claude Code.
 
+use super::eval_setup::SetupProblem;
 use super::eval_sheet::{
-    self as copy, CaseTab, PassesWhen, SheetCase, SheetModel, SheetPhase, SheetProblem,
+    self as copy, CaseTab, PassesWhen, SheetCase, SheetModel, SheetModels, SheetPhase, SheetProblem,
 };
 use super::evals_presenters::change_failed;
 use crate::routes::library::library_session_controller::LibrarySessionController;
@@ -16,11 +17,13 @@ use desktop_app::eval_drafts::{DraftCancel, DraftResult, EvalDrafts};
 use desktop_app::supervisor::{LibraryRequestHandle, SupervisorRequestError};
 use desktop_ui::primitives::button::{ButtonRole, button as app_button, icon_button};
 use desktop_ui::primitives::status::{busy_line, muted_line};
-use domain::eval_suite::EvalSuite;
+use domain::eval_suite::{EvalSuite, ModelPins};
 use domain::eval_suite_reader::{
-    DraftCase, SuiteFile, SuiteReadError, read_suite, suite_files, with_models,
+    DraftCase, SuiteFile, SuiteReadError, read_suite, set_models, suite_files,
 };
+use domain::harness::HarnessId;
 use domain::identifiers::{ResourceId, RevisionId};
+use engine::eval_estimate::TrialStats;
 use engine::eval_records::EvalRevision;
 use engine::mutations::LibraryMutation;
 use gpui::{
@@ -32,13 +35,14 @@ use gpui_component::{
     ActiveTheme as _, Disableable as _, IconName, Sizable as _,
     alert::Alert,
     button::ButtonVariants as _,
+    checkbox::Checkbox,
     h_flex,
     input::{Input, InputEvent, InputState},
     tab::{Tab, TabBar},
     v_flex,
 };
+use runtime::harness_catalog::display_name;
 use runtime::outcomes::LibraryMutationUpdate;
-use runtime::preferences::eval_setup::EvalSetup;
 use std::collections::BTreeMap;
 
 /// The sheet's width; a narrow window shrinks it.
@@ -101,22 +105,13 @@ fn suite_inputs(files: &[(String, Vec<u8>)]) -> Vec<SuiteFile<'_>> {
 }
 
 /// The files Save writes: the head's `evals/` folder with `drafts` as its cases, and
-/// `evals/config.toml` naming Set up evals' model for each harness `setup` runs in that the
-/// eval names none for, so every saved eval names its models.
+/// `evals/config.toml` naming exactly `models`, so every saved eval names its models.
 pub(super) fn saved_files(
     files: &[(String, Vec<u8>)],
     drafts: &[DraftCase],
-    setup: Option<&EvalSetup>,
+    models: &BTreeMap<HarnessId, String>,
 ) -> Result<Vec<(String, Vec<u8>)>, SuiteReadError> {
-    let written = suite_files(&suite_inputs(files), drafts)?;
-    let models = setup.map_or_else(BTreeMap::new, |setup| {
-        setup
-            .models()
-            .iter()
-            .map(|(harness, model)| (*harness, model.as_str().to_owned()))
-            .collect()
-    });
-    with_models(written, &models)
+    set_models(suite_files(&suite_inputs(files), drafts)?, models)
 }
 
 /// What the sheet tells the Evals page.
@@ -150,16 +145,22 @@ pub(crate) struct EvalSheet {
     draft: Option<DraftCancel>,
     task: Option<Task<()>>,
     focus: FocusHandle,
+    /// Earlier trials, for the footer's quick-check estimate.
+    stats: TrialStats,
+    /// The model editor's field per harness row, made when it opens.
+    model_fields: Vec<(HarnessId, Entity<InputState>, Subscription)>,
 }
 
 impl EventEmitter<EvalSheetEvent> for EvalSheet {}
 
 impl EvalSheet {
-    /// The sheet for `target`; it starts reading the skill's head at once.
+    /// The sheet for `target`; it starts reading the skill's head at once. `stats` are the
+    /// earlier trials its quick-check estimate is measured from.
     pub(super) fn new(
         target: SheetTarget,
         library: Entity<LibrarySessionController>,
         request_handle: Option<LibraryRequestHandle>,
+        stats: TrialStats,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -173,6 +174,8 @@ impl EvalSheet {
             draft: None,
             task: None,
             focus: cx.focus_handle(),
+            stats,
+            model_fields: Vec::new(),
         };
         sheet.read(window, cx);
         sheet
@@ -214,6 +217,17 @@ impl EvalSheet {
             ),
             Err(reason) => self.model.read(Err(reason.clone())),
         };
+        let pins = match &source {
+            Ok(SheetSource {
+                suite: Ok(Some(suite)),
+                ..
+            }) => suite.pins().clone(),
+            _ => ModelPins::default(),
+        };
+        let setup = desktop_app::preference_writer::current_eval_setup(cx).0;
+        let setup_models = setup.as_ref().map(|setup| setup.models().clone());
+        self.model.models = SheetModels::new(&setup_models.unwrap_or_default(), &pins);
+        self.model_fields.clear();
         self.source = source.ok();
         self.rebuild_fields(window, cx);
         if draft {
@@ -381,20 +395,35 @@ impl EvalSheet {
         self.model.phase != SheetPhase::Saving
     }
 
-    /// Save: writes the cases into the head's `evals/` folder as a new version.
+    /// The files Save would write now: the cases and this eval's models.
+    pub(super) fn files_to_save(&self) -> Option<Result<Vec<(String, Vec<u8>)>, String>> {
+        let source = self.source.as_ref()?;
+        let models = match self.model.models.chosen() {
+            Ok(models) => models,
+            Err(problems) => {
+                return Some(Err(problems
+                    .first()
+                    .map(SetupProblem::message)
+                    .unwrap_or_default()));
+            }
+        };
+        Some(
+            saved_files(&source.files, &self.model.cases.drafts(), &models)
+                .map_err(|error| error.to_string()),
+        )
+    }
+
+    /// Save: writes the cases, and the eval's models into `evals/config.toml`, into the head's
+    /// `evals/` folder as a new version.
     pub(super) fn save(&mut self, cx: &mut Context<Self>) {
         if !self.model.can_save() {
             return;
         }
-        let Some(source) = &self.source else {
-            return;
-        };
-        let setup = desktop_app::preference_writer::current_eval_setup(cx).0;
-        let files = match saved_files(&source.files, &self.model.cases.drafts(), setup.as_ref()) {
-            Ok(files) => files,
-            Err(error) => {
-                self.model
-                    .save_failed(copy::save_failed(&error.to_string()));
+        let files = match self.files_to_save() {
+            None => return,
+            Some(Ok(files)) => files,
+            Some(Err(error)) => {
+                self.model.save_failed(copy::save_failed(&error));
                 cx.notify();
                 return;
             }
@@ -442,14 +471,224 @@ impl EvalSheet {
 }
 
 impl EvalSheet {
-    /// The footer, pinned under the cases: what Save makes, Cancel, and Save.
+    /// Change: opens the model editor with one field per harness row, focusing the first.
+    pub(super) fn open_models(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.model.models.editing = true;
+        if self.model_fields.is_empty() {
+            let rows = self.model.models.rows.clone();
+            for row in rows {
+                let harness = row.harness;
+                let field = cx.new(|cx| {
+                    InputState::new(window, cx)
+                        .placeholder(super::eval_setup::OTHER_MODEL_PLACEHOLDER)
+                        .default_value(row.model.clone())
+                });
+                let changed = cx.subscribe(&field, move |sheet, field, event, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        let typed = field.read(cx).value().to_string();
+                        sheet.model.models.set_model(harness, &typed);
+                        cx.notify();
+                    }
+                });
+                self.model_fields.push((harness, field, changed));
+            }
+        }
+        if let Some((_, field, _)) = self.model_fields.first() {
+            field.update(cx, |field, cx| field.focus(window, cx));
+        }
+        cx.notify();
+    }
+
+    /// Done: closes the model editor, keeping its choices for Save.
+    pub(super) fn close_models(&mut self, cx: &mut Context<Self>) {
+        self.model.models.editing = false;
+        cx.notify();
+    }
+
+    /// Ticks or unticks `harness` in the model editor.
+    pub(super) fn toggle_model(
+        &mut self,
+        harness: HarnessId,
+        ticked: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.model.models.toggle(harness, ticked);
+        cx.notify();
+    }
+
+    /// The footer's estimate line and Change.
+    fn render_runs_on(sheet: &Entity<Self>, cx: &App) -> Option<AnyElement> {
+        let this = sheet.read(cx);
+        let shapes = this.model.cases.shapes(
+            this.source
+                .as_ref()
+                .and_then(|source| source.suite.as_ref().ok()?.as_ref()),
+        );
+        let line = this
+            .model
+            .models
+            .footer_line(&shapes, &this.stats, &this.target.resource_id)?;
+        let open = sheet.clone();
+        Some(
+            h_flex()
+                .w_full()
+                .gap_2()
+                .items_center()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(muted_line("eval-sheet-runs-on", line, cx)),
+                )
+                .when(!this.model.models.editing, |this| {
+                    this.child(
+                        app_button("eval-sheet-change-models", ButtonRole::Neutral)
+                            .label(copy::CHANGE_MODELS)
+                            .accessibility_label(copy::CHANGE_MODELS_LABEL)
+                            .ghost()
+                            .small()
+                            .on_click(move |_, window, cx| {
+                                open.update(cx, |sheet, cx| sheet.open_models(window, cx));
+                            }),
+                    )
+                })
+                .into_any_element(),
+        )
+    }
+
+    /// The model editor: one row per harness (tick, name, model field), the problems that stop
+    /// Save, and Done.
+    fn render_models(sheet: &Entity<Self>, cx: &App) -> Option<AnyElement> {
+        let this = sheet.read(cx);
+        if !this.model.models.editing {
+            return None;
+        }
+        let problems = this.model.models.chosen().err().unwrap_or_default();
+        let rows = this.model.models.rows.iter().map(|row| {
+            let harness = row.harness;
+            let toggle = sheet.clone();
+            let field = this
+                .model_fields
+                .iter()
+                .find(|(field_harness, ..)| *field_harness == harness)
+                .map(|(_, field, _)| field.clone());
+            let problem = problems
+                .iter()
+                .find(|problem| {
+                    problem.slot() == Some(super::eval_setup::ModelSlot::Harness(harness))
+                })
+                .map(SetupProblem::message);
+            v_flex()
+                .gap_1()
+                .child(
+                    h_flex()
+                        .id(SharedString::from(format!(
+                            "eval-sheet-model-{}",
+                            harness.wire_value()
+                        )))
+                        .test_support()
+                        .role(Role::Group)
+                        .aria_label(display_name(harness))
+                        .gap_3()
+                        .items_center()
+                        .child(
+                            Checkbox::new(SharedString::from(format!(
+                                "eval-sheet-model-tick-{}",
+                                harness.wire_value()
+                            )))
+                            .accessibility_label(display_name(harness))
+                            .checked(row.ticked)
+                            .on_click(move |ticked, _, cx| {
+                                let ticked = *ticked;
+                                toggle.update(cx, |sheet, cx| {
+                                    sheet.toggle_model(harness, ticked, cx);
+                                });
+                            }),
+                        )
+                        .child(div().flex_1().min_w_0().child(display_name(harness)))
+                        .when_some(field.filter(|_| row.ticked), |this, field| {
+                            this.child(
+                                div().w(gpui::px(200.)).child(
+                                    Input::new(&field)
+                                        .small()
+                                        .aria_label(copy::sheet_model_label(harness)),
+                                ),
+                            )
+                        }),
+                )
+                .when_some(problem.filter(|_| row.ticked), |this, message| {
+                    this.child(desktop_ui::primitives::status::status_line(
+                        SharedString::from(format!(
+                            "eval-sheet-model-problem-{}",
+                            harness.wire_value()
+                        )),
+                        message,
+                        desktop_ui::primitives::status::Tone::Error,
+                        IconName::TriangleAlert,
+                        cx,
+                    ))
+                })
+        });
+        let no_harness = problems
+            .iter()
+            .find(|problem| problem.slot().is_none())
+            .map(SetupProblem::message);
+        let done = sheet.clone();
+        Some(
+            v_flex()
+                .id("eval-sheet-models")
+                .test_support()
+                .role(Role::Group)
+                .aria_label(copy::MODELS_TITLE)
+                .w_full()
+                .gap_2()
+                .p_3()
+                .rounded(cx.theme().radius)
+                .border_1()
+                .border_color(cx.theme().border)
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(copy::MODELS_TITLE),
+                )
+                .child(muted_line(
+                    "eval-sheet-models-detail",
+                    copy::MODELS_DETAIL,
+                    cx,
+                ))
+                .children(rows)
+                .when_some(no_harness, |this, message| {
+                    this.child(desktop_ui::primitives::status::status_line(
+                        "eval-sheet-models-problem",
+                        message,
+                        desktop_ui::primitives::status::Tone::Error,
+                        IconName::TriangleAlert,
+                        cx,
+                    ))
+                })
+                .child(
+                    h_flex().justify_end().child(
+                        app_button("eval-sheet-models-done", ButtonRole::Neutral)
+                            .label(copy::MODELS_DONE)
+                            .small()
+                            .on_click(move |_, _, cx| done.update(cx, Self::close_models)),
+                    ),
+                )
+                .into_any_element(),
+        )
+    }
+}
+
+impl EvalSheet {
+    /// The footer, pinned under the cases: the quick check's estimate with Change (and the
+    /// model editor it opens), what Save makes, Cancel, and Save.
     pub(super) fn footer(sheet: &Entity<Self>, cx: &App) -> AnyElement {
         let model = &sheet.read(cx).model;
         let saving = model.phase == SheetPhase::Saving;
         let shows_cases = model.shows_cases();
         let save = sheet.clone();
-        h_flex()
-            .id("eval-sheet-footer")
+        let buttons = h_flex()
             .w_full()
             .gap_2()
             .items_center()
@@ -480,7 +719,16 @@ impl EvalSheet {
                         .disabled(!model.can_save())
                         .on_click(move |_, _, cx| save.update(cx, Self::save)),
                 )
+            });
+        v_flex()
+            .id("eval-sheet-footer")
+            .w_full()
+            .gap_3()
+            .when(shows_cases, |this| {
+                this.children(Self::render_runs_on(sheet, cx))
+                    .children(Self::render_models(sheet, cx))
             })
+            .child(buttons)
             .into_any_element()
     }
 

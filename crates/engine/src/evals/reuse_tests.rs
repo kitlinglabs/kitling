@@ -1,0 +1,464 @@
+use super::*;
+use crate::eval_checks::manual_run;
+use crate::eval_overview::{LoadedHead, build_overview};
+use crate::eval_records::{
+    EvalArmRecord, EvalChecks, EvalSkill, EvalVersion, LatestEvalResults, Transcript,
+};
+use crate::eval_run::RunDepth;
+use domain::eval_result::TrialMetrics;
+use domain::eval_run::EvalRunId;
+use domain::eval_suite::{
+    CaseKind, CaseSplit, EvalSuite, SuiteDigest, TrialKind, TriggerExpectation,
+};
+use domain::identifiers::{ResourceId, RevisionId};
+use std::num::NonZeroU32;
+
+const VERSION: &str = "2.1.330";
+
+fn revision(letter: char) -> RevisionId {
+    RevisionId::try_new(format!("sha256:{}", letter.to_string().repeat(64)))
+        .unwrap_or_else(|error| panic!("{error:?}: valid"))
+}
+
+fn delivered(letter: char) -> DeliveredDigest {
+    DeliveredDigest::try_new(format!("sha256:{}", letter.to_string().repeat(64)))
+        .unwrap_or_else(|error| panic!("{error:?}: valid"))
+}
+
+fn case_id(id: &str) -> CaseId {
+    CaseId::try_new(id).unwrap_or_else(|error| panic!("{error:?}: valid"))
+}
+
+fn resource() -> ResourceId {
+    ResourceId::try_new("commit-message").unwrap_or_else(|error| panic!("{error}"))
+}
+
+/// "asks" should load the skill; "writes" is a task whose prompt is `writes`.
+fn suite(writes: &str) -> EvalSuite {
+    let case = |id: &str, prompt: &str, kind| EvalCase {
+        id: case_id(id),
+        prompt: prompt.to_owned(),
+        kind,
+        fixtures: Vec::new(),
+        stand_ins: Vec::new(),
+        split: CaseSplit::Tuning,
+    };
+    EvalSuite::new(
+        vec![
+            case(
+                "asks",
+                "Write a commit message",
+                CaseKind::Trigger {
+                    expect: TriggerExpectation::ShouldLoad,
+                },
+            ),
+            case(
+                "writes",
+                writes,
+                CaseKind::Task {
+                    graders: Vec::new(),
+                },
+            ),
+        ],
+        ModelPins::default(),
+    )
+    .unwrap_or_else(|error| panic!("{error:?}: valid"))
+}
+
+/// Claude Code at `version`, on sonnet when the eval names no model.
+fn context(version: &str) -> RunContext {
+    RunContext {
+        harnesses: vec![(HarnessId::ClaudeCode, Some(version.to_owned()))],
+        models: BTreeMap::from([(HarnessId::ClaudeCode, "sonnet".to_owned())]),
+        judge_model: Some("haiku".to_owned()),
+    }
+}
+
+/// One stored arm: `arm` delivering `delivered`, on Claude Code at `version` asked for sonnet
+/// and run on `ran_on`, with trials 1 to `trials` of each of `cases` as `suite` has them.
+#[derive(Clone)]
+struct Stored<'a> {
+    run: &'a str,
+    finished_at_ms: i64,
+    arm: Arm,
+    delivered: DeliveredDigest,
+    version: &'a str,
+    ran_on: &'a str,
+    suite: &'a EvalSuite,
+    cases: &'a [&'a str],
+    trials: u32,
+}
+
+impl Stored<'_> {
+    fn arm(&self) -> LatestEvalArm {
+        LatestEvalArm {
+            resource_id: resource(),
+            run_id: EvalRunId::try_new(self.run).unwrap_or_else(|error| panic!("{error}")),
+            started_by: None,
+            started_at_ms: self.finished_at_ms - 1,
+            finished_at_ms: self.finished_at_ms,
+            arm: EvalArmRecord {
+                arm: self.arm.clone(),
+                harness: HarnessId::ClaudeCode,
+                model: self.ran_on.to_owned(),
+                asked_model: Some("sonnet".to_owned()),
+                harness_version: self.version.to_owned(),
+                suite_digest: SuiteDigest::try_new(format!("sha256:{}", "d".repeat(64)))
+                    .unwrap_or_else(|error| panic!("{error:?}: valid")),
+                delivered_digest: self.delivered.clone(),
+                trials: self
+                    .cases
+                    .iter()
+                    .flat_map(|case| {
+                        let case = self
+                            .suite
+                            .case(&case_id(case))
+                            .unwrap_or_else(|| panic!("{case} is in the suite"));
+                        (1..=self.trials).map(move |trial_no| EvalTrialRecord {
+                            case_id: case.id.clone(),
+                            kind: TrialKind::of(case),
+                            trial_no,
+                            outcome: TrialOutcome::Pass,
+                            metrics: TrialMetrics::default(),
+                            transcript: Transcript::NotKept,
+                            steps: Vec::new(),
+                            case_digest: case.digest(),
+                            model: Some(self.ran_on.to_owned()),
+                            judge_model: None,
+                        })
+                    })
+                    .collect(),
+            },
+        }
+    }
+}
+
+/// A full first run of `previous` (delivering `delivered`) on `suite`, with the run without
+/// the skill, at `version`.
+fn first_run(
+    previous: &RevisionId,
+    delivered: DeliveredDigest,
+    suite: &EvalSuite,
+    version: &str,
+) -> Vec<LatestEvalArm> {
+    vec![
+        Stored {
+            run: "run-1",
+            finished_at_ms: 10,
+            arm: Arm::Revision(previous.clone()),
+            delivered,
+            version,
+            ran_on: "claude-sonnet-4-5",
+            suite,
+            cases: &["asks", "writes"],
+            trials: 3,
+        }
+        .arm(),
+        Stored {
+            run: "run-1",
+            finished_at_ms: 10,
+            arm: Arm::NoSkill,
+            delivered: DeliveredDigest::nothing(),
+            version,
+            ran_on: "claude-sonnet-4-5",
+            suite,
+            cases: &["writes"],
+            trials: 3,
+        }
+        .arm(),
+    ]
+}
+
+/// The card of a skill at v2 (`head`, delivering `head_delivers`, with `head_suite`) after v1
+/// (`previous`, delivering `previous_delivers`, with `previous_suite`), given `stored`.
+struct Skill<'a> {
+    head_delivers: DeliveredDigest,
+    head_suite: &'a EvalSuite,
+    previous_delivers: DeliveredDigest,
+    previous_suite: &'a EvalSuite,
+}
+
+impl Skill<'_> {
+    fn card(&self, stored: Vec<LatestEvalArm>, context: &RunContext) -> EvalSkillCard {
+        let skill = EvalSkill {
+            resource_id: resource(),
+            name: "commit-message".to_owned(),
+            has_suite: true,
+            ran: true,
+            checks: EvalChecks::default(),
+            update_waiting: None,
+            from_source: false,
+            versions: vec![
+                EvalVersion {
+                    revision_id: revision('b'),
+                    number: 2,
+                },
+                EvalVersion {
+                    revision_id: revision('a'),
+                    number: 1,
+                },
+            ],
+        };
+        let loaded = |suite: &EvalSuite, delivered: &DeliveredDigest| {
+            Ok(LoadedHead {
+                suite: Some(suite.clone()),
+                delivered: Some(delivered.clone()),
+                ..LoadedHead::default()
+            })
+        };
+        build_overview(
+            &[skill],
+            &LatestEvalResults {
+                arms: stored,
+                runs: Vec::new(),
+                running: Vec::new(),
+            },
+            &BTreeMap::from([(resource(), loaded(self.head_suite, &self.head_delivers))]),
+            &BTreeMap::from([(
+                revision('a'),
+                loaded(self.previous_suite, &self.previous_delivers),
+            )]),
+            &BTreeMap::new(),
+            context,
+        )
+        .skills
+        .remove(0)
+    }
+}
+
+/// What the person's Run would run on `card`: (arm, case, trial) of each cell.
+fn next_run(card: &EvalSkillCard) -> (Option<RevisionId>, Vec<(Arm, String, u32)>) {
+    // Three per case, as the stored runs above ran.
+    let depth = RunDepth::Trials(NonZeroU32::new(3).unwrap_or(NonZeroU32::MIN));
+    let start = manual_run(card, &[HarnessId::ClaudeCode], depth)
+        .unwrap_or_else(|| panic!("the skill has a head"));
+    let cells = cells_to_run(card, &start)
+        .into_iter()
+        .map(|cell| (cell.arm, cell.case_id.as_str().to_owned(), cell.trial_no))
+        .collect();
+    (start.baseline, cells)
+}
+
+fn cells(arm: &Arm, case: &str, trials: std::ops::RangeInclusive<u32>) -> Vec<(Arm, String, u32)> {
+    trials
+        .map(|trial_no| (arm.clone(), case.to_owned(), trial_no))
+        .collect()
+}
+
+/// An eval-only save delivers what the version before did: no baseline runs, and every cell
+/// already ran, so the next run is up to date.
+#[test]
+fn an_eval_only_save_runs_no_baseline_and_is_up_to_date() {
+    let suite = suite("Write the commit message");
+    let skill = Skill {
+        head_delivers: delivered('e'),
+        head_suite: &suite,
+        previous_delivers: delivered('e'),
+        previous_suite: &suite,
+    };
+    let card = skill.card(
+        first_run(&revision('a'), delivered('e'), &suite, VERSION),
+        &context(VERSION),
+    );
+    assert!(card.delivers_as_baseline());
+    assert!(card.summary.baseline_score.is_none(), "nothing is compared");
+    assert_eq!(next_run(&card), (None, Vec::new()));
+    assert!(card.stale.is_empty());
+}
+
+/// A new SKILL.md runs only the head: the baseline's and the run without the skill's cells are
+/// reused, the latter though another version stored them.
+#[test]
+fn a_new_skill_md_runs_only_the_head() {
+    let suite = suite("Write the commit message");
+    let skill = Skill {
+        head_delivers: delivered('f'),
+        head_suite: &suite,
+        previous_delivers: delivered('e'),
+        previous_suite: &suite,
+    };
+    let card = skill.card(
+        first_run(&revision('a'), delivered('e'), &suite, VERSION),
+        &context(VERSION),
+    );
+    let head = Arm::Revision(revision('b'));
+    let (baseline, to_run) = next_run(&card);
+    assert_eq!(
+        baseline,
+        Some(revision('a')),
+        "the versions differ: compared"
+    );
+    let mut expected = cells(&head, "asks", 1..=3);
+    expected.extend(cells(&head, "writes", 1..=3));
+    assert_eq!(to_run, expected);
+}
+
+/// Running again with nothing changed runs nothing; editing one case runs only that case.
+#[test]
+fn a_second_identical_run_is_up_to_date_and_an_edit_runs_only_that_case() {
+    let edited = suite("Write the commit message for changes.patch");
+    let suite = suite("Write the commit message");
+    let mut stored = first_run(&revision('a'), delivered('e'), &suite, VERSION);
+    stored.push(
+        Stored {
+            run: "run-2",
+            finished_at_ms: 20,
+            arm: Arm::Revision(revision('b')),
+            delivered: delivered('f'),
+            version: VERSION,
+            ran_on: "claude-sonnet-4-5",
+            suite: &suite,
+            cases: &["asks", "writes"],
+            trials: 3,
+        }
+        .arm(),
+    );
+    let ran = Skill {
+        head_delivers: delivered('f'),
+        head_suite: &suite,
+        previous_delivers: delivered('e'),
+        previous_suite: &suite,
+    };
+    assert_eq!(
+        next_run(&ran.card(stored.clone(), &context(VERSION))).1,
+        Vec::new()
+    );
+
+    let card = Skill {
+        head_suite: &edited,
+        ..ran
+    }
+    .card(stored, &context(VERSION));
+    assert_eq!(card.changed_cases, vec![case_id("writes")]);
+    let mut expected = cells(&Arm::Revision(revision('a')), "writes", 1..=3);
+    expected.extend(cells(&Arm::Revision(revision('b')), "writes", 1..=3));
+    expected.extend(cells(&Arm::NoSkill, "writes", 1..=3));
+    assert_eq!(next_run(&card).1, expected, "only the edited case runs");
+}
+
+/// A cell with 2 stored trials and a run of 3 runs only trial 3.
+#[test]
+fn a_cell_runs_only_the_trials_it_is_missing() {
+    let suite = suite("Write the commit message");
+    let stored = vec![
+        Stored {
+            run: "run-1",
+            finished_at_ms: 10,
+            arm: Arm::Revision(revision('b')),
+            delivered: delivered('f'),
+            version: VERSION,
+            ran_on: "claude-sonnet-4-5",
+            suite: &suite,
+            cases: &["asks", "writes"],
+            trials: 2,
+        }
+        .arm(),
+    ];
+    let card = Skill {
+        head_delivers: delivered('f'),
+        head_suite: &suite,
+        previous_delivers: delivered('f'),
+        previous_suite: &suite,
+    }
+    .card(stored, &context(VERSION));
+    let head = Arm::Revision(revision('b'));
+    let mut expected = cells(&head, "asks", 3..=3);
+    expected.extend(cells(&head, "writes", 3..=3));
+    expected.extend(cells(&Arm::NoSkill, "writes", 1..=3));
+    assert_eq!(next_run(&card), (None, expected));
+}
+
+/// A new harness version makes the results stale and runs every cell again.
+#[test]
+fn a_new_harness_version_is_stale_and_runs_again() {
+    let suite = suite("Write the commit message");
+    let card = Skill {
+        head_delivers: delivered('e'),
+        head_suite: &suite,
+        previous_delivers: delivered('e'),
+        previous_suite: &suite,
+    }
+    .card(
+        first_run(&revision('a'), delivered('e'), &suite, "2.1.329"),
+        &context("2.1.331"),
+    );
+    assert_eq!(
+        card.stale,
+        vec![crate::eval_overview::StaleResult {
+            harness: HarnessId::ClaudeCode,
+            ran: RunOn {
+                harness_version: "2.1.329".to_owned(),
+                model: Some("sonnet".to_owned()),
+            },
+            now: RunOn {
+                harness_version: "2.1.331".to_owned(),
+                model: Some("sonnet".to_owned()),
+            },
+        }]
+    );
+    let head = Arm::Revision(revision('b'));
+    let mut expected = cells(&head, "asks", 1..=3);
+    expected.extend(cells(&head, "writes", 1..=3));
+    assert_eq!(next_run(&card), (None, expected), "the uplift stays known");
+}
+
+/// Once the alias asked for runs on a newer model, the trials on the older model are not
+/// reused.
+#[test]
+fn trials_on_a_model_the_alias_moved_from_are_not_reused() {
+    let suite = suite("Write the commit message");
+    let older = Stored {
+        run: "run-1",
+        finished_at_ms: 10,
+        arm: Arm::Revision(revision('b')),
+        delivered: delivered('f'),
+        version: VERSION,
+        ran_on: "claude-sonnet-4-5",
+        suite: &suite,
+        cases: &["asks"],
+        trials: 3,
+    };
+    let newer = Stored {
+        run: "run-2",
+        finished_at_ms: 20,
+        ran_on: "claude-sonnet-4-6",
+        cases: &["writes"],
+        ..older.clone()
+    };
+    let on = context(VERSION).run_on(&ModelPins::default());
+    let cases: Vec<&EvalCase> = suite.cases().iter().collect();
+    let (older, newer) = (older.arm(), newer.arm());
+    let reusable = Reusable::index(&[&older, &newer], &on, Some("haiku"), &cases);
+    let head = Arm::Revision(revision('b'));
+    let planned: Vec<EvalCell> = ["asks", "writes"]
+        .into_iter()
+        .map(|case| EvalCell {
+            arm: head.clone(),
+            harness: HarnessId::ClaudeCode,
+            case_id: case_id(case),
+            trial_no: 1,
+        })
+        .collect();
+    let split = split(planned, &[(head.clone(), delivered('f'))], &reusable);
+    assert_eq!(
+        split
+            .to_run
+            .iter()
+            .map(|cell| cell.case_id.as_str())
+            .collect::<Vec<_>>(),
+        ["asks"]
+    );
+    assert_eq!(
+        split
+            .reused
+            .iter()
+            .map(|(cell, trial)| (cell.trial_no, trial.ran_on.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            (1, "claude-sonnet-4-6"),
+            (2, "claude-sonnet-4-6"),
+            (3, "claude-sonnet-4-6")
+        ],
+        "every stored trial of the cell counts, as the page shows them"
+    );
+}

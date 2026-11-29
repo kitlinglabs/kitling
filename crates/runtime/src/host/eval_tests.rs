@@ -277,6 +277,11 @@ fn run_fields(revision_id: Option<&str>) -> EvalRunFields {
 
 /// Saves an unpublished version of the skill as `actor` and returns its revision id.
 fn attempt(host: &Host, actor: &str) -> TestResult<String> {
+    attempt_saying(host, actor, "# Haiku\n\nCount the syllables.\n")
+}
+
+/// Saves an unpublished version of the skill whose `SKILL.md` body is `content`.
+fn attempt_saying(host: &Host, actor: &str, content: &str) -> TestResult<String> {
     let read = send(
         host,
         actor,
@@ -295,7 +300,7 @@ fn attempt(host: &Host, actor: &str) -> TestResult<String> {
             if_match: etag,
             name: None,
             description: None,
-            content: Some("# Haiku\n\nCount the syllables.\n".to_owned()),
+            content: Some(content.to_owned()),
             tags: None,
             publish: Some(false),
         },
@@ -369,8 +374,11 @@ fn an_attempt_runs_against_the_published_version_and_its_spend_is_recorded() -> 
     assert_eq!(plan["estimate"]["tokens"], 4 * 30_000);
     assert_eq!(plan["fits_budget"], true);
     // The desktop counts the same start from the overview card alone, without probing.
-    let overview =
-        crate::evals::read_overview(&fixture.runtime, &std::collections::BTreeMap::new())?;
+    let overview = crate::evals::read_overview(
+        &fixture.runtime,
+        &std::collections::BTreeMap::new(),
+        &engine::eval_reuse::RunContext::default(),
+    )?;
     let card = &overview.skills[0];
     let same_start = engine::eval_checks::EvalRunStart {
         resource_id: fixture.resource_id.clone(),
@@ -378,11 +386,13 @@ fn an_attempt_runs_against_the_published_version_and_its_spend_is_recorded() -> 
         baseline: Some(fixture.published.clone()),
         harnesses: vec![HarnessId::ClaudeCode],
         uplift: false,
-        trials: 1,
+        depth: engine::eval_run::RunDepth::QuickCheck,
         trigger: EvalTrigger::Agent,
         cases: Vec::new(),
         subject: engine::eval_checks::RunSubject::Head,
         cells: engine::eval_run::RunCells::All,
+        models: domain::eval_suite::ModelPins::default(),
+        stored: engine::eval_checks::StoredResults::Reuse,
     };
     let desktop = engine::eval_estimate::PlannedWork::of_start(
         &same_start,
@@ -444,6 +454,67 @@ fn an_attempt_runs_against_the_published_version_and_its_spend_is_recorded() -> 
             .collect::<Vec<_>>(),
         [(EvalTrigger::Agent, Some(CLAUDE))]
     );
+    Ok(())
+}
+
+/// A second attempt reuses the published version's trials from the first run instead of
+/// running them again; its result still compares with them, in this session and another.
+#[test]
+fn a_result_compares_with_a_baseline_the_run_reused() -> TestResult {
+    // The skill loads in a message that reports its tokens; the trial stops there, before the
+    // result, and still records them (10 in, 5 out).
+    const LOAD_COUNTED: &str = r#"{"type":"assistant","message":{"id":"msg_1","content":[{"type":"tool_use","id":"t1","name":"Skill","input":{"skill":"kitling:haiku-writer"}}],"usage":{"input_tokens":10,"output_tokens":5}}}"#;
+    let fixture = sealed_library()?;
+    let host = host(
+        &fixture,
+        &printing(&[INIT, LOAD_COUNTED, RESULT]),
+        settings(true),
+    )?;
+    let first = attempt(&host, CLAUDE)?;
+    let first_run = start(&host, CLAUDE, Some(&first))?;
+    ok(status(&host, CLAUDE, &first_run, 50, None))?;
+
+    let second = attempt_saying(&host, CLAUDE, "# Haiku\n\nCount syllables twice.\n")?;
+    let plan = ok(send(
+        &host,
+        CLAUDE,
+        Request::EvalPlan(run_fields(Some(&second))),
+    ))?;
+    assert_eq!(
+        plan["first_pass_trials"], 2,
+        "only the new version runs: {plan}"
+    );
+    let run_id = start(&host, CLAUDE, Some(&second))?;
+    let finished = ok(status(&host, CLAUDE, &run_id, 50, None))?;
+    assert_eq!(finished["finished"]["trials"], 2, "{finished}");
+
+    let expect = |result: &Value| -> TestResult {
+        assert_eq!(result["verdict"], "same", "{result}");
+        assert_eq!(result["check"], "no_regression");
+        assert_eq!(result["revision_id"], second.as_str());
+        assert_eq!(result["baseline_revision_id"], fixture.published.as_str());
+        assert_eq!(
+            result["cases"],
+            json!([{
+                "case_id": "asks",
+                "kind": "should_load",
+                "harness": "claude-code",
+                "baseline": "1 of 1",
+                "candidate": "1 of 1",
+                "change": "unchanged",
+            }])
+        );
+        assert_eq!(result["held_out"]["baseline"], "1 of 1");
+        assert_eq!(
+            result["spend"]["run_tokens"], 30,
+            "the run spent only its own 2 trials' tokens, not the reused ones': {result}"
+        );
+        Ok(())
+    };
+    expect(&results(&host, CLAUDE, &run_id, false)?)?;
+    // Another session reads the run from the Library alone.
+    let other = self::host(&fixture, "", settings(true))?;
+    expect(&results(&other, CLAUDE, &run_id, false)?)?;
     Ok(())
 }
 
@@ -945,11 +1016,19 @@ fn a_result_says_when_the_suite_changed_since_the_agents_previous_run() -> TestR
     let host = host(&fixture, &printing(&[INIT, LOAD, RESULT]), settings(false))?;
     let first = start(&host, CLAUDE, None)?;
     ok(status(&host, CLAUDE, &first, 50, None))?;
-    let same = start(&host, CLAUDE, None)?;
-    ok(status(&host, CLAUDE, &same, 50, None))?;
-    let unchanged = results(&host, CLAUDE, &same, false)?;
-    assert_eq!(unchanged["suite_changed"], false, "{unchanged}");
-    assert_eq!(unchanged["previous_run_id"], first.as_str());
+    // Nothing changed since: every case already ran on this version, so the plan counts no
+    // trial and nothing starts.
+    let plan = ok(send(&host, CLAUDE, Request::EvalPlan(run_fields(None))))?;
+    assert_eq!(plan["first_pass_trials"], 0, "{plan}");
+    let again = send(&host, CLAUDE, Request::EvalStart(run_fields(None)));
+    assert_eq!(code(&again), Some(ErrorCode::Usage), "{again:?}");
+    assert!(
+        again
+            .error
+            .as_ref()
+            .is_some_and(|error| error.message.starts_with("up to date")),
+        "{again:?}"
+    );
 
     let suite = ok(send(
         &host,
@@ -978,6 +1057,7 @@ fn a_result_says_when_the_suite_changed_since_the_agents_previous_run() -> TestR
     ok(status(&host, CLAUDE, &changed, 50, None))?;
     let result = results(&host, CLAUDE, &changed, false)?;
     assert_eq!(result["suite_changed"], true, "{result}");
+    assert_eq!(result["previous_run_id"], first.as_str());
     assert_eq!(result["comparable_with_previous_run"], false);
     assert!(
         result["notes"].to_string().contains("not comparable"),

@@ -109,6 +109,8 @@ pub mod eval_estimate;
 pub mod eval_overview;
 #[path = "evals/records.rs"]
 pub mod eval_records;
+#[path = "evals/reuse.rs"]
+pub mod eval_reuse;
 #[path = "evals/run.rs"]
 pub mod eval_run;
 #[path = "evals/scoring.rs"]

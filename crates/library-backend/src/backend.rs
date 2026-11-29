@@ -613,6 +613,19 @@ impl LibraryBackend for SqliteLibraryBackend {
             .map(OperationResult::Completed)
     }
 
+    fn read_eval_stored_results(
+        &mut self,
+        _library: &LibraryId,
+        resource_id: &ResourceId,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<Vec<engine::eval_records::LatestEvalArm>>, Self::Error> {
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        self.with_index_store(|store| store.eval_stored_results(resource_id))
+            .map(OperationResult::Completed)
+    }
+
     fn read_eval_skills(
         &mut self,
         _library: &LibraryId,

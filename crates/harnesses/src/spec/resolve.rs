@@ -134,6 +134,7 @@ impl super::HeadlessSpec {
             &self.workspace_args,
             &self.delivery_args,
             &self.budget_args,
+            &self.turn_args,
             &self.subcommand,
         ]
         .into_iter()

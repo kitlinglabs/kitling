@@ -82,10 +82,13 @@ pub enum Seed {
     NoEvalRuns,
     /// The fixture Library before evals are set up, on a Mac with Claude Code and Codex
     /// installed: the Evals page is Set up evals. Every other seed starts set up (Claude Code
-    /// on sonnet).
+    /// on haiku, as the fixture's results ran).
     EvalsNotSetUp,
     /// [`Seed::EvalsNotSetUp`] on a Mac with no AI harness that can run evals.
     EvalsNoHarness,
+    /// The fixture Library on a Mac where Claude Code was updated to 2.1.331 since its results
+    /// ran on 2.1.330: they are stale.
+    EvalsHarnessUpdated,
     /// The fixture Library with two more skills whose `evals/evals.json` Kitling can't read:
     /// Release notes, installed from Kitling's catalog (its source's own format), and the
     /// person's own Standup notes.
@@ -354,6 +357,7 @@ impl Seed {
     pub const fn eval_harnesses(&self) -> super::mount::EvalHarnessesSeed {
         match self {
             Self::EvalsNoHarness => super::mount::EvalHarnessesSeed::None,
+            Self::EvalsHarnessUpdated => super::mount::EvalHarnessesSeed::Updated,
             _ => super::mount::EvalHarnessesSeed::Installed,
         }
     }

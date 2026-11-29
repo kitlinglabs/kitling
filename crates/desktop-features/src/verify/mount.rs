@@ -130,6 +130,8 @@ pub fn prepare_app(
 pub enum EvalHarnessesSeed {
     /// Claude Code 2.1.330 and Codex 0.98.
     Installed,
+    /// Claude Code updated to 2.1.331 since the fixture's results ran, and Codex 0.98.
+    Updated,
     /// None that can run evals.
     None,
 }
@@ -144,6 +146,12 @@ pub fn install_eval_harnesses(seed: EvalHarnessesSeed, cx: &mut App) {
                 (HarnessId::Codex, "0.98"),
             ]
         }
+        EvalHarnessesSeed::Updated => {
+            vec![
+                (HarnessId::ClaudeCode, "2.1.331"),
+                (HarnessId::Codex, "0.98"),
+            ]
+        }
         EvalHarnessesSeed::None => Vec::new(),
     };
     desktop_app::eval_harnesses::EvalHarnesses::install_fixed(installed, cx);
@@ -152,7 +160,8 @@ pub fn install_eval_harnesses(seed: EvalHarnessesSeed, cx: &mut App) {
 /// Whether a frame starts with evals set up.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum EvalSetupSeed {
-    /// Set up to run in Claude Code on sonnet, drafted and judged on haiku.
+    /// Set up to run in Claude Code on haiku (the model the fixture's results ran on, so they
+    /// aren't stale), drafted and judged on haiku.
     SetUp,
     /// Not set up: the Evals page is Set up evals.
     NotSetUp,
@@ -168,9 +177,9 @@ pub fn seed_eval_setup(seed: EvalSetupSeed, cx: &mut App) -> Result<(), String> 
     // A frame's home starts pristine, so the stored setup is the one this frame seeds.
     desktop_app::preference_writer::reload_eval_setup(cx);
     if seed == EvalSetupSeed::SetUp {
-        let sonnet = EvalModel::new("sonnet").map_err(|error| error.to_string())?;
+        let haiku = EvalModel::new("haiku").map_err(|error| error.to_string())?;
         let setup = EvalSetup::new(
-            std::collections::BTreeMap::from([(domain::harness::HarnessId::ClaudeCode, sonnet)]),
+            std::collections::BTreeMap::from([(domain::harness::HarnessId::ClaudeCode, haiku)]),
             EvalModel::default_drafting(),
         )
         .map_err(|error| error.to_string())?;

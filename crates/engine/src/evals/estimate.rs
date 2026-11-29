@@ -19,7 +19,7 @@ use domain::harness::HarnessId;
 use domain::identifiers::ResourceId;
 
 use crate::eval_checks::{EvalRunStart, RunSubject};
-use crate::eval_run::{EvalCell, RunCells};
+use crate::eval_run::{EvalCell, RunCells, RunDepth};
 use crate::eval_statistics::CONFIRM_TRIALS;
 
 /// Tokens one trial or judge call is assumed to use when nothing was measured.
@@ -86,7 +86,8 @@ pub struct PlannedGroup {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct PlannedWork {
     pub groups: Vec<PlannedGroup>,
-    /// Confirm trials a comparison can add for changed cases, at most.
+    /// Trials the run can add after its first pass, at most: a third trial where a case's
+    /// first two disagree ([`RunDepth::Standard`]) and confirm trials for changed cases.
     pub confirm_up_to: u32,
 }
 
@@ -160,12 +161,33 @@ impl PlannedWork {
         if let RunCells::Only(cells) = &start.cells {
             return Self::of_cells(&harnesses, &selected, cells);
         }
-        Self::new(
-            &harnesses,
-            RunArms::of_start(start),
-            &selected,
-            start.trials,
-        )
+        Self::new(&harnesses, RunArms::of_start(start), &selected, start.depth)
+    }
+
+    /// What `start` plans on `cases` when only `to_run` of its cells run (the rest reused,
+    /// [`crate::eval_reuse`]): those trials, plus the confirm trials a comparison can still
+    /// add. A run of only some trials ([`RunCells::Only`]) adds none.
+    #[must_use]
+    pub fn reusing(
+        start: &EvalRunStart,
+        cases: &[CaseShape],
+        models: &BTreeMap<HarnessId, String>,
+        to_run: &BTreeSet<EvalCell>,
+    ) -> Self {
+        let harnesses: Vec<(HarnessId, Option<String>)> = start
+            .harnesses
+            .iter()
+            .map(|harness| (*harness, models.get(harness).cloned()))
+            .collect();
+        let confirm_up_to = if start.cells == RunCells::All && !to_run.is_empty() {
+            Self::of_start(start, cases, models).confirm_up_to
+        } else {
+            0
+        };
+        Self {
+            confirm_up_to,
+            ..Self::of_cells(&harnesses, cases, to_run)
+        }
     }
 
     /// The trials of `cells` on `harnesses` (with the model each runs on) and `cases` that a
@@ -214,17 +236,19 @@ impl PlannedWork {
         }
     }
 
-    /// Counts the first pass of `trials` per case of `cases` in `arms` on each of `harnesses`
+    /// Counts the first pass of `depth` per case of `cases` in `arms` on each of `harnesses`
     /// (with the model each runs on), as [`crate::eval_run::plan`] plans it: a trigger case
-    /// never runs without the skill. A run comparing two versions can add up to
-    /// [`CONFIRM_TRIALS`] per case and arm on every harness.
+    /// never runs without the skill. A [`RunDepth::Standard`] run can add a third trial per
+    /// case and arm on every harness, and a run comparing two versions up to
+    /// [`CONFIRM_TRIALS`] more.
     #[must_use]
     pub fn new(
         harnesses: &[(HarnessId, Option<String>)],
         arms: RunArms,
         cases: &[CaseShape],
-        trials: u32,
+        depth: RunDepth,
     ) -> Self {
+        let trials = depth.first_pass();
         let revisions = arms.versions;
         let no_skill = match arms.without_skill {
             WithoutSkill::Runs => 1,
@@ -266,13 +290,15 @@ impl PlannedWork {
                 )
             })
             .collect();
-        let confirm_up_to = if arms.versions >= 2 {
-            per_trial_no
-                .saturating_mul(CONFIRM_TRIALS)
-                .saturating_mul(count(harnesses.len()))
-        } else {
-            0
-        };
+        let added_per_case = u32::from(depth.breaks_ties())
+            + if arms.versions >= 2 {
+                CONFIRM_TRIALS
+            } else {
+                0
+            };
+        let confirm_up_to = per_trial_no
+            .saturating_mul(added_per_case)
+            .saturating_mul(count(harnesses.len()));
         Self {
             groups,
             confirm_up_to,
@@ -455,7 +481,8 @@ pub struct ModelBasis {
 pub struct RunEstimate {
     pub trials: u32,
     pub judge_calls: u32,
-    /// Confirm trials a comparison can add, at most; not in the time or tokens.
+    /// Trials a run can add after its first pass, at most (a third where two disagree, confirm
+    /// trials); not in the time or tokens.
     pub confirm_up_to: u32,
     pub duration: Bounds<Duration>,
     pub tokens: Bounds<u64>,
@@ -637,38 +664,75 @@ mod tests {
         Duration::from_secs(seconds)
     }
 
+    fn exactly(trials: u32) -> RunDepth {
+        RunDepth::Trials(NonZeroU32::new(trials).unwrap_or_else(|| panic!("{trials} > 0")))
+    }
+
     #[test]
     fn planned_work_counts_every_arm_judge_and_confirm_bound() {
-        // (name, arms, harnesses, trials per case, (trials, judge calls, confirm bound))
-        type Row<'a> = (&'a str, Vec<Arm>, &'a [HarnessId], u32, (u32, u32, u32));
+        // (name, arms, harnesses, depth, (trials, judge calls, added at most))
+        type Row<'a> = (
+            &'a str,
+            Vec<Arm>,
+            &'a [HarnessId],
+            RunDepth,
+            (u32, u32, u32),
+        );
         let both = [HarnessId::ClaudeCode, HarnessId::Codex];
         let head = revision('b');
-        let table: [Row<'_>; 4] = [
-            ("quick check", vec![head.clone()], &both[..1], 1, (13, 3, 0)),
+        let table: [Row<'_>; 7] = [
+            (
+                "quick check",
+                vec![head.clone()],
+                &both[..1],
+                RunDepth::QuickCheck,
+                (13, 3, 0),
+            ),
+            (
+                "standard, head only: 2 each, a third where they disagree",
+                vec![head.clone()],
+                &both[..1],
+                RunDepth::Standard,
+                (26, 6, 13),
+            ),
             (
                 "head without a baseline, three trials",
                 vec![head.clone()],
                 &both[..1],
-                3,
+                exactly(3),
                 (39, 9, 0),
             ),
             (
                 "with the run without the skill",
                 vec![head.clone(), Arm::NoSkill],
                 &both[..1],
-                3,
+                exactly(3),
                 (48, 18, 0),
             ),
             (
                 "baseline, no-skill, both harnesses (the plan's 174 and 54, up to 290 more)",
-                vec![revision('a'), head, Arm::NoSkill],
+                vec![revision('a'), head.clone(), Arm::NoSkill],
                 &both,
-                3,
+                exactly(3),
                 (174, 54, 290),
             ),
+            (
+                "standard, baseline, no-skill, both harnesses: tie breaks and confirm trials",
+                vec![revision('a'), head.clone(), Arm::NoSkill],
+                &both,
+                RunDepth::Standard,
+                (116, 36, 29 * (1 + CONFIRM_TRIALS) * 2),
+            ),
+            (
+                "a quick check with a baseline (a due check) can confirm",
+                vec![revision('a'), head],
+                &both[..1],
+                RunDepth::QuickCheck,
+                (26, 6, 26 * CONFIRM_TRIALS),
+            ),
         ];
-        for (name, arms, harnesses, trials, (want_trials, judges, confirm)) in table {
-            let work = PlannedWork::new(&on(harnesses), RunArms::of(&arms), &thirteen(), trials);
+        for (name, arms, harnesses, depth, (want_trials, judges, confirm)) in table {
+            let work = PlannedWork::new(&on(harnesses), RunArms::of(&arms), &thirteen(), depth);
             assert_eq!(
                 (work.trials(), work.judge_calls(), work.confirm_up_to),
                 (want_trials, judges, confirm),
@@ -707,7 +771,7 @@ mod tests {
             &on(&[HarnessId::ClaudeCode, HarnessId::Codex]),
             RunArms::of(&arms),
             &shapes,
-            3,
+            exactly(3),
         );
         let harnesses = [HarnessId::ClaudeCode, HarnessId::Codex];
         let all = RunCells::All;
@@ -732,11 +796,13 @@ mod tests {
             baseline: None,
             harnesses: harnesses.to_vec(),
             uplift: true,
-            trials: 3,
+            depth: exactly(3),
             trigger: domain::eval_run::EvalTrigger::Manual,
             cases: Vec::new(),
             subject: RunSubject::Head,
             cells: RunCells::Only(only.clone()),
+            models: domain::eval_suite::ModelPins::default(),
+            stored: crate::eval_checks::StoredResults::Reuse,
         };
         let finishing = PlannedWork::of_start(&start, &shapes, &BTreeMap::new());
         let planned = crate::eval_run::plan(&harnesses, &arms, &refs, 1, 3, &start.cells);
@@ -751,7 +817,7 @@ mod tests {
             &on(&[HarnessId::ClaudeCode]),
             RunArms::of(&[revision('b')]),
             &thirteen(),
-            1,
+            RunDepth::QuickCheck,
         );
         let estimate = estimate(
             &work,
@@ -786,7 +852,7 @@ mod tests {
             &on(&[HarnessId::ClaudeCode]),
             RunArms::of(&[revision('b')]),
             &[shape(0, TrialKind::ShouldLoad, 0)],
-            2,
+            RunDepth::Standard,
         );
         let table = [
             (9, Measured::Range, secs(16), secs(24)),
@@ -812,7 +878,7 @@ mod tests {
             &on(&[HarnessId::ClaudeCode]),
             RunArms::of(&[revision('b')]),
             &[shape(0, TrialKind::Task, 0)],
-            1,
+            RunDepth::QuickCheck,
         );
         let table = [
             (
@@ -868,7 +934,7 @@ mod tests {
             &on(&[HarnessId::ClaudeCode, HarnessId::Codex]),
             RunArms::of(&[revision('b')]),
             &[shape(0, TrialKind::ShouldLoad, 0)],
-            4,
+            exactly(4),
         );
         let table = [
             (Parallelism::SEQUENTIAL, secs(120)),

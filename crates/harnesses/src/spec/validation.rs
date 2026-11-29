@@ -354,7 +354,14 @@ impl HarnessSpec {
 }
 
 /// The placeholders the headless runner fills (`eval_runner::trial::harness_arguments`).
-const HEADLESS_PLACEHOLDERS: [&str; 5] = ["model", "workspace", "plugin", "skill", "budget_usd"];
+const HEADLESS_PLACEHOLDERS: [&str; 6] = [
+    "model",
+    "workspace",
+    "plugin",
+    "skill",
+    "budget_usd",
+    "max_turns",
+];
 /// The placeholders a helper question fills (`eval_runner::helper::ClaudeHelper`).
 const HELPER_PLACEHOLDERS: [&str; 2] = ["model", "schema"];
 
@@ -396,6 +403,7 @@ impl HeadlessSpec {
             &self.workspace_args,
             &self.delivery_args,
             &self.budget_args,
+            &self.turn_args,
             &self.sandbox,
             &self.subcommand,
         ];
@@ -439,14 +447,19 @@ impl HeadlessSpec {
                 )));
             }
         }
-        for phrase in &self.login_errors {
-            if phrase.trim().is_empty()
-                || phrase.trim() != phrase
-                || phrase.to_lowercase() != *phrase
-            {
-                return Err(invalid(format!(
-                    "headless login_errors entry {phrase:?} must be lowercase, trimmed and not empty"
-                )));
+        for (key, phrases) in [
+            ("login_errors", &self.login_errors),
+            ("model_errors", &self.model_errors),
+        ] {
+            for phrase in phrases {
+                if phrase.trim().is_empty()
+                    || phrase.trim() != phrase
+                    || phrase.to_lowercase() != *phrase
+                {
+                    return Err(invalid(format!(
+                        "headless {key} entry {phrase:?} must be lowercase, trimmed and not empty"
+                    )));
+                }
             }
         }
         for name in self.isolate_env.keys() {

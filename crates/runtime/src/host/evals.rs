@@ -29,7 +29,7 @@ use std::time::Duration;
 use domain::eval_result::{Arm, CaseCounts, TrialOutcome};
 use domain::eval_run::{EvalRunId, EvalRunStatus, EvalTrigger};
 use domain::eval_suite::{
-    CaseId, CaseKind, CaseSplit, DEFAULT_TRIALS, EvalCase, EvalSuite, SuiteDigest,
+    CaseId, CaseKind, CaseSplit, DeliveredDigest, EvalCase, EvalSuite, SuiteDigest,
     TriggerExpectation,
 };
 use domain::eval_suite_reader::{
@@ -39,7 +39,10 @@ use domain::harness::HarnessId;
 use domain::identifiers::{ResourceId, RevisionId};
 use engine::commands::{CommandResult, LibraryCommand};
 use engine::eval_checks::{CheckResult, EvalRunStart, RunSubject, check_result};
-use engine::eval_records::{AgentEvalSpend, EvalRevision, EvalRunRecord, TrialAddress};
+use engine::eval_records::{
+    AgentEvalSpend, EvalArmRecord, EvalRevision, EvalRunRecord, TrialAddress,
+};
+use engine::eval_run::{EvalCell, RunDepth};
 use engine::eval_scoring::{RevisionFacts, SecurityLevel, quality_pct};
 use engine::eval_statistics::{CaseChange, ChangeVerdict, ComparisonKey};
 use engine::eval_summary::{
@@ -282,6 +285,8 @@ struct RunView {
     baseline: Option<RevisionId>,
     candidate_facts: Option<RevisionFacts>,
     baseline_facts: Option<RevisionFacts>,
+    /// The run each of `record`'s reused trials was recorded in: where its transcript is.
+    reused_from: BTreeMap<EvalCell, EvalRunId>,
 }
 
 impl RunView {
@@ -329,7 +334,6 @@ impl RunView {
                 harness,
                 model: arm.model.clone(),
                 harness_version: arm.harness_version.clone(),
-                suite_digest: arm.suite_digest.clone(),
             };
             (!counts.cases.is_empty()).then_some((key, counts))
         };
@@ -383,17 +387,41 @@ impl RunView {
             .flat_map(|arm| arm.counts().into_values())
             .map(|counts| counts.tries() + counts.infrastructure())
             .min()
-            .unwrap_or(DEFAULT_TRIALS)
+            .unwrap_or(RunDepth::Standard.most_per_case())
             .max(1)
     }
 
+    /// The run `arm`'s trial `trial_no` of `case_id` on `harness` was recorded in: this one,
+    /// or for a reused trial the earlier run it came from.
+    fn trial_run(
+        &self,
+        arm: &Arm,
+        harness: HarnessId,
+        case_id: &CaseId,
+        trial_no: u32,
+    ) -> &EvalRunId {
+        self.reused_from
+            .get(&EvalCell {
+                arm: arm.clone(),
+                harness,
+                case_id: case_id.clone(),
+                trial_no,
+            })
+            .unwrap_or(&self.record.run_id)
+    }
+
+    /// Tokens the run spent itself: its reused trials were paid for by earlier runs.
     fn tokens(&self) -> u64 {
         self.record
             .arms
             .iter()
-            .map(|arm| {
-                let (input, output) = arm.tokens();
-                input + output
+            .flat_map(|arm| arm.trials.iter().map(move |trial| (arm, trial)))
+            .filter(|(arm, trial)| {
+                self.trial_run(&arm.arm, arm.harness, &trial.case_id, trial.trial_no)
+                    == &self.record.run_id
+            })
+            .map(|(_, trial)| {
+                trial.metrics.input_tokens.unwrap_or(0) + trial.metrics.output_tokens.unwrap_or(0)
             })
             .sum()
     }
@@ -610,7 +638,11 @@ impl Host {
                 run.harnesses.clone()
             },
             uplift: false,
-            trials: run.trials.unwrap_or(DEFAULT_TRIALS),
+            // An agent's explicit `trials` runs exactly that many; without it, a standard run.
+            depth: run
+                .trials
+                .and_then(std::num::NonZeroU32::new)
+                .map_or(RunDepth::Standard, RunDepth::Trials),
             trigger: if is_agent(actor) {
                 EvalTrigger::Agent
             } else {
@@ -619,6 +651,8 @@ impl Host {
             cases,
             subject: RunSubject::Head,
             cells: engine::eval_run::RunCells::All,
+            models: domain::eval_suite::ModelPins::default(),
+            stored: engine::eval_checks::StoredResults::Reuse,
         };
         let mut plan = match crate::evals::plan_library_with_suite_of(
             &self.runtime,
@@ -684,7 +718,7 @@ impl Host {
                 tuning: planned.tuning,
                 held_out: planned.held_out,
             },
-            trials: planned.plan.request.trials,
+            trials: planned.plan.request.depth.first_pass(),
             first_pass_trials: planned.estimate.trials,
             estimate: EvalEstimateDto {
                 tokens: planned.estimate.tokens,
@@ -883,6 +917,7 @@ impl Host {
                 (record, followed)
             }
         };
+        let (record, reused_from) = self.with_reused(record, actor)?;
         let revisions: Vec<RevisionId> = record
             .arms
             .iter()
@@ -949,7 +984,123 @@ impl Host {
             suite,
             candidate,
             baseline,
+            reused_from,
         })
+    }
+
+    /// `record` with the trials it reused from earlier runs ([`EvalRunRecord::reused`]) put
+    /// back in its arms, as the Evals page assembles results: each from the stored results of
+    /// what that arm delivered, on the harness version and model the run ran on. A run that
+    /// reused its whole baseline still compares with it. Returns, too, where each reused trial
+    /// was recorded. A reused cell a newer run has since replaced is left out.
+    fn with_reused(
+        &self,
+        mut record: EvalRunRecord,
+        actor: &Actor,
+    ) -> Handled<(EvalRunRecord, BTreeMap<EvalCell, EvalRunId>)> {
+        let mut reused_from = BTreeMap::new();
+        if record.reused.is_empty() {
+            return Ok((record, reused_from));
+        }
+        let stored = match crate::evals::execute(&self.runtime, |generation| {
+            LibraryCommand::ReadEvalStoredResults {
+                generation,
+                resource_id: record.resource_id.clone(),
+            }
+        })
+        .map_err(Self::eval_error)?
+        {
+            CommandResult::EvalStoredResults { arms } => arms,
+            _ => {
+                return Err(HostError::internal(
+                    "the engine answered a results read with another result",
+                ));
+            }
+        };
+        let mut delivered: BTreeMap<Arm, Option<DeliveredDigest>> = BTreeMap::new();
+        for cell in &record.reused {
+            if delivered.contains_key(&cell.arm) {
+                continue;
+            }
+            let digest = match &cell.arm {
+                Arm::NoSkill => Some(DeliveredDigest::nothing()),
+                Arm::Revision(revision) => {
+                    from_revision(self.eval_revision(&record.resource_id, revision, actor)?)
+                        .ok()
+                        .map(|skill| skill.arm.delivered_digest())
+                }
+            };
+            delivered.insert(cell.arm.clone(), digest);
+        }
+        // What the run ran on, per harness: a reused trial was stored under the same.
+        let ran_on: BTreeMap<HarnessId, (String, Option<String>)> = record
+            .arms
+            .iter()
+            .map(|arm| {
+                (
+                    arm.harness,
+                    (arm.harness_version.clone(), arm.asked_model.clone()),
+                )
+            })
+            .collect();
+        let suite_digest = record.arms.first().map(|arm| arm.suite_digest.clone());
+        for cell in std::mem::take(&mut record.reused) {
+            let Some(Some(digest)) = delivered.get(&cell.arm) else {
+                continue;
+            };
+            let Some((stored_arm, trial)) = stored
+                .iter()
+                .filter(|stored| {
+                    stored.started_at_ms <= record.started_at_ms
+                        && stored.arm.harness == cell.harness
+                        && &stored.arm.delivered_digest == digest
+                        && ran_on.get(&cell.harness).is_none_or(|(version, asked)| {
+                            &stored.arm.harness_version == version
+                                && &stored.arm.asked_model == asked
+                        })
+                })
+                .find_map(|stored| {
+                    stored
+                        .arm
+                        .trials
+                        .iter()
+                        .find(|trial| {
+                            trial.case_id == cell.case_id && trial.trial_no == cell.trial_no
+                        })
+                        .map(|trial| (stored, trial))
+                })
+            else {
+                continue;
+            };
+            reused_from.insert(cell.clone(), stored_arm.run_id.clone());
+            if let Some(arm) = record
+                .arms
+                .iter_mut()
+                .find(|arm| arm.arm == cell.arm && arm.harness == cell.harness)
+            {
+                arm.trials.push(trial.clone());
+            } else {
+                record.arms.push(EvalArmRecord {
+                    arm: cell.arm.clone(),
+                    harness: cell.harness,
+                    model: stored_arm.arm.model.clone(),
+                    asked_model: stored_arm.arm.asked_model.clone(),
+                    harness_version: stored_arm.arm.harness_version.clone(),
+                    suite_digest: suite_digest
+                        .clone()
+                        .unwrap_or_else(|| stored_arm.arm.suite_digest.clone()),
+                    delivered_digest: digest.clone(),
+                    trials: vec![trial.clone()],
+                });
+            }
+            record.reused.push(cell);
+        }
+        for arm in &mut record.arms {
+            arm.trials.sort_by(|left, right| {
+                (&left.case_id, left.trial_no).cmp(&(&right.case_id, right.trial_no))
+            });
+        }
+        Ok((record, reused_from))
     }
 
     #[allow(clippy::too_many_lines)] // One result, read top to bottom as an agent reads it.
@@ -988,7 +1139,9 @@ impl Host {
                     };
                     let excerpt = if detailed && transcripts {
                         self.transcript(&TrialAddress {
-                            run_id: view.record.run_id.clone(),
+                            run_id: view
+                                .trial_run(&arm.arm, arm.harness, &case.case_id, trial.trial_no)
+                                .clone(),
                             arm: arm.arm.clone(),
                             harness: arm.harness,
                             case_id: case.case_id.clone(),
@@ -1286,7 +1439,7 @@ impl Host {
             .ok_or_else(not_found)?;
         let bytes = self
             .transcript(&TrialAddress {
-                run_id: run_id.clone(),
+                run_id: view.trial_run(&arm.arm, harness, &case, trial_no).clone(),
                 arm: arm.arm.clone(),
                 harness,
                 case_id: case.clone(),

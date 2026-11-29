@@ -1,6 +1,6 @@
 //! The Evals route: each skill's score, and whether a change made it worse.
 
-mod eval_setup;
+pub(crate) mod eval_setup;
 pub(crate) mod eval_setup_view;
 mod eval_sheet;
 #[cfg(test)]
@@ -10,5 +10,10 @@ mod eval_sheet_view;
 mod evals_presenters;
 mod evals_render;
 pub(crate) mod evals_view;
+mod run_popover;
+mod run_popover_render;
+#[cfg(test)]
+#[path = "run_popover_tests.rs"]
+mod run_popover_tests;
 #[cfg(any(test, feature = "test-support", feature = "verify"))]
 pub(crate) mod verify_scenarios;

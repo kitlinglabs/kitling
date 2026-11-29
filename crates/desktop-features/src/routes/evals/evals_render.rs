@@ -560,12 +560,7 @@ impl EvalsView {
                 Self::sheet_button(inspector, ButtonRole::Primary, cx)
             }
             None if !inspector.has_tests => div().into_any_element(),
-            None => app_button("evals-run", ButtonRole::Primary)
-                .label(copy::RUN)
-                .icon(Icon::empty().path(crate::features::sidebar::EVALS_ICON_PATH))
-                .disabled(!self.can_run(cx))
-                .on_click(cx.listener(|this, _, _, cx| this.run_selected(cx)))
-                .into_any_element(),
+            None => self.render_run_action(cx),
         };
         h_flex()
             .id("evals-toolbar")
@@ -680,7 +675,7 @@ impl EvalsView {
                 .notice
                 .clone()
                 .filter(|notice| inspector.took.as_ref() != Some(notice))
-                .map(|notice| muted_line("evals-run-notice", notice, cx).into_any_element());
+                .map(|notice| self.render_notice(notice, cx));
         };
         Some(
             v_flex()
@@ -1389,6 +1384,12 @@ impl EvalsView {
     fn inspector_sections(&self, inspector: &Inspector, cx: &Context<Self>) -> Vec<AnyElement> {
         let mut body = vec![Self::render_headline(inspector, cx)];
         body.extend(self.render_run_strip(inspector, cx));
+        body.extend(
+            inspector
+                .stale
+                .as_ref()
+                .map(|stale| self.render_stale(stale, cx)),
+        );
         body.extend(
             inspector
                 .callout

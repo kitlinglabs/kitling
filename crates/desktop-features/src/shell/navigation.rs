@@ -30,6 +30,7 @@ pub(crate) enum SettingsPage {
     General,
     Harnesses,
     Agents,
+    Evals,
     Sources,
     Appearance,
     Account,
@@ -37,10 +38,11 @@ pub(crate) enum SettingsPage {
 }
 
 impl SettingsPage {
-    pub(crate) const ALL: [Self; 7] = [
+    pub(crate) const ALL: [Self; 8] = [
         Self::General,
         Self::Harnesses,
         Self::Agents,
+        Self::Evals,
         Self::Sources,
         Self::Appearance,
         Self::Account,
@@ -52,6 +54,7 @@ impl SettingsPage {
             Self::General => "General",
             Self::Harnesses => "Harnesses",
             Self::Agents => "Agent access",
+            Self::Evals => "Evals",
             Self::Sources => "Sources",
             Self::Appearance => "Appearance",
             Self::Account => "Account",
@@ -64,6 +67,7 @@ impl SettingsPage {
             Self::General => IconName::Settings,
             Self::Harnesses => IconName::Network,
             Self::Agents => IconName::SquareTerminal,
+            Self::Evals => IconName::CircleCheck,
             Self::Sources => IconName::Globe,
             Self::Appearance => IconName::Palette,
             Self::Account => IconName::User,
@@ -129,6 +133,7 @@ mod tests {
                 "General",
                 "Harnesses",
                 "Agent access",
+                "Evals",
                 "Sources",
                 "Appearance",
                 "Account",

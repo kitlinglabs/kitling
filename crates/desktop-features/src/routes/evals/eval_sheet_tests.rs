@@ -427,6 +427,7 @@ fn untested_overview() -> EvalOverview {
             )),
         }],
         trial_stats: engine::eval_estimate::TrialStats::default(),
+        context: engine::eval_reuse::RunContext::default(),
     }
 }
 
@@ -561,27 +562,23 @@ fn a_save_that_can_t_start_keeps_the_sheet_and_its_edits(cx: &mut gpui::TestAppC
     );
 }
 
-/// Save writes Set up evals' model for each of its harnesses into `evals/config.toml`, keeping
-/// a model the eval already names.
-#[test]
-fn save_names_the_setup_models_in_the_eval() {
-    use domain::harness::HarnessId::{ClaudeCode, Codex};
+fn eval_setup(
+    models: &[(domain::harness::HarnessId, &str)],
+) -> runtime::preferences::eval_setup::EvalSetup {
     use runtime::preferences::eval_setup::{EvalModel, EvalSetup};
-    use std::collections::BTreeMap;
     let model = |name: &str| EvalModel::new(name).unwrap_or_else(|error| panic!("{error}"));
-    let setup = EvalSetup::new(
-        BTreeMap::from([(ClaudeCode, model("sonnet")), (Codex, model("gpt-5-codex"))]),
+    EvalSetup::new(
+        models
+            .iter()
+            .map(|(harness, name)| (*harness, model(name)))
+            .collect(),
         model("haiku"),
     )
-    .unwrap_or_else(|error| panic!("{error}"));
-    let head = vec![(
-        "evals/config.toml".to_owned(),
-        b"[models]\ncodex = \"o3\"\n".to_vec(),
-    )];
-    let drafts = [draft("Review this diff", DraftKind::ShouldLoad)];
-    let files = super::eval_sheet_view::saved_files(&head, &drafts, Some(&setup))
-        .unwrap_or_else(|error| panic!("{error}"));
-    let suite = read_suite(
+    .unwrap_or_else(|error| panic!("{error}"))
+}
+
+fn pins_of(files: &[(String, Vec<u8>)]) -> domain::eval_suite::ModelPins {
+    read_suite(
         &files
             .iter()
             .map(|(path, content)| SuiteFile {
@@ -591,15 +588,167 @@ fn save_names_the_setup_models_in_the_eval() {
             .collect::<Vec<_>>(),
     )
     .unwrap_or_else(|error| panic!("{error}"))
-    .unwrap_or_else(|| panic!("the saved files hold an eval"));
-    assert_eq!(suite.pins().model_for(ClaudeCode), Some("sonnet"));
+    .unwrap_or_else(|| panic!("the saved files hold an eval"))
+    .pins()
+    .clone()
+}
+
+/// The sheet's models start from the eval's own, adding Set up evals' model for each set-up
+/// harness it names none for; Save writes exactly the ticked rows, and the footer reads the
+/// quick check of the sheet's cases on them.
+#[test]
+fn the_sheet_s_models_start_from_the_eval_s_and_save_exactly_the_ticked() {
+    use super::eval_sheet::SheetModels;
+    use domain::harness::HarnessId::{ClaudeCode, Codex};
+    let setup = eval_setup(&[(ClaudeCode, "sonnet"), (Codex, "gpt-5-codex")]);
+    let head = vec![(
+        "evals/config.toml".to_owned(),
+        b"[models]\ncodex = \"o3\"\n".to_vec(),
+    )];
+    let mut pins = domain::eval_suite::ModelPins::default();
+    pins.pin(Codex, "o3");
+    let mut models = SheetModels::new(setup.models(), &pins);
+    let rows: Vec<_> = models
+        .rows
+        .iter()
+        .map(|row| (row.harness, row.ticked, row.model.as_str()))
+        .collect();
+    assert_eq!(rows, [(ClaudeCode, true, "sonnet"), (Codex, true, "o3")]);
+    assert!(!models.changed());
+    let drafts = [draft("Review this diff", DraftKind::ShouldLoad)];
+    let chosen = models
+        .chosen()
+        .unwrap_or_else(|problems| panic!("{problems:?}"));
+    let files = super::eval_sheet_view::saved_files(&head, &drafts, &chosen)
+        .unwrap_or_else(|error| panic!("{error}"));
+    let saved = pins_of(&files);
+    assert_eq!(saved.model_for(ClaudeCode), Some("sonnet"));
     assert_eq!(
-        suite.pins().model_for(Codex),
+        saved.model_for(Codex),
         Some("o3"),
         "the eval's own model is kept"
     );
-    // Not set up: nothing is added.
-    let files = super::eval_sheet_view::saved_files(&[], &drafts, None)
+
+    let shapes = drafted_sheet().cases.shapes(None);
+    let resource_id = resource("code-review");
+    let stats = engine::eval_estimate::TrialStats::default();
+    assert_eq!(
+        models.footer_line(&shapes, &stats, &resource_id).as_deref(),
+        Some("8 trials · about 6–9 min · Claude Code, sonnet · Codex, o3")
+    );
+    models.toggle(Codex, false);
+    models.set_model(ClaudeCode, "opus");
+    assert!(models.changed());
+    assert_eq!(
+        models.footer_line(&shapes, &stats, &resource_id).as_deref(),
+        Some("4 trials · about 3–5 min · Claude Code, opus")
+    );
+    let chosen = models
+        .chosen()
+        .unwrap_or_else(|problems| panic!("{problems:?}"));
+    let files = super::eval_sheet_view::saved_files(&head, &drafts, &chosen)
         .unwrap_or_else(|error| panic!("{error}"));
-    assert!(files.iter().all(|(path, _)| path != "evals/config.toml"));
+    let saved = pins_of(&files);
+    assert_eq!(saved.model_for(ClaudeCode), Some("opus"));
+    assert_eq!(
+        saved.model_for(Codex),
+        None,
+        "an unticked harness is dropped"
+    );
+
+    models.set_model(ClaudeCode, "");
+    let messages = |models: &SheetModels| {
+        models
+            .chosen()
+            .err()
+            .unwrap_or_default()
+            .iter()
+            .map(super::eval_setup::SetupProblem::message)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(messages(&models), ["Type a model ID."]);
+    models.toggle(ClaudeCode, false);
+    assert_eq!(
+        messages(&models),
+        ["Choose an AI harness for evals to run in."]
+    );
+    assert_eq!(
+        models.footer_line(&shapes, &stats, &resource_id),
+        None,
+        "nothing ticked, no estimate"
+    );
+}
+
+/// Change opens the model editor; a changed model and an unticked harness are what Save
+/// writes into `evals/config.toml`, and an eval whose models alone changed can be saved.
+#[gpui::test]
+fn the_sheet_saves_the_models_changed_in_it(cx: &mut gpui::TestAppContext) {
+    use domain::harness::HarnessId::{ClaudeCode, Codex};
+    let (shell, cx) = root_shell_window(cx);
+    install_drafter(Ok(drafted()), cx);
+    cx.update(|_, cx| {
+        drop(desktop_app::preference_writer::set_eval_setup_with(
+            eval_setup(&[(ClaudeCode, "sonnet"), (Codex, "gpt-5-codex")]),
+            cx,
+            |_| Ok(()),
+        ));
+    });
+    let mut files = suite_files_of(&drafted());
+    files.push((
+        "evals/config.toml".to_owned(),
+        b"[models]\nclaude-code = \"sonnet\"\ncodex = \"gpt-5-codex\"\n".to_vec(),
+    ));
+    let (_, sheet) = open_sheet(
+        &shell,
+        SheetSource::for_test("Reviews a diff for bugs before it is merged.", files),
+        cx,
+    );
+    assert!(
+        sheet.read_with(cx, |sheet, _| !sheet.model.can_save()),
+        "nothing changed yet"
+    );
+    let line = cx.update(|window, _| {
+        rendered_node(window, "eval-sheet-runs-on")
+            .label()
+            .map(str::to_owned)
+    });
+    assert!(
+        line.as_deref()
+            .is_some_and(|line| line.ends_with("· Claude Code, sonnet · Codex, gpt-5-codex")),
+        "{line:?}"
+    );
+    let change = cx.update(|window, _| rendered_node(window, "eval-sheet-change-models"));
+    cx.simulate_click(change.bounds().center(), gpui::Modifiers::none());
+    settle(cx);
+    cx.simulate_keystrokes("cmd-a");
+    cx.simulate_input("opus");
+    settle(cx);
+    let codex = cx.update(|window, _| rendered_node(window, "eval-sheet-model-tick-codex"));
+    cx.simulate_click(codex.bounds().center(), gpui::Modifiers::none());
+    settle(cx);
+    let (can_save, saved) = sheet.read_with(cx, |sheet, _| {
+        (sheet.model.can_save(), sheet.files_to_save())
+    });
+    assert!(can_save, "a change to the models alone is saved");
+    let saved = saved
+        .unwrap_or_else(|| panic!("the head was read"))
+        .unwrap_or_else(|error| panic!("{error}"));
+    let config = saved
+        .iter()
+        .find(|(path, _)| path == "evals/config.toml")
+        .map(|(_, content)| String::from_utf8_lossy(content).into_owned());
+    cx.update(|window, _| {
+        assert_eq!(
+            rendered_node(window, "eval-sheet-models").label(),
+            Some("This eval runs on")
+        );
+        assert!(
+            gpui_base::test_support::find(window, &[], &"eval-sheet-save".into()).is_some(),
+            "Save stays in the footer under the editor"
+        );
+    });
+    assert_eq!(
+        config.as_deref(),
+        Some("[models]\nclaude-code = \"opus\"\n")
+    );
 }

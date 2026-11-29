@@ -1,22 +1,25 @@
 //! The Evals page's read model: one card per listed skill, built from storage's rows and each
 //! skill's head (docs/evals-plan.md, Desktop).
 //!
-//! The desktop reads the rows (each skill's newest trials per (arm, harness, case) cell, and
-//! its newest run) and the head Revisions; everything decided from them (the
-//! baseline, the latest results per harness, the score's history, which tests a check runs,
-//! whether the skill needs the person, and what a stopped run is missing) is here. Words are
+//! The desktop reads the rows (each skill's newest trial per (delivered files, harness, case,
+//! trial number), and its newest run), the head Revisions and their baselines; everything
+//! decided from them (the baseline, the latest results per harness, the score's history,
+//! which tests a check runs, whether the skill needs the person, what a stopped run is
+//! missing, what a next run would reuse, and whether a result is stale) is here. Words are
 //! the presenter's.
 //!
-//! Results are read cell by cell: a run that stopped after some cases shows those, and older
-//! runs still show the rest, as long as they ran under the same model, harness version and
-//! suite as the newest. Trials of a run that is running, was cancelled or was interrupted count
-//! for the cells they finished.
+//! Results are read by content, cell by cell: a version shows the trials of every run whose
+//! arm delivered the same files (an eval-only save shows its earlier version's), a run that
+//! stopped after some cases shows those and older runs still show the rest, as long as they
+//! ran under the same model and harness version as the newest. Only trials of the case as it
+//! is now count. Trials of a run that is running, was cancelled or was interrupted count for
+//! the cells they finished.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use domain::eval_result::{Arm, CaseCounts, EvalResultV1, TrialOutcome};
 use domain::eval_run::{EvalRunId, EvalRunStatus};
-use domain::eval_suite::{CaseId, DEFAULT_TRIALS, EvalSuite, ModelPins, TrialKind};
+use domain::eval_suite::{CaseDigest, CaseId, DeliveredDigest, EvalSuite, ModelPins, TrialKind};
 use domain::harness::HarnessId;
 use domain::identifiers::{ResourceId, RevisionId};
 
@@ -25,9 +28,10 @@ use crate::eval_records::{
     EvalArmRecord, EvalChecks, EvalSkill, EvalTrialRecord, LatestEvalArm, LatestEvalResults,
     LatestEvalRun,
 };
+use crate::eval_reuse::{Reusable, RunContext};
 use crate::eval_run::EvalCell;
 use crate::eval_scoring::{QualityResult, RevisionFacts, SecurityLevel, Uplift, impact_pct, score};
-use crate::eval_statistics::{ChangeVerdict, ComparisonKey, is_regression_case};
+use crate::eval_statistics::{ChangeVerdict, ComparisonKey, RunOn, is_regression_case, is_stale};
 use crate::eval_summary::{ArmCounts, EvalSummary, HarnessRun, SummaryInput, summarize};
 use crate::eval_trial::TryStep;
 use crate::upstream::PauseReason;
@@ -40,6 +44,8 @@ pub struct EvalOverview {
     pub untested: Vec<UntestedSkill>,
     /// Every skill's measured trials: what each card's next run is estimated from.
     pub trial_stats: TrialStats,
+    /// What a next run runs on: what each card's reuse and staleness were decided against.
+    pub context: RunContext,
 }
 
 /// What a finished run took: from its start to its end, and the tokens its trials used.
@@ -91,7 +97,17 @@ pub struct EvalFailure {
 pub struct EvalRanOn {
     pub harness: HarnessId,
     pub version: String,
+    /// The model the trials ran on.
     pub model: String,
+}
+
+/// A result on one harness that ran on another harness version or model than a run would now:
+/// "Ran on Claude Code 2.1.329, now 2.1.331."
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct StaleResult {
+    pub harness: HarnessId,
+    pub ran: RunOn,
+    pub now: RunOn,
 }
 
 /// One skill on the Evals page.
@@ -143,9 +159,32 @@ pub struct EvalSkillCard {
     pub took: Option<RunTook>,
     /// The newest run of the head, whatever its status; `None` when none tested it.
     pub latest_run: Option<LatestRunState>,
+    /// What the head delivers (its files without `evals/`), when its files were read.
+    pub delivered: Option<DeliveredDigest>,
+    /// What the baseline (`previous`) delivers, when known. The same as `delivered`: there is
+    /// nothing to compare, and a run tests the head alone.
+    pub previous_delivered: Option<DeliveredDigest>,
+    /// What each installed harness a run offers would run on for this eval.
+    pub run_on: BTreeMap<HarnessId, RunOn>,
+    /// The stored trials a next run reuses ([`crate::eval_reuse::cells_to_run`]).
+    pub reusable: Reusable,
+    /// The head's results on a harness version or model other than a run's now.
+    pub stale: Vec<StaleResult>,
+    /// The head's cases that failed in its latest result, in case order.
+    pub failed_cases: Vec<CaseId>,
+    /// The head's cases that are new or changed since the baseline's, in case order; empty
+    /// when the baseline's cases weren't read.
+    pub changed_cases: Vec<CaseId>,
 }
 
 impl EvalSkillCard {
+    /// Whether the head delivers the same files as its baseline (an eval-only save): nothing
+    /// to compare, so a run tests the head alone.
+    #[must_use]
+    pub fn delivers_as_baseline(&self) -> bool {
+        self.delivered.is_some() && self.delivered == self.previous_delivered
+    }
+
     /// Whether the head tested worse than its baseline (or a tradeoff), and the person hasn't
     /// chosen to keep it: they decide between going back and keeping it.
     #[must_use]
@@ -203,7 +242,7 @@ pub struct RepositoryResult {
     pub ran_at: String,
 }
 
-/// What the desktop read from a skill's head Revision.
+/// What the desktop read from a skill's head Revision (or its baseline's).
 #[derive(Clone, Debug, Default)]
 pub struct LoadedHead {
     /// `None` when the head has no `evals/` cases.
@@ -214,6 +253,8 @@ pub struct LoadedHead {
     pub facts: Option<RevisionFacts>,
     /// The results committed in its files, each with the file it came from.
     pub committed: Vec<(String, EvalResultV1)>,
+    /// What it delivers to a harness: its files without `evals/`.
+    pub delivered: Option<DeliveredDigest>,
 }
 
 /// Why a skill's head couldn't be read for the overview: a plain sentence to show, and the
@@ -250,13 +291,17 @@ pub fn first_failures<'a>(
         .collect()
 }
 
-/// Builds the overview from storage's newest results and each skill's loaded head.
+/// Builds the overview from storage's newest results, each skill's loaded head (`loaded`, by
+/// skill) and baseline (`versions`, by Revision; any other version may be left out), the
+/// baselines the person chose, and what a next run runs on (`context`).
 #[must_use]
 pub fn build_overview(
     skills: &[EvalSkill],
     results: &LatestEvalResults,
     loaded: &BTreeMap<ResourceId, LoadedSkill>,
+    versions: &BTreeMap<RevisionId, LoadedSkill>,
     baselines: &BTreeMap<ResourceId, RevisionId>,
+    context: &RunContext,
 ) -> EvalOverview {
     let mut latest: BTreeMap<&ResourceId, LatestArms<'_>> = BTreeMap::new();
     let mut by_resource: BTreeMap<&ResourceId, Vec<&LatestEvalArm>> = BTreeMap::new();
@@ -272,19 +317,22 @@ pub fn build_overview(
         .iter()
         .filter(|skill| skill.listed())
         .map(|skill| {
-            let mut card = card(
-                skill,
-                latest.get(&skill.resource_id).unwrap_or(&none),
-                loaded.get(&skill.resource_id),
-                baselines.get(&skill.resource_id),
-            );
             let arms = by_resource
                 .get(&skill.resource_id)
                 .map_or(&[][..], Vec::as_slice);
+            let mut card = card(
+                skill,
+                latest.get(&skill.resource_id).unwrap_or(&none),
+                arms,
+                loaded.get(&skill.resource_id),
+                versions,
+                baselines.get(&skill.resource_id),
+                context,
+            );
             if let Some(newest) = card
                 .head
                 .as_ref()
-                .and_then(|(head, _)| newest_head_arm(arms, head))
+                .and_then(|(head, _)| newest_head_arm(arms, head, card.delivered.as_ref()))
             {
                 let tokens = run_tokens.get(&newest.run_id).copied().unwrap_or(0);
                 card.started_by_agent = newest.started_by.clone().map(|agent| (agent, tokens));
@@ -319,15 +367,25 @@ pub fn build_overview(
         skills: cards,
         untested,
         trial_stats: TrialStats::default(),
+        context: context.clone(),
     }
 }
 
-/// The newest of a skill's `arms` to test `head`: its run is the one the inspector describes
-/// (who started it, what it took), with the tokens every arm of that run still listed spent.
-fn newest_head_arm<'a>(arms: &[&'a LatestEvalArm], head: &RevisionId) -> Option<&'a LatestEvalArm> {
+/// The newest of a skill's `arms` to test `head` (or, when known, what it delivers): its run
+/// is the one the inspector describes (who started it, what it took), with the tokens every
+/// arm of that run still listed spent.
+fn newest_head_arm<'a>(
+    arms: &[&'a LatestEvalArm],
+    head: &RevisionId,
+    delivered: Option<&DeliveredDigest>,
+) -> Option<&'a LatestEvalArm> {
     arms.iter()
         .copied()
-        .filter(|latest| matches!(&latest.arm.arm, Arm::Revision(revision) if revision == head))
+        .filter(|latest| match (&latest.arm.arm, delivered) {
+            (Arm::Revision(_), Some(delivered)) => latest.arm.delivered_digest == *delivered,
+            (Arm::Revision(revision), None) => revision == head,
+            (Arm::NoSkill, _) => false,
+        })
         .max_by_key(|latest| latest.finished_at_ms)
 }
 
@@ -459,7 +517,7 @@ pub fn run_comparison(
         idle_tokens: None,
         baseline_idle_tokens: None,
         runs,
-        initial_trials: DEFAULT_TRIALS,
+        initial_trials: crate::eval_run::RunDepth::Standard.most_per_case(),
     });
     Some(RunComparison {
         verdict: summary.comparison.verdict()?,
@@ -468,8 +526,10 @@ pub fn run_comparison(
     })
 }
 
-/// One (arm, harness)'s newest trials, cell by cell: the newest recorded arm, which keys them,
-/// with when its run finished, and the newest trials of each case recorded under that key.
+/// One (delivered files, harness)'s newest trials, cell by cell: the newest recorded arm,
+/// which keys them, with when its run finished, and the newest trial of each case and trial
+/// number recorded under that key.
+#[derive(Clone)]
 struct Recorded<'a> {
     newest: &'a EvalArmRecord,
     finished_at_ms: i64,
@@ -486,13 +546,13 @@ impl<'a> Recorded<'a> {
         }
     }
 
-    /// Adds `latest`'s trials of the cases this doesn't hold yet; when `latest` is newer, its
-    /// own trials win and it keys the rest. Trials under another key (model, harness version
-    /// or suite) than the newest's are left out: they measured something else.
+    /// Adds `latest`'s trials of the (case, trial number) cells this doesn't hold yet; when
+    /// `latest` is newer, its own trials win and it keys the rest. Trials under another key
+    /// (model or harness version) than the newest's are left out: they measured something
+    /// else.
     fn merge(&mut self, latest: &'a LatestEvalArm) {
         let same_key = self.newest.model == latest.arm.model
-            && self.newest.harness_version == latest.arm.harness_version
-            && self.newest.suite_digest == latest.arm.suite_digest;
+            && self.newest.harness_version == latest.arm.harness_version;
         let older = if latest.finished_at_ms > self.finished_at_ms {
             let older = std::mem::replace(&mut self.trials, latest.arm.trials.iter().collect());
             self.newest = &latest.arm;
@@ -504,15 +564,38 @@ impl<'a> Recorded<'a> {
         if !same_key {
             return;
         }
-        let held: BTreeSet<&CaseId> = self.trials.iter().map(|trial| &trial.case_id).collect();
+        let held: BTreeSet<(&CaseId, u32)> = self
+            .trials
+            .iter()
+            .map(|trial| (&trial.case_id, trial.trial_no))
+            .collect();
         let added: Vec<&EvalTrialRecord> = older
             .into_iter()
-            .filter(|trial| !held.contains(&trial.case_id))
+            .filter(|trial| !held.contains(&(&trial.case_id, trial.trial_no)))
             .collect();
         self.trials.extend(added);
         self.trials.sort_by(|left, right| {
             (&left.case_id, left.trial_no).cmp(&(&right.case_id, right.trial_no))
         });
+    }
+
+    /// Only the trials of the cases as they are now (`digests`; every trial when the suite
+    /// isn't known): a trial of an edited or removed case measured something else. `None` when
+    /// none is left.
+    fn current(&self, digests: Option<&BTreeMap<CaseId, CaseDigest>>) -> Option<Self> {
+        let Some(digests) = digests else {
+            return Some(self.clone());
+        };
+        let trials: Vec<&'a EvalTrialRecord> = self
+            .trials
+            .iter()
+            .copied()
+            .filter(|trial| digests.get(&trial.case_id) == Some(&trial.case_digest))
+            .collect();
+        (!trials.is_empty()).then(|| Self {
+            trials,
+            ..self.clone()
+        })
     }
 
     /// Counts per case, infrastructure failures kept apart.
@@ -543,14 +626,25 @@ impl<'a> Recorded<'a> {
     }
 }
 
-/// One skill's newest trials per (arm, harness), cell by cell.
+/// One skill's newest trials per (delivered files, harness), cell by cell, and what each
+/// tested Revision delivered.
 #[derive(Default)]
-struct LatestArms<'a>(BTreeMap<Arm, BTreeMap<HarnessId, Recorded<'a>>>);
+struct LatestArms<'a> {
+    by_content: BTreeMap<DeliveredDigest, BTreeMap<HarnessId, Recorded<'a>>>,
+    delivered: BTreeMap<RevisionId, DeliveredDigest>,
+}
 
 impl<'a> LatestArms<'a> {
-    /// Adds `latest`'s trials: the newest per case win.
+    /// Adds `latest`'s trials: the newest per cell win.
     fn add(&mut self, latest: &'a LatestEvalArm) {
-        let harnesses = self.0.entry(latest.arm.arm.clone()).or_default();
+        if let Arm::Revision(revision) = &latest.arm.arm {
+            self.delivered
+                .insert(revision.clone(), latest.arm.delivered_digest.clone());
+        }
+        let harnesses = self
+            .by_content
+            .entry(latest.arm.delivered_digest.clone())
+            .or_default();
         match harnesses.get_mut(&latest.arm.harness) {
             Some(held) => held.merge(latest),
             None => {
@@ -559,9 +653,22 @@ impl<'a> LatestArms<'a> {
         }
     }
 
-    /// The newest trials per harness for `revision`.
-    fn revision(&self, revision: &RevisionId) -> Option<&BTreeMap<HarnessId, Recorded<'a>>> {
-        self.0.get(&Arm::Revision(revision.clone()))
+    /// What `revision` delivers: `known` (read from its files) when given, else what its own
+    /// arms recorded.
+    fn delivered_by(
+        &self,
+        revision: &RevisionId,
+        known: Option<&DeliveredDigest>,
+    ) -> Option<DeliveredDigest> {
+        known.or_else(|| self.delivered.get(revision)).cloned()
+    }
+
+    /// The newest trials per harness of whatever delivered `delivered`.
+    fn content(
+        &self,
+        delivered: Option<&DeliveredDigest>,
+    ) -> Option<&BTreeMap<HarnessId, Recorded<'a>>> {
+        self.by_content.get(delivered?)
     }
 }
 
@@ -579,7 +686,6 @@ fn key(arm: &EvalArmRecord) -> ComparisonKey {
         harness: arm.harness,
         model: arm.model.clone(),
         harness_version: arm.harness_version.clone(),
-        suite_digest: arm.suite_digest.clone(),
     }
 }
 
@@ -591,55 +697,79 @@ struct HeadRuns {
     ran_at_ms: Option<i64>,
     failures: Vec<EvalFailure>,
     tries: Vec<TryComparison>,
+    stale: Vec<StaleResult>,
 }
 
-/// The head's newest trials on each harness against `previous`'s and the run without the
-/// skill. Results of other tests than `suite`'s are history, not the current score.
+/// The head's newest trials on each harness (what it delivers: `head`) against the
+/// baseline's (`baseline`; `None` when it delivers the same files or isn't known) and the run
+/// without the skill, only of the cases as they are now (`digests`). A harness whose results
+/// ran on another version or model than a run would now (`run_on`) is stale.
 fn head_runs(
     latest: &LatestArms<'_>,
-    head: &RevisionId,
-    previous: Option<&RevisionId>,
+    head: Option<&DeliveredDigest>,
+    baseline: Option<&DeliveredDigest>,
+    digests: Option<&BTreeMap<CaseId, CaseDigest>>,
     suite: Option<&EvalSuite>,
+    run_on: &BTreeMap<HarnessId, RunOn>,
 ) -> HeadRuns {
     let mut read = HeadRuns::default();
-    let Some(current) = latest.revision(head) else {
+    let Some(current) = latest.content(head) else {
         return read;
     };
-    let baseline = previous.and_then(|previous| latest.revision(previous));
-    let baseline_on = |harness: &HarnessId| baseline.and_then(|arms| arms.get(harness));
-    let without = latest.0.get(&Arm::NoSkill);
+    let baseline = latest.content(baseline);
+    let baseline_on = |harness: &HarnessId| {
+        baseline
+            .and_then(|arms| arms.get(harness))
+            .and_then(|recorded| recorded.current(digests))
+    };
+    let nothing = DeliveredDigest::nothing();
+    let without = latest.content(Some(&nothing));
     let mut failing = Vec::new();
     for (&harness, recorded) in current {
-        let arm = recorded.newest;
-        if suite.is_some_and(|suite| *suite.digest() != arm.suite_digest) {
+        let Some(recorded) = recorded.current(digests) else {
             continue;
-        }
+        };
+        let arm = recorded.newest;
         read.ran_at_ms = read.ran_at_ms.max(Some(recorded.finished_at_ms));
         read.ran_on.push(EvalRanOn {
             harness,
             version: arm.harness_version.clone(),
             model: arm.model.clone(),
         });
+        let ran = RunOn {
+            harness_version: arm.harness_version.clone(),
+            model: arm.asked_model.clone(),
+        };
+        if let Some(now) = run_on.get(&harness)
+            && is_stale(&ran, now)
+        {
+            read.stale.push(StaleResult {
+                harness,
+                ran,
+                now: now.clone(),
+            });
+        }
         failing.extend(
             recorded
                 .trials
                 .iter()
                 .map(|trial| (harness, &trial.case_id, &trial.outcome)),
         );
+        let baseline = baseline_on(&harness);
         read.tries.extend(try_comparisons(
-            recorded,
-            baseline_on(&harness),
+            &recorded,
+            baseline.as_ref(),
             harness,
             suite,
         ));
         read.runs.push(HarnessRun {
             key: key(arm),
             current: recorded.counts(),
-            baseline: baseline_on(&harness)
-                .map(|baseline| (key(baseline.newest), baseline.counts())),
+            baseline: baseline.map(|baseline| (key(baseline.newest), baseline.counts())),
             without_skill: without
                 .and_then(|arms| arms.get(&harness))
-                .map(Recorded::counts),
+                .and_then(|recorded| recorded.current(digests))
+                .map(|recorded| recorded.counts()),
         });
     }
     read.failures = first_failures(failing);
@@ -668,10 +798,12 @@ fn baseline_version(
 }
 
 /// Each tested version's score, oldest first; the head's point is the summary's own score, so
-/// the chart and the number agree.
+/// the chart and the number agree. A version reads the results of whatever delivered what it
+/// delivers (`delivered`).
 fn history(
     skill: &EvalSkill,
     latest: &LatestArms<'_>,
+    delivered: &dyn Fn(&RevisionId) -> Option<DeliveredDigest>,
     quality_pct: u32,
     head: Option<(u32, u32)>,
 ) -> Vec<(u32, u32)> {
@@ -681,7 +813,7 @@ fn history(
         .rev()
         .filter_map(|version| {
             let rates: Vec<(u32, u32)> = latest
-                .revision(&version.revision_id)?
+                .content(delivered(&version.revision_id).as_ref())?
                 .values()
                 .flat_map(|recorded| {
                     recorded
@@ -701,10 +833,11 @@ fn history(
     history
 }
 
-/// The tests `revision`'s latest arms passed every time, on any harness, sorted.
-fn passed_every_time(latest: &LatestArms<'_>, revision: Option<&RevisionId>) -> Vec<CaseId> {
-    let cases: BTreeSet<CaseId> = revision
-        .and_then(|revision| latest.revision(revision))
+/// The tests the latest results of what delivered `delivered` passed every time, on any
+/// harness, sorted.
+fn passed_every_time(latest: &LatestArms<'_>, delivered: Option<&DeliveredDigest>) -> Vec<CaseId> {
+    let cases: BTreeSet<CaseId> = latest
+        .content(delivered)
         .into_iter()
         .flat_map(BTreeMap::values)
         .flat_map(Recorded::case_counts)
@@ -714,11 +847,28 @@ fn passed_every_time(latest: &LatestArms<'_>, revision: Option<&RevisionId>) -> 
     cases.into_iter().collect()
 }
 
+/// The cases of `suite` that `before` doesn't have as they are: new or changed, in case order.
+fn changed_cases(suite: &EvalSuite, before: &EvalSuite) -> Vec<CaseId> {
+    suite
+        .cases()
+        .iter()
+        .filter(|case| {
+            before
+                .case(&case.id)
+                .is_none_or(|earlier| earlier.digest() != case.digest())
+        })
+        .map(|case| case.id.clone())
+        .collect()
+}
+
 fn card(
     skill: &EvalSkill,
     latest: &LatestArms<'_>,
+    arms: &[&LatestEvalArm],
     loaded: Option<&LoadedSkill>,
+    loaded_versions: &BTreeMap<RevisionId, LoadedSkill>,
     chosen_baseline: Option<&RevisionId>,
+    context: &RunContext,
 ) -> EvalSkillCard {
     let head = skill
         .head()
@@ -734,13 +884,54 @@ fn card(
         Some(Err(error)) => (None, Some(error.clone())),
         None => (None, None),
     };
+    let loaded_previous = previous
+        .as_ref()
+        .and_then(|(revision, _)| loaded_versions.get(revision))
+        .and_then(|loaded| loaded.as_ref().ok());
     let suite = loaded.and_then(|loaded| loaded.suite.as_ref());
     let facts = loaded.and_then(|loaded| loaded.facts.as_ref());
     let quality = facts.map(|facts| facts.quality.clone()).unwrap_or_default();
-
-    let read = head.as_ref().map_or_else(HeadRuns::default, |(head, _)| {
-        head_runs(latest, head, previous.as_ref().map(|(id, _)| id), suite)
+    let delivered = head.as_ref().and_then(|(head, _)| {
+        latest.delivered_by(head, loaded.and_then(|loaded| loaded.delivered.as_ref()))
     });
+    let previous_delivered = previous.as_ref().and_then(|(previous, _)| {
+        latest.delivered_by(
+            previous,
+            loaded_previous.and_then(|loaded| loaded.delivered.as_ref()),
+        )
+    });
+    let delivered_by = |revision: &RevisionId| {
+        if head.as_ref().is_some_and(|(head, _)| head == revision) {
+            delivered.clone()
+        } else if previous
+            .as_ref()
+            .is_some_and(|(previous, _)| previous == revision)
+        {
+            previous_delivered.clone()
+        } else {
+            latest.delivered_by(revision, None)
+        }
+    };
+    let digests: Option<BTreeMap<CaseId, CaseDigest>> = suite.map(|suite| {
+        suite
+            .cases()
+            .iter()
+            .map(|case| (case.id.clone(), case.digest()))
+            .collect()
+    });
+    let run_on = context.run_on(suite.map_or(&ModelPins::default(), EvalSuite::pins));
+    // A baseline that delivers what the head does has nothing to compare.
+    let compared = previous_delivered
+        .as_ref()
+        .filter(|previous| Some(*previous) != delivered.as_ref());
+    let read = head_runs(
+        latest,
+        delivered.as_ref(),
+        compared,
+        digests.as_ref(),
+        suite,
+        &run_on,
+    );
     let summary = summarize(&SummaryInput {
         quality: quality.clone(),
         baseline_quality: None,
@@ -748,25 +939,43 @@ fn card(
         idle_tokens: facts.and_then(|facts| facts.idle_tokens),
         baseline_idle_tokens: None,
         runs: read.runs,
-        initial_trials: DEFAULT_TRIALS,
+        initial_trials: crate::eval_run::RunDepth::Standard.most_per_case(),
     });
     let quality_pct = summary.quality_pct;
     let head_point = head
         .as_ref()
         .zip(summary.score())
         .map(|((_, number), score)| (*number, score));
+    let failed: BTreeSet<&CaseId> = read
+        .failures
+        .iter()
+        .map(|failure| &failure.case_id)
+        .collect();
+    let failed_cases = suite.map_or_else(Vec::new, |suite| {
+        suite
+            .cases()
+            .iter()
+            .filter(|case| failed.contains(&case.id))
+            .map(|case| case.id.clone())
+            .collect()
+    });
+    let changed = suite
+        .zip(loaded_previous.and_then(|loaded| loaded.suite.as_ref()))
+        .map_or_else(Vec::new, |(suite, before)| changed_cases(suite, before));
+    let reusable = suite.map_or_else(Reusable::default, |suite| {
+        let cases: Vec<&domain::eval_suite::EvalCase> = suite.cases().iter().collect();
+        Reusable::index(arms, &run_on, context.judge_model.as_deref(), &cases)
+    });
 
     EvalSkillCard {
         checks: skill.checks.clone(),
         update_waiting: skill.update_waiting,
-        head_tested: head
-            .as_ref()
-            .is_some_and(|(revision, _)| latest.revision(revision).is_some()),
-        baseline_regression_cases: passed_every_time(latest, previous.as_ref().map(|(id, _)| id)),
-        head_regression_cases: passed_every_time(latest, head.as_ref().map(|(id, _)| id)),
+        head_tested: latest.content(delivered.as_ref()).is_some(),
+        baseline_regression_cases: passed_every_time(latest, previous_delivered.as_ref()),
+        head_regression_cases: passed_every_time(latest, delivered.as_ref()),
         resource_id: skill.resource_id.clone(),
         name: skill.name.clone(),
-        history: history(skill, latest, quality_pct, head_point),
+        history: history(skill, latest, &delivered_by, quality_pct, head_point),
         repository: loaded.map_or_else(Vec::new, |loaded| {
             repository_results(&loaded.committed, &versions, quality_pct)
         }),
@@ -788,6 +997,13 @@ fn card(
         started_by_agent: None,
         took: None,
         latest_run: None,
+        delivered,
+        previous_delivered,
+        run_on,
+        reusable,
+        stale: read.stale,
+        failed_cases,
+        changed_cases: changed,
     }
 }
 
@@ -886,15 +1102,27 @@ mod tests {
         }
     }
 
+    /// What `arm` delivers in these tests: each Revision its own files, named by its id.
+    fn delivered(arm: &Arm) -> domain::eval_suite::DeliveredDigest {
+        match arm {
+            Arm::Revision(revision) => {
+                domain::eval_suite::DeliveredDigest::try_new(revision.as_str())
+                    .unwrap_or_else(|error| panic!("{error:?}: valid"))
+            }
+            Arm::NoSkill => domain::eval_suite::DeliveredDigest::nothing(),
+        }
+    }
+
     fn arm_on(arm: Arm, harness: HarnessId, outcomes: &[(&str, bool)]) -> EvalArmRecord {
         EvalArmRecord {
+            delivered_digest: delivered(&arm),
             arm,
             harness,
-            model: "haiku".to_owned(),
+            model: "claude-haiku-4-5".to_owned(),
+            asked_model: Some("haiku".to_owned()),
             harness_version: "2.1.330".to_owned(),
             suite_digest: SuiteDigest::try_new(format!("sha256:{}", "d".repeat(64)))
                 .unwrap_or_else(|error| panic!("{error:?}: valid")),
-            delivered_digest: domain::eval_suite::DeliveredDigest::nothing(),
             trials: outcomes
                 .iter()
                 .enumerate()
@@ -945,6 +1173,7 @@ mod tests {
             started_by: None,
             status: EvalRunStatus::Done,
             arms,
+            reused: Vec::new(),
         }
     }
 
@@ -996,6 +1225,8 @@ mod tests {
             },
             &BTreeMap::new(),
             &BTreeMap::new(),
+            &BTreeMap::new(),
+            &crate::eval_reuse::RunContext::default(),
         )
         .skills
         .remove(0)
@@ -1153,6 +1384,8 @@ mod tests {
             &LatestEvalResults::default(),
             &BTreeMap::new(),
             &BTreeMap::new(),
+            &BTreeMap::new(),
+            &crate::eval_reuse::RunContext::default(),
         );
         assert_eq!(default.skills[0].previous, Some((versions[1].clone(), 2)));
         let chosen = BTreeMap::from([(skill.resource_id.clone(), versions[2].clone())]);
@@ -1160,7 +1393,9 @@ mod tests {
             &[skill],
             &LatestEvalResults::default(),
             &BTreeMap::new(),
+            &BTreeMap::new(),
             &chosen,
+            &crate::eval_reuse::RunContext::default(),
         );
         assert_eq!(overview.skills[0].previous, Some((versions[2].clone(), 1)));
         assert_eq!(overview.skills[0].versions.len(), 3);
@@ -1357,6 +1592,7 @@ mod tests {
                     ("evals/results/a.json".to_owned(), record(&listed)),
                     ("evals/results/z.json".to_owned(), record(&unlisted)),
                 ],
+                delivered: None,
             }),
         )]);
         let card = build_overview(
@@ -1364,6 +1600,8 @@ mod tests {
             &LatestEvalResults::default(),
             &loaded,
             &BTreeMap::new(),
+            &BTreeMap::new(),
+            &crate::eval_reuse::RunContext::default(),
         )
         .skills
         .remove(0);
@@ -1409,6 +1647,7 @@ mod tests {
                     suite_error: Some(error.clone()),
                     facts: Some(facts.clone()),
                     committed: Vec::new(),
+                    delivered: None,
                 }),
             )]);
             build_overview(
@@ -1416,6 +1655,8 @@ mod tests {
                 &LatestEvalResults::default(),
                 &loaded,
                 &BTreeMap::new(),
+                &BTreeMap::new(),
+                &crate::eval_reuse::RunContext::default(),
             )
             .skills
             .remove(0)

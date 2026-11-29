@@ -74,6 +74,8 @@ pub enum InfrastructureReason {
     HarnessMissing { detail: String },
     /// The harness says it isn't logged in.
     NotLoggedIn,
+    /// The harness doesn't know the model the trial asked for; `message` is what it said.
+    UnknownModel { message: String },
     /// No event before the timeout.
     TimedOut { seconds: u64 },
     /// The harness exited non-zero before any turn ended.
@@ -97,6 +99,9 @@ impl fmt::Display for InfrastructureReason {
         match self {
             Self::HarnessMissing { detail } => write!(formatter, "harness unavailable: {detail}"),
             Self::NotLoggedIn => formatter.write_str("the harness isn't logged in"),
+            Self::UnknownModel { message } => {
+                write!(formatter, "the harness doesn't know the model: {message}")
+            }
             Self::TimedOut { seconds } => write!(formatter, "no answer within {seconds}s"),
             Self::Crashed { exit_code, detail } => match exit_code {
                 Some(code) => write!(formatter, "exited with {code}: {detail}"),

@@ -165,6 +165,8 @@ fn overview(checks: EvalChecks) -> EvalOverview {
         &engine::eval_records::LatestEvalResults::default(),
         &BTreeMap::new(),
         &BTreeMap::new(),
+        &BTreeMap::new(),
+        &engine::eval_reuse::RunContext::default(),
     );
     for card in &mut overview.skills {
         card.cases = vec![CaseShape {
@@ -196,11 +198,13 @@ fn update_check() -> EvalRunStart {
         baseline: None,
         harnesses: vec![HarnessId::ClaudeCode],
         uplift: false,
-        trials: 3,
+        depth: engine::eval_run::RunDepth::Trials(std::num::NonZeroU32::MIN.saturating_add(2)),
         trigger: EvalTrigger::BeforeUpdate,
         cases: Vec::new(),
         subject: RunSubject::IncomingUpdate,
         cells: engine::eval_run::RunCells::All,
+        models: domain::eval_suite::ModelPins::default(),
+        stored: engine::eval_checks::StoredResults::Reuse,
     }
 }
 

@@ -6,7 +6,6 @@
 //! they always overlap, so a case whose count moved is confirmed with [`CONFIRM_TRIALS`] more.
 
 use domain::eval_result::CaseCounts;
-use domain::eval_suite::SuiteDigest;
 use domain::harness::HarnessId;
 
 /// Trials added to both arms of a case whose count changed.
@@ -236,19 +235,20 @@ pub fn verdict(changes: &[CaseChange], cost: Option<CostChange>) -> ChangeVerdic
     }
 }
 
-/// The comparison key of a result: two results compare only when all five agree.
+/// The comparison key of a result: two results compare only when all three agree. Each cell
+/// already ran the current case ([`domain::eval_suite::EvalCase::digest`]), so the suite as a
+/// whole is not part of it.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct ComparisonKey {
     pub harness: HarnessId,
+    /// The model the trials ran on (reported by the harness, else the one asked for).
     pub model: String,
     pub harness_version: String,
-    pub suite_digest: SuiteDigest,
 }
 
 /// Why two results can't be compared, so the page can say so instead of showing a difference.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NotComparable {
-    OtherTests,
     OtherModel,
     OtherHarnessVersion,
     OtherHarness,
@@ -262,8 +262,6 @@ pub enum NotComparable {
 pub fn comparable(old: &ComparisonKey, new: &ComparisonKey) -> Result<(), NotComparable> {
     if old.harness != new.harness {
         Err(NotComparable::OtherHarness)
-    } else if old.suite_digest != new.suite_digest {
-        Err(NotComparable::OtherTests)
     } else if old.model != new.model {
         Err(NotComparable::OtherModel)
     } else if old.harness_version != new.harness_version {
@@ -273,10 +271,19 @@ pub fn comparable(old: &ComparisonKey, new: &ComparisonKey) -> Result<(), NotCom
     }
 }
 
-/// A result is stale when the harness version or default model has changed since it ran.
+/// What one harness runs on: its version and the model asked for (`None`: its own default).
+/// Results are reused only on what a run runs on now, and a result on anything else is stale.
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct RunOn {
+    pub harness_version: String,
+    pub model: Option<String>,
+}
+
+/// A result is stale when the harness version or the model asked for has changed since it
+/// ran (`ran`) to what a run runs on now (`now`).
 #[must_use]
-pub fn is_stale(ran: &ComparisonKey, current_version: &str, current_model: &str) -> bool {
-    ran.harness_version != current_version || ran.model != current_model
+pub fn is_stale(ran: &RunOn, now: &RunOn) -> bool {
+    ran != now
 }
 
 #[cfg(test)]
@@ -311,11 +318,6 @@ mod tests {
 
     fn counts(passes: u32, tries: u32) -> CaseCounts {
         CaseCounts::try_new(passes, tries, 0).unwrap_or_else(|error| panic!("{error:?}: valid"))
-    }
-
-    fn digest(letter: char) -> SuiteDigest {
-        SuiteDigest::try_new(format!("sha256:{}", letter.to_string().repeat(64)))
-            .unwrap_or_else(|error| panic!("{error:?}: valid"))
     }
 
     #[test]
@@ -409,20 +411,32 @@ mod tests {
     fn results_compare_only_on_the_same_key() {
         let key = ComparisonKey {
             harness: HarnessId::ClaudeCode,
-            model: "haiku".to_owned(),
+            model: "claude-haiku-4-5".to_owned(),
             harness_version: "2.1.330".to_owned(),
-            suite_digest: digest('a'),
         };
         assert_eq!(comparable(&key, &key), Ok(()));
-        let other_tests = ComparisonKey {
-            suite_digest: digest('b'),
+        let other_model = ComparisonKey {
+            model: "claude-sonnet-4-5".to_owned(),
             ..key.clone()
         };
         assert_eq!(
-            comparable(&key, &other_tests),
-            Err(NotComparable::OtherTests)
+            comparable(&key, &other_model),
+            Err(NotComparable::OtherModel)
         );
-        assert!(is_stale(&key, "2.1.331", "haiku"));
-        assert!(!is_stale(&key, "2.1.330", "haiku"));
+        let ran = RunOn {
+            harness_version: "2.1.330".to_owned(),
+            model: Some("haiku".to_owned()),
+        };
+        let newer = RunOn {
+            harness_version: "2.1.331".to_owned(),
+            ..ran.clone()
+        };
+        let other = RunOn {
+            model: Some("sonnet".to_owned()),
+            ..ran.clone()
+        };
+        assert!(is_stale(&ran, &newer));
+        assert!(is_stale(&ran, &other));
+        assert!(!is_stale(&ran, &ran.clone()));
     }
 }

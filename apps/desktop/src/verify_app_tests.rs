@@ -32,6 +32,28 @@ struct FixtureResource {
     description: String,
     tags: Vec<String>,
     content: PathBuf,
+    /// The skill's `evals/` folder, saved as its next version (as `cargo xtask fixtures` does).
+    #[serde(default)]
+    evals: Option<PathBuf>,
+}
+
+/// Every file under `folder`, as `prefix/<relative path>`, in name order.
+fn eval_files(
+    folder: &Path,
+    prefix: &str,
+    files: &mut Vec<(String, Vec<u8>)>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut entries = std::fs::read_dir(folder)?.collect::<Result<Vec<_>, _>>()?;
+    entries.sort_by_key(std::fs::DirEntry::file_name);
+    for entry in entries {
+        let path = format!("{prefix}/{}", entry.file_name().to_string_lossy());
+        if entry.file_type()?.is_dir() {
+            eval_files(&entry.path(), &path, files)?;
+        } else {
+            files.push((path, std::fs::read(entry.path())?));
+        }
+    }
+    Ok(())
 }
 
 /// Authors the fixture Library's Resources into `library` from the checked-in sources.
@@ -41,7 +63,7 @@ fn author_fixture_library(library: &Path) -> Result<(), Box<dyn std::error::Erro
         serde_json::from_slice(&std::fs::read(source.join("fixture.json"))?)?;
     let authoring = storage::authoring::ResourceAuthoring::default();
     for resource in &manifest.resources {
-        authoring.create_resource(
+        let created = authoring.create_resource(
             library,
             domain::inputs::CreateResourceInput {
                 name: resource.name.clone(),
@@ -52,10 +74,32 @@ fn author_fixture_library(library: &Path) -> Result<(), Box<dyn std::error::Erro
                 invocation_policy: domain::resource::InvocationPolicy::default(),
             },
         )?;
+        if let Some(evals) = &resource.evals {
+            let mut files = Vec::new();
+            eval_files(
+                &source.join(evals),
+                domain::eval_suite::EVALS_FOLDER,
+                &mut files,
+            )?;
+            let resource_id = domain::identifiers::ResourceId::try_new(created.id.clone())?;
+            let head = storage::library_store::LibraryStore::open(library)?
+                .resource_head(&resource_id)?
+                .ok_or("a new Resource has a head")?
+                .revision_id;
+            authoring.save_eval_suite(
+                library,
+                &resource_id,
+                &files,
+                &head,
+                domain::revision::RevisionOrigin::EditedInKitling,
+            )?;
+        }
     }
     let mut store = storage::library_store::LibraryStore::open(library)?;
     for (index, run) in manifest.eval_runs.iter().enumerate() {
-        store.record_fixture_eval_run(index, run)?;
+        store.record_fixture_eval_run(index, run, &|revision| {
+            runtime::evals::loaded_head(revision).ok()
+        })?;
     }
     Ok(())
 }

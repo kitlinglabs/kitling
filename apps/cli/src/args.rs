@@ -152,13 +152,10 @@ pub struct EvalArgs {
     /// (repeatable). A harness with neither isn't run: `kitling eval` refuses.
     #[arg(long = "model", value_name = "[HARNESS=]MODEL", value_parser = parse_model)]
     pub models: Vec<ModelChoice>,
-    /// Trials per case per version.
-    #[arg(
-        long,
-        default_value_t = domain::eval_suite::DEFAULT_TRIALS,
-        value_parser = clap::value_parser!(u32).range(1..)
-    )]
-    pub trials: u32,
+    /// Trials per case per version. Without it a run is standard: 2 per case, and a third
+    /// where those two disagree.
+    #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
+    pub trials: Option<u32>,
     /// Run only this case (repeatable).
     #[arg(long = "case", value_name = "CASE", value_parser = parse_case)]
     pub cases: Vec<domain::eval_suite::CaseId>,

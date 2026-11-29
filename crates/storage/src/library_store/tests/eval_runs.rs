@@ -65,14 +65,16 @@ fn run(resource_id: &ResourceId, run_id: &str, started_at_ms: i64) -> EvalRunRec
         trigger: EvalTrigger::Manual,
         started_by: None,
         status: EvalRunStatus::Done,
+        reused: Vec::new(),
         arms: vec![EvalArmRecord {
+            delivered_digest: delivered(&revision),
             arm: revision,
             harness: HarnessId::ClaudeCode,
-            model: "haiku".to_owned(),
+            model: "claude-haiku-4-5".to_owned(),
+            asked_model: Some("haiku".to_owned()),
             harness_version: "2.1.330".to_owned(),
             suite_digest: SuiteDigest::try_new(format!("sha256:{}", "b".repeat(64)))
                 .unwrap_or_else(|error| panic!("{error:?}: valid suite digest")),
-            delivered_digest: DeliveredDigest::nothing(),
             trials: vec![
                 trial(1, TrialOutcome::Pass),
                 trial(
@@ -189,6 +191,7 @@ fn trial_write(
             arm: arm.arm.clone(),
             harness: arm.harness,
             model: arm.model.clone(),
+            asked_model: arm.asked_model.clone(),
             harness_version: arm.harness_version.clone(),
             suite_digest: arm.suite_digest.clone(),
             delivered_digest: arm.delivered_digest.clone(),
@@ -205,6 +208,7 @@ fn begin_of(run: &EvalRunRecord) -> engine::eval_records::EvalRunBegin {
         trigger: run.trigger,
         started_by: run.started_by.clone(),
         planned: crate::library_store::evals::planned_of(&run.arms[0]),
+        reused: run.reused.clone(),
     }
 }
 
@@ -243,7 +247,19 @@ fn a_run_is_recorded_as_it_goes_and_ends_once() -> Result<(), Box<dyn std::error
         stored.transcript = Transcript::Kept;
         stored
     });
-    assert_eq!(read[0].arms[0].delivered_digest, DeliveredDigest::nothing());
+    assert_eq!(
+        (
+            &read[0].arms[0].delivered_digest,
+            read[0].arms[0].model.as_str(),
+            read[0].arms[0].asked_model.as_deref()
+        ),
+        (
+            &run.arms[0].delivered_digest,
+            "claude-haiku-4-5",
+            Some("haiku")
+        ),
+        "the arm row keeps what it delivered, the model it ran on and the one asked for"
+    );
 
     let end = |status| engine::eval_records::EvalRunEnd {
         run_id: run.run_id.clone(),
@@ -580,14 +596,24 @@ fn arm_record(
         })
         .collect();
     EvalArmRecord {
+        delivered_digest: delivered(&arm),
         arm,
         harness,
         model: format!("{}-model", harness.wire_value()),
+        asked_model: None,
         harness_version: "1.0.0".to_owned(),
         suite_digest: SuiteDigest::try_new(format!("sha256:{}", "b".repeat(64)))
             .unwrap_or_else(|error| panic!("{error:?}: valid suite digest")),
-        delivered_digest: DeliveredDigest::nothing(),
         trials,
+    }
+}
+
+/// What `arm` delivers in these tests: each Revision its own files, named by its id.
+fn delivered(arm: &Arm) -> DeliveredDigest {
+    match arm {
+        Arm::Revision(revision) => DeliveredDigest::try_new(revision.as_str())
+            .unwrap_or_else(|error| panic!("{error:?}: valid delivered digest")),
+        Arm::NoSkill => DeliveredDigest::nothing(),
     }
 }
 
@@ -606,6 +632,7 @@ fn run_of(
         started_by: None,
         status: EvalRunStatus::Done,
         arms,
+        reused: Vec::new(),
     }
 }
 
@@ -944,6 +971,8 @@ fn a_skill_keeps_its_card_however_many_newer_runs_other_skills_have()
         &store.eval_latest_results()?,
         &BTreeMap::new(),
         &BTreeMap::new(),
+        &BTreeMap::new(),
+        &engine::eval_reuse::RunContext::default(),
     );
     let card = |id: &ResourceId| {
         overview
@@ -1016,15 +1045,18 @@ fn the_newest_arms_build_the_same_overview_as_every_run() -> Result<(), Box<dyn 
         })
         .collect();
     chosen.sort_by_key(|(alpha, arm, harness, _)| (*alpha, *arm, harness.wire_value()));
+    // An older run still holds the trial numbers a newer one didn't run.
     assert_eq!(
         chosen,
         [
             (false, rc.as_str(), HarnessId::ClaudeCode, 1_505),
+            (true, "no-skill", HarnessId::ClaudeCode, 1_005),
             (true, "no-skill", HarnessId::ClaudeCode, 2_005),
+            (true, ra.as_str(), HarnessId::ClaudeCode, 1_005),
             (true, ra.as_str(), HarnessId::ClaudeCode, 2_005),
             (true, ra.as_str(), HarnessId::Codex, 1_005),
         ],
-        "the newest to finish per (skill, arm, harness, case)"
+        "the newest to finish per (skill, delivered files, harness, case, trial number)"
     );
     // Every arm the runs hold, as skills listing every Revision the arms name.
     let mut skills = store.eval_skills()?;
@@ -1048,7 +1080,14 @@ fn the_newest_arms_build_the_same_overview_as_every_run() -> Result<(), Box<dyn 
         };
         format!(
             "{:?}",
-            build_overview(&skills, &results, &BTreeMap::new(), &BTreeMap::new())
+            build_overview(
+                &skills,
+                &results,
+                &BTreeMap::new(),
+                &BTreeMap::new(),
+                &BTreeMap::new(),
+                &engine::eval_reuse::RunContext::default(),
+            )
         )
     };
     assert_eq!(read(latest), read(&every_arm));
@@ -1346,5 +1385,73 @@ fn trial_stats_sum_measured_trials_per_skill_harness_model_and_kind()
     ];
     want.sort_by(|left, right| left.resource_id.as_str().cmp(right.resource_id.as_str()));
     assert_eq!(store.eval_trial_stats()?.rows, want);
+    Ok(())
+}
+
+/// What a plan reuses: one skill's newest trial per (delivered files, harness, case, trial
+/// number), whichever version's arm recorded it, and nothing of another skill.
+#[test]
+fn stored_results_hold_the_newest_trial_of_each_cell_by_what_was_delivered()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = tempdir()?;
+    let skill = ResourceId::try_new(
+        create_test_resource(root.path(), skill_input("Quiet", "# Quiet\n"))?
+            .id
+            .clone(),
+    )?;
+    let other = ResourceId::try_new(
+        create_test_resource(root.path(), skill_input("Busy", "# Busy\n"))?
+            .id
+            .clone(),
+    )?;
+    let mut store = LibraryStore::open(root.path())?;
+    let same_files = delivered(&Arm::Revision(revision_id('a')));
+    let arm = |revision: char, outcomes: &[bool]| {
+        let mut arm = arm_record(
+            Arm::Revision(revision_id(revision)),
+            HarnessId::ClaudeCode,
+            &[("asks", outcomes)],
+            false,
+        );
+        arm.delivered_digest = same_files.clone();
+        arm
+    };
+    record(
+        &mut store,
+        &run_of(&skill, "v1", 1_000, vec![arm('a', &[true, true, true])]),
+    )?;
+    // An eval-only save (v2 delivers v1's files) ran trial 1 again, later.
+    record(
+        &mut store,
+        &run_of(&skill, "v2", 2_000, vec![arm('b', &[false])]),
+    )?;
+    record(
+        &mut store,
+        &run_of(&other, "other", 3_000, vec![arm('c', &[true])]),
+    )?;
+
+    let stored = store.eval_stored_results(&skill)?;
+    let cells: Vec<(&str, &str, u32, bool)> = stored
+        .iter()
+        .flat_map(|latest| {
+            latest.arm.trials.iter().map(|trial| {
+                (
+                    latest.run_id.as_str(),
+                    trial.case_id.as_str(),
+                    trial.trial_no,
+                    trial.outcome == TrialOutcome::Pass,
+                )
+            })
+        })
+        .collect();
+    assert_eq!(
+        cells,
+        [
+            ("v1", "asks", 2, true),
+            ("v1", "asks", 3, true),
+            ("v2", "asks", 1, false)
+        ]
+    );
+    assert!(stored.iter().all(|latest| latest.resource_id == skill));
     Ok(())
 }

@@ -152,9 +152,15 @@ model_args = ["--model", "{model}"]
 model_aliases = ["sonnet", "opus", "haiku"]
 delivery_args = ["--plugin-dir", "{plugin}"]
 budget_args = ["--max-budget-usd", "{budget_usd}"]
+# Trigger trials only: the skill loads, or not, within the first turns; a trial past the cap
+# ends graded (`error_max_turns`), not as a failure of the harness. Codex has no such flag.
+turn_args = ["--max-turns", "{max_turns}"]
 sandbox = ["--permission-mode", "acceptEdits", "--settings", "{\"sandbox\":{\"enabled\":true,\"autoAllowBashIfSandboxed\":true}}"]
 auth = { kind = "inherit" }
 login_errors = ["not logged in", "no api key", "please run /login", "401 unauthorized", "invalid api key", "not authenticated"]
+# `--model sonet` (checked 2026-11-29 with Claude Code 2.1.330): an error result "There's an issue
+# with the selected model (sonet). It may not exist or you may not have access to it."
+model_errors = ["issue with the selected model"]
 min_version = "2.1.300"
 # Model judges and drafted tests: read-only (`plan`), no tools, an answer in the given schema.
 helper_args = ["-p", "--output-format", "json", "--setting-sources", "project", "--strict-mcp-config", "--no-session-persistence", "--permission-mode", "plan", "--tools", "", "--model", "{model}", "--json-schema", "{schema}"]

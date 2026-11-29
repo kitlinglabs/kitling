@@ -11,7 +11,10 @@ use std::time::Duration;
 use domain::eval_result::{Arm, TrialOutcome};
 use domain::eval_suite::{CaseId, EvalCase, EvalSuite};
 use domain::harness::HarnessId;
-use engine::eval_run::{EvalRunReport, PlannedTrial, RunCells, TrialRecord, changed_cases, plan};
+use engine::eval_run::{
+    EvalCell, EvalRunReport, PlannedTrial, RunCells, RunDepth, TrialRecord, changed_cases, plan,
+    tie_breaks,
+};
 use engine::eval_statistics::CONFIRM_TRIALS;
 use harnesses::trial::Env;
 
@@ -19,8 +22,12 @@ use super::helper::ClaudeHelper;
 use super::probe::HarnessSetup;
 use super::trial::{ArmInput, TrialRequest, run_trial};
 
-/// The trial timeout when a run doesn't set one.
+/// The trial timeout when a run doesn't set one: a task trial's.
 pub const DEFAULT_TRIAL_TIMEOUT: Duration = Duration::from_secs(300);
+/// A trigger trial's timeout (docs/evals-plan.md, Engine: time 1): the skill loads early or
+/// not at all, and a trial that runs this long without it is graded "didn't load". It applies
+/// to every harness, with or without a turn cap.
+pub const TRIGGER_TRIAL_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Whether changed cases get confirm trials.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -42,9 +49,14 @@ pub struct EvalRunRequest {
     pub models: BTreeMap<HarnessId, String>,
     /// The cases to run; empty means all.
     pub cases: Vec<CaseId>,
-    pub trials: u32,
-    /// Which of the planned trials run: all, or only some (Finish run).
+    /// How many trials each case gets before confirm trials.
+    pub depth: RunDepth,
+    /// Which of the planned trials run: all, or only some (Finish run, or the cells nothing
+    /// stored fills).
     pub cells: RunCells,
+    /// Stored trials the run reuses instead of running (`engine::eval_reuse`): counted in its
+    /// report as if they ran, never run or recorded again.
+    pub reused: Vec<TrialRecord>,
     pub confirm: ConfirmChanged,
     pub timeout: Duration,
     pub budget_usd: Option<String>,
@@ -91,31 +103,62 @@ pub fn run_eval(
         .iter()
         .map(|setup| setup.harness)
         .collect();
-    let mut report = EvalRunReport::default();
+    let mut report = EvalRunReport {
+        trials: request.reused.clone(),
+        reused: request.reused.len(),
+        cancelled: false,
+    };
     let first_pass = plan(
         &harness_ids,
         &arms,
         &cases,
         1,
-        request.trials,
+        request.depth.first_pass(),
         &request.cells,
     );
     run_planned(request, &first_pass, env, cancel, progress, &mut report);
-    if report.cancelled || request.confirm == ConfirmChanged::No {
+    if stops_here(&report) {
         return report;
     }
-    let changed = changed_cases(&cases, &arms, &harness_ids, &report, request.trials);
+    if request.depth.breaks_ties() {
+        let third = tie_breaks(&report);
+        if !third.is_empty() {
+            let third = plan(
+                &harness_ids,
+                &arms,
+                &cases,
+                engine::eval_run::TIE_BREAK_TRIAL,
+                engine::eval_run::TIE_BREAK_TRIAL,
+                &RunCells::Only(third),
+            );
+            run_planned(request, &third, env, cancel, progress, &mut report);
+            if stops_here(&report) {
+                return report;
+            }
+        }
+    }
+    if request.confirm == ConfirmChanged::No {
+        return report;
+    }
+    let most = request.depth.most_per_case();
+    let changed = changed_cases(&cases, &arms, &harness_ids, &report, most);
     if changed.is_empty() {
         return report;
     }
-    let confirm = plan(
+    // A confirm trial already stored (reused) isn't run again.
+    let held: std::collections::BTreeSet<EvalCell> =
+        report.trials.iter().map(TrialRecord::cell).collect();
+    let confirm: Vec<PlannedTrial<'_>> = plan(
         &harness_ids,
         &arms,
         &changed,
-        request.trials + 1,
-        request.trials + CONFIRM_TRIALS,
+        most + 1,
+        most + CONFIRM_TRIALS,
         &RunCells::All,
-    );
+    )
+    .into_iter()
+    .filter(|trial| !held.contains(&trial.cell(&arms, &harness_ids)))
+    .collect();
     run_planned(request, &confirm, env, cancel, progress, &mut report);
     report
 }
@@ -150,7 +193,11 @@ fn run_planned(
                 case,
                 arm: arm_input,
                 model,
-                timeout: request.timeout,
+                timeout: if case.trigger().is_some() {
+                    request.timeout.min(TRIGGER_TRIAL_TIMEOUT)
+                } else {
+                    request.timeout
+                },
                 budget_usd: request.budget_usd.as_deref(),
                 scratch: &request.scratch,
                 env,
@@ -170,10 +217,7 @@ fn run_planned(
             trial_no: planned.trial_no,
             outcome: run.outcome,
             metrics: run.metrics,
-            model: model
-                .map(str::to_owned)
-                .or(run.reported_model)
-                .unwrap_or_else(|| "default".to_owned()),
+            model: model.map(str::to_owned),
             ran_on,
             harness_version: setup.version.clone(),
             case_digest: case.digest(),
@@ -184,6 +228,12 @@ fn run_planned(
                 .map(|judge| judge.model.clone()),
             events: run.events,
         };
+        let refused = matches!(
+            record.outcome,
+            TrialOutcome::Infrastructure {
+                reason: domain::eval_result::InfrastructureReason::UnknownModel { .. }
+            }
+        );
         if matches!(
             record.outcome,
             TrialOutcome::Infrastructure {
@@ -197,8 +247,14 @@ fn run_planned(
             transcript: run.transcript,
         });
         report.trials.push(record);
-        if report.cancelled {
+        // A model the harness doesn't know fails every trial alike: the run stops at the first.
+        if report.cancelled || refused {
             return;
         }
     }
+}
+
+/// Whether the run ends after a pass: it was cancelled, or a harness refused its model.
+fn stops_here(report: &EvalRunReport) -> bool {
+    report.cancelled || report.model_refusal().is_some()
 }

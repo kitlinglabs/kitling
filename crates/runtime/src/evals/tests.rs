@@ -173,18 +173,65 @@ fn pipe(folder: &Path) -> TestResult<std::path::PathBuf> {
 }
 
 fn start_of(fixture: &Fixture, baseline: Option<RevisionId>) -> EvalRunStart {
+    start_on(fixture, &fixture.head, baseline)
+}
+
+fn start_on(fixture: &Fixture, head: &RevisionId, baseline: Option<RevisionId>) -> EvalRunStart {
     EvalRunStart {
         resource_id: fixture.resource_id.clone(),
-        head: fixture.head.clone(),
+        head: head.clone(),
         baseline,
         harnesses: vec![HarnessId::ClaudeCode, HarnessId::Codex],
         uplift: false,
-        trials: 1,
+        depth: engine::eval_run::RunDepth::QuickCheck,
         trigger: EvalTrigger::Manual,
         cases: Vec::new(),
         subject: RunSubject::Head,
         cells: engine::eval_run::RunCells::All,
+        models: domain::eval_suite::ModelPins::default(),
+        stored: engine::eval_checks::StoredResults::Reuse,
     }
+}
+
+/// Saves `content` as the skill's SKILL.md, its tests kept: a version that delivers other
+/// files. Returns the new head.
+fn edit_skill(fixture: &Fixture, content: &str) -> TestResult<RevisionId> {
+    let CommandResult::Resource { detail } = execute(
+        &fixture.runtime,
+        LibraryCommand::ReadResource {
+            generation: generation(&fixture.runtime)?,
+            resource_id: fixture.resource_id.clone(),
+        },
+    )?
+    else {
+        return Err("the read answered with another result".into());
+    };
+    let CommandResult::Mutation {
+        outcome: MutationOutcome::ResourceCommitted {
+            head_revision_id, ..
+        },
+        ..
+    } = execute(
+        &fixture.runtime,
+        LibraryCommand::Mutate {
+            generation: generation(&fixture.runtime)?,
+            mutation: LibraryMutation::UpdateResource {
+                input: domain::inputs::UpdateResourceInput {
+                    id: fixture.resource_id.clone(),
+                    name: detail.resource.name.clone(),
+                    description: detail.resource.description.clone(),
+                    content: content.to_owned(),
+                    tags: detail.resource.tags.clone(),
+                    invocation_policy: detail.resource.invocation_policy,
+                },
+                precondition: detail.precondition(),
+            },
+        },
+    )?
+    else {
+        return Err("the edit answered with another result".into());
+    };
+    Ok(*head_revision_id)
 }
 
 fn model(value: &str) -> EvalModel {
@@ -315,12 +362,14 @@ fn took_of(run: &EvalRunRecord) -> RunTook {
 #[test]
 fn a_run_reports_each_trial_in_order_then_records_its_check() -> TestResult {
     let fixture = library()?;
+    // A version that delivers other files than the one before: both run, and are compared.
+    let edited = edit_skill(&fixture, "# Haiku\n\nCount the syllables.\n")?;
     let setup = fake_claude(fixture.folder.path(), &printing(&[INIT, LOAD, RESULT]))?;
     let environment =
         EvalEnvironment::with_harnesses(vec![setup], fixture.folder.path().join("scratch"));
     let plan = plan_library(
         &fixture.runtime,
-        &start_of(&fixture, Some(fixture.first.clone())),
+        &start_on(&fixture, &edited, Some(fixture.head.clone())),
         &eval_setup(),
         &environment,
     )?;
@@ -383,8 +432,8 @@ fn a_run_reports_each_trial_in_order_then_records_its_check() -> TestResult {
             .map(|arm| (arm.arm.clone(), arm.trials.len()))
             .collect::<BTreeSet<_>>(),
         BTreeSet::from([
-            (Arm::Revision(fixture.first.clone()), 1),
-            (Arm::Revision(fixture.head.clone()), 1)
+            (Arm::Revision(fixture.head.clone()), 1),
+            (Arm::Revision(edited), 1)
         ])
     );
     assert_eq!(fixture.runtime.scheduler().eval_lane().running(), None);
@@ -404,10 +453,14 @@ fn the_desktop_counts_what_the_plan_runs() -> TestResult {
     let setup = fake_claude(fixture.folder.path(), &printing(&[INIT, LOAD, RESULT]))?;
     let environment =
         EvalEnvironment::with_harnesses(vec![setup], fixture.folder.path().join("scratch"));
-    let overview = read_overview(&fixture.runtime, &BTreeMap::new())?;
+    let overview = read_overview(&fixture.runtime, &BTreeMap::new(), &RunContext::default())?;
     let card = &overview.skills[0];
-    let start = engine::eval_checks::manual_run(card, &[HarnessId::ClaudeCode])
-        .ok_or("the skill has a head")?;
+    let start = engine::eval_checks::manual_run(
+        card,
+        &[HarnessId::ClaudeCode],
+        engine::eval_run::RunDepth::Standard,
+    )
+    .ok_or("the skill has a head")?;
     let plan = plan_library(&fixture.runtime, &start, &eval_setup(), &environment)?;
     let models = run_models(&card.models, &start.harnesses, eval_setup().models());
     assert_eq!(
@@ -590,7 +643,7 @@ fn committed_results_are_read_and_anything_else_is_skipped() {
 fn the_overview_reads_a_head_once_while_it_stays_the_head() -> TestResult {
     use std::sync::atomic::{AtomicUsize, Ordering};
     let fixture = library()?;
-    let overview = read_overview(&fixture.runtime, &BTreeMap::new())?;
+    let overview = read_overview(&fixture.runtime, &BTreeMap::new(), &RunContext::default())?;
     assert_eq!(overview.skills.len(), 1);
     assert_eq!(overview.skills[0].suite_error, None);
     assert_eq!(overview.skills[0].cases.len(), 1);
@@ -603,7 +656,7 @@ fn the_overview_reads_a_head_once_while_it_stays_the_head() -> TestResult {
     });
     assert_eq!(reads.load(Ordering::SeqCst), 0);
     assert!(held.is_ok_and(|head| head.suite.is_some()));
-    let again = read_overview(&fixture.runtime, &BTreeMap::new())?;
+    let again = read_overview(&fixture.runtime, &BTreeMap::new(), &RunContext::default())?;
     assert_eq!(again.skills[0].cases.len(), 1);
 
     // A new head is read, and the one it replaced is forgotten.
@@ -643,16 +696,18 @@ fn the_overview_reads_a_head_once_while_it_stays_the_head() -> TestResult {
     else {
         return Err("the save answered with another result".into());
     };
-    let moved = read_overview(&fixture.runtime, &BTreeMap::new())?;
+    let moved = read_overview(&fixture.runtime, &BTreeMap::new(), &RunContext::default())?;
     assert_eq!(moved.skills[0].cases.len(), 2);
+    // The new head and its baseline (the head it replaced) are held; the first version, no
+    // longer either, is forgotten.
     assert_eq!(
         fixture
             .runtime
             .eval_heads()
             .heads()
             .keys()
-            .collect::<Vec<_>>(),
-        [&*head_revision_id]
+            .collect::<BTreeSet<_>>(),
+        BTreeSet::from([&*head_revision_id, &fixture.head])
     );
     Ok(())
 }
@@ -722,7 +777,7 @@ fn a_run_left_running_reads_as_interrupted_with_its_trials() -> TestResult {
     let environment =
         EvalEnvironment::with_harnesses(vec![setup], fixture.folder.path().join("scratch"));
     let start = EvalRunStart {
-        trials: 2,
+        depth: engine::eval_run::RunDepth::Trials(std::num::NonZeroU32::MIN.saturating_add(1)),
         ..start_of(&fixture, None)
     };
     let plan = plan_library(&fixture.runtime, &start, &eval_setup(), &environment)?;
@@ -741,6 +796,7 @@ fn a_run_left_running_reads_as_interrupted_with_its_trials() -> TestResult {
                 trigger: EvalTrigger::Manual,
                 started_by: None,
                 planned: planned.clone(),
+                reused: Vec::new(),
             }),
         },
     )?;
@@ -756,7 +812,8 @@ fn a_run_left_running_reads_as_interrupted_with_its_trials() -> TestResult {
                 arm: EvalArmKey {
                     arm: Arm::Revision(fixture.head.clone()),
                     harness: HarnessId::ClaudeCode,
-                    model: "sonnet".to_owned(),
+                    model: "claude-sonnet-4-5".to_owned(),
+                    asked_model: Some("sonnet".to_owned()),
                     harness_version: "2.1.330".to_owned(),
                     suite_digest,
                     delivered_digest: plan.request.arms[0].delivered_digest(),
@@ -776,7 +833,7 @@ fn a_run_left_running_reads_as_interrupted_with_its_trials() -> TestResult {
             }),
         },
     )?;
-    let overview = read_overview(&fixture.runtime, &BTreeMap::new())?;
+    let overview = read_overview(&fixture.runtime, &BTreeMap::new(), &RunContext::default())?;
     let latest = overview.skills[0]
         .latest_run
         .clone()
@@ -809,4 +866,255 @@ fn an_unreadable_head_reads_as_a_plain_sentence() {
         "Kitling couldn't read this version from your Library."
     );
     assert_eq!(library.detail, "database is locked");
+}
+
+/// Saves `files` as the skill's `evals/` on top of its head (an eval-only save); returns the
+/// new head.
+fn save_suite(fixture: &Fixture, files: &[(&str, &str)]) -> TestResult<RevisionId> {
+    let CommandResult::Resource { detail } = execute(
+        &fixture.runtime,
+        LibraryCommand::ReadResource {
+            generation: generation(&fixture.runtime)?,
+            resource_id: fixture.resource_id.clone(),
+        },
+    )?
+    else {
+        return Err("the read answered with another result".into());
+    };
+    let CommandResult::Mutation {
+        outcome: MutationOutcome::ResourceCommitted {
+            head_revision_id, ..
+        },
+        ..
+    } = execute(
+        &fixture.runtime,
+        LibraryCommand::Mutate {
+            generation: generation(&fixture.runtime)?,
+            mutation: LibraryMutation::SaveEvalSuite {
+                resource_id: fixture.resource_id.clone(),
+                files: files
+                    .iter()
+                    .map(|(path, content)| ((*path).to_owned(), content.as_bytes().to_vec()))
+                    .collect(),
+                expected_head_revision_id: detail.head_revision_id.clone(),
+            },
+        },
+    )?
+    else {
+        return Err("the save answered with another result".into());
+    };
+    Ok(*head_revision_id)
+}
+
+/// "asks" (should load) and the task "writes" with `writes` as its prompt, passing when the
+/// reply says "ok".
+fn two_cases(writes: &str) -> [(&'static str, &str); 4] {
+    [
+        ("evals/asks/prompt.md", "Write a haiku about rain."),
+        (
+            "evals/asks/graders/loads.md",
+            "---\ntype: tool_used\ntool: Skill\n---\n",
+        ),
+        ("evals/writes/prompt.md", writes),
+        (
+            "evals/writes/graders/replies.md",
+            "---\ntype: regex\npattern: ok\n---\n",
+        ),
+    ]
+}
+
+/// The (arm, case) of each trial `plan` runs, in order.
+fn cells_of(plan: &EvalRunPlan) -> Vec<(Arm, String)> {
+    plan.planned_cells()
+        .into_iter()
+        .map(|cell| (cell.arm, cell.case_id.as_str().to_owned()))
+        .collect()
+}
+
+/// Starts `plan` and waits for its end.
+fn run_to_end(
+    fixture: &Fixture,
+    plan: EvalRunPlan,
+    environment: &EvalEnvironment,
+) -> TestResult<EvalRunFinished> {
+    let handle = start(Arc::clone(&fixture.runtime), plan, environment.clone())?;
+    match events_until_finished(&handle).pop() {
+        Some(EvalRunEvent::Finished(Ok(finished))) => Ok(finished),
+        other => Err(format!("{other:?}").into()),
+    }
+}
+
+/// Stored results are reused by content: an eval-only save runs no baseline, the same run
+/// again is up to date, a new SKILL.md runs only the head (the baseline and the run without
+/// the skill reused, though another version stored the latter), an edited case runs only that
+/// case, and a new harness version makes every result stale and runs it again.
+#[test]
+fn a_run_reuses_stored_results_and_runs_only_what_changed() -> TestResult {
+    let fixture = library()?;
+    let v2 = save_suite(&fixture, &two_cases("Write a haiku about snow."))?;
+    let environment = EvalEnvironment::with_harnesses(
+        vec![fake_claude(
+            fixture.folder.path(),
+            &printing(&[INIT, LOAD, RESULT]),
+        )?],
+        fixture.folder.path().join("scratch"),
+    );
+    let plan_for = |head: &RevisionId, baseline: &RevisionId, environment: &EvalEnvironment| {
+        plan_library(
+            &fixture.runtime,
+            &EvalRunStart {
+                uplift: true,
+                ..start_on(&fixture, head, Some(baseline.clone()))
+            },
+            &eval_setup(),
+            environment,
+        )
+    };
+    let revision = |id: &RevisionId, case: &str| (Arm::Revision(id.clone()), case.to_owned());
+    let no_skill = |case: &str| (Arm::NoSkill, case.to_owned());
+
+    // An eval-only save delivers what the version before did: only the head runs.
+    let plan = plan_for(&v2, &fixture.head, &environment)?;
+    assert_eq!(
+        cells_of(&plan),
+        [
+            revision(&v2, "asks"),
+            revision(&v2, "writes"),
+            no_skill("writes")
+        ]
+    );
+    let finished = run_to_end(&fixture, plan, &environment)?;
+    assert_eq!(
+        (finished.trials, finished.check),
+        (3, CheckResult::NotCompared)
+    );
+
+    // The same run again is up to date: nothing is planned, and nothing starts.
+    let again = plan_for(&v2, &fixture.head, &environment)?;
+    assert!(again.is_up_to_date());
+    assert_eq!((again.work.trials(), again.reused_trials()), (0, 3));
+    assert!(matches!(
+        start(Arc::clone(&fixture.runtime), again, environment.clone()),
+        Err(EvalError::UpToDate)
+    ));
+    // Run again runs every trial anyway; another model for this run reuses nothing stored on
+    // the eval's own, and the trials ask for it.
+    let start = EvalRunStart {
+        uplift: true,
+        ..start_on(&fixture, &v2, Some(fixture.head.clone()))
+    };
+    let run_again = plan_library(
+        &fixture.runtime,
+        &EvalRunStart {
+            stored: engine::eval_checks::StoredResults::RunAgain,
+            ..start.clone()
+        },
+        &eval_setup(),
+        &environment,
+    )?;
+    assert_eq!((run_again.work.trials(), run_again.reused_trials()), (3, 0));
+    let mut opus = domain::eval_suite::ModelPins::default();
+    opus.pin(HarnessId::ClaudeCode, "opus");
+    let on_opus = plan_library(
+        &fixture.runtime,
+        &EvalRunStart {
+            models: opus,
+            ..start
+        },
+        &eval_setup(),
+        &environment,
+    )?;
+    assert_eq!((on_opus.work.trials(), on_opus.reused_trials()), (3, 0));
+    assert_eq!(
+        on_opus
+            .request
+            .models
+            .get(&HarnessId::ClaudeCode)
+            .map(String::as_str),
+        Some("opus")
+    );
+    let probed = |version: &str| {
+        run_context(
+            Some(&eval_setup()),
+            &[EvalHarness::of(
+                HarnessId::ClaudeCode,
+                Some(version.to_owned()),
+            )],
+        )
+    };
+    let overview = read_overview(&fixture.runtime, &BTreeMap::new(), &probed("2.1.330"))?;
+    let card = &overview.skills[0];
+    let manual = engine::eval_checks::manual_run(
+        card,
+        &[HarnessId::ClaudeCode],
+        engine::eval_run::RunDepth::Standard,
+    )
+    .ok_or("the skill has a head")?;
+    assert_eq!(manual.baseline, None, "nothing to compare");
+    assert_eq!(
+        engine::eval_reuse::cells_to_run(
+            card,
+            &EvalRunStart {
+                depth: engine::eval_run::RunDepth::QuickCheck,
+                ..manual
+            }
+        ),
+        BTreeSet::new(),
+        "the page says up to date too"
+    );
+
+    // A new SKILL.md: the head runs, the baseline and the run without the skill are reused.
+    let v3 = edit_skill(&fixture, "# Haiku\n\nCount the syllables.\n")?;
+    let plan = plan_for(&v3, &v2, &environment)?;
+    assert_eq!(
+        cells_of(&plan),
+        [revision(&v3, "asks"), revision(&v3, "writes")]
+    );
+    assert_eq!((plan.work.trials(), plan.reused_trials()), (2, 3));
+    let finished = run_to_end(&fixture, plan, &environment)?;
+    assert_eq!(
+        (finished.trials, finished.check),
+        (2, CheckResult::NoRegression),
+        "the reused baseline is compared"
+    );
+
+    // An edited case runs that case alone, here and without the skill.
+    let v4 = save_suite(&fixture, &two_cases("Write a haiku about frost."))?;
+    let plan = plan_for(&v4, &v3, &environment)?;
+    assert_eq!(
+        cells_of(&plan),
+        [revision(&v4, "writes"), no_skill("writes")]
+    );
+    run_to_end(&fixture, plan, &environment)?;
+
+    // A new Claude Code: every result is stale, and runs again.
+    let newer = EvalEnvironment::with_harnesses(
+        vec![HarnessSetup {
+            version: "2.1.331".to_owned(),
+            ..fake_claude(fixture.folder.path(), &printing(&[INIT, LOAD, RESULT]))?
+        }],
+        fixture.folder.path().join("scratch"),
+    );
+    let plan = plan_for(&v4, &v3, &newer)?;
+    assert_eq!(
+        cells_of(&plan),
+        [
+            revision(&v4, "asks"),
+            revision(&v4, "writes"),
+            no_skill("writes")
+        ]
+    );
+    let overview = read_overview(&fixture.runtime, &BTreeMap::new(), &probed("2.1.331"))?;
+    assert_eq!(
+        overview.skills[0]
+            .stale
+            .iter()
+            .map(|stale| (
+                stale.ran.harness_version.as_str(),
+                stale.now.harness_version.as_str()
+            ))
+            .collect::<Vec<_>>(),
+        [("2.1.330", "2.1.331")]
+    );
+    Ok(())
 }

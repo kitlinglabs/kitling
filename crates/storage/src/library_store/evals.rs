@@ -55,25 +55,34 @@ macro_rules! trial_columns {
 macro_rules! arm_columns {
     () => {
         "arm.run_id, arm.arm, arm.harness, arm.model, arm.harness_version, arm.suite_digest,
-         arm.delivered_digest"
+         arm.delivered_digest, arm.asked_model"
     };
 }
 
-/// Each skill's newest cell per (arm, harness, case): the run that recorded trials of it and
-/// is the newest to finish, then to start, then has the greatest run id, as the overview
-/// always chose among equal finishes. A running or interrupted run's finish is its newest
-/// trial's.
+/// The number of columns [`arm_columns`] selects.
+const ARM_COLUMNS: usize = 8;
+
+/// Each skill's newest trial per (delivered files, harness, case, trial number), of the skill
+/// `?1` or (`NULL`) every skill: the run that recorded it and is the newest to finish, then to
+/// start, then has the greatest run id, as the overview always chose among equal finishes. A
+/// running or interrupted run's finish is its newest trial's. Arms that delivered the same
+/// files share their cells, whichever version recorded them: what results are reused by.
 macro_rules! latest_cells {
     () => {
         "WITH latest AS (
-             SELECT run_id, arm, harness, case_id
-             FROM (SELECT cell.run_id, cell.arm, cell.harness, cell.case_id,
+             SELECT run_id, arm, harness, case_id, trial_no
+             FROM (SELECT trial.run_id, trial.arm, trial.harness, trial.case_id, trial.trial_no,
                           ROW_NUMBER() OVER (
-                              PARTITION BY run.resource_id, cell.arm, cell.harness, cell.case_id
+                              PARTITION BY run.resource_id, arm.delivered_digest, trial.harness,
+                                           trial.case_id, trial.trial_no
                               ORDER BY run.finished_at_ms DESC, run.started_at_ms DESC,
                                        run.run_id DESC) AS newest
-                   FROM (SELECT DISTINCT run_id, arm, harness, case_id FROM eval_trials) AS cell
-                   JOIN eval_runs AS run ON run.run_id = cell.run_id)
+                   FROM eval_trials AS trial
+                   JOIN eval_arm_runs AS arm
+                     ON arm.run_id = trial.run_id AND arm.arm = trial.arm
+                    AND arm.harness = trial.harness
+                   JOIN eval_runs AS run ON run.run_id = trial.run_id
+                   WHERE ?1 IS NULL OR run.resource_id = ?1)
              WHERE newest = 1)"
     };
 }
@@ -108,15 +117,16 @@ impl LibraryStore {
         self.connection
             .execute(
                 "INSERT INTO eval_runs (run_id, resource_id, started_at_ms, finished_at_ms,
-                     trigger, status, started_by, planned_json)
-                 VALUES (?1, ?2, ?3, ?3, ?4, 'running', ?5, ?6)",
+                     trigger, status, started_by, planned_json, reused_json)
+                 VALUES (?1, ?2, ?3, ?3, ?4, 'running', ?5, ?6, ?7)",
                 params![
                     begin.run_id.as_str(),
                     begin.resource_id.as_str(),
                     begin.started_at_ms,
                     begin.trigger.wire_value(),
                     begin.started_by.as_deref(),
-                    planned_json(&begin.planned)?
+                    planned_json(&begin.planned)?,
+                    planned_json(&begin.reused)?
                 ],
             )
             .map(|_| ())
@@ -223,8 +233,8 @@ impl LibraryStore {
         transaction
             .prepare_cached(
                 "INSERT INTO eval_arm_runs (run_id, arm, harness, model, harness_version,
-                     suite_digest, delivered_digest)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                     suite_digest, delivered_digest, asked_model)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
                  ON CONFLICT (run_id, arm, harness) DO NOTHING",
             )
             .and_then(|mut statement| {
@@ -235,7 +245,8 @@ impl LibraryStore {
                     arm.model,
                     arm.harness_version,
                     arm.suite_digest.as_str(),
-                    arm.delivered_digest.as_str()
+                    arm.delivered_digest.as_str(),
+                    arm.asked_model.as_deref()
                 ])
             })
             .map_err(|source| sqlite_error("insert eval arm", source))?;
@@ -439,7 +450,7 @@ impl LibraryStore {
             .connection
             .prepare_cached(
                 "SELECT run_id, resource_id, started_at_ms, finished_at_ms, trigger, status,
-                        started_by
+                        started_by, reused_json
                  FROM eval_runs WHERE ?1 IS NULL OR resource_id = ?1
                  ORDER BY started_at_ms DESC, run_id DESC LIMIT ?2",
             )
@@ -452,20 +463,23 @@ impl LibraryStore {
                         ],
                         |row| {
                             Ok((
-                                row.get::<_, String>(0)?,
-                                row.get::<_, String>(1)?,
-                                row.get::<_, i64>(2)?,
-                                row.get::<_, i64>(3)?,
-                                row.get::<_, String>(4)?,
-                                row.get::<_, String>(5)?,
-                                row.get::<_, Option<String>>(6)?,
+                                (
+                                    row.get::<_, String>(0)?,
+                                    row.get::<_, String>(1)?,
+                                    row.get::<_, i64>(2)?,
+                                    row.get::<_, i64>(3)?,
+                                    row.get::<_, String>(4)?,
+                                    row.get::<_, String>(5)?,
+                                    row.get::<_, Option<String>>(6)?,
+                                ),
+                                row.get::<_, String>(7)?,
                             ))
                         },
                     )?
                     .collect::<Result<Vec<_>, _>>()
             })
             .map_err(|source| sqlite_error("read eval runs", source))?;
-        let ids = json_list(runs.iter().map(|run| run.0.as_str()))?;
+        let ids = json_list(runs.iter().map(|run| run.0.0.as_str()))?;
         let mut trials = trials_by_arm(
             &self.connection,
             concat!(
@@ -500,9 +514,13 @@ impl LibraryStore {
         }
         runs.into_iter()
             .map(
-                |(run_id, resource, started_at_ms, finished_at_ms, trigger, status, started_by)| {
+                |(
+                    (run_id, resource, started_at_ms, finished_at_ms, trigger, status, started_by),
+                    reused,
+                )| {
                     Ok(EvalRunRecord {
                         arms: arms.remove(&run_id).unwrap_or_default(),
+                        reused: planned_cells(&reused)?,
                         run_id: EvalRunId::try_new(run_id).map_err(validation)?,
                         resource_id: ResourceId::try_new(resource).map_err(validation)?,
                         started_at_ms,
@@ -518,15 +536,42 @@ impl LibraryStore {
             .collect()
     }
 
-    /// Each skill's newest trials per (arm, harness, case), grouped by the run that recorded
-    /// them, and each skill's newest run: everything the overview reads of the runs, however
-    /// many other skills ran since. A partial run hides only the cells it ran. An arm whose
-    /// harness or digests no longer parse is left out, as the overview always skipped it.
+    /// Each skill's newest trials per (delivered files, harness, case, trial number), grouped
+    /// by the run and arm that recorded them, and each skill's newest run: everything the
+    /// overview reads of the runs, however many other skills ran since. A partial run hides
+    /// only the cells it ran. An arm whose harness or digests no longer parse is left out, as
+    /// the overview always skipped it.
     ///
     /// # Errors
     ///
     /// Returns a storage error, or an invalid-data error for a row that can't be read back.
     pub fn eval_latest_results(&self) -> Result<LatestEvalResults, LibraryError> {
+        Ok(LatestEvalResults {
+            arms: self.latest_eval_arms(None)?,
+            runs: self.latest_eval_runs()?,
+            running: self.running_eval_runs()?,
+        })
+    }
+
+    /// `resource_id`'s newest trials per (delivered files, harness, case, trial number), as
+    /// [`Self::eval_latest_results`] reads them: what a run's plan reuses.
+    ///
+    /// # Errors
+    ///
+    /// Returns a storage error, or an invalid-data error for a row that can't be read back.
+    pub fn eval_stored_results(
+        &self,
+        resource_id: &ResourceId,
+    ) -> Result<Vec<LatestEvalArm>, LibraryError> {
+        self.latest_eval_arms(Some(resource_id))
+    }
+
+    /// The newest trials per cell of `resource_id`, or of every skill.
+    fn latest_eval_arms(
+        &self,
+        resource_id: Option<&ResourceId>,
+    ) -> Result<Vec<LatestEvalArm>, LibraryError> {
+        let resource = resource_id.map(ResourceId::as_str);
         let mut trials = trials_by_arm(
             &self.connection,
             concat!(
@@ -536,9 +581,10 @@ impl LibraryStore {
                 " FROM latest JOIN eval_trials AS trial
                    ON trial.run_id = latest.run_id AND trial.arm = latest.arm
                   AND trial.harness = latest.harness AND trial.case_id = latest.case_id
+                  AND trial.trial_no = latest.trial_no
                  ORDER BY trial.run_id, trial.arm, trial.harness, trial.case_id, trial.trial_no"
             ),
-            [],
+            [resource],
         )?;
         let rows = self
             .connection
@@ -557,12 +603,15 @@ impl LibraryStore {
             ))
             .and_then(|mut statement| {
                 statement
-                    .query_map([], |row| {
+                    .query_map([resource], |row| {
                         Ok((
                             arm_row(row)?,
-                            row.get::<_, String>(7)?,
-                            (row.get::<_, i64>(8)?, row.get::<_, i64>(9)?),
-                            row.get::<_, Option<String>>(10)?,
+                            row.get::<_, String>(ARM_COLUMNS)?,
+                            (
+                                row.get::<_, i64>(ARM_COLUMNS + 1)?,
+                                row.get::<_, i64>(ARM_COLUMNS + 2)?,
+                            ),
+                            row.get::<_, Option<String>>(ARM_COLUMNS + 3)?,
                         ))
                     })?
                     .collect::<Result<Vec<_>, _>>()
@@ -582,11 +631,7 @@ impl LibraryStore {
                 });
             }
         }
-        Ok(LatestEvalResults {
-            arms,
-            runs: self.latest_eval_runs()?,
-            running: self.running_eval_runs()?,
-        })
+        Ok(arms)
     }
 
     /// Every run still recorded `running`.
@@ -652,7 +697,8 @@ impl LibraryStore {
 
     /// Every skill's measured trials, summed per (skill, harness, model, kind of trial):
     /// infrastructure failures are left out, and tokens are summed over the trials that
-    /// reported any.
+    /// reported any. The model is the one the run asked for (what a person chooses and an
+    /// estimate is asked about), else the one it ran on.
     ///
     /// # Errors
     ///
@@ -661,7 +707,8 @@ impl LibraryStore {
         let rows = self
             .connection
             .prepare_cached(
-                "SELECT run.resource_id, trial.harness, arm.model, trial.kind, COUNT(*),
+                "SELECT run.resource_id, trial.harness, COALESCE(arm.asked_model, arm.model),
+                        trial.kind, COUNT(*),
                         SUM(trial.duration_ms),
                         COUNT(CASE WHEN trial.input_tokens IS NOT NULL
                                      OR trial.output_tokens IS NOT NULL THEN 1 END),
@@ -671,8 +718,8 @@ impl LibraryStore {
                      AND arm.harness = trial.harness
                  JOIN eval_runs AS run ON run.run_id = trial.run_id
                  WHERE trial.outcome != 'infrastructure'
-                 GROUP BY run.resource_id, trial.harness, arm.model, trial.kind
-                 ORDER BY run.resource_id, trial.harness, arm.model, trial.kind",
+                 GROUP BY 1, 2, 3, 4
+                 ORDER BY 1, 2, 3, 4",
             )
             .and_then(|mut statement| {
                 statement
@@ -1052,9 +1099,10 @@ struct ArmRow {
     harness_version: String,
     suite_digest: String,
     delivered_digest: String,
+    asked_model: Option<String>,
 }
 
-/// The arm in a row's first seven columns ([`arm_columns`]).
+/// The arm in a row's first [`ARM_COLUMNS`] columns ([`arm_columns`]).
 fn arm_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ArmRow> {
     Ok(ArmRow {
         run_id: row.get(0)?,
@@ -1064,6 +1112,7 @@ fn arm_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ArmRow> {
         harness_version: row.get(4)?,
         suite_digest: row.get(5)?,
         delivered_digest: row.get(6)?,
+        asked_model: row.get(7)?,
     })
 }
 
@@ -1091,6 +1140,7 @@ fn arm_record(
         arm,
         harness,
         model: row.model,
+        asked_model: row.asked_model,
         harness_version: row.harness_version,
         suite_digest,
         delivered_digest,
@@ -1321,6 +1371,10 @@ impl LibraryStore {
     /// Records `run` against its skill's head with deterministic ids and times (the `index`th
     /// run starts an hour after the one before, from 2026-01-01).
     ///
+    /// `read` reads the head as a run would (the runtime's `loaded_head`), so the run is stored
+    /// under what the head really delivers and its cases' real digests, and the overview and
+    /// reuse find it; a head it can't read gets stand-in digests.
+    ///
     /// # Errors
     ///
     /// Returns an invalid-data error for an unknown skill, case id or outcome word, or a
@@ -1329,6 +1383,7 @@ impl LibraryStore {
         &mut self,
         index: usize,
         run: &FixtureEvalRun,
+        read: &dyn Fn(EvalRevision) -> Option<engine::eval_overview::LoadedHead>,
     ) -> Result<(), LibraryError> {
         use domain::eval_result::{GraderFailure, InfrastructureReason};
         let (resource_id, head) = self
@@ -1347,6 +1402,18 @@ impl LibraryStore {
         let resource_id = ResourceId::try_new(resource_id).map_err(validation)?;
         let head = RevisionId::try_new(head).map_err(validation)?;
         let digest = |text: &str| format!("sha256:{}", domain::digest::sha256_hex(text));
+        let content = read(self.eval_revision(&resource_id, &head)?);
+        let case_digests: BTreeMap<&str, CaseDigest> = content
+            .as_ref()
+            .and_then(|content| content.suite.as_ref())
+            .map(|suite| {
+                suite
+                    .cases()
+                    .iter()
+                    .map(|case| (case.id.as_str(), case.digest()))
+                    .collect()
+            })
+            .unwrap_or_default();
         let mut trials = Vec::new();
         for (case, outcomes) in &run.cases {
             for (trial, outcome) in outcomes.iter().enumerate() {
@@ -1381,7 +1448,10 @@ impl LibraryStore {
                     },
                     transcript: Transcript::NotKept,
                     steps: fixture_steps(&run.resource, &outcome_word),
-                    case_digest: CaseDigest::try_new(digest(case)).map_err(validation)?,
+                    case_digest: match case_digests.get(case.as_str()) {
+                        Some(digest) => digest.clone(),
+                        None => CaseDigest::try_new(digest(case)).map_err(validation)?,
+                    },
                     model: Some(run.model.clone()),
                     judge_model: None,
                 });
@@ -1396,10 +1466,13 @@ impl LibraryStore {
             arm: Arm::Revision(head.clone()),
             harness: run.harness,
             model: run.model.clone(),
+            asked_model: Some(run.model.clone()),
             harness_version: run.harness_version.clone(),
             suite_digest,
-            delivered_digest: DeliveredDigest::try_new(digest(head.as_str()))
-                .map_err(validation)?,
+            delivered_digest: match content.and_then(|content| content.delivered) {
+                Some(delivered) => delivered,
+                None => DeliveredDigest::try_new(digest(head.as_str())).map_err(validation)?,
+            },
             trials,
         };
         let planned = planned_of(&arm);
@@ -1420,6 +1493,7 @@ impl LibraryStore {
                 started_by: None,
                 status,
                 arms: vec![arm],
+                reused: Vec::new(),
             },
             planned,
         )
@@ -1440,6 +1514,7 @@ impl LibraryStore {
             trigger: run.trigger,
             started_by: run.started_by.clone(),
             planned,
+            reused: Vec::new(),
         })?;
         for arm in &run.arms {
             for trial in &arm.trials {
@@ -1450,6 +1525,7 @@ impl LibraryStore {
                         arm: arm.arm.clone(),
                         harness: arm.harness,
                         model: arm.model.clone(),
+                        asked_model: arm.asked_model.clone(),
                         harness_version: arm.harness_version.clone(),
                         suite_digest: arm.suite_digest.clone(),
                         delivered_digest: arm.delivered_digest.clone(),

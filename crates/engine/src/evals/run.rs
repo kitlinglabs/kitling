@@ -24,9 +24,8 @@ pub struct TrialRecord {
     pub trial_no: u32,
     pub outcome: TrialOutcome,
     pub metrics: TrialMetrics,
-    /// The model results are keyed by: the one asked for, else the reported one, else
-    /// `default`.
-    pub model: String,
+    /// The model the run asked for; `None` when the harness ran on its own default.
+    pub model: Option<String>,
     /// The model the trial ran on: the one the harness reported, else the one asked for;
     /// `None` when neither is known.
     pub ran_on: Option<String>,
@@ -38,14 +37,66 @@ pub struct TrialRecord {
     pub events: Vec<TrialEvent>,
 }
 
-/// What a run produced.
+/// What a run produced: the trials it reused from earlier runs first ([`Self::reused`] of
+/// them), then those it ran.
 #[derive(Clone, Debug, Default)]
 pub struct EvalRunReport {
     pub trials: Vec<TrialRecord>,
+    /// How many of the first `trials` were stored results the run reused instead of running.
+    pub reused: usize,
     pub cancelled: bool,
 }
 
+/// A harness that refused the model a run asked it for: the run stopped at that trial
+/// ("Claude Code doesn't know the model “sonet”").
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ModelRefusal {
+    pub harness: HarnessId,
+    /// The model asked for, as the run named it.
+    pub model: String,
+}
+
+impl TrialRecord {
+    /// The model results are compared on: the one the trial ran on, else `default`.
+    #[must_use]
+    pub fn keyed_model(&self) -> String {
+        self.ran_on.clone().unwrap_or_else(|| "default".to_owned())
+    }
+
+    /// The cell the trial filled.
+    #[must_use]
+    pub fn cell(&self) -> EvalCell {
+        EvalCell {
+            arm: self.arm.clone(),
+            harness: self.harness,
+            case_id: self.case_id.clone(),
+            trial_no: self.trial_no,
+        }
+    }
+}
+
 impl EvalRunReport {
+    /// The trials this run ran itself, the reused ones left out.
+    #[must_use]
+    pub fn ran(&self) -> &[TrialRecord] {
+        self.trials.get(self.reused..).unwrap_or_default()
+    }
+
+    /// The model a harness refused, when a trial this run ran was refused for its model
+    /// ([`domain::eval_result::InfrastructureReason::UnknownModel`]): the runner stops there.
+    #[must_use]
+    pub fn model_refusal(&self) -> Option<ModelRefusal> {
+        self.ran().iter().find_map(|trial| match &trial.outcome {
+            TrialOutcome::Infrastructure {
+                reason: domain::eval_result::InfrastructureReason::UnknownModel { .. },
+            } => Some(ModelRefusal {
+                harness: trial.harness,
+                model: trial.model.clone().unwrap_or_default(),
+            }),
+            _ => None,
+        })
+    }
+
     /// Counts per (arm, harness, case).
     #[must_use]
     pub fn counts(&self) -> BTreeMap<(Arm, HarnessId, CaseId), CaseCounts> {
@@ -80,7 +131,7 @@ impl EvalRunReport {
                     suite_digest: suite_digest.clone(),
                     harness: trial.harness,
                     harness_version: trial.harness_version.clone(),
-                    model: trial.model.clone(),
+                    model: trial.keyed_model(),
                     kitling_version: kitling_version.to_owned(),
                     cases: BTreeMap::new(),
                     input_tokens: 0,
@@ -120,33 +171,36 @@ impl EvalRunReport {
     }
 
     /// The run as the summary reads it: per harness, in `harnesses`' order, `current` against
-    /// `baseline` and the run without the skill. Both arms ran in this run under the same key:
-    /// the harness's first trial's model and version, and `suite_digest`.
+    /// `baseline` and the run without the skill, each under its first trial's key: the model it
+    /// ran on and the harness version.
     #[must_use]
     pub fn harness_runs(
         &self,
         harnesses: &[HarnessId],
         current: &Arm,
         baseline: Option<&Arm>,
-        suite_digest: &SuiteDigest,
     ) -> Vec<HarnessRun> {
+        let key = |arm: &Arm, harness: HarnessId| {
+            self.trials
+                .iter()
+                .find(|trial| trial.harness == harness && &trial.arm == arm)
+                .map(|first| ComparisonKey {
+                    harness,
+                    model: first.keyed_model(),
+                    harness_version: first.harness_version.clone(),
+                })
+        };
         harnesses
             .iter()
             .filter_map(|&harness| {
-                let first = self.trials.iter().find(|trial| trial.harness == harness)?;
-                let key = ComparisonKey {
-                    harness,
-                    model: first.model.clone(),
-                    harness_version: first.harness_version.clone(),
-                    suite_digest: suite_digest.clone(),
-                };
+                let current_key = key(current, harness)?;
                 Some(HarnessRun {
                     current: self.arm_counts(current, harness)?,
-                    baseline: baseline
-                        .and_then(|baseline| self.arm_counts(baseline, harness))
-                        .map(|counts| (key.clone(), counts)),
+                    baseline: baseline.and_then(|baseline| {
+                        Some((key(baseline, harness)?, self.arm_counts(baseline, harness)?))
+                    }),
                     without_skill: self.arm_counts(&Arm::NoSkill, harness),
-                    key,
+                    key: current_key,
                 })
             })
             .collect()
@@ -181,6 +235,72 @@ pub enum RunCells {
     /// Only these, such as the trials a stopped run is missing (Finish run); a planned trial
     /// not among them is skipped, and nothing else is added.
     Only(BTreeSet<EvalCell>),
+}
+
+/// How many trials a run gives each planned (arm, harness, case) before any confirm trials
+/// (docs/evals-plan.md, Engine: results 7).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RunDepth {
+    /// One trial per case. The person's quick check runs the head only, with no baseline and
+    /// no run without the skill ([`crate::eval_checks::manual_run`]).
+    QuickCheck,
+    /// Two trials per case, plus a third where those two disagree ([`tie_breaks`]).
+    Standard,
+    /// Exactly this many per case: an agent's explicit `trials` over MCP, `kitling eval
+    /// --trials`, or Finish run's missing trials.
+    Trials(std::num::NonZeroU32),
+}
+
+/// The trial a [`RunDepth::Standard`] run adds where its first two disagree.
+pub const TIE_BREAK_TRIAL: u32 = 3;
+
+impl RunDepth {
+    /// Trials per case in the first pass.
+    #[must_use]
+    pub const fn first_pass(self) -> u32 {
+        match self {
+            Self::QuickCheck => 1,
+            Self::Standard => 2,
+            Self::Trials(trials) => trials.get(),
+        }
+    }
+
+    /// The most trials per case before confirm trials: the first pass plus a tie break. Confirm
+    /// trials are numbered after it, and a case's change is certain only with this many plus
+    /// [`crate::eval_statistics::CONFIRM_TRIALS`] in both versions.
+    #[must_use]
+    pub const fn most_per_case(self) -> u32 {
+        match self {
+            Self::Standard => TIE_BREAK_TRIAL,
+            Self::QuickCheck | Self::Trials(_) => self.first_pass(),
+        }
+    }
+
+    /// Whether a case whose first two trials disagree gets a third.
+    #[must_use]
+    pub const fn breaks_ties(self) -> bool {
+        matches!(self, Self::Standard)
+    }
+}
+
+/// The third trials a [`RunDepth::Standard`] run adds: one for each (arm, harness, case) whose
+/// first two graded trials disagree (one passed, one failed) in `report`, reused trials
+/// included. A cell `report` already holds a third trial of is left out.
+#[must_use]
+pub fn tie_breaks(report: &EvalRunReport) -> BTreeSet<EvalCell> {
+    let held: BTreeSet<EvalCell> = report.trials.iter().map(TrialRecord::cell).collect();
+    report
+        .counts()
+        .into_iter()
+        .filter(|(_, counts)| counts.tries() == 2 && counts.passes() == 1)
+        .map(|((arm, harness, case_id), _)| EvalCell {
+            arm,
+            harness,
+            case_id,
+            trial_no: TIE_BREAK_TRIAL,
+        })
+        .filter(|cell| !held.contains(cell))
+        .collect()
 }
 
 /// One trial to run.
@@ -350,7 +470,7 @@ mod tests {
                 output_tokens: Some(5),
                 ..TrialMetrics::default()
             },
-            model: "haiku".to_owned(),
+            model: Some("haiku".to_owned()),
             ran_on: Some("claude-haiku-4-5".to_owned()),
             harness_version: "2.1.330".to_owned(),
             case_digest: CaseDigest::try_new(format!("sha256:{}", "c".repeat(64)))
@@ -513,17 +633,14 @@ mod tests {
         report.trials.extend(trials(&old, "asks", 3, 0));
         report.trials.extend(trials(&new, "asks", 1, 2));
         report.trials.extend(trials(&Arm::NoSkill, "asks", 0, 3));
-        let runs = report.harness_runs(
-            &[HarnessId::Codex, HarnessId::ClaudeCode],
-            &new,
-            Some(&old),
-            &digest(),
-        );
+        let runs =
+            report.harness_runs(&[HarnessId::Codex, HarnessId::ClaudeCode], &new, Some(&old));
         assert_eq!(runs.len(), 1, "Codex ran nothing");
         let run = &runs[0];
         assert_eq!(
             (run.key.harness, run.key.model.as_str()),
-            (HarnessId::ClaudeCode, "haiku")
+            (HarnessId::ClaudeCode, "claude-haiku-4-5"),
+            "results are compared on the model they ran on"
         );
         let asks = |counts: &ArmCounts| {
             let counts = counts.cases[&case_id("asks")];
@@ -538,5 +655,81 @@ mod tests {
         );
         assert_eq!(run.without_skill.as_ref().map(asks), Some((0, 3)));
         assert_eq!(run.current.input_tokens, 30);
+    }
+
+    #[test]
+    fn each_depth_plans_its_trials_and_only_disagreement_gets_a_third() {
+        let (asks, writes) = (trigger("asks"), task("writes"));
+        let arms = [revision('a'), Arm::NoSkill];
+        let harnesses = [HarnessId::ClaudeCode];
+        let first = |depth: RunDepth| {
+            plan(
+                &harnesses,
+                &arms,
+                &[&asks, &writes],
+                1,
+                depth.first_pass(),
+                &RunCells::All,
+            )
+            .len()
+        };
+        // A trigger case never runs without the skill: 3 cells per trial number.
+        assert_eq!(first(RunDepth::QuickCheck), 3);
+        assert_eq!(first(RunDepth::Standard), 6);
+        assert_eq!(
+            first(RunDepth::Trials(
+                std::num::NonZeroU32::new(4).unwrap_or(std::num::NonZeroU32::MIN)
+            )),
+            12
+        );
+        assert_eq!(
+            (
+                RunDepth::QuickCheck.most_per_case(),
+                RunDepth::Standard.most_per_case()
+            ),
+            (1, 3)
+        );
+        assert!(RunDepth::Standard.breaks_ties() && !RunDepth::QuickCheck.breaks_ties());
+
+        let numbered = |mut trials: Vec<TrialRecord>| {
+            for (index, trial) in trials.iter_mut().enumerate() {
+                trial.trial_no = u32::try_from(index).unwrap_or(u32::MAX) + 1;
+            }
+            trials
+        };
+        let head = revision('a');
+        let mut report = EvalRunReport::default();
+        report.trials.extend(numbered(trials(&head, "asks", 1, 1)));
+        report
+            .trials
+            .extend(numbered(trials(&head, "writes", 2, 0)));
+        report
+            .trials
+            .extend(numbered(trials(&Arm::NoSkill, "writes", 0, 2)));
+        assert_eq!(
+            tie_breaks(&report),
+            BTreeSet::from([EvalCell {
+                arm: head.clone(),
+                harness: HarnessId::ClaudeCode,
+                case_id: case_id("asks"),
+                trial_no: TIE_BREAK_TRIAL,
+            }]),
+            "only the cell whose two trials disagree"
+        );
+        let third = plan(
+            &harnesses,
+            &arms,
+            &[&asks, &writes],
+            TIE_BREAK_TRIAL,
+            TIE_BREAK_TRIAL,
+            &RunCells::Only(tie_breaks(&report)),
+        );
+        assert_eq!(third.len(), 1);
+
+        // Once the third trial is held (ran, or reused) it isn't asked for again.
+        report
+            .trials
+            .extend(numbered(trials(&head, "asks", 1, 2)).into_iter().skip(2));
+        assert!(tie_breaks(&report).is_empty());
     }
 }

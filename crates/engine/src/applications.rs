@@ -222,8 +222,8 @@ pub trait LibraryBackend: Send {
         operation: &OperationContext,
     ) -> Result<OperationResult<Vec<crate::eval_records::EvalRunRecord>>, Self::Error>;
 
-    /// Reads each skill's newest trials per (arm, harness, case), grouped by the run that
-    /// recorded them, and each skill's newest run.
+    /// Reads each skill's newest trials per (delivered files, harness, case, trial number),
+    /// grouped by the run and arm that recorded them, and each skill's newest run.
     ///
     /// # Errors
     ///
@@ -233,6 +233,19 @@ pub trait LibraryBackend: Send {
         library: &LibraryId,
         operation: &OperationContext,
     ) -> Result<OperationResult<crate::eval_records::LatestEvalResults>, Self::Error>;
+
+    /// Reads one skill's newest trials per (delivered files, harness, case, trial number): the
+    /// stored results a run's plan reuses.
+    ///
+    /// # Errors
+    ///
+    /// Returns the Adapter error when eval history cannot be read.
+    fn read_eval_stored_results(
+        &mut self,
+        library: &LibraryId,
+        resource_id: &ResourceId,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<Vec<crate::eval_records::LatestEvalArm>>, Self::Error>;
 
     /// Lists every skill, by name, each with whether its head Revision has `evals/` cases and
     /// whether it has runs.

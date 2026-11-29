@@ -13,8 +13,8 @@ use domain::eval_run::{EvalRunStatus, TryStepKind};
 use domain::eval_suite::CaseId;
 use domain::harness::HarnessId;
 use domain::identifiers::{ResourceId, RevisionId};
-use engine::eval_checks::{finish_run, manual_run};
-use engine::eval_estimate::{self, Parallelism, PlannedWork, TrialStats};
+use engine::eval_checks::finish_run;
+use engine::eval_estimate::TrialStats;
 use engine::eval_overview::{
     EvalOverview, EvalSkillCard, LatestRunState, RunTook, TryComparison, TryView,
 };
@@ -25,7 +25,11 @@ use engine::eval_scoring::{
 use engine::eval_statistics::{CaseChange, ChangeVerdict, Interval, wilson};
 use engine::eval_summary::{Rating, SummaryStatus};
 use gpui::SharedString;
-use runtime::evals::{EvalRunFailure, EvalRunFinished, SkippedHarness, run_models};
+use runtime::evals::{EvalRunFailure, EvalRunFailureKind, EvalRunFinished, SkippedHarness};
+
+use super::run_popover::{
+    self, RunChoices, model_refused, more_where_results_disagree, up_to_date,
+};
 use runtime::harness_catalog::display_name;
 use runtime::outcomes::LibraryMutationError;
 use runtime::preferences::eval_setup::EvalModel;
@@ -671,25 +675,27 @@ impl FooterLine {
     }
 }
 
-/// The footer's lines on the next run: what it runs and what it takes, where it runs, and,
-/// when a harness's model has no trials yet, which model the estimate came from.
+/// The footer's lines on the next run (the one the Run popover opens with): what it runs and
+/// what it takes, where it runs, and, when a harness's model has no trials yet, which model the
+/// estimate came from. Only the trials that will run count; with none, it's up to date.
 ///
 /// "Next run: 13 trials · about 10–15 min · about 480k–680k tokens.", then "In Claude Code
-/// (sonnet), with v1 to compare, and up to 65 more to confirm changed cases. Uses your own
+/// (sonnet), with v1 to compare, and up to 65 more where results disagree. Uses your own
 /// logins and plan limits.", then "No trials on opus yet: estimated from sonnet."
 pub(super) fn estimate(
     card: &EvalSkillCard,
     setup: &BTreeMap<HarnessId, EvalModel>,
     stats: &TrialStats,
 ) -> Vec<FooterLine> {
-    let harnesses: Vec<HarnessId> = setup.keys().copied().collect();
-    let Some(start) = manual_run(card, &harnesses).filter(|_| !card.cases.is_empty()) else {
+    let offered: Vec<HarnessId> = setup.keys().copied().collect();
+    let Some(start) = RunChoices::opening(card, &offered).start(card) else {
         return Vec::new();
     };
-    let models = run_models(&card.models, &harnesses, setup);
-    let work = PlannedWork::of_start(&start, &card.cases, &models);
-    let estimate =
-        eval_estimate::estimate(&work, stats, &card.resource_id, Parallelism::SEQUENTIAL);
+    let planned = run_popover::plan(card, start, setup, stats);
+    if planned.is_up_to_date() {
+        return vec![FooterLine::whole(up_to_date(card, &planned.start))];
+    }
+    let estimate = &planned.estimate;
     let mut lines = vec![FooterLine::in_parts(vec![
         format!("Next run: {} ·", trials(estimate.trials)),
         format!(
@@ -701,10 +707,12 @@ pub(super) fn estimate(
             token_range(estimate.tokens.low, estimate.tokens.high)
         ),
     ])];
-    let names = harnesses
+    let names = planned
+        .start
+        .harnesses
         .iter()
         .map(|harness| {
-            models.get(harness).map_or_else(
+            planned.models.get(harness).map_or_else(
                 || display_name(*harness).to_owned(),
                 |model| format!("{} ({model})", display_name(*harness)),
             )
@@ -714,18 +722,20 @@ pub(super) fn estimate(
     let compared = card
         .previous
         .as_ref()
-        .map(|(_, number)| format!(", with v{number} to compare"))
+        .filter(|_| planned.start.baseline.is_some())
+        .map(|(_, number)| {
+            if planned.baseline_reused() {
+                format!(", with v{number} to compare (its results reused)")
+            } else {
+                format!(", with v{number} to compare")
+            }
+        })
         .unwrap_or_default();
-    let confirm = if estimate.confirm_up_to > 0 {
-        format!(
-            ", and up to {} more to confirm changed cases",
-            estimate.confirm_up_to
-        )
-    } else {
-        String::new()
-    };
+    let more = more_where_results_disagree(estimate.confirm_up_to)
+        .map(|more| format!(", and {more}"))
+        .unwrap_or_default();
     lines.push(FooterLine::whole(format!(
-        "In {names}{compared}{confirm}. Uses your own logins and plan limits."
+        "In {names}{compared}{more}. Uses your own logins and plan limits."
     )));
     if let Some(basis) = &estimate.basis {
         lines.push(FooterLine::whole(format!(
@@ -737,7 +747,7 @@ pub(super) fn estimate(
 }
 
 /// "1 trial", "13 trials".
-fn trials(count: u32) -> String {
+pub(super) fn trials(count: u32) -> String {
     if count == 1 {
         "1 trial".to_owned()
     } else {
@@ -766,7 +776,7 @@ fn rounded_duration(duration: Duration) -> String {
 }
 
 /// "10–15 min", or one figure when both ends round the same: "10 min".
-fn duration_range(low: Duration, high: Duration) -> String {
+pub(super) fn duration_range(low: Duration, high: Duration) -> String {
     let (low, high) = (rounded_duration(low), rounded_duration(high));
     if low == high {
         return low;
@@ -792,7 +802,7 @@ const fn rounded_tokens(count: u64) -> u64 {
 }
 
 /// "480k–680k", or one figure when both ends round the same.
-fn token_range(low: u64, high: u64) -> String {
+pub(super) fn token_range(low: u64, high: u64) -> String {
     crate::routes::usage::usage_presenters::range_label(rounded_tokens(low), rounded_tokens(high))
 }
 
@@ -1182,6 +1192,16 @@ pub(super) fn finish_notice(finished: &Result<EvalRunFinished, EvalRunFailure>) 
             status: EvalRunStatus::Failed,
             ..
         }) => Some("No trial could finish. See why below.".to_owned()),
+        // The run strip offers Change model beside it.
+        Err(EvalRunFailure {
+            kind: EvalRunFailureKind::ModelRefused(refusal),
+            ..
+        }) => Some(model_refused(refusal)),
+        // The page read before the last results landed: say so, not that it failed.
+        Err(EvalRunFailure {
+            kind: EvalRunFailureKind::UpToDate,
+            ..
+        }) => Some("Up to date: every case already ran on this version.".to_owned()),
         Err(error) => Some(format!("The run couldn't start: {error}.")),
     }
 }
@@ -1419,6 +1439,9 @@ pub(super) struct Inspector {
     pub(super) checks: Checks,
     /// What the latest run of this version took, under the result: "Took 9 min · 130k tokens".
     pub(super) took: Option<SharedString>,
+    /// The result ran on another harness version or model than a run would now: the line and
+    /// its Run again button ("Run again · about 10 min", which opens the Run popover).
+    pub(super) stale: Option<(SharedString, SharedString)>,
     /// The run strip while its newest run stopped short.
     pub(super) stopped: Option<StoppedStrip>,
     pub(super) footer: Vec<FooterLine>,
@@ -1634,6 +1657,12 @@ pub(super) fn inspector(
             .filter(|_| stopped_run(card).is_none())
             .map(|run_took| took(run_took).into()),
         stopped: stopped_strip(card),
+        stale: run_popover::stale(
+            card,
+            &setup.keys().copied().collect::<Vec<_>>(),
+            setup,
+            stats,
+        ),
         footer: footer(card, now_ms, setup, stats),
         tries: card
             .tries
@@ -1828,6 +1857,13 @@ pub(super) mod tests {
             started_by_agent: None,
             took: None,
             latest_run: None,
+            delivered: None,
+            previous_delivered: None,
+            run_on: BTreeMap::new(),
+            reusable: engine::eval_reuse::Reusable::default(),
+            stale: Vec::new(),
+            failed_cases: Vec::new(),
+            changed_cases: Vec::new(),
         }
     }
 
@@ -2061,11 +2097,12 @@ pub(super) mod tests {
                 &TrialStats::default()
             )),
             [
-                "Next run: 24 trials · about 50 min–1 h 15 min · about 720k–1.1M tokens.",
-                "In Claude Code (sonnet) and Codex (gpt-5). Uses your own logins and plan limits.",
+                "Next run: 16 trials · about 30–50 min · about 480k–720k tokens.",
+                "In Claude Code (sonnet) and Codex (gpt-5), and up to 8 more where results \
+                 disagree. Uses your own logins and plan limits.",
             ],
-            "2 tasks, with and without the skill, 3 trials each, in both harnesses, at the \
-             defaults"
+            "2 tasks, with and without the skill, 2 trials each (a third where they disagree), \
+             in both harnesses, at the defaults"
         );
         assert_eq!(sheet_action(&untested), Some(SheetAction::Edit));
         assert_eq!(
@@ -2555,6 +2592,7 @@ pub(super) mod tests {
                 })
                 .collect(),
             trial_stats: TrialStats::default(),
+            context: engine::eval_reuse::RunContext::default(),
         };
         let claude = setup(&[(HarnessId::ClaudeCode, "haiku")]);
         let page = evals_page(&overview, None, 0, &claude);
@@ -2641,9 +2679,9 @@ pub(super) mod tests {
             texts(&inspector.footer),
             [
                 "Ran on Claude Code 2.1.330 · haiku, 3 minutes ago. Transcripts stay on this Mac.",
-                "Next run: 18 trials · about 20 min · about 360k tokens.",
-                "In Claude Code (haiku), with v5 to compare, and up to 30 more to confirm changed \
-                 cases. Uses your own logins and plan limits.",
+                "Next run: 12 trials · about 10 min · about 240k tokens.",
+                "In Claude Code (haiku), with v5 to compare, and up to 36 more where results \
+                 disagree. Uses your own logins and plan limits.",
             ]
         );
         assert_eq!(inspector.region_label.as_ref(), "frontend-design evals");
@@ -2693,6 +2731,27 @@ pub(super) mod tests {
             }))
             .as_deref(),
             Some("The run couldn't start: no harness can run.")
+        );
+        assert_eq!(
+            finish_notice(&Err(EvalRunFailure {
+                kind: runtime::evals::EvalRunFailureKind::ModelRefused(
+                    engine::eval_run::ModelRefusal {
+                        harness: HarnessId::ClaudeCode,
+                        model: "sonet".to_owned(),
+                    }
+                ),
+                detail: "Claude Code doesn't know the model sonet".to_owned(),
+            }))
+            .as_deref(),
+            Some("Claude Code doesn't know the model “sonet”.")
+        );
+        assert_eq!(
+            finish_notice(&Err(EvalRunFailure {
+                kind: runtime::evals::EvalRunFailureKind::UpToDate,
+                detail: "up to date: every case already ran on this version".to_owned(),
+            }))
+            .as_deref(),
+            Some("Up to date: every case already ran on this version.")
         );
         assert_eq!(
             change_failed(LibraryMutationSubmissionError::LibraryBusy),
@@ -2761,17 +2820,18 @@ pub(super) mod tests {
         assert_eq!(
             texts(&lines),
             [
-                "Next run: 12 trials · about 20–25 min · about 300k–450k tokens.",
-                "In Claude Code (sonnet). Uses your own logins and plan limits.",
+                "Next run: 8 trials · about 10–20 min · about 200k–300k tokens.",
+                "In Claude Code (sonnet), and up to 4 more where results disagree. Uses your \
+                 own logins and plan limits.",
                 "No trials on sonnet yet: estimated from opus.",
             ]
         );
         assert_eq!(
             lines[0].parts,
             [
-                "Next run: 12 trials ·",
-                "about 20–25 min ·",
-                "about 300k–450k tokens."
+                "Next run: 8 trials ·",
+                "about 10–20 min ·",
+                "about 200k–300k tokens."
             ],
             "a narrow footer wraps between the figures, never inside a range"
         );

@@ -190,6 +190,10 @@ pub struct HeadlessSpec {
     /// Arguments that cap spend, with `{budget_usd}`, for a harness that has a cap.
     #[serde(default)]
     pub budget_args: Vec<String>,
+    /// Arguments that cap a trigger trial's turns, with `{max_turns}`, for a harness that has a
+    /// cap. Task trials never pass them.
+    #[serde(default)]
+    pub turn_args: Vec<String>,
     /// The harness's own workspace-write sandbox. Every trial uses it; nothing bypasses it.
     /// Empty only for an ACP agent, whose permission requests Kitling answers itself.
     #[serde(default)]
@@ -210,6 +214,11 @@ pub struct HeadlessSpec {
     /// end normally and whose error or stderr holds one is "not logged in", not a failure.
     #[serde(default)]
     pub login_errors: Vec<String>,
+    /// Lowercase phrases the harness says when it doesn't know the model it was asked to run
+    /// on. A trial whose turn didn't end normally and whose error or stderr holds one is "the
+    /// harness doesn't know the model", and the run stops there.
+    #[serde(default)]
+    pub model_errors: Vec<String>,
     /// Arguments for a one-shot, read-only question with no tools whose answer follows a JSON
     /// schema (model judges, drafted tests), with `{model}` and `{schema}`; the prompt follows
     /// `--`. Empty: the harness answers no such question.

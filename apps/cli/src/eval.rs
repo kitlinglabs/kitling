@@ -19,7 +19,7 @@ use domain::eval_suite::{EvalSuite, ModelPins};
 use domain::harness::HarnessId;
 use engine::eval_checks::{CheckResult, check_result};
 use engine::eval_overview::{EvalFailure, first_failures};
-use engine::eval_run::EvalRunReport;
+use engine::eval_run::{EvalRunReport, RunDepth};
 use engine::eval_scoring::{QualityCheck, Uplift};
 use engine::eval_statistics::{CaseChange, wilson};
 use engine::eval_summary::{CaseSummary, EvalSummary};
@@ -115,8 +115,12 @@ pub fn run(arguments: &EvalArgs, json: bool) -> i32 {
         request.cases.len()
     };
     eprintln!(
-        "Running {selected} tests × {} tries × {} versions on {}. Uses your own harness logins.",
-        request.trials,
+        "Running {selected} tests × {} × {} versions on {}. Uses your own harness logins.",
+        match request.depth {
+            RunDepth::QuickCheck => "1 try".to_owned(),
+            RunDepth::Standard => "2 to 3 tries".to_owned(),
+            RunDepth::Trials(trials) => format!("{trials} tries"),
+        },
         request.arms.len(),
         request
             .harnesses
@@ -285,9 +289,13 @@ fn options(
     Ok(EvalRunOptions {
         harnesses,
         models,
+        this_run: domain::eval_suite::ModelPins::default(),
         judge_model,
         cases: arguments.cases.clone(),
-        trials: NonZeroU32::new(arguments.trials).unwrap_or(NonZeroU32::MIN),
+        depth: arguments
+            .trials
+            .and_then(NonZeroU32::new)
+            .map_or(RunDepth::Standard, RunDepth::Trials),
         timeout: Duration::from_secs(arguments.timeout),
         budget_usd: arguments.budget_usd.clone(),
     })
@@ -369,7 +377,8 @@ fn text_report(
             .trials
             .iter()
             .find(|trial| trial.harness == setup.harness)
-            .map_or("default", |trial| trial.model.as_str());
+            .and_then(|trial| trial.ran_on.as_deref())
+            .unwrap_or("default");
         let _ = writeln!(
             out,
             "\n  {} {} · {model}",
@@ -602,10 +611,7 @@ mod tests {
         let defaults = parse(&[]).unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(
             (defaults.trials, defaults.timeout),
-            (
-                domain::eval_suite::DEFAULT_TRIALS,
-                eval_runner::runner::DEFAULT_TRIAL_TIMEOUT.as_secs()
-            )
+            (None, eval_runner::runner::DEFAULT_TRIAL_TIMEOUT.as_secs())
         );
         let parsed = parse(&[
             "--harness",

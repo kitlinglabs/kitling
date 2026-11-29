@@ -878,14 +878,19 @@ CREATE TABLE eval_runs (
     -- The first pass's trials, written at the start: [[arm, harness, case, [trial, ...]], ...],
     -- what a stopped run is missing (Finish run).
     planned_json TEXT NOT NULL DEFAULT '[]' CHECK (length(CAST(planned_json AS BLOB)) <= 2097152),
+    -- The cells it reused from earlier runs instead of running, as planned_json: its results
+    -- count them, read from the stored results by what each arm delivered.
+    reused_json TEXT NOT NULL DEFAULT '[]' CHECK (length(CAST(reused_json AS BLOB)) <= 2097152),
     FOREIGN KEY (resource_id) REFERENCES resources(id) ON DELETE CASCADE
 ) STRICT;
 
 CREATE INDEX eval_runs_resource_idx ON eval_runs (resource_id, started_at_ms);
 
 -- One run's arm on one harness. With the trial's columns, it holds the key a result is reused
--- under (engine `eval_records`, Reuse key): the delivered files' digest and harness version
--- here, the case digest and models on each trial.
+-- under (engine `eval_records`, Reuse key): the delivered files' digest, harness version and
+-- model asked for here, the case digest and models on each trial. `model` is the model its
+-- trials ran on (the harness's report, else the one asked for, else 'default'): results are
+-- compared on it.
 CREATE TABLE eval_arm_runs (
     run_id TEXT NOT NULL,
     arm TEXT NOT NULL CHECK (length(CAST(arm AS BLOB)) BETWEEN 1 AND 128),
@@ -896,6 +901,8 @@ CREATE TABLE eval_arm_runs (
     -- What the arm delivered: the skill's files without `evals/` and the fields that shape
     -- the delivered SKILL.md, or one fixed value for the run without the skill.
     delivered_digest TEXT NOT NULL CHECK (length(CAST(delivered_digest AS BLOB)) = 71),
+    -- The model the run asked for; NULL when the harness ran on its own default.
+    asked_model TEXT CHECK (asked_model IS NULL OR length(CAST(asked_model AS BLOB)) BETWEEN 1 AND 256),
     PRIMARY KEY (run_id, arm, harness),
     FOREIGN KEY (run_id) REFERENCES eval_runs(run_id) ON DELETE CASCADE
 ) STRICT, WITHOUT ROWID;

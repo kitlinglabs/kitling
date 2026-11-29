@@ -97,12 +97,94 @@ fn sheet_scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
             .act(Act::Click(button("Save 13 cases")))
             .expect(Expectation::Present(
                 Query::role(RoleName::Native(gpui::Role::Label))
-                    .named("Next run: 87 trials · about 25–30 min · about 2.4M–3M tokens."),
+                    .named("Next run: 13 trials · about 3–4 min · about 330k–420k tokens."),
+            )),
+        // The footer's quick check of the sheet's cases names where it runs; Change opens this
+        // eval's harnesses and models (the seeded setup: Claude Code on haiku), saved with it.
+        test_plan_sheet("sheet-models")?
+            .act(Act::Click(button(
+                "Change this eval's AI harnesses and models",
+            )))
+            .expect(Expectation::Present(native(
+                gpui::Role::Group,
+                "This eval runs on",
+            )))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Checkbox).named("Claude Code"),
             ))
             .expect(Expectation::Present(
-                Query::role(RoleName::Native(gpui::Role::Label))
-                    .named("No trials on sonnet yet: estimated from haiku."),
-            )),
+                Query::role(RoleName::Textbox).named("Model for Claude Code"),
+            ))
+            .expect(Expectation::Present(button("Done")))
+            .expect(Expectation::Present(button("Save 13 cases"))),
+    ])
+}
+
+/// API Design (v2, its cases on Claude Code 2.1.330 and haiku, stopped at 7 of 13) with its
+/// Run popover open.
+fn run_popover(id: &str) -> Result<Scenario, InvalidScenarioId> {
+    Ok(Scenario::new(ScenarioRoute::Evals, id, fixture())?
+        .act(Act::Click(
+            Query::role(RoleName::Native(gpui::Role::ListBoxOption))
+                .named("API Design, Stopped at 7 of 13"),
+        ))
+        .act(Act::Click(button("Run eval"))))
+}
+
+/// The Run popover (E5): its rows and estimate, another model for this run only, and nothing
+/// to run; and the stale result Run again opens it from.
+fn run_popover_scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
+    Ok(vec![
+        // Run eval opens the popover anchored to it, on standard (the skill has a result).
+        run_popover("run-popover")?
+            .expect(Expectation::Present(native(
+                gpui::Role::Dialog,
+                "Run eval on v2",
+            )))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Radio).named("Standard · 2 to 3 per case"),
+            ))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Checkbox).named("Claude Code"),
+            ))
+            .expect(Expectation::Present(button("Model for Claude Code")))
+            .expect(Expectation::Present(Query::name(
+                "If Claude Code hits its usage limit, the run pauses until it resets.",
+            )))
+            .expect(Expectation::Present(button("Cancel"))),
+        // Another model runs this one time, and says so before the run.
+        run_popover("run-popover-other-model")?
+            .act(Act::Click(button("Model for Claude Code")))
+            .act(Act::Click(Query::role(RoleName::Menuitem).named("opus")))
+            .expect(Expectation::Present(Query::name(
+                "Runs once on opus. Compared only with runs on opus.",
+            )))
+            .expect(Expectation::Present(Query::name(
+                "No trials on opus yet: estimated from haiku.",
+            ))),
+        // A quick check of the case that failed, which already ran: nothing to run, Done, and
+        // Run again. (The judged task would run: the fixture's trials name no judging model.)
+        run_popover("up-to-date")?
+            .act(Act::Click(
+                Query::role(RoleName::Radio).named("Quick check · 1 per case"),
+            ))
+            .act(Act::Click(
+                Query::role(RoleName::Radio).named("1 that failed"),
+            ))
+            .expect(Expectation::Present(Query::name(
+                "Up to date: every case ran on v2 in Claude Code 2.1.330.",
+            )))
+            .expect(Expectation::Present(button("Done")))
+            .expect(Expectation::Present(button("Run again · 1 trial"))),
+        // Claude Code was updated since the result ran: the result says so, with Run again.
+        Scenario::new(ScenarioRoute::Evals, "stale", Seed::EvalsHarnessUpdated)?
+            .act(Act::Click(
+                Query::role(RoleName::Native(gpui::Role::ListBoxOption))
+                    .named("API Design, Stopped at 7 of 13"),
+            ))
+            .expect(Expectation::Present(Query::name(
+                "Ran on Claude Code 2.1.330, now 2.1.331.",
+            ))),
     ])
 }
 
@@ -299,6 +381,7 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
     ]
     .into_iter()
     .chain(sheet_scenarios()?)
+    .chain(run_popover_scenarios()?)
     .chain(setup_scenarios()?)
     .collect())
 }

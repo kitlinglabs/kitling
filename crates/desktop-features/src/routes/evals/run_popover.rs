@@ -1,0 +1,660 @@
+//! The Run popover (E5; docs/evals-plan.md, "Run popover"): what the person chooses before a
+//! run, every word the popover shows, and the run its choices start, as pure functions of the
+//! card, so the copy is tested without a window.
+//!
+//! Run eval and ⌘R open it; it never starts a run alone. The footer's "Next run" and the
+//! result page's stale line estimate the run the popover opens with, so every estimate on the
+//! page counts what Run N trials would start.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
+
+use domain::eval_result::Arm;
+use domain::harness::HarnessId;
+use engine::eval_checks::{EvalRunStart, StoredResults, finish_run, manual_run};
+use engine::eval_estimate::{self, Parallelism, PlannedWork, RunEstimate, TrialStats};
+use engine::eval_overview::EvalSkillCard;
+use engine::eval_reuse::cells_to_run;
+use engine::eval_run::{EvalCell, ModelRefusal, RunDepth};
+use gpui::SharedString;
+use runtime::evals::{EvalHarness, run_models};
+use runtime::harness_catalog::display_name;
+use runtime::preferences::eval_setup::EvalModel;
+
+use super::evals_presenters::{duration_range, token_range, trials};
+
+pub(super) const TRIALS_ROW: &str = "Trials";
+pub(super) const CASES_ROW: &str = "Cases";
+pub(super) const RUN_IN_ROW: &str = "Run in";
+pub(super) const COMPARE_ROW: &str = "Compare";
+pub(super) const CANCEL: &str = "Cancel";
+pub(super) const DONE: &str = "Done";
+pub(super) const CHANGE_MODEL: &str = "Change model";
+/// A run longer than this is never the default: the popover leads with its time.
+const LONG_RUN: Duration = Duration::from_secs(30 * 60);
+
+/// How many trials each case gets, as the popover offers it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Depth {
+    QuickCheck,
+    Standard,
+}
+
+impl Depth {
+    const fn run_depth(self) -> RunDepth {
+        match self {
+            Self::QuickCheck => RunDepth::QuickCheck,
+            Self::Standard => RunDepth::Standard,
+        }
+    }
+
+    const fn label(self) -> &'static str {
+        match self {
+            Self::QuickCheck => "Quick check · 1 per case",
+            Self::Standard => "Standard · 2 to 3 per case",
+        }
+    }
+}
+
+/// Which of the head's cases run.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum CaseChoice {
+    All,
+    /// The cases that failed in the latest result.
+    Failed,
+    /// The cases new or changed since the baseline.
+    Changed,
+}
+
+/// One harness Set up evals chose, as the popover offers it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct HarnessChoice {
+    pub(super) harness: HarnessId,
+    pub(super) ticked: bool,
+    /// The model for this run only; `None` runs on the eval's own.
+    pub(super) model: Option<String>,
+}
+
+/// What the person chose in the open popover.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct RunChoices {
+    pub(super) depth: Depth,
+    pub(super) cases: CaseChoice,
+    pub(super) harnesses: Vec<HarnessChoice>,
+    /// Run again: every planned trial runs, stored results or not.
+    pub(super) stored: StoredResults,
+    /// Finish run: exactly the trials the stopped run is missing; the other rows don't apply.
+    pub(super) finish: Option<EvalRunStart>,
+}
+
+impl RunChoices {
+    /// What the popover opens with for `card`, offering `offered` (Set up evals' harnesses):
+    /// a quick check until the skill has a result, then standard; every case; the harnesses
+    /// the eval names a model for (all of them when it names none), each on the eval's model.
+    #[must_use]
+    pub(super) fn opening(card: &EvalSkillCard, offered: &[HarnessId]) -> Self {
+        let named: Vec<HarnessId> = offered
+            .iter()
+            .copied()
+            .filter(|harness| card.models.model_for(*harness).is_some())
+            .collect();
+        Self {
+            depth: if card.ran_at_ms.is_none() && card.history.is_empty() {
+                Depth::QuickCheck
+            } else {
+                Depth::Standard
+            },
+            cases: CaseChoice::All,
+            harnesses: offered
+                .iter()
+                .map(|&harness| HarnessChoice {
+                    harness,
+                    ticked: named.is_empty() || named.contains(&harness),
+                    model: None,
+                })
+                .collect(),
+            stored: StoredResults::Reuse,
+            finish: None,
+        }
+    }
+
+    /// Finish run: the popover set to the trials `card`'s stopped run is missing.
+    #[must_use]
+    pub(super) fn finishing(card: &EvalSkillCard, offered: &[HarnessId]) -> Option<Self> {
+        Some(Self {
+            finish: Some(finish_run(card)?),
+            ..Self::opening(card, offered)
+        })
+    }
+
+    /// The run these choices start on `card`; `None` with no harness ticked or no head.
+    #[must_use]
+    pub(super) fn start(&self, card: &EvalSkillCard) -> Option<EvalRunStart> {
+        if let Some(finish) = &self.finish {
+            return Some(finish.clone());
+        }
+        let ticked: Vec<HarnessId> = self
+            .harnesses
+            .iter()
+            .filter(|choice| choice.ticked)
+            .map(|choice| choice.harness)
+            .collect();
+        if ticked.is_empty() || card.cases.is_empty() {
+            return None;
+        }
+        let mut start = manual_run(card, &ticked, self.depth.run_depth())?;
+        start.cases = match self.cases {
+            CaseChoice::All => Vec::new(),
+            CaseChoice::Failed => card.failed_cases.clone(),
+            CaseChoice::Changed => card.changed_cases.clone(),
+        };
+        for choice in self.harnesses.iter().filter(|choice| choice.ticked) {
+            if let Some(model) = &choice.model {
+                start.models.pin(choice.harness, model.clone());
+            }
+        }
+        start.stored = self.stored;
+        Some(start)
+    }
+
+    /// The row of `harness`, ticked, so the person can change its model (Change model).
+    pub(super) fn tick(&mut self, harness: HarnessId) {
+        if let Some(choice) = self
+            .harnesses
+            .iter_mut()
+            .find(|choice| choice.harness == harness)
+        {
+            choice.ticked = true;
+        }
+    }
+}
+
+/// A run's start, the cells it runs (the rest reused) and what it takes.
+#[derive(Clone, Debug)]
+pub(super) struct PlannedRun {
+    pub(super) start: EvalRunStart,
+    pub(super) to_run: BTreeSet<EvalCell>,
+    pub(super) estimate: RunEstimate,
+    /// The model each harness runs on: this run's, else the eval's, else Set up evals'.
+    pub(super) models: BTreeMap<HarnessId, String>,
+}
+
+/// Plans `start` on `card` as the runtime will: only the cells nothing stored fills, each
+/// harness on its model (`setup` when neither the run nor the eval names one), estimated from
+/// `stats`.
+#[must_use]
+pub(super) fn plan(
+    card: &EvalSkillCard,
+    start: EvalRunStart,
+    setup: &BTreeMap<HarnessId, EvalModel>,
+    stats: &TrialStats,
+) -> PlannedRun {
+    let to_run = cells_to_run(card, &start);
+    let models = run_models(
+        &card.models.overridden_by(&start.models),
+        &start.harnesses,
+        setup,
+    );
+    let work = PlannedWork::reusing(&start, &card.cases, &models, &to_run);
+    let estimate =
+        eval_estimate::estimate(&work, stats, &card.resource_id, Parallelism::SEQUENTIAL);
+    PlannedRun {
+        start,
+        to_run,
+        estimate,
+        models,
+    }
+}
+
+impl PlannedRun {
+    /// Whether the run would run nothing: every cell is already stored.
+    pub(super) fn is_up_to_date(&self) -> bool {
+        self.to_run.is_empty() && self.start.stored == StoredResults::Reuse
+    }
+
+    /// Whether the baseline's trials are all reused, when the run has a baseline.
+    pub(super) fn baseline_reused(&self) -> bool {
+        self.start.baseline.as_ref().is_some_and(|baseline| {
+            let arm = Arm::Revision(baseline.clone());
+            self.to_run.iter().all(|cell| cell.arm != arm)
+        })
+    }
+
+    /// "About 10–15 min · about 480k–680k tokens".
+    fn time_and_tokens(&self) -> String {
+        format!(
+            "About {} · about {} tokens",
+            duration_range(self.estimate.duration.low, self.estimate.duration.high),
+            token_range(self.estimate.tokens.low, self.estimate.tokens.high)
+        )
+    }
+}
+
+/// "Up to date: every case ran on v3 in Claude Code 2.1.330."
+#[must_use]
+pub(super) fn up_to_date(card: &EvalSkillCard, start: &EvalRunStart) -> String {
+    let version = card
+        .head
+        .as_ref()
+        .map_or_else(String::new, |(_, number)| format!(" on v{number}"));
+    let harnesses = start
+        .harnesses
+        .iter()
+        .map(|harness| {
+            card.run_on.get(harness).map_or_else(
+                || display_name(*harness).to_owned(),
+                |on| format!("{} {}", display_name(*harness), on.harness_version),
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(" and ");
+    format!("Up to date: every case ran{version} in {harnesses}.")
+}
+
+/// "Up to 8 more where results disagree": the third trials where two disagree and the
+/// confirm trials where versions differ, which run only when they're needed.
+#[must_use]
+pub(super) fn more_where_results_disagree(count: u32) -> Option<String> {
+    (count > 0).then(|| format!("up to {count} more where results disagree"))
+}
+
+/// The harnesses `start` runs in, by name: "Claude Code and Codex".
+fn harness_names(harnesses: &[HarnessId]) -> String {
+    harnesses
+        .iter()
+        .map(|harness| display_name(*harness))
+        .collect::<Vec<_>>()
+        .join(" and ")
+}
+
+/// "Claude Code doesn't know the model “sonet”."
+#[must_use]
+pub(super) fn model_refused(refusal: &ModelRefusal) -> String {
+    format!(
+        "{} doesn't know the model “{}”.",
+        display_name(refusal.harness),
+        refusal.model
+    )
+}
+
+/// One option of a choice row.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct Choice<T> {
+    pub(super) value: T,
+    pub(super) label: SharedString,
+    pub(super) selected: bool,
+}
+
+/// One harness of the Run in row.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct HarnessRow {
+    pub(super) harness: HarnessId,
+    pub(super) name: SharedString,
+    pub(super) ticked: bool,
+    /// The model menu's button, "sonnet · the eval's model"; only on a ticked harness.
+    pub(super) model: Option<SharedString>,
+    /// The menu: each model (`None` is the eval's own) and its label.
+    pub(super) menu: Vec<(Option<String>, SharedString)>,
+}
+
+/// The popover's buttons.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) enum PopoverAction {
+    /// Cancel and "Run 13 trials"; disabled with no harness ticked.
+    Run { label: SharedString, enabled: bool },
+    /// Nothing to run: Done, and "Run again · 13 trials" to run every trial anyway.
+    UpToDate {
+        line: SharedString,
+        run_again: SharedString,
+    },
+}
+
+/// The open popover, every line in words.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct RunPopover {
+    /// "Run eval on v3".
+    pub(super) title: SharedString,
+    /// Finish run: "The 6 trials the stopped run is missing." in place of the rows.
+    pub(super) finishing: Option<SharedString>,
+    pub(super) depths: Vec<Choice<Depth>>,
+    pub(super) cases: Vec<Choice<CaseChoice>>,
+    pub(super) harnesses: Vec<HarnessRow>,
+    /// "v2 · results reused", only when the run compares two versions.
+    pub(super) compare: Option<SharedString>,
+    /// What this run does differently: another model, a judge that changed.
+    pub(super) notes: Vec<SharedString>,
+    /// The bold line: "About 10 min · about 120k tokens".
+    pub(super) estimate: Option<SharedString>,
+    /// Under it: a long run's quicker option, the trials that may follow, the usage limit.
+    pub(super) details: Vec<SharedString>,
+    pub(super) action: PopoverAction,
+}
+
+/// The model `harness` runs on for `card` unless this run picks another, and where it comes
+/// from: the eval's `[models]`, else Set up evals'.
+fn default_model(
+    card: &EvalSkillCard,
+    harness: HarnessId,
+    setup: &BTreeMap<HarnessId, EvalModel>,
+) -> Option<(String, &'static str)> {
+    card.models.model_for(harness).map_or_else(
+        || {
+            setup
+                .get(&harness)
+                .map(|model| (model.as_str().to_owned(), "your default"))
+        },
+        |model| Some((model.to_owned(), "the eval's model")),
+    )
+}
+
+fn harness_row(
+    card: &EvalSkillCard,
+    choice: &HarnessChoice,
+    setup: &BTreeMap<HarnessId, EvalModel>,
+    probed: &[EvalHarness],
+) -> HarnessRow {
+    let default = default_model(card, choice.harness, setup);
+    let mut menu: Vec<(Option<String>, SharedString)> = Vec::new();
+    if let Some((model, source)) = &default {
+        menu.push((None, format!("{model} · {source}").into()));
+    }
+    let aliases = probed
+        .iter()
+        .find(|probe| probe.harness == choice.harness)
+        .map_or(&[][..], |probe| probe.model_aliases);
+    let others = aliases
+        .iter()
+        .map(String::as_str)
+        .chain(setup.get(&choice.harness).map(EvalModel::as_str))
+        .chain(choice.model.as_deref());
+    for model in others {
+        let listed = default.as_ref().is_some_and(|(own, _)| own == model)
+            || menu
+                .iter()
+                .any(|(listed, _)| listed.as_deref() == Some(model));
+        if !listed {
+            menu.push((Some(model.to_owned()), model.to_owned().into()));
+        }
+    }
+    let model = choice.ticked.then(|| match &choice.model {
+        Some(model) => SharedString::from(model.clone()),
+        None => default.as_ref().map_or_else(
+            || SharedString::from("the harness's own model"),
+            |(model, source)| format!("{model} · {source}").into(),
+        ),
+    });
+    HarnessRow {
+        harness: choice.harness,
+        name: display_name(choice.harness).into(),
+        ticked: choice.ticked,
+        model,
+        menu,
+    }
+}
+
+/// The popover for `choices` on `card`: its rows, what the run takes on `setup`'s models
+/// estimated from `stats`, and its buttons. `probed` lends each harness's model aliases.
+#[must_use]
+pub(super) fn run_popover(
+    card: &EvalSkillCard,
+    choices: &RunChoices,
+    setup: &BTreeMap<HarnessId, EvalModel>,
+    probed: &[EvalHarness],
+    stats: &TrialStats,
+) -> RunPopover {
+    let title = card.head.as_ref().map_or_else(
+        || "Run eval".to_owned(),
+        |(_, number)| format!("Run eval on v{number}"),
+    );
+    let planned = choices
+        .start(card)
+        .map(|start| plan(card, start, setup, stats));
+    let finishing = choices.finish.as_ref().map(|finish| {
+        let missing = match &finish.cells {
+            engine::eval_run::RunCells::Only(cells) => cells.len(),
+            engine::eval_run::RunCells::All => 0,
+        };
+        let missing = u32::try_from(missing).unwrap_or(u32::MAX);
+        format!("The {} the stopped run is missing.", trials(missing)).into()
+    });
+    let (depths, cases, harnesses) = if finishing.is_some() {
+        (Vec::new(), Vec::new(), Vec::new())
+    } else {
+        rows(card, choices, setup, probed)
+    };
+    let compare = planned.as_ref().and_then(|planned| {
+        let baseline = planned.start.baseline.as_ref()?;
+        let (_, number) = card
+            .versions
+            .iter()
+            .chain(card.previous.iter())
+            .find(|(revision, _)| revision == baseline)?;
+        Some(if planned.baseline_reused() {
+            format!("v{number} · results reused").into()
+        } else {
+            format!("v{number}").into()
+        })
+    });
+    let Some(planned) = planned else {
+        return RunPopover {
+            title: title.into(),
+            finishing,
+            depths,
+            cases,
+            harnesses,
+            compare,
+            notes: Vec::new(),
+            estimate: None,
+            details: vec!["Choose an AI harness to run in.".into()],
+            action: PopoverAction::Run {
+                label: "Run 0 trials".into(),
+                enabled: false,
+            },
+        };
+    };
+    if planned.is_up_to_date() {
+        let again = RunChoices {
+            stored: StoredResults::RunAgain,
+            ..choices.clone()
+        };
+        let again = again
+            .start(card)
+            .map_or(0, |start| plan(card, start, setup, stats).estimate.trials);
+        return RunPopover {
+            title: title.into(),
+            finishing,
+            depths,
+            cases,
+            harnesses,
+            compare,
+            notes: Vec::new(),
+            estimate: None,
+            details: Vec::new(),
+            action: PopoverAction::UpToDate {
+                line: up_to_date(card, &planned.start).into(),
+                run_again: format!("Run again · {}", trials(again)).into(),
+            },
+        };
+    }
+    let mut notes: Vec<SharedString> = choices
+        .harnesses
+        .iter()
+        .filter(|choice| choice.ticked && choices.finish.is_none())
+        .filter_map(|choice| choice.model.as_ref())
+        .map(|model| format!("Runs once on {model}. Compared only with runs on {model}.").into())
+        .collect();
+    if let Some(basis) = &planned.estimate.basis {
+        notes.push(
+            format!(
+                "No trials on {} yet: estimated from {}.",
+                basis.model, basis.from
+            )
+            .into(),
+        );
+    }
+    if let Some(delivered) = &card.delivered {
+        let selected: Vec<&domain::eval_suite::CaseId> = card
+            .cases
+            .iter()
+            .map(|case| &case.id)
+            .filter(|id| planned.start.cases.is_empty() || planned.start.cases.contains(id))
+            .collect();
+        let rejudged = card
+            .reusable
+            .rejudged(delivered, &planned.start.harnesses)
+            .into_iter()
+            .filter(|case_id| selected.contains(case_id))
+            .count();
+        match rejudged {
+            0 => {}
+            1 => notes
+                .push("1 task runs again: the judging model changed since the last run.".into()),
+            count => notes.push(
+                format!(
+                    "The {count} tasks run again: the judging model changed since the last run."
+                )
+                .into(),
+            ),
+        }
+    }
+    let mut details: Vec<SharedString> = Vec::new();
+    if planned.estimate.duration.high > LONG_RUN
+        && choices.depth == Depth::Standard
+        && choices.finish.is_none()
+    {
+        let quick = RunChoices {
+            depth: Depth::QuickCheck,
+            ..choices.clone()
+        };
+        if let Some(quick) = quick.start(card) {
+            let quick = plan(card, quick, setup, stats);
+            details.push(
+                format!(
+                    "Standard in {}. A quick check takes about {}.",
+                    harness_names(&planned.start.harnesses),
+                    duration_range(quick.estimate.duration.low, quick.estimate.duration.high)
+                )
+                .into(),
+            );
+        }
+    }
+    if let Some(more) = more_where_results_disagree(planned.estimate.confirm_up_to) {
+        details.push(format!("Then {more}.").into());
+    }
+    details.push(
+        format!(
+            "If {} hits its usage limit, the run pauses until it resets.",
+            planned
+                .start
+                .harnesses
+                .iter()
+                .map(|harness| display_name(*harness))
+                .collect::<Vec<_>>()
+                .join(" or ")
+        )
+        .into(),
+    );
+    RunPopover {
+        title: title.into(),
+        finishing,
+        depths,
+        cases,
+        harnesses,
+        compare,
+        notes,
+        estimate: Some(planned.time_and_tokens().into()),
+        details,
+        action: PopoverAction::Run {
+            label: format!("Run {}", trials(planned.estimate.trials)).into(),
+            enabled: true,
+        },
+    }
+}
+
+/// The Trials, Cases and Run in rows; a case option only when it has cases.
+fn rows(
+    card: &EvalSkillCard,
+    choices: &RunChoices,
+    setup: &BTreeMap<HarnessId, EvalModel>,
+    probed: &[EvalHarness],
+) -> (Vec<Choice<Depth>>, Vec<Choice<CaseChoice>>, Vec<HarnessRow>) {
+    let depths = [Depth::QuickCheck, Depth::Standard]
+        .into_iter()
+        .map(|depth| Choice {
+            value: depth,
+            label: depth.label().into(),
+            selected: choices.depth == depth,
+        })
+        .collect();
+    let mut cases = vec![Choice {
+        value: CaseChoice::All,
+        label: format!("All {}", card.cases.len()).into(),
+        selected: choices.cases == CaseChoice::All,
+    }];
+    if !card.failed_cases.is_empty() {
+        cases.push(Choice {
+            value: CaseChoice::Failed,
+            label: format!("{} that failed", card.failed_cases.len()).into(),
+            selected: choices.cases == CaseChoice::Failed,
+        });
+    }
+    if let (false, Some((_, number))) = (card.changed_cases.is_empty(), &card.previous) {
+        cases.push(Choice {
+            value: CaseChoice::Changed,
+            label: format!("{} changed since v{number}", card.changed_cases.len()).into(),
+            selected: choices.cases == CaseChoice::Changed,
+        });
+    }
+    let harnesses = choices
+        .harnesses
+        .iter()
+        .map(|choice| harness_row(card, choice, setup, probed))
+        .collect();
+    (depths, cases, harnesses)
+}
+
+/// The result page's stale line, when the head's results ran on another harness version or
+/// model than a run would now: "Ran on Claude Code 2.1.329, now 2.1.331.", with "Run again ·
+/// about 10 min" (which opens the popover) estimated as the popover would open.
+#[must_use]
+pub(super) fn stale(
+    card: &EvalSkillCard,
+    offered: &[HarnessId],
+    setup: &BTreeMap<HarnessId, EvalModel>,
+    stats: &TrialStats,
+) -> Option<(SharedString, SharedString)> {
+    if card.stale.is_empty() {
+        return None;
+    }
+    let line = card
+        .stale
+        .iter()
+        .map(|stale| {
+            let name = display_name(stale.harness);
+            let (ran, now) = (&stale.ran, &stale.now);
+            if ran.harness_version == now.harness_version {
+                format!(
+                    "Ran on {name} · {}, now {}.",
+                    ran.model.as_deref().unwrap_or("its own model"),
+                    now.model.as_deref().unwrap_or("its own model")
+                )
+            } else {
+                format!(
+                    "Ran on {name} {}, now {}.",
+                    ran.harness_version, now.harness_version
+                )
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    let start = RunChoices::opening(card, offered).start(card)?;
+    let planned = plan(card, start, setup, stats);
+    let action = format!(
+        "Run again · about {}",
+        duration_range(
+            planned.estimate.duration.low,
+            planned.estimate.duration.high
+        )
+    );
+    Some((line.into(), action.into()))
+}

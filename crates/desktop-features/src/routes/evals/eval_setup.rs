@@ -30,6 +30,16 @@ pub(crate) const NO_CLAUDE_CODE: &str =
 pub(crate) const CHOOSE_HARNESS: &str = "Choose an AI harness for evals to run in.";
 pub(crate) const CHECKING: &str = "Looking for AI harnesses…";
 pub(crate) const OTHER_MODEL_PLACEHOLDER: &str = "Model ID";
+/// Settings › Evals' harness group: it says what it affects, new evals only.
+pub(crate) const NEW_EVALS_RUN_ON: &str = "New evals run on";
+
+/// Where the form shows: as Set up evals (E1, saved with Save and continue), or in
+/// Settings › Evals (E13, each change applies at once).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum SetupMode {
+    Gate,
+    Settings,
+}
 
 /// "Choose a model for Claude Code."
 #[must_use]
@@ -251,6 +261,39 @@ impl SetupForm {
                 }
             }
             ModelSlot::Drafting => self.drafting = pick,
+        }
+    }
+
+    /// Shows `setup` as saved: its harnesses ticked on their models, and its drafting model.
+    /// A model no menu lists joins that menu's recent models, so the menu checks it.
+    pub(crate) fn seed(&mut self, setup: &EvalSetup) {
+        let offer = |menu: &mut ModelMenu, model: &str| {
+            if !menu
+                .aliases
+                .iter()
+                .chain(&menu.recent)
+                .any(|known| known == model)
+            {
+                menu.recent.insert(0, model.to_owned());
+            }
+        };
+        for row in &mut self.rows {
+            match setup.model_for(row.harness) {
+                Some(model) => {
+                    row.ticked = true;
+                    row.model = ModelPick::Chosen(model.as_str().to_owned());
+                    offer(&mut row.menu, model.as_str());
+                }
+                None => {
+                    row.ticked = false;
+                    row.model = ModelPick::Unchosen;
+                }
+            }
+        }
+        let drafting = setup.drafting_model().as_str();
+        self.drafting = ModelPick::Chosen(drafting.to_owned());
+        if let Some(menu) = &mut self.drafting_menu {
+            offer(menu, drafting);
         }
     }
 

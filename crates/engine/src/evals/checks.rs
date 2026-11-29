@@ -5,16 +5,17 @@
 //! the CLI call these; neither decides on its own.
 
 use std::collections::BTreeSet;
+use std::num::NonZeroU32;
 
 use domain::eval_result::Arm;
 use domain::eval_run::{EvalRunStatus, EvalTrigger};
-use domain::eval_suite::{CaseId, DEFAULT_TRIALS, SuiteDigest};
+use domain::eval_suite::{CaseId, ModelPins};
 use domain::harness::HarnessId;
 use domain::identifiers::{ResourceId, RevisionId};
 
 use crate::eval_overview::EvalSkillCard;
 use crate::eval_records::CheckSwitch;
-use crate::eval_run::{EvalRunReport, RunCells, compared_arms};
+use crate::eval_run::{EvalRunReport, RunCells, RunDepth, compared_arms};
 use crate::eval_scoring::SecurityLevel;
 use crate::eval_statistics::{CaseChange, is_regression_case};
 use crate::eval_summary::{Comparison, EvalSummary, SummaryInput, summarize};
@@ -30,7 +31,8 @@ pub struct EvalRunStart {
     pub baseline: Option<RevisionId>,
     pub harnesses: Vec<HarnessId>,
     pub uplift: bool,
-    pub trials: u32,
+    /// How many trials each case gets.
+    pub depth: RunDepth,
     /// Who started it: the person, or one of their checks.
     pub trigger: EvalTrigger,
     /// The tests to run; empty runs every test.
@@ -40,6 +42,21 @@ pub struct EvalRunStart {
     /// Which of the planned trials run: all, or only some (Finish run). A run of only some
     /// never adds confirm trials.
     pub cells: RunCells,
+    /// Models for this run only, per harness: each wins over the eval's own (the Run popover's
+    /// model menu). Empty runs every harness on the eval's models.
+    pub models: ModelPins,
+    /// Whether stored results are reused, or every planned trial runs again (Run again).
+    pub stored: StoredResults,
+}
+
+/// What a run does with the results already stored for what it plans.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum StoredResults {
+    /// A planned trial whose result is stored under the same key is reused, not run.
+    #[default]
+    Reuse,
+    /// Every planned trial runs, stored results or not.
+    RunAgain,
 }
 
 /// What a run tests.
@@ -59,23 +76,37 @@ pub struct DueCheck {
     pub key: String,
 }
 
-/// The run the person starts on `card`: every test of its head against its baseline on
-/// `harnesses`, with the run without the skill until the skill has an uplift. `None` without a
-/// head.
+/// The run the person starts on `card` at `depth`: every test of its head on `harnesses`.
+///
+/// A [`RunDepth::QuickCheck`] runs the head only. Any other depth runs it against its baseline,
+/// with the run without the skill until the skill has an uplift; a baseline that delivers the
+/// same files as the head (an eval-only save) has nothing to compare and isn't run. `None`
+/// without a head.
 #[must_use]
-pub fn manual_run(card: &EvalSkillCard, harnesses: &[HarnessId]) -> Option<EvalRunStart> {
+pub fn manual_run(
+    card: &EvalSkillCard,
+    harnesses: &[HarnessId],
+    depth: RunDepth,
+) -> Option<EvalRunStart> {
     let (head, _) = card.head.as_ref()?;
+    let compares = depth != RunDepth::QuickCheck;
     Some(EvalRunStart {
         resource_id: card.resource_id.clone(),
         head: head.clone(),
-        baseline: card.previous.as_ref().map(|(revision, _)| revision.clone()),
+        baseline: card
+            .previous
+            .as_ref()
+            .filter(|_| compares && !card.delivers_as_baseline())
+            .map(|(revision, _)| revision.clone()),
         harnesses: harnesses.to_vec(),
-        uplift: card.summary.uplift.is_none(),
-        trials: DEFAULT_TRIALS,
+        uplift: compares && card.summary.uplift.is_none(),
+        depth,
         trigger: EvalTrigger::Manual,
         cases: Vec::new(),
         subject: RunSubject::Head,
         cells: RunCells::All,
+        models: ModelPins::default(),
+        stored: StoredResults::Reuse,
     })
 }
 
@@ -112,16 +143,20 @@ pub fn finish_run(card: &EvalSkillCard) -> Option<EvalRunStart> {
         baseline,
         harnesses,
         uplift: latest.missing.iter().any(|cell| cell.arm.is_no_skill()),
-        trials: latest
-            .missing
-            .iter()
-            .map(|cell| cell.trial_no)
-            .max()
-            .unwrap_or(DEFAULT_TRIALS),
+        depth: RunDepth::Trials(
+            latest
+                .missing
+                .iter()
+                .map(|cell| cell.trial_no)
+                .max()
+                .and_then(NonZeroU32::new)?,
+        ),
         trigger: EvalTrigger::Manual,
         cases,
         subject: RunSubject::Head,
         cells: RunCells::Only(latest.missing.iter().cloned().collect::<BTreeSet<_>>()),
+        models: ModelPins::default(),
+        stored: StoredResults::Reuse,
     })
 }
 
@@ -129,7 +164,10 @@ pub fn finish_run(card: &EvalSkillCard) -> Option<EvalRunStart> {
 ///
 /// An update held for testing (before update) comes first, then a saved head nothing has tested
 /// (on save). Each runs only the tests its baseline passed every time, or every test when there
-/// are none yet.
+/// are none yet, as a quick check: one trial per case (docs/evals-plan.md, E11 "regression
+/// cases, quick check"). Unlike the person's quick check it keeps its baseline, which is what
+/// the check compares with (its trials are usually reused), and confirm trials where a case
+/// moved, so a regression can still be certain.
 #[must_use]
 pub fn due_check(card: &EvalSkillCard, harnesses: &[HarnessId]) -> Option<DueCheck> {
     let (head, _) = card.head.as_ref()?;
@@ -142,11 +180,13 @@ pub fn due_check(card: &EvalSkillCard, harnesses: &[HarnessId]) -> Option<DueChe
         baseline,
         harnesses: harnesses.to_vec(),
         uplift: false,
-        trials: DEFAULT_TRIALS,
+        depth: RunDepth::QuickCheck,
         trigger,
         cases: cases.to_vec(),
         subject,
         cells: RunCells::All,
+        models: ModelPins::default(),
+        stored: StoredResults::Reuse,
     };
     if card.checks.before_update.is_on() && card.update_waiting == Some(PauseReason::Checking) {
         return Some(DueCheck {
@@ -250,7 +290,6 @@ pub fn run_check(
     report: &EvalRunReport,
     arms: &[Arm],
     harnesses: &[HarnessId],
-    suite_digest: &SuiteDigest,
     initial_trials: u32,
 ) -> CheckResult {
     let Some((baseline, subject)) = compared_arms(arms) else {
@@ -262,7 +301,7 @@ pub fn run_check(
         security: SecurityLevel::None,
         idle_tokens: None,
         baseline_idle_tokens: None,
-        runs: report.harness_runs(harnesses, subject, Some(baseline), suite_digest),
+        runs: report.harness_runs(harnesses, subject, Some(baseline)),
         initial_trials,
     });
     check_result(&summary)
@@ -281,6 +320,7 @@ mod tests {
     use crate::eval_summary::CaseSummary;
     use domain::eval_result::{CaseCounts, TrialMetrics, TrialOutcome};
     use domain::eval_run::EvalRunId;
+    use domain::eval_suite::SuiteDigest;
     use std::collections::BTreeMap;
 
     const HARNESSES: [HarnessId; 2] = [HarnessId::ClaudeCode, HarnessId::Codex];
@@ -327,7 +367,7 @@ mod tests {
                         TrialOutcome::Fail { failed: Vec::new() }
                     },
                     metrics: TrialMetrics::default(),
-                    model: "haiku".to_owned(),
+                    model: Some("haiku".to_owned()),
                     ran_on: None,
                     harness_version: "2.1.330".to_owned(),
                     case_digest: case_digest(),
@@ -338,6 +378,7 @@ mod tests {
             .collect();
         EvalRunReport {
             trials,
+            reused: 0,
             cancelled: false,
         }
     }
@@ -367,13 +408,7 @@ mod tests {
         for (arms, expected) in cases {
             let stored: Vec<Arm> = arms.iter().map(|(arm, _, _)| (*arm).clone()).collect();
             assert_eq!(
-                run_check(
-                    &report(arms),
-                    &stored,
-                    &HARNESSES,
-                    &digest(),
-                    DEFAULT_TRIALS
-                ),
+                run_check(&report(arms), &stored, &HARNESSES, 3),
                 expected,
                 "{arms:?}"
             );
@@ -548,6 +583,8 @@ mod tests {
             },
             &BTreeMap::new(),
             &BTreeMap::new(),
+            &BTreeMap::new(),
+            &crate::eval_reuse::RunContext::default(),
         )
     }
 
@@ -561,6 +598,7 @@ mod tests {
             started_by: None,
             status: EvalRunStatus::Done,
             arms,
+            reused: Vec::new(),
         }
     }
 
@@ -572,10 +610,12 @@ mod tests {
         EvalArmRecord {
             arm: Arm::Revision(revision_id.clone()),
             harness: HarnessId::ClaudeCode,
-            model: "haiku".to_owned(),
+            model: "claude-haiku-4-5".to_owned(),
+            asked_model: Some("haiku".to_owned()),
             harness_version: "2.1.330".to_owned(),
             suite_digest: digest(),
-            delivered_digest: domain::eval_suite::DeliveredDigest::nothing(),
+            delivered_digest: domain::eval_suite::DeliveredDigest::try_new(revision_id.as_str())
+                .unwrap_or_else(|error| panic!("{error:?}: valid")),
             trials: trials
                 .map(|trial_no| EvalTrialRecord {
                     case_id: case_id("asks"),
@@ -667,11 +707,13 @@ mod tests {
                 baseline: Some(old),
                 harnesses: HARNESSES.to_vec(),
                 uplift: false,
-                trials: 3,
+                depth: RunDepth::Trials(NonZeroU32::MIN.saturating_add(2)),
                 trigger: EvalTrigger::Manual,
                 cases: vec![case_id("asks")],
                 subject: RunSubject::Head,
                 cells: RunCells::Only(missing.into_iter().collect()),
+                models: ModelPins::default(),
+                stored: StoredResults::Reuse,
             })
         );
 
@@ -702,6 +744,11 @@ mod tests {
         card.checks.on_save = CheckSwitch::On;
         let due = due_check(&card, &HARNESSES).unwrap_or_else(|| panic!("a saved head is due"));
         assert_eq!(due.start.trigger, EvalTrigger::OnSave);
+        assert_eq!(
+            due.start.depth,
+            RunDepth::QuickCheck,
+            "regression cases, quick check"
+        );
         assert_eq!(due.start.baseline, Some(old));
         assert_eq!(
             due.start.cases,
@@ -729,28 +776,48 @@ mod tests {
         let (old, new) = (revision('a'), revision('b'));
         let card = overview(&[]).skills.remove(0);
         assert_eq!(
-            manual_run(&card, &HARNESSES),
+            manual_run(&card, &HARNESSES, RunDepth::Standard),
             Some(EvalRunStart {
                 resource_id: resource(),
-                head: new,
+                head: new.clone(),
                 baseline: Some(old),
                 harnesses: HARNESSES.to_vec(),
                 uplift: true,
-                trials: DEFAULT_TRIALS,
+                depth: RunDepth::Standard,
                 trigger: EvalTrigger::Manual,
                 cases: Vec::new(),
                 subject: RunSubject::Head,
                 cells: RunCells::All,
+                models: ModelPins::default(),
+                stored: StoredResults::Reuse,
             })
+        );
+        assert_eq!(
+            manual_run(&card, &HARNESSES, RunDepth::QuickCheck),
+            Some(EvalRunStart {
+                resource_id: resource(),
+                head: new,
+                baseline: None,
+                harnesses: HARNESSES.to_vec(),
+                uplift: false,
+                depth: RunDepth::QuickCheck,
+                trigger: EvalTrigger::Manual,
+                cases: Vec::new(),
+                subject: RunSubject::Head,
+                cells: RunCells::All,
+                models: ModelPins::default(),
+                stored: StoredResults::Reuse,
+            }),
+            "a quick check runs the head only"
         );
         let mut known = card.clone();
         known.summary.uplift = Some(crate::eval_scoring::Uplift::NewAbility);
         assert_eq!(
-            manual_run(&known, &HARNESSES).map(|start| start.uplift),
+            manual_run(&known, &HARNESSES, RunDepth::Standard).map(|start| start.uplift),
             Some(false)
         );
         let mut headless = card;
         headless.head = None;
-        assert_eq!(manual_run(&headless, &HARNESSES), None);
+        assert_eq!(manual_run(&headless, &HARNESSES, RunDepth::Standard), None);
     }
 }

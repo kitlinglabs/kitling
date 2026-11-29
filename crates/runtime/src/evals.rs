@@ -33,7 +33,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fmt::Write as _;
-use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -53,9 +52,13 @@ use engine::eval_overview::{
 };
 use engine::eval_records::{
     EvalArmKey, EvalRevision, EvalRunBegin, EvalRunEnd, EvalTrialRecord, EvalTrialWrite,
-    LatestEvalResults, Transcript,
+    LatestEvalArm, LatestEvalResults, Transcript,
 };
-use engine::eval_run::{EvalCell, EvalRunReport, RunCells, TrialRecord, compared_arms};
+use engine::eval_reuse::{Reusable, RunContext};
+use engine::eval_run::{
+    EvalCell, EvalRunReport, ModelRefusal, RunCells, RunDepth, TrialRecord, compared_arms,
+};
+use engine::eval_statistics::RunOn;
 use engine::eval_summary::{EvalSummary, SummaryInput, summarize};
 use engine::operation::Actor;
 use eval_runner::arm::{
@@ -151,6 +154,13 @@ pub enum EvalError {
     /// The plan has no Library skill to record (a folder plan); folder plans run with [`run`].
     #[error("a folder plan has no Library to record into")]
     NotALibraryRun,
+    /// Every cell already ran under what the run would run on: nothing starts.
+    #[error("up to date: every case already ran on this version")]
+    UpToDate,
+    /// A harness doesn't know the model the run asked it for: the run stopped at its first
+    /// trial there.
+    #[error("{} doesn't know the model {}", crate::harness_catalog::display_name(.0.harness), .0.model)]
+    ModelRefused(ModelRefusal),
     /// The run's thread couldn't start.
     #[error("the run couldn't start: {0}")]
     Thread(String),
@@ -176,11 +186,15 @@ pub struct EvalRunOptions {
     /// The model each harness runs on when the eval names none for it: Set up evals' choice,
     /// or `kitling eval --model`. The eval's own `[models]` always wins.
     pub models: BTreeMap<HarnessId, EvalModel>,
+    /// Models for this run only, per harness: each wins over the eval's own `[models]`
+    /// (`EvalRunStart::models`, the Run popover's model menu).
+    pub this_run: ModelPins,
     /// The model Claude Code judges task results on (Set up evals' drafting and judging model).
     pub judge_model: EvalModel,
     /// The tests to run; empty runs every test.
     pub cases: Vec<CaseId>,
-    pub trials: NonZeroU32,
+    /// How many trials each case gets.
+    pub depth: RunDepth,
     pub timeout: Duration,
     /// The most a trial may spend, in USD, for a harness with a spending cap.
     pub budget_usd: Option<String>,
@@ -306,8 +320,9 @@ impl EvalRunPlan {
             .collect()
     }
 
-    /// The first pass's trials, each (arm, harness, case, trial), as the runner plans them:
-    /// what a run records it plans at its start, so a stopped run knows what it is missing.
+    /// The first pass's trials that run, each (arm, harness, case, trial), as the runner plans
+    /// them (the reused ones left out): what a run records it plans at its start, so a stopped
+    /// run knows what it is missing.
     #[must_use]
     pub fn planned_cells(&self) -> Vec<EvalCell> {
         let arms = self.stored_arms();
@@ -324,7 +339,7 @@ impl EvalRunPlan {
             &arms,
             &cases,
             1,
-            self.request.trials,
+            self.request.depth.first_pass(),
             &self.request.cells,
         )
         .iter()
@@ -355,13 +370,8 @@ impl EvalRunPlan {
                 }),
             idle_tokens: facts.as_ref().and_then(|facts| facts.idle_tokens),
             baseline_idle_tokens: baseline_facts.as_ref().and_then(|facts| facts.idle_tokens),
-            runs: report.harness_runs(
-                &self.harness_ids(),
-                &subject_arm,
-                baseline_arm.as_ref(),
-                self.request.suite.digest(),
-            ),
-            initial_trials: self.request.trials,
+            runs: report.harness_runs(&self.harness_ids(), &subject_arm, baseline_arm.as_ref()),
+            initial_trials: self.request.depth.most_per_case(),
         })
     }
 
@@ -372,9 +382,21 @@ impl EvalRunPlan {
             report,
             &self.stored_arms(),
             &self.harness_ids(),
-            self.request.suite.digest(),
-            self.request.trials,
+            self.request.depth.most_per_case(),
         )
+    }
+
+    /// Whether every cell already ran under what the run would run on: nothing to start
+    /// ("Up to date").
+    #[must_use]
+    pub fn is_up_to_date(&self) -> bool {
+        matches!(&self.request.cells, RunCells::Only(cells) if cells.is_empty())
+    }
+
+    /// How many stored trials the run reuses instead of running.
+    #[must_use]
+    pub fn reused_trials(&self) -> usize {
+        self.request.reused.len()
     }
 }
 
@@ -401,14 +423,16 @@ pub fn plan_folder(
     if uplift {
         arms.push(ArmInput::NoSkill);
     }
-    plan_arms(suite, arms, options, &RunCells::All, None, environment)
+    plan_arms(suite, arms, options, &RunCells::All, None, &[], environment)
 }
 
 /// Plans `start` on a Library skill (`PlanEvalRun`).
 ///
 /// It runs the head against its baseline, or the waiting update against its head. Cases the
 /// suite no longer has are left out. Each harness runs on the eval's model for it, else
-/// `setup`'s; `setup`'s drafting model judges.
+/// `setup`'s; `setup`'s drafting model judges. A baseline that delivers the head's files isn't
+/// run, and every cell whose result is stored under what it would run on now is reused
+/// ([`engine::eval_reuse`]): a plan whose cells all ran runs nothing ([`EvalRunPlan::is_up_to_date`]).
 ///
 /// # Errors
 ///
@@ -457,7 +481,11 @@ fn plan_library_from(
             if let Some(baseline) = &start.baseline {
                 let baseline =
                     from_revision(read_revision(runtime, &start.resource_id, baseline)?)?;
-                arms.push(baseline.arm);
+                // A baseline that delivers what the head does (an eval-only save) has nothing
+                // to compare: the head runs alone.
+                if baseline.arm.delivered_digest() != head.arm.delivered_digest() {
+                    arms.push(baseline.arm);
+                }
             }
             let suite = head.suite.clone();
             arms.push(head.arm);
@@ -486,6 +514,7 @@ fn plan_library_from(
     let options = EvalRunOptions {
         harnesses: start.harnesses.clone(),
         models: setup.models().clone(),
+        this_run: start.models.clone(),
         judge_model: setup.drafting_model().clone(),
         cases: start
             .cases
@@ -493,7 +522,7 @@ fn plan_library_from(
             .filter(|case| suite.case(case).is_some())
             .cloned()
             .collect(),
-        trials: NonZeroU32::new(start.trials).unwrap_or(NonZeroU32::MIN),
+        depth: start.depth,
         timeout: eval_runner::runner::DEFAULT_TRIAL_TIMEOUT,
         budget_usd: None,
     };
@@ -503,12 +532,26 @@ fn plan_library_from(
         started_by: None,
         subject: start.subject,
     };
+    // Run again reuses nothing: every planned trial runs.
+    let stored = match start.stored {
+        engine::eval_checks::StoredResults::Reuse => match execute(runtime, |generation| {
+            LibraryCommand::ReadEvalStoredResults {
+                generation,
+                resource_id: start.resource_id.clone(),
+            }
+        })? {
+            CommandResult::EvalStoredResults { arms } => arms,
+            _ => return Err(unexpected("an eval read")),
+        },
+        engine::eval_checks::StoredResults::RunAgain => Vec::new(),
+    };
     plan_arms(
         suite,
         arms,
         &options,
         &start.cells,
         Some(library),
+        &stored,
         environment,
     )
 }
@@ -532,12 +575,15 @@ pub fn run_models(
         .collect()
 }
 
+/// Plans `arms` on `suite`, running only the cells of `cells` that `stored` (the skill's
+/// stored results, [`engine::eval_reuse`]) doesn't fill: those are reused.
 fn plan_arms(
     suite: EvalSuite,
     arms: Vec<ArmInput>,
     options: &EvalRunOptions,
     cells: &RunCells,
     library: Option<LibraryRun>,
+    stored: &[LatestEvalArm],
     environment: &EvalEnvironment,
 ) -> Result<EvalRunPlan, EvalError> {
     let lookup = environment.lookup();
@@ -552,23 +598,90 @@ fn plan_arms(
     if harnesses.is_empty() {
         return Err(EvalError::NoHarness { skipped });
     }
-    let stored: Vec<Arm> = arms.iter().map(ArmInput::arm).collect();
+    let stored_arms: Vec<Arm> = arms.iter().map(ArmInput::arm).collect();
+    let harness_ids: Vec<HarnessId> = harnesses.iter().map(|setup| setup.harness).collect();
     let selected: Vec<&EvalCase> = suite
         .cases()
         .iter()
         .filter(|case| options.cases.is_empty() || options.cases.contains(&case.id))
         .collect();
-    let trials = options.trials.get();
+    let depth = options.depth;
     let judge = judge(&suite, &options.judge_model, environment, &lookup);
-    let models = run_models(suite.pins(), &options.harnesses, &options.models);
+    let models = run_models(
+        &suite.pins().overridden_by(&options.this_run),
+        &options.harnesses,
+        &options.models,
+    );
     let shapes: Vec<CaseShape> = selected.iter().map(|case| CaseShape::of(case)).collect();
     let harness_models: Vec<(HarnessId, Option<String>)> = harnesses
         .iter()
         .map(|setup| (setup.harness, models.get(&setup.harness).cloned()))
         .collect();
-    let work = match cells {
-        RunCells::All => PlannedWork::new(&harness_models, RunArms::of(&stored), &shapes, trials),
-        RunCells::Only(cells) => PlannedWork::of_cells(&harness_models, &shapes, cells),
+    // What each harness runs on now: a stored result on the same is reused.
+    let run_on: BTreeMap<HarnessId, RunOn> = harnesses
+        .iter()
+        .map(|setup| {
+            (
+                setup.harness,
+                RunOn {
+                    harness_version: setup.version.clone(),
+                    model: models.get(&setup.harness).cloned(),
+                },
+            )
+        })
+        .collect();
+    let stored: Vec<&LatestEvalArm> = stored.iter().collect();
+    let reusable = Reusable::index(
+        &stored,
+        &run_on,
+        judge.as_ref().map(|judge| judge.model.as_str()),
+        &selected,
+    );
+    let delivered: Vec<(Arm, DeliveredDigest)> = arms
+        .iter()
+        .map(|arm| (arm.arm(), arm.delivered_digest()))
+        .collect();
+    let planned = engine::eval_run::plan(
+        &harness_ids,
+        &stored_arms,
+        &selected,
+        1,
+        depth.first_pass(),
+        cells,
+    )
+    .iter()
+    .map(|trial| trial.cell(&stored_arms, &harness_ids))
+    .collect::<Vec<_>>();
+    let split = engine::eval_reuse::split(planned, &delivered, &reusable);
+    let reused: Vec<TrialRecord> = split
+        .reused
+        .iter()
+        .map(|(cell, trial)| trial.record(&cell.arm))
+        .collect();
+    // A run of only some trials (Finish run) compares nothing on its own; one whose other
+    // trials are reused still does.
+    let confirm = if compared_arms(&stored_arms).is_some() && *cells == RunCells::All {
+        ConfirmChanged::Yes
+    } else {
+        ConfirmChanged::No
+    };
+    let (cells, work) = if reused.is_empty() {
+        let work = match cells {
+            RunCells::All => {
+                PlannedWork::new(&harness_models, RunArms::of(&stored_arms), &shapes, depth)
+            }
+            RunCells::Only(cells) => PlannedWork::of_cells(&harness_models, &shapes, cells),
+        };
+        (cells.clone(), work)
+    } else {
+        let mut work = PlannedWork::of_cells(&harness_models, &shapes, &split.to_run);
+        // Tie breaks and confirm trials follow a whole run, never one of only some trials.
+        if *cells == RunCells::All && !split.to_run.is_empty() {
+            work.confirm_up_to =
+                PlannedWork::new(&harness_models, RunArms::of(&stored_arms), &shapes, depth)
+                    .confirm_up_to;
+        }
+        (RunCells::Only(split.to_run), work)
     };
     Ok(EvalRunPlan {
         request: EvalRunRequest {
@@ -576,14 +689,10 @@ fn plan_arms(
             harnesses,
             models,
             cases: options.cases.clone(),
-            trials,
-            cells: cells.clone(),
-            // A run of only some trials (Finish run) compares nothing on its own.
-            confirm: if compared_arms(&stored).is_some() && *cells == RunCells::All {
-                ConfirmChanged::Yes
-            } else {
-                ConfirmChanged::No
-            },
+            depth,
+            cells,
+            reused,
+            confirm,
             timeout: options.timeout,
             budget_usd: options.budget_usd.clone(),
             scratch: environment
@@ -620,10 +729,13 @@ pub fn run(
     {
         tracing::warn!(%error, "could not remove an eval scratch folder");
     }
-    let status = if report.cancelled || cancel.load(Ordering::Relaxed) {
+    // A harness that refused its model fails every trial alike: the run failed.
+    let status = if report.model_refusal().is_some() {
+        EvalRunStatus::Failed
+    } else if report.cancelled || cancel.load(Ordering::Relaxed) {
         EvalRunStatus::Cancelled
     } else if report
-        .trials
+        .ran()
         .iter()
         .all(|trial| matches!(trial.outcome, TrialOutcome::Infrastructure { .. }))
     {
@@ -675,7 +787,7 @@ pub struct EvalRunFailure {
 }
 
 /// What kind of failure ended a run.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum EvalRunFailureKind {
     /// Another run held the lane, or the lane closed.
     Busy,
@@ -687,6 +799,10 @@ pub enum EvalRunFailureKind {
     Stopped,
     /// The plan, its cases, or its harnesses couldn't run.
     Plan,
+    /// A harness doesn't know the model the run asked it for (Change model).
+    ModelRefused(ModelRefusal),
+    /// Every case already ran on what the run would run on: nothing started.
+    UpToDate,
 }
 
 impl EvalRunFailure {
@@ -707,6 +823,8 @@ impl From<EvalError> for EvalRunFailure {
             EvalError::Library(_) => EvalRunFailureKind::Library,
             EvalError::Skill(_) => EvalRunFailureKind::Skill,
             EvalError::Thread(_) => EvalRunFailureKind::Stopped,
+            EvalError::UpToDate => EvalRunFailureKind::UpToDate,
+            EvalError::ModelRefused(refusal) => EvalRunFailureKind::ModelRefused(refusal.clone()),
             EvalError::NoTests
             | EvalError::UnknownCase(_)
             | EvalError::NoHarness { .. }
@@ -756,7 +874,8 @@ pub struct EvalRunHandle {
 ///
 /// # Errors
 ///
-/// Returns [`EvalError::Lane`] while another run of the Library goes or once it closed,
+/// Returns [`EvalError::UpToDate`] when every cell already ran (nothing starts),
+/// [`EvalError::Lane`] while another run of the Library goes or once it closed,
 /// [`EvalError::NotALibraryRun`] for a folder plan, or [`EvalError::Thread`].
 pub fn start(
     runtime: Arc<LibraryRuntime>,
@@ -766,6 +885,9 @@ pub fn start(
     let Some(target) = plan.library.clone() else {
         return Err(EvalError::NotALibraryRun);
     };
+    if plan.is_up_to_date() {
+        return Err(EvalError::UpToDate);
+    }
     let run_id = EvalRunId::try_new(uuid::Uuid::new_v4().to_string())
         .map_err(|error| EvalError::Library(error.message))?;
     let label = crate::scheduling::eval_lane::RunLabel {
@@ -873,6 +995,7 @@ impl<'a> RunRecorder<'a> {
             trigger: target.trigger,
             started_by: target.started_by.clone(),
             planned: plan.planned_cells(),
+            reused: plan.request.reused.iter().map(TrialRecord::cell).collect(),
         };
         match execute(runtime, |generation| LibraryCommand::BeginEvalRun {
             generation,
@@ -913,7 +1036,8 @@ impl<'a> RunRecorder<'a> {
             arm: EvalArmKey {
                 arm: trial.arm.clone(),
                 harness: trial.harness,
-                model: trial.model.clone(),
+                model: trial.keyed_model(),
+                asked_model: trial.model.clone(),
                 harness_version: trial.harness_version.clone(),
                 suite_digest: suite.digest().clone(),
                 delivered_digest,
@@ -955,14 +1079,15 @@ impl<'a> RunRecorder<'a> {
     /// Records how the run ended; a run that stored no trial leaves nothing.
     fn finish(self, outcome: &EvalRunOutcome) -> Result<EvalRunFinished, EvalError> {
         let finished_at_ms = now_ms().max(self.started_at_ms);
+        let ran = outcome.report.ran();
         let finished = EvalRunFinished {
             status: outcome.status,
-            trials: outcome.report.trials.len(),
+            trials: ran.len(),
             check: self.plan.check(&outcome.report),
             subject: self.target.subject,
             took: RunTook {
                 duration_ms: u64::try_from(finished_at_ms - self.started_at_ms).unwrap_or(0),
-                tokens: outcome.report.trials.iter().fold(0, |sum, trial| {
+                tokens: ran.iter().fold(0, |sum, trial| {
                     sum + trial.metrics.input_tokens.unwrap_or(0)
                         + trial.metrics.output_tokens.unwrap_or(0)
                 }),
@@ -979,6 +1104,10 @@ impl<'a> RunRecorder<'a> {
         })? {
             CommandResult::EvalRunEnded {} => Ok(finished),
             _ => Err(unexpected("an eval write")),
+        };
+        let ended = match outcome.report.model_refusal() {
+            Some(refusal) => ended.and(Err(EvalError::ModelRefused(refusal))),
+            None => ended,
         };
         self.failed.map_or(ended, Err)
     }
@@ -1024,10 +1153,10 @@ pub fn write_results(
     Ok(written)
 }
 
-/// The Evals overview's loaded heads, by Revision.
+/// The Evals overview's loaded heads and baselines, by Revision.
 ///
-/// A Revision never changes, so a head read (and its bytes verified) once is not read again
-/// while it stays a head; only the heads of the latest overview are kept.
+/// A Revision never changes, so one read (and its bytes verified) once is not read again
+/// while it stays a head or a baseline; only those of the latest overview are kept.
 #[derive(Default)]
 pub struct HeadCache(Mutex<BTreeMap<RevisionId, LoadedSkill>>);
 
@@ -1095,8 +1224,38 @@ fn skill_load_error(error: &SkillLoadError) -> SuiteError {
     }
 }
 
+/// What a next run of a skill on the Evals page runs on: `setup`'s harnesses in order, each at
+/// its version in `probed` (Set up evals' cached probe), on `setup`'s models, judged on its
+/// drafting model. Without a setup nothing runs, so nothing is reused or stale.
+#[must_use]
+pub fn run_context(setup: Option<&EvalSetup>, probed: &[EvalHarness]) -> RunContext {
+    let Some(setup) = setup else {
+        return RunContext::default();
+    };
+    RunContext {
+        harnesses: setup
+            .harnesses()
+            .map(|harness| {
+                let version = probed
+                    .iter()
+                    .find(|probe| probe.harness == harness)
+                    .and_then(|probe| probe.probed.as_ref().ok())
+                    .cloned();
+                (harness, version)
+            })
+            .collect(),
+        models: setup
+            .models()
+            .iter()
+            .map(|(harness, model)| (*harness, model.as_str().to_owned()))
+            .collect(),
+        judge_model: Some(setup.drafting_model().as_str().to_owned()),
+    }
+}
+
 /// Reads everything the Evals page shows: the listed skills, each one's newest arms, and each
-/// head Revision (once per head, [`HeadCache`]), with `baselines` the person chose.
+/// head Revision and its baseline (once per Revision, [`HeadCache`]), with `baselines` the
+/// person chose and what a next run runs on (`context`, [`run_context`]).
 ///
 /// # Errors
 ///
@@ -1105,6 +1264,7 @@ fn skill_load_error(error: &SkillLoadError) -> SuiteError {
 pub fn read_overview(
     runtime: &LibraryRuntime,
     baselines: &BTreeMap<ResourceId, RevisionId>,
+    context: &RunContext,
 ) -> Result<EvalOverview, EvalError> {
     let CommandResult::EvalSkills { skills } = execute(runtime, |generation| {
         LibraryCommand::ReadEvalSkills { generation }
@@ -1135,27 +1295,42 @@ pub fn read_overview(
     };
     let cache = runtime.eval_heads();
     let mut loaded = BTreeMap::new();
+    let mut versions = BTreeMap::new();
+    let mut kept: BTreeSet<&RevisionId> = BTreeSet::new();
     // Every listed skill's head is read: a skill with runs but no tests still has a Quality
-    // score, and a skill with tests a suite. A skill with neither is only offered an eval.
+    // score, and a skill with tests a suite. A skill with neither is only offered an eval. Its
+    // baseline is read too: what it delivers decides whether there is anything to compare,
+    // and its cases which of the head's changed.
     for skill in skills.iter().filter(|skill| skill.listed()) {
         let Some(head) = skill.head() else {
             continue;
         };
-        let result = cache.loaded(&head.revision_id, || {
-            read_revision(runtime, &skill.resource_id, &head.revision_id)
-        });
-        loaded.insert(skill.resource_id.clone(), result);
+        let read = |revision_id: &RevisionId| {
+            cache.loaded(revision_id, || {
+                read_revision(runtime, &skill.resource_id, revision_id)
+            })
+        };
+        loaded.insert(skill.resource_id.clone(), read(&head.revision_id));
+        kept.insert(&head.revision_id);
+        let baseline = baselines
+            .get(&skill.resource_id)
+            .and_then(|chosen| {
+                skill
+                    .versions
+                    .iter()
+                    .skip(1)
+                    .find(|version| version.revision_id == *chosen)
+            })
+            .or_else(|| skill.previous());
+        if let Some(baseline) = baseline {
+            versions.insert(baseline.revision_id.clone(), read(&baseline.revision_id));
+            kept.insert(&baseline.revision_id);
+        }
     }
-    cache.keep_only(
-        &skills
-            .iter()
-            .filter(|skill| skill.listed())
-            .filter_map(|skill| skill.head().map(|head| &head.revision_id))
-            .collect(),
-    );
+    cache.keep_only(&kept);
     Ok(EvalOverview {
         trial_stats: read_trial_stats(runtime)?,
-        ..build_overview(&skills, &results, &loaded, baselines)
+        ..build_overview(&skills, &results, &loaded, &versions, baselines, context)
     })
 }
 
@@ -1290,6 +1465,7 @@ pub fn loaded_head(revision: EvalRevision) -> Result<LoadedHead, SkillLoadError>
     };
     Ok(LoadedHead {
         facts: revision_facts(&arm),
+        delivered: Some(arm.delivered_digest()),
         suite,
         suite_error,
         committed,

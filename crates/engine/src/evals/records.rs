@@ -13,15 +13,18 @@
 //!
 //! - the arm row: `delivered_digest` ([`domain::eval_suite::DeliveredDigest`]: the files a
 //!   harness receives, `evals/` excluded, with the fields that shape the delivered `SKILL.md`;
-//!   one fixed value for the arm without the skill) and `harness_version`;
+//!   one fixed value for the arm without the skill), `harness_version`, `asked_model` (the
+//!   model the run asked for; `NULL` for the harness's own default) and `model` (the model its
+//!   trials ran on, what results are compared on);
 //! - the trial row: `case_digest` ([`domain::eval_suite::EvalCase::digest`]), `model` (the
 //!   model the trial ran on: the one the harness reported, else the one asked for; `NULL` when
 //!   neither is known, never "default") and `judge_model` (the model that judged a model-judged
 //!   case, else `NULL`).
 //!
 //! A result is reused for (resource, harness, harness version, delivered digest, case digest,
-//! model, judge model); storage indexes the arm rows by (harness, delivered digest) and the
-//! trials by (harness, case digest) for that lookup, the resource coming from the run.
+//! model asked for, judge model), and only while the model asked for still runs on the model it
+//! ran on (`crate::eval_reuse`). Storage reads the newest trial per (resource, delivered digest,
+//! harness, case, trial number) for that lookup, the resource coming from the run.
 
 use domain::eval_result::{Arm, CaseCounts, TrialMetrics, TrialOutcome};
 use domain::eval_run::{EvalRunId, EvalRunStatus, EvalTrigger};
@@ -93,8 +96,11 @@ impl Transcript {
 pub struct EvalArmRecord {
     pub arm: Arm,
     pub harness: HarnessId,
-    /// The model the arm was asked to run on, else the first trial's.
+    /// The model the arm's trials ran on (the harness's report, else the one asked for), else
+    /// `default`: what results are compared on.
     pub model: String,
+    /// The model the run asked for; `None` when the harness ran on its own default.
+    pub asked_model: Option<String>,
     pub harness_version: String,
     pub suite_digest: SuiteDigest,
     /// What the arm delivered to the harness: part of the reuse key.
@@ -197,6 +203,9 @@ pub struct EvalRunRecord {
     pub started_by: Option<String>,
     pub status: EvalRunStatus,
     pub arms: Vec<EvalArmRecord>,
+    /// The cells the run reused from earlier runs instead of running ([`EvalRunBegin::reused`]):
+    /// its results count them, read from the stored results by what each arm delivered.
+    pub reused: Vec<EvalCell>,
 }
 
 /// A run as it starts (`BeginEvalRun`): recorded `running`, with the trials it plans.
@@ -210,6 +219,9 @@ pub struct EvalRunBegin {
     pub started_by: Option<String>,
     /// The first pass's trials, in the order they run.
     pub planned: Vec<EvalCell>,
+    /// The cells it reuses from earlier runs instead of running them (`engine::eval_reuse`):
+    /// what its results count besides its own trials, such as a baseline it didn't run again.
+    pub reused: Vec<EvalCell>,
 }
 
 impl EvalRunBegin {
@@ -217,7 +229,7 @@ impl EvalRunBegin {
     ///
     /// # Errors
     ///
-    /// Returns what is wrong: a time before 1970, or too many planned trials.
+    /// Returns what is wrong: a time before 1970, or too many planned or reused trials.
     pub const fn validate(&self) -> Result<(), InvalidEvalRun> {
         if self.started_at_ms < 0 {
             return Err(InvalidEvalRun::TimesOutOfOrder);
@@ -225,6 +237,11 @@ impl EvalRunBegin {
         if self.planned.len() > MAX_TRIALS_PER_RUN {
             return Err(InvalidEvalRun::TooManyTrials {
                 trials: self.planned.len(),
+            });
+        }
+        if self.reused.len() > MAX_TRIALS_PER_RUN {
+            return Err(InvalidEvalRun::TooManyTrials {
+                trials: self.reused.len(),
             });
         }
         Ok(())
@@ -236,8 +253,10 @@ impl EvalRunBegin {
 pub struct EvalArmKey {
     pub arm: Arm,
     pub harness: HarnessId,
-    /// The model the arm was asked to run on, else its first trial's.
+    /// The model its first trial ran on, else `default`.
     pub model: String,
+    /// The model the run asked for; `None` for the harness's own default.
+    pub asked_model: Option<String>,
     pub harness_version: String,
     pub suite_digest: SuiteDigest,
     pub delivered_digest: DeliveredDigest,

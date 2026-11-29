@@ -468,6 +468,7 @@ fn plan(
         | Seed::NoEvalRuns
         | Seed::EvalsNotSetUp
         | Seed::EvalsNoHarness
+        | Seed::EvalsHarnessUpdated
         | Seed::UnreadableEvals
         | Seed::AgentEvals
         | Seed::AgentEvalRunning
@@ -815,9 +816,30 @@ fn seed_agent_evals(library: &Path) -> Result<(), HookError> {
             AGENT,
         )?);
     }
+    // Each arm delivers its own version's files, as a run records them, so the page keeps the
+    // published version's results apart from the attempts'.
+    let mut store = storage::library_store::LibraryStore::open(library)?;
+    let delivered = |revision: &domain::identifiers::RevisionId| -> Result<_, HookError> {
+        runtime::evals::loaded_head(store.eval_revision(&resource_id, revision)?)?
+            .delivered
+            .ok_or_else(|| HookError::from("a seeded version delivers nothing"))
+    };
+    let digests = [
+        delivered(&head)?,
+        delivered(attempts[1].revision_id())?,
+        delivered(attempts[2].revision_id())?,
+    ];
     let arm = |revision: &domain::identifiers::RevisionId, passes: bool| {
+        let delivered_digest = if revision == attempts[1].revision_id() {
+            digests[1].clone()
+        } else if revision == attempts[2].revision_id() {
+            digests[2].clone()
+        } else {
+            digests[0].clone()
+        };
         let mut arm = EvalArmRecord {
             arm: Arm::Revision(revision.clone()),
+            delivered_digest,
             ..template.clone()
         };
         // Ten trials of each case, so the comparisons are certain rather than too close.
@@ -865,9 +887,9 @@ fn seed_agent_evals(library: &Path) -> Result<(), HookError> {
             started_by: Some(AGENT.to_owned()),
             status: domain::eval_run::EvalRunStatus::Done,
             arms,
+            reused: Vec::new(),
         })
     };
-    let mut store = storage::library_store::LibraryStore::open(library)?;
     // The second attempt did better than the published version, the third worse.
     record_run(
         &mut store,
@@ -921,6 +943,7 @@ fn record_run(
         trigger: run.trigger,
         started_by: run.started_by.clone(),
         planned: cells.collect(),
+        reused: Vec::new(),
     })?;
     for arm in &run.arms {
         for trial in &arm.trials {
@@ -931,6 +954,7 @@ fn record_run(
                     arm: arm.arm.clone(),
                     harness: arm.harness,
                     model: arm.model.clone(),
+                    asked_model: arm.asked_model.clone(),
                     harness_version: arm.harness_version.clone(),
                     suite_digest: arm.suite_digest.clone(),
                     delivered_digest: arm.delivered_digest.clone(),

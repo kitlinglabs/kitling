@@ -22,18 +22,32 @@ pub enum ChildEnding {
     Cancelled,
 }
 
+/// A harness's own phrases for failures that say nothing about the skill, lowercase: a missing
+/// login (its spec's `[headless] login_errors`) and a model it doesn't know
+/// (`[headless] model_errors`).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ErrorPhrases<'a> {
+    pub login: &'a [String],
+    pub unknown_model: &'a [String],
+}
+
 /// The infrastructure failure a finished child shows, if any; `None` means grade it.
 ///
-/// `login_errors` are the harness's own phrases for a missing login (its spec's
-/// `[headless] login_errors`), lowercase; they are looked for in the harness's error and its
-/// stderr only when the turn didn't end normally, so a normal turn that merely printed one is
-/// graded.
+/// The harness's error `phrases` are looked for in its error and its stderr only when the turn
+/// didn't end normally, so a normal turn that merely printed one is graded. A model the harness
+/// doesn't know is [`InfrastructureReason::UnknownModel`], with what the harness said.
+///
+/// A trigger trial (`kind`) whose harness started is graded however it ended (its turn cap,
+/// its timeout, or an exit mid-turn): it didn't load the skill in time, which is its answer.
+/// Not logged in, an unknown model, a crash before the harness started, and cancelling stay
+/// infrastructure.
 #[must_use]
 pub fn classify(
+    kind: &CaseKind,
     ending: ChildEnding,
     stderr: &str,
     observation: &TrialObservation,
-    login_errors: &[String],
+    phrases: ErrorPhrases<'_>,
 ) -> Option<TrialOutcome> {
     let infrastructure = |reason| Some(TrialOutcome::Infrastructure { reason });
     let turn_ended = observation
@@ -48,20 +62,37 @@ pub fn classify(
             .unwrap_or_default()
             + stderr;
         let lower = said.to_lowercase();
-        if login_errors
+        if phrases
+            .login
             .iter()
             .any(|phrase| lower.contains(phrase.as_str()))
         {
             return infrastructure(InfrastructureReason::NotLoggedIn);
         }
+        if phrases
+            .unknown_model
+            .iter()
+            .any(|phrase| lower.contains(phrase.as_str()))
+        {
+            let message = said
+                .lines()
+                .find(|line| !line.trim().is_empty())
+                .map_or_else(String::new, |line| domain::trust::remote_text(line.trim()));
+            return infrastructure(InfrastructureReason::UnknownModel { message });
+        }
     }
+    let started = observation
+        .events
+        .iter()
+        .any(|event| matches!(event, TrialEvent::Started { .. }));
+    let decided_by_ending = matches!(kind, CaseKind::Trigger { .. }) && started;
     match ending {
         ChildEnding::Cancelled => infrastructure(InfrastructureReason::Cancelled),
-        ChildEnding::TimedOut { seconds } if !turn_ended => {
+        ChildEnding::TimedOut { seconds } if !turn_ended && !decided_by_ending => {
             infrastructure(InfrastructureReason::TimedOut { seconds })
         }
         ChildEnding::Exited { exit_code }
-            if !turn_ended && observation.harness_error().is_none() =>
+            if !turn_ended && !decided_by_ending && observation.harness_error().is_none() =>
         {
             let detail = stderr
                 .lines()
@@ -99,6 +130,13 @@ mod tests {
         vec!["not logged in".to_owned(), "401 unauthorized".to_owned()]
     }
 
+    fn phrases(login: &[String]) -> ErrorPhrases<'_> {
+        ErrorPhrases {
+            login,
+            unknown_model: &[],
+        }
+    }
+
     fn observe(events: Vec<TrialEvent>) -> TrialObservation {
         TrialObservation {
             events,
@@ -124,6 +162,144 @@ mod tests {
     const NOT_LOGGED_IN: Option<TrialOutcome> = Some(TrialOutcome::Infrastructure {
         reason: InfrastructureReason::NotLoggedIn,
     });
+
+    fn task() -> CaseKind {
+        CaseKind::Task {
+            graders: Vec::new(),
+        }
+    }
+
+    fn trigger(expect: TriggerExpectation) -> domain::eval_suite::EvalCase {
+        domain::eval_suite::EvalCase {
+            id: domain::eval_suite::CaseId::try_new("c")
+                .unwrap_or_else(|error| panic!("{error:?}: valid")),
+            prompt: "p".to_owned(),
+            kind: CaseKind::Trigger { expect },
+            fixtures: Vec::new(),
+            stand_ins: Vec::new(),
+            split: domain::eval_suite::CaseSplit::Tuning,
+        }
+    }
+
+    #[test]
+    fn a_trigger_trial_that_started_reads_its_ending_as_loaded_or_not() {
+        use domain::eval_result::{Arm, GraderFailure};
+        use domain::identifiers::RevisionId;
+        let arm = Arm::Revision(
+            RevisionId::try_new(format!("sha256:{}", "a".repeat(64)))
+                .unwrap_or_else(|error| panic!("{error:?}: valid")),
+        );
+        let started = TrialEvent::Started { model: None };
+        let loaded = TrialEvent::SkillLoaded {
+            name: "haiku".to_owned(),
+            confidence: crate::insights::activity::ActivityConfidence::Confirmed,
+        };
+        let timed_out = ChildEnding::TimedOut { seconds: 60 };
+        let exited = ChildEnding::Exited { exit_code: Some(1) };
+        let failure = |expect: TriggerExpectation, observed: &str| TrialOutcome::Fail {
+            failed: vec![GraderFailure {
+                check: domain::eval_suite::Grader::SkillLoaded { expect }.describe(),
+                observed: observed.to_owned(),
+            }],
+        };
+        let should = TriggerExpectation::ShouldLoad;
+        let should_not = TriggerExpectation::ShouldNotLoad;
+        let didnt_load = failure(should, "the skill didn't load");
+        let infra = |reason| TrialOutcome::Infrastructure { reason };
+        let ended = vec![started.clone(), TrialEvent::TurnEnded];
+        let mid_turn = vec![started.clone()];
+        let load = vec![started.clone(), loaded];
+        // (expectation, ending, stderr, events, outcome)
+        let table: [(
+            TriggerExpectation,
+            ChildEnding,
+            &str,
+            Vec<TrialEvent>,
+            TrialOutcome,
+        ); 12] = [
+            // Turn cap or turn end: the turn ended without the skill.
+            (should, exited, "", ended.clone(), didnt_load.clone()),
+            (should_not, exited, "", ended, TrialOutcome::Pass),
+            // The 60 s timeout, mid-turn.
+            (should, timed_out, "", mid_turn.clone(), didnt_load.clone()),
+            (
+                should_not,
+                timed_out,
+                "",
+                mid_turn.clone(),
+                TrialOutcome::Pass,
+            ),
+            // Exited mid-turn after starting.
+            (should, exited, "killed", mid_turn.clone(), didnt_load),
+            (
+                should_not,
+                exited,
+                "killed",
+                mid_turn.clone(),
+                TrialOutcome::Pass,
+            ),
+            // Stopped once the skill loaded.
+            (
+                should,
+                ChildEnding::StoppedEarly,
+                "",
+                load.clone(),
+                TrialOutcome::Pass,
+            ),
+            (
+                should_not,
+                ChildEnding::StoppedEarly,
+                "",
+                load,
+                failure(should_not, "the skill loaded"),
+            ),
+            // Infrastructure: a crash or timeout before the harness started, a login, cancel.
+            (
+                should_not,
+                exited,
+                "segfault",
+                Vec::new(),
+                crashed(Some(1), "segfault"),
+            ),
+            (
+                should_not,
+                timed_out,
+                "",
+                Vec::new(),
+                infra(InfrastructureReason::TimedOut { seconds: 60 }),
+            ),
+            (
+                should_not,
+                exited,
+                "Not logged in",
+                mid_turn.clone(),
+                infra(InfrastructureReason::NotLoggedIn),
+            ),
+            (
+                should_not,
+                ChildEnding::Cancelled,
+                "",
+                mid_turn,
+                infra(InfrastructureReason::Cancelled),
+            ),
+        ];
+        for (expect, ending, stderr, events, expected) in table {
+            let case = trigger(expect);
+            let observation = observe(events.clone());
+            let outcome = classify(
+                &case.kind,
+                ending,
+                stderr,
+                &observation,
+                phrases(&login_errors()),
+            )
+            .unwrap_or_else(|| crate::eval_trial::grade(&case, &arm, &observation));
+            assert_eq!(
+                outcome, expected,
+                "{expect:?} {ending:?} {stderr:?} {events:?}"
+            );
+        }
+    }
 
     #[test]
     fn a_child_ending_reads_as_its_infrastructure_failure_or_a_trial_to_grade() {
@@ -186,7 +362,13 @@ mod tests {
         ];
         for (ending, stderr, events, expected) in cases {
             assert_eq!(
-                classify(ending, stderr, &observe(events.clone()), &login_errors()),
+                classify(
+                    &task(),
+                    ending,
+                    stderr,
+                    &observe(events.clone()),
+                    phrases(&login_errors())
+                ),
                 expected,
                 "{ending:?} {stderr:?} {events:?}"
             );
@@ -204,19 +386,67 @@ mod tests {
         ]);
         assert_eq!(
             classify(
+                &task(),
                 ChildEnding::Exited { exit_code: Some(0) },
                 "curl: 401 Unauthorized",
                 &observation,
-                &login_errors()
+                phrases(&login_errors())
             ),
             None
         );
         assert_eq!(
             classify(
+                &task(),
                 ChildEnding::StoppedEarly,
                 "warning: not logged in to the plugin registry",
                 &observation,
-                &login_errors()
+                phrases(&login_errors())
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn a_model_the_harness_does_not_know_is_infrastructure_with_its_words() {
+        // Claude Code 2.1.330, `--model sonet` (seen 2026-11-29): a synthetic reply, then an
+        // error result.
+        let said = "There's an issue with the selected model (sonet). It may not exist or you \
+                    may not have access to it. Run --model to pick a different model.";
+        let login = login_errors();
+        let unknown_model = vec!["issue with the selected model".to_owned()];
+        let phrases = ErrorPhrases {
+            login: &login,
+            unknown_model: &unknown_model,
+        };
+        let refused = observe(vec![error(said), TrialEvent::TurnEnded]);
+        assert_eq!(
+            classify(
+                &task(),
+                ChildEnding::Exited { exit_code: Some(1) },
+                "",
+                &refused,
+                phrases
+            ),
+            Some(TrialOutcome::Infrastructure {
+                reason: InfrastructureReason::UnknownModel {
+                    message: said.to_owned()
+                }
+            })
+        );
+        // A turn that ended normally and only quoted the phrase is graded.
+        let quoted = observe(vec![
+            TrialEvent::AssistantText {
+                text: said.to_owned(),
+            },
+            TrialEvent::TurnEnded,
+        ]);
+        assert_eq!(
+            classify(
+                &task(),
+                ChildEnding::Exited { exit_code: Some(0) },
+                "",
+                &quoted,
+                phrases
             ),
             None
         );

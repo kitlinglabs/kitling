@@ -12,6 +12,7 @@ gpui::actions!(
         ShowUsage,
         ShowEvals,
         RunEvals,
+        ConfirmRunPopover,
         StopEvals,
         OpenTry,
         PreviousTry,

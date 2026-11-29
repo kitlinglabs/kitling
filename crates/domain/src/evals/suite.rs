@@ -18,10 +18,6 @@ use crate::harness::HarnessId;
 /// The folder below a skill's root that holds its cases. It is never delivered to a harness.
 pub const EVALS_FOLDER: &str = "evals";
 
-/// Trials per case per arm when the user doesn't ask for more: the same as skill-creator and
-/// `claude plugin eval`.
-pub const DEFAULT_TRIALS: u32 = 3;
-
 /// The most cases one suite may hold; a larger folder is refused rather than truncated, so a
 /// digest always covers every case.
 pub const MAX_CASES: usize = 200;
@@ -798,6 +794,29 @@ impl ModelPins {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+
+    /// Each pinned harness with its model, in wire-name order; a pin naming no known harness
+    /// is skipped (the reader refuses those).
+    pub fn pinned(&self) -> impl Iterator<Item = (HarnessId, &str)> {
+        self.0.iter().filter_map(|(harness, model)| {
+            HarnessId::parse(harness)
+                .ok()
+                .map(|harness| (harness, model.as_str()))
+        })
+    }
+
+    /// These pins with each of `this_run`'s in place of its harness's.
+    #[must_use]
+    pub fn overridden_by(&self, this_run: &Self) -> Self {
+        let mut pins = self.clone();
+        pins.0.extend(
+            this_run
+                .0
+                .iter()
+                .map(|(harness, model)| (harness.clone(), model.clone())),
+        );
+        pins
     }
 
     fn canonical(&self) -> CanonicalValue {

@@ -26,6 +26,9 @@ const LOAD: &str = r#"{"type":"assistant","message":{"content":[{"type":"tool_us
 const REPLY: &str =
     r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Rain on the window"}]}}"#;
 const NOT_LOGGED_IN: &str = r#"{"type":"result","subtype":"success","is_error":true,"result":"Not logged in · Please run /login","usage":{"input_tokens":0,"output_tokens":0}}"#;
+/// Claude Code's answer to a model it doesn't know (2.1.330 says "There's an issue with the
+/// selected model (sonet)…"; the apostrophe is left out here for the shell's quoting).
+const UNKNOWN_MODEL: &str = r#"{"type":"result","subtype":"success","is_error":true,"result":"There is an issue with the selected model (sonet). It may not exist or you may not have access to it.","usage":{"input_tokens":0,"output_tokens":0}}"#;
 
 struct Fixture {
     folder: TempDir,
@@ -391,8 +394,9 @@ fn a_run_counts_every_case_and_records_counts_only() -> Result<(), Box<dyn std::
         harnesses: vec![setup],
         models: BTreeMap::new(),
         cases: Vec::new(),
-        trials: 2,
+        depth: engine::eval_run::RunDepth::Trials(std::num::NonZeroU32::MIN.saturating_add(1)),
         cells: engine::eval_run::RunCells::All,
+        reused: Vec::new(),
         confirm: ConfirmChanged::No,
         timeout: Duration::from_secs(20),
         budget_usd: None,
@@ -421,6 +425,152 @@ fn a_run_counts_every_case_and_records_counts_only() -> Result<(), Box<dyn std::
     assert_eq!((unrelated.passes(), unrelated.tries()), (0, 2));
     assert_eq!(record.model, "claude-haiku-4-5");
     assert!(report.trials.iter().all(|trial| trial.arm != Arm::NoSkill));
+    Ok(())
+}
+
+/// A standard run gives each case two trials and a third only where those two disagree.
+#[test]
+fn a_standard_run_adds_a_third_trial_only_where_two_disagree()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fixture = skill()?;
+    // The skill loads on the 2nd, 3rd and 4th calls only: `asks` (should load) fails then
+    // passes, `unrelated` (shouldn't load) fails twice, and `asks`'s third call fails.
+    let count = fixture.folder.path().join("calls");
+    let body = format!(
+        "n=$(( $(cat '{count}' 2>/dev/null || echo 0) + 1 ))\necho $n > '{count}'\ncase $n in\n2|3|4)\n{}\n;;\n*)\n{}\n;;\nesac",
+        printing(&[INIT, LOAD, RESULT]),
+        printing(&[INIT, REPLY, RESULT]),
+        count = count.display(),
+    );
+    let setup = fake_harness(fixture.folder.path(), &body)?;
+    let suite = fixture.skill.suite.clone().ok_or("the fixture has tests")?;
+    let request = EvalRunRequest {
+        suite,
+        arms: vec![fixture.skill.arm.clone()],
+        harnesses: vec![setup],
+        models: BTreeMap::new(),
+        cases: Vec::new(),
+        depth: engine::eval_run::RunDepth::Standard,
+        cells: engine::eval_run::RunCells::All,
+        reused: Vec::new(),
+        confirm: ConfirmChanged::No,
+        timeout: Duration::from_secs(20),
+        budget_usd: None,
+        scratch: fixture.folder.path().join("scratch"),
+        judge: None,
+    };
+    let report = run_eval(&request, &lookup, &AtomicBool::new(false), &mut |_| {});
+    let ran: Vec<(&str, u32, bool)> = report
+        .trials
+        .iter()
+        .map(|trial| {
+            (
+                trial.case_id.as_str(),
+                trial.trial_no,
+                trial.outcome == TrialOutcome::Pass,
+            )
+        })
+        .collect();
+    assert_eq!(
+        ran,
+        [
+            ("asks", 1, false),
+            ("asks", 2, true),
+            ("unrelated", 1, false),
+            ("unrelated", 2, false),
+            ("asks", 3, false),
+        ]
+    );
+    Ok(())
+}
+
+/// A model the harness doesn't know fails every trial alike: the run stops at the first, and
+/// says which harness refused which model.
+#[test]
+fn a_model_the_harness_does_not_know_stops_the_run() -> Result<(), Box<dyn std::error::Error>> {
+    let fixture = skill()?;
+    let setup = fake_harness(fixture.folder.path(), &printing(&[INIT, UNKNOWN_MODEL]))?;
+    let suite = fixture.skill.suite.clone().ok_or("the fixture has tests")?;
+    let request = EvalRunRequest {
+        suite,
+        arms: vec![fixture.skill.arm.clone()],
+        harnesses: vec![setup],
+        models: BTreeMap::from([(HarnessId::ClaudeCode, "sonet".to_owned())]),
+        cases: Vec::new(),
+        depth: engine::eval_run::RunDepth::Standard,
+        cells: engine::eval_run::RunCells::All,
+        reused: Vec::new(),
+        confirm: ConfirmChanged::No,
+        timeout: Duration::from_secs(20),
+        budget_usd: None,
+        scratch: fixture.folder.path().join("scratch"),
+        judge: None,
+    };
+    let report = run_eval(&request, &lookup, &AtomicBool::new(false), &mut |_| {});
+    assert_eq!(report.trials.len(), 1, "no trial after the refused one");
+    assert!(matches!(
+        &report.trials[0].outcome,
+        TrialOutcome::Infrastructure {
+            reason: InfrastructureReason::UnknownModel { message }
+        } if message.contains("(sonet)")
+    ));
+    assert_eq!(
+        report.model_refusal(),
+        Some(engine::eval_run::ModelRefusal {
+            harness: HarnessId::ClaudeCode,
+            model: "sonet".to_owned(),
+        })
+    );
+    Ok(())
+}
+
+/// Only a trigger trial passes the turn cap; a task trial runs uncapped.
+#[test]
+fn only_a_trigger_trial_caps_its_turns() -> Result<(), Box<dyn std::error::Error>> {
+    let fixture = skill_with(&[
+        ("evals/writes/prompt.md", "Write a haiku about rain."),
+        (
+            "evals/writes/graders/file.md",
+            "---\ntype: file_exists\npath: poem.md\n---\n",
+        ),
+    ])?;
+    let setup = fake_harness(fixture.folder.path(), "")?;
+    let suite = fixture
+        .skill
+        .suite
+        .as_ref()
+        .ok_or("the fixture has tests")?;
+    let arguments = |case: &str| -> Result<Vec<String>, Box<dyn std::error::Error>> {
+        let case = suite
+            .case(&CaseId::try_new(case)?)
+            .ok_or("the case exists")?;
+        let request = TrialRequest {
+            setup: &setup,
+            case,
+            arm: &fixture.skill.arm,
+            model: None,
+            timeout: Duration::from_secs(20),
+            budget_usd: None,
+            scratch: fixture.folder.path(),
+            env: &lookup,
+            judge: None,
+            mcp: None,
+        };
+        Ok(super::trial::harness_arguments(
+            &request,
+            Path::new("/trial/ws"),
+            None,
+            None,
+        ))
+    };
+    let capped = |arguments: &[String]| {
+        arguments
+            .windows(2)
+            .any(|pair| pair == ["--max-turns", "2"])
+    };
+    assert!(capped(&arguments("asks")?));
+    let task = arguments("writes")?;
+    assert!(!capped(&task) && !task.iter().any(|argument| argument == "--max-turns"));
     Ok(())
 }
 
@@ -914,6 +1064,85 @@ fn a_judge_that_cannot_answer_leaves_the_trial_not_judged() -> Result<(), Box<dy
             }
         }
     );
+    Ok(())
+}
+
+/// Judge last: a trial another grader already failed is never judged; one whose other graders
+/// all passed is, once per judge grader.
+#[test]
+fn the_judge_runs_only_when_every_other_grader_passed() -> Result<(), Box<dyn std::error::Error>> {
+    let fixture = skill_with(&[
+        ("evals/failed/prompt.md", "Write a haiku about rain."),
+        (
+            "evals/failed/graders/good.md",
+            "---\ntype: llm\ncriteria: the reply is a haiku\n---\n",
+        ),
+        (
+            "evals/failed/graders/file.md",
+            "---\ntype: file_exists\npath: poem.md\n---\n",
+        ),
+        ("evals/passed/prompt.md", "Write a haiku about rain."),
+        (
+            "evals/passed/graders/good.md",
+            "---\ntype: llm\ncriteria: the reply is a haiku\n---\n",
+        ),
+    ])?;
+    let setup = fake_harness(fixture.folder.path(), &printing(&[INIT, REPLY, RESULT]))?;
+    // The judge counts its calls and gives no answer.
+    let calls = fixture.folder.path().join("judge-calls");
+    let judge_command = fixture.folder.path().join("fake-judge");
+    fs::write(
+        &judge_command,
+        format!("#!/bin/sh\necho call >> '{}'\nexit 1\n", calls.display()),
+    )?;
+    fs::set_permissions(&judge_command, fs::Permissions::from_mode(0o755))?;
+    let judge = super::helper::ClaudeHelper {
+        command: judge_command,
+        model: "haiku".to_owned(),
+    };
+    let suite = fixture
+        .skill
+        .suite
+        .as_ref()
+        .ok_or("the fixture has tests")?;
+    let run = |case: &str| -> Result<TrialOutcome, Box<dyn std::error::Error>> {
+        let case = suite
+            .case(&CaseId::try_new(case)?)
+            .ok_or("the case exists")?;
+        Ok(run_trial(
+            &TrialRequest {
+                setup: &setup,
+                case,
+                arm: &fixture.skill.arm,
+                model: None,
+                timeout: Duration::from_secs(20),
+                budget_usd: None,
+                scratch: &fixture.folder.path().join("scratch"),
+                env: &lookup,
+                judge: Some(&judge),
+                mcp: None,
+            },
+            &AtomicBool::new(false),
+        )
+        .outcome)
+    };
+    let judge_calls = || fs::read_to_string(&calls).map_or(0, |text| text.lines().count());
+
+    assert!(
+        matches!(run("failed")?, TrialOutcome::Fail { failed } if failed.len() == 1),
+        "the file grader failed it; the judge's criterion isn't listed"
+    );
+    assert_eq!(judge_calls(), 0, "a failed trial costs no judge call");
+
+    assert_eq!(
+        run("passed")?,
+        TrialOutcome::Infrastructure {
+            reason: InfrastructureReason::NotJudged {
+                criterion: "the reply is a haiku".to_owned()
+            }
+        }
+    );
+    assert_eq!(judge_calls(), 1);
     Ok(())
 }
 

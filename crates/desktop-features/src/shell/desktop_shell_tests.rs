@@ -807,6 +807,7 @@ fn full_shell_renders_every_route_with_cached_panes(cx: &mut gpui::TestAppContex
             SettingsPage::General => "settings-nav-general",
             SettingsPage::Harnesses => "settings-nav-harnesses",
             SettingsPage::Agents => "settings-nav-agents",
+            SettingsPage::Evals => "settings-nav-evals",
             SettingsPage::Sources => "settings-nav-sources",
             SettingsPage::Appearance => "settings-nav-appearance",
             SettingsPage::Account => "settings-nav-account",

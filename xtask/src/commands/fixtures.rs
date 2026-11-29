@@ -163,7 +163,9 @@ fn build_library(source: &Path, library: &Path) -> Result<usize> {
     let mut store = LibraryStore::open(library)?;
     for (index, run) in manifest.eval_runs.iter().enumerate() {
         store
-            .record_fixture_eval_run(index, run)
+            .record_fixture_eval_run(index, run, &|revision| {
+                runtime::evals::loaded_head(revision).ok()
+            })
             .with_context(|| format!("could not record the eval run of {}", run.resource))?;
     }
     store

@@ -363,9 +363,14 @@ library_commands! {
             resource_id: Option<ResourceId>,
             limit: usize,
         } => InteractiveRead, EvalRuns;
-        /// Reads each skill's newest trials per (arm, harness, case) and its newest run, for the
-        /// Evals overview.
+        /// Reads each skill's newest trials per (delivered files, harness, case, trial number)
+        /// and its newest run, for the Evals overview.
         ReadEvalLatestResults {} => InteractiveRead, EvalLatestResults;
+        /// Reads one skill's newest trials per (delivered files, harness, case, trial number):
+        /// what a run's plan reuses (`crate::eval_reuse`).
+        ReadEvalStoredResults {
+            resource_id: ResourceId,
+        } => InteractiveRead, EvalStoredResults;
         /// Lists every skill for the Evals page, with their versions.
         ReadEvalSkills {} => InteractiveRead, EvalSkills;
         /// Reads one Revision with its verified bytes, to deliver into a trial home.
@@ -498,6 +503,8 @@ library_commands! {
         EvalRuns { runs: Vec<crate::eval_records::EvalRunRecord> };
         /// Each skill's newest trials per cell, and its newest run.
         EvalLatestResults { results: crate::eval_records::LatestEvalResults };
+        /// One skill's newest trials per cell.
+        EvalStoredResults { arms: Vec<crate::eval_records::LatestEvalArm> };
         /// A run was recorded as running.
         EvalRunBegun { run_id: domain::eval_run::EvalRunId };
         /// A trial was recorded.
@@ -976,6 +983,10 @@ fn execute_application<B: LibraryBackend>(
         LibraryCommand::ReadEvalLatestResults { .. } => completed(
             backend.read_eval_latest_results(library, operation),
             |results| ExecutionResult::EvalLatestResults { results },
+        ),
+        LibraryCommand::ReadEvalStoredResults { resource_id, .. } => completed(
+            backend.read_eval_stored_results(library, &resource_id, operation),
+            |arms| ExecutionResult::EvalStoredResults { arms },
         ),
         LibraryCommand::ReadEvalSkills { .. } => {
             completed(backend.read_eval_skills(library, operation), |skills| {

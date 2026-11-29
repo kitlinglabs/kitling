@@ -994,17 +994,19 @@ pub fn suite_files(
     Ok(files)
 }
 
-/// `files` (as [`suite_files`] wrote them) with `evals/config.toml` naming a model for each of
-/// `models`' harnesses the eval names none for, so every eval names its models.
+/// `files` (as [`suite_files`] wrote them) with `evals/config.toml` naming exactly `models`:
+/// one model per harness, so every eval names its models.
 ///
-/// See docs/evals-plan.md, "What the person chooses". A model the eval already names is kept,
-/// and so is the rest of `config.toml`, byte for byte: the new lines go into its `[models]`
-/// table, or before its first table when it names models at the top level.
+/// See docs/evals-plan.md, "What the person chooses". A model the eval already names the same
+/// is kept, and so is the rest of `config.toml`, byte for byte: a changed or dropped model's
+/// line goes, and new lines go into its `[models]` table, or before its first table when it
+/// names models at the top level. Without `config.toml` and without models, none is written.
 ///
 /// # Errors
 ///
-/// Returns an error when `config.toml` can't be read as TOML, or its models aren't a table.
-pub fn with_models(
+/// Returns an error when `config.toml` can't be read as TOML, its models aren't a table, or
+/// what was written wouldn't read back as exactly `models`.
+pub fn set_models(
     mut files: Vec<(String, Vec<u8>)>,
     models: &BTreeMap<HarnessId, String>,
 ) -> Result<Vec<(String, Vec<u8>)>, SuiteReadError> {
@@ -1014,9 +1016,16 @@ pub fn with_models(
         .and_then(|index| files.get(index))
         .map_or_else(Vec::new, |(_, content)| content.clone());
     let pins = read_pins(&config)?;
+    let mut wanted = ModelPins::default();
+    for (harness, model) in models {
+        wanted.pin(*harness, model.clone());
+    }
+    if pins == wanted {
+        return Ok(files);
+    }
     let lines: String = models
         .iter()
-        .filter(|(harness, _)| pins.model_for(**harness).is_none())
+        .filter(|(harness, model)| pins.model_for(**harness) != Some(model.as_str()))
         .fold(String::new(), |mut lines, (harness, model)| {
             use std::fmt::Write as _;
             let _ = writeln!(
@@ -1027,20 +1036,18 @@ pub fn with_models(
             );
             lines
         });
-    if lines.is_empty() {
-        return Ok(files);
-    }
     let text = std::str::from_utf8(&config)
         .map_err(|_| SuiteReadError::suite("evals/config.toml isn't UTF-8"))?;
-    let written = models_written(text, &lines).into_bytes();
-    // What was written reads back with every model: a config this can't extend is refused.
-    let read = read_pins(&written)?;
-    if models
-        .keys()
-        .any(|harness| read.model_for(*harness).is_none())
-    {
+    let kept = models_kept(text, models);
+    let written = if lines.is_empty() {
+        kept.into_bytes()
+    } else {
+        models_written(&kept, &lines).into_bytes()
+    };
+    // What was written reads back as exactly `models`: a config this can't change is refused.
+    if read_pins(&written)? != wanted {
         return Err(SuiteReadError::suite(
-            "evals/config.toml: Kitling couldn't add the eval's models to it",
+            "evals/config.toml: Kitling couldn't write the eval's models into it",
         ));
     }
     match existing.and_then(|index| files.get_mut(index)) {
@@ -1048,6 +1055,35 @@ pub fn with_models(
         None => files.push((CONFIG.to_owned(), written)),
     }
     Ok(files)
+}
+
+/// `text` without the model lines `models` doesn't name as they are: in `[models]` when it has
+/// that table, else at the top level before the first table.
+fn models_kept(text: &str, models: &BTreeMap<HarnessId, String>) -> String {
+    let header = |line: &str| line.split('#').next().unwrap_or("").trim().to_owned();
+    let has_table = text.lines().any(|line| header(line) == "[models]");
+    let mut in_models = !has_table;
+    let mut kept = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        let bare = header(line);
+        if bare.starts_with('[') {
+            in_models = bare == "[models]";
+        } else if in_models && let Some((key, value)) = bare.split_once('=') {
+            let key = key.trim().trim_matches('"');
+            if let Ok(harness) = HarnessId::parse(key) {
+                let same = format!("v = {}", value.trim())
+                    .parse::<toml::Table>()
+                    .ok()
+                    .and_then(|table| table.get("v").and_then(|v| v.as_str().map(str::to_owned)))
+                    .is_some_and(|value| models.get(&harness) == Some(&value));
+                if !same {
+                    continue;
+                }
+            }
+        }
+        kept.push_str(line);
+    }
+    kept
 }
 
 /// `text` with `lines` added to its models: into `[models]` after its header, else, when it
@@ -1739,7 +1775,7 @@ mod model_tests {
             .iter()
             .map(|(harness, model)| (*harness, (*model).to_owned()))
             .collect();
-        let written = with_models(files, &models).unwrap_or_else(|error| panic!("{error:?}"));
+        let written = set_models(files, &models).unwrap_or_else(|error| panic!("{error:?}"));
         assert_eq!(written[0].0, "evals/asks/prompt.md", "other files stay");
         written
             .iter()
@@ -1747,40 +1783,53 @@ mod model_tests {
             .map(|(_, content)| String::from_utf8_lossy(content).into_owned())
     }
 
-    /// Saving an eval writes a model for every set-up harness it names none for, and keeps the
-    /// rest of `config.toml` as it was.
+    /// Saving an eval writes exactly its models: a new one goes into `[models]`, a changed or
+    /// dropped one's line goes, and the rest of `config.toml` stays as it was.
     #[test]
-    fn saving_names_a_model_for_every_set_up_harness() {
+    fn saving_names_exactly_the_eval_s_models() {
         use HarnessId::{ClaudeCode, Codex};
         let both = [(ClaudeCode, "sonnet"), (Codex, "gpt-5-codex")];
-        for (config, written) in [
+        let kept_codex = [(ClaudeCode, "sonnet"), (Codex, "o3")];
+        let cases: [(Option<&str>, &[(HarnessId, &str)], Option<&str>); 7] = [
             (
                 None,
+                &both,
                 Some("[models]\nclaude-code = \"sonnet\"\ncodex = \"gpt-5-codex\"\n"),
             ),
             (
                 Some("# Our models\n[models] # pinned\ncodex = \"o3\"\n\n[notes]\nx = 1\n"),
+                &kept_codex,
                 Some(
                     "# Our models\n[models] # pinned\nclaude-code = \"sonnet\"\ncodex = \"o3\"\n\n[notes]\nx = 1\n",
                 ),
             ),
             (
                 Some("codex = \"o3\"\n"),
+                &kept_codex,
                 Some("claude-code = \"sonnet\"\ncodex = \"o3\"\n"),
             ),
             (
                 Some("# Nothing yet"),
+                &both,
                 Some(
                     "# Nothing yet\n\n[models]\nclaude-code = \"sonnet\"\ncodex = \"gpt-5-codex\"\n",
                 ),
             ),
             (
                 Some("[models]\nclaude-code = \"opus\"\ncodex = \"o3\"\n"),
+                &[(ClaudeCode, "opus"), (Codex, "o3")],
                 Some("[models]\nclaude-code = \"opus\"\ncodex = \"o3\"\n"),
             ),
-        ] {
+            (
+                Some("[models]\nclaude-code = \"opus\" # ours\ncodex = \"o3\"\n"),
+                &[(ClaudeCode, "sonnet")],
+                Some("[models]\nclaude-code = \"sonnet\"\n"),
+            ),
+            (Some("codex = \"o3\"\n"), &[], Some("")),
+        ];
+        for (config, models, written) in cases {
             assert_eq!(
-                config_after(config, &both).as_deref(),
+                config_after(config, models).as_deref(),
                 written,
                 "{config:?}"
             );
@@ -1795,6 +1844,6 @@ mod model_tests {
     fn a_config_that_isnt_toml_is_refused() {
         let files = vec![("evals/config.toml".to_owned(), b"[models".to_vec())];
         let models = BTreeMap::from([(HarnessId::ClaudeCode, "sonnet".to_owned())]);
-        assert!(with_models(files, &models).is_err());
+        assert!(set_models(files, &models).is_err());
     }
 }

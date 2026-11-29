@@ -4,6 +4,8 @@ pub(crate) mod account_view;
 pub(crate) mod agent_eval_budget;
 pub(crate) mod agent_setup_view;
 pub(crate) mod agents_settings;
+pub(crate) mod evals_settings;
+pub(crate) mod evals_settings_view;
 pub(crate) mod harnesses_view;
 pub(crate) mod kitling_skill_view;
 pub(crate) mod plugin_name_settings;

@@ -27,26 +27,33 @@ use gpui_component::{
 };
 
 use super::eval_setup::{
-    self as copy, HarnessRow, ModelMenu, ModelPick, ModelSlot, SetupForm, SetupPage, SetupProblem,
-    model_menu_label, other_model_label,
+    self as copy, HarnessRow, ModelMenu, ModelPick, ModelSlot, SetupForm, SetupMode, SetupPage,
+    SetupProblem, model_menu_label, other_model_label,
 };
 use crate::features::harness_icons::icon;
 use crate::routes::settings::settings_view::{settings_panel, settings_row_with_leading};
+use domain::harness::HarnessId;
+use runtime::harness_catalog::display_name;
+use runtime::preferences::eval_setup::EvalSetup;
 
 /// The form's widest extent.
 const SETUP_WIDTH: f32 = 560.;
 /// How far back Usage's models and most used harness are read.
 const USAGE_WINDOW_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 
-/// What Set up evals tells the Evals page.
+/// What Set up evals tells the Evals page, or Settings › Evals.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum EvalSetupEvent {
     /// Save and continue saved the setup: evals are set up.
     Saved,
+    /// In Settings, a harness, model or drafting model changed: the page saves what the form
+    /// now makes.
+    Changed,
 }
 
 pub(crate) struct EvalSetupView {
     request_handle: Option<LibraryRequestHandle>,
+    mode: SetupMode,
     pub(super) page: SetupPage,
     /// The typed model ID per slot whose menu holds Other model ID…, made when it is chosen.
     typed: BTreeMap<ModelSlot, (Entity<InputState>, Subscription)>,
@@ -56,12 +63,15 @@ pub(crate) struct EvalSetupView {
 impl EventEmitter<EvalSetupEvent> for EvalSetupView {}
 
 impl EvalSetupView {
+    /// The form in `mode`; in Settings it starts from the saved setup.
     pub(crate) fn new(
         request_handle: Option<LibraryRequestHandle>,
+        mode: SetupMode,
         cx: &mut Context<Self>,
     ) -> Self {
         let mut view = Self {
             request_handle,
+            mode,
             page: SetupPage::Checking,
             typed: BTreeMap::new(),
             load: None,
@@ -91,6 +101,12 @@ impl EvalSetupView {
             };
             let _ = this.update(cx, |view, cx| {
                 view.page = SetupPage::of(&harnesses, &seen.models, seen.most_used);
+                if view.mode == SetupMode::Settings
+                    && let SetupPage::Form(form) = &mut view.page
+                    && let (Some(setup), _) = preference_writer::current_eval_setup(cx)
+                {
+                    form.seed(&setup);
+                }
                 cx.notify();
             });
         }));
@@ -104,7 +120,7 @@ impl EvalSetupView {
         }
     }
 
-    pub(super) fn toggle(
+    pub(crate) fn toggle(
         &mut self,
         harness: domain::harness::HarnessId,
         ticked: bool,
@@ -112,12 +128,13 @@ impl EvalSetupView {
     ) {
         if let Some(form) = self.form_mut() {
             form.toggle(harness, ticked);
+            self.changed(cx);
             cx.notify();
         }
     }
 
     /// Sets what `slot`'s menu holds; Other model ID… shows a field to type it in, focused.
-    pub(super) fn pick(
+    pub(crate) fn pick(
         &mut self,
         slot: ModelSlot,
         pick: ModelPick,
@@ -130,6 +147,7 @@ impl EvalSetupView {
         }
         if let Some(form) = self.form_mut() {
             form.pick(slot, pick);
+            self.changed(cx);
             cx.notify();
         }
     }
@@ -145,8 +163,9 @@ impl EvalSetupView {
         }
         let field =
             cx.new(|cx| InputState::new(window, cx).placeholder(copy::OTHER_MODEL_PLACEHOLDER));
-        let changed = cx.subscribe(&field, |_, _, event: &InputEvent, cx| {
+        let changed = cx.subscribe(&field, |view, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
+                view.changed(cx);
                 cx.notify();
             }
         });
@@ -160,6 +179,38 @@ impl EvalSetupView {
             .get(&slot)
             .map(|(field, _)| field.read(cx).value().to_string())
             .unwrap_or_default()
+    }
+
+    /// In Settings, an edit shows the form's problems from then on and tells the page.
+    fn changed(&mut self, cx: &mut Context<Self>) {
+        if self.mode == SetupMode::Settings {
+            self.show_problems();
+            cx.emit(EvalSetupEvent::Changed);
+        }
+    }
+
+    /// Shows what stops the form making a setup, under where it is fixed.
+    pub(crate) fn show_problems(&mut self) {
+        if let Some(form) = self.form_mut() {
+            form.attempted = true;
+        }
+    }
+
+    /// The setup the form makes now: its harnesses, their models and the drafting model;
+    /// `None` while it is checking or has a problem.
+    pub(crate) fn chosen(&self, cx: &App) -> Option<EvalSetup> {
+        let SetupPage::Form(form) = &self.page else {
+            return None;
+        };
+        form.setup(&|slot| self.typed(slot, cx)).ok()
+    }
+
+    /// The harnesses the form lists: those installed that can run evals.
+    pub(crate) fn listed(&self) -> Vec<domain::harness::HarnessId> {
+        match &self.page {
+            SetupPage::Form(form) => form.rows.iter().map(|row| row.harness).collect(),
+            SetupPage::Checking | SetupPage::NoHarness => Vec::new(),
+        }
     }
 
     /// Save and continue: saves the setup, or shows what stops it under where it is fixed.
@@ -192,7 +243,11 @@ impl EvalSetupView {
                 .map(SetupProblem::message)
         };
         let view = cx.weak_entity();
-        let harnesses = settings_panel(copy::HARNESSES, None)
+        let harnesses_title = match self.mode {
+            SetupMode::Gate => copy::HARNESSES,
+            SetupMode::Settings => copy::NEW_EVALS_RUN_ON,
+        };
+        let harnesses = settings_panel(harnesses_title, None)
             .children(form.rows.iter().map(|row| {
                 self.render_harness_row(
                     row,
@@ -218,20 +273,36 @@ impl EvalSetupView {
                         .into_any_element()
                 },
                 |menu| {
+                    let change = |label: String| {
+                        model_button(
+                            "eval-setup-drafting-change".into(),
+                            label.into(),
+                            ModelSlot::Drafting,
+                            self.mode,
+                            menu,
+                            &form.drafting,
+                            &view,
+                        )
+                    };
+                    let row = match self.mode {
+                        SetupMode::Gate => drafting_row(
+                            form.drafting_line(&typed).into(),
+                            change(copy::CHANGE.to_owned()),
+                            cx,
+                        ),
+                        SetupMode::Settings => settings_row_with_leading(
+                            "eval-setup-drafting",
+                            display_name(HarnessId::ClaudeCode),
+                            Some(copy::DRAFTING_DETAIL.into()),
+                            icon(HarnessId::ClaudeCode, cx.theme().mode.is_dark()),
+                            change(form.menu_label(ModelSlot::Drafting)),
+                            cx,
+                        )
+                        .into_any_element(),
+                    };
                     v_flex()
                         .gap_2()
-                        .child(drafting_row(
-                            form.drafting_line(&typed).into(),
-                            model_button(
-                                "eval-setup-drafting-change".into(),
-                                copy::CHANGE.into(),
-                                ModelSlot::Drafting,
-                                menu,
-                                &form.drafting,
-                                &view,
-                            ),
-                            cx,
-                        ))
+                        .child(row)
                         .children(self.render_typed(ModelSlot::Drafting, &form.drafting))
                         .when_some(problem_for(Some(ModelSlot::Drafting)), |this, message| {
                             this.child(problem_line("eval-setup-problem-drafting", message, cx))
@@ -243,13 +314,15 @@ impl EvalSetupView {
             .gap_6()
             .child(harnesses)
             .child(drafting)
-            .child(
-                h_flex().justify_end().child(
-                    app_button("eval-setup-save", ButtonRole::Primary)
-                        .label(copy::SAVE)
-                        .on_click(cx.listener(|view, _, _, cx| view.save(cx))),
-                ),
-            )
+            .when(self.mode == SetupMode::Gate, |this| {
+                this.child(
+                    h_flex().justify_end().child(
+                        app_button("eval-setup-save", ButtonRole::Primary)
+                            .label(copy::SAVE)
+                            .on_click(cx.listener(|view, _, _, cx| view.save(cx))),
+                    ),
+                )
+            })
             .into_any_element()
     }
 
@@ -286,6 +359,7 @@ impl EvalSetupView {
                 SharedString::from(format!("eval-setup-model-{}", harness.wire_value())),
                 form.menu_label(slot).into(),
                 slot,
+                self.mode,
                 &row.menu,
                 &row.model,
                 view,
@@ -402,11 +476,14 @@ fn problem_line(id: impl Into<gpui::ElementId>, message: String, cx: &App) -> An
         .into_any_element()
 }
 
-/// The button that opens a model menu: the model it holds (or Choose a model, or Change).
+/// The button that opens a model menu: the model it holds (or Choose a model, or Change). A
+/// harness's menu has a caret; so does drafting and judging's in Settings, where it names the
+/// model instead of Change.
 fn model_button(
     id: SharedString,
     label: SharedString,
     slot: ModelSlot,
+    mode: SetupMode,
     menu: &ModelMenu,
     current: &ModelPick,
     view: &WeakEntity<EvalSetupView>,
@@ -415,7 +492,7 @@ fn model_button(
     app_button(id, ButtonRole::Neutral)
         .label(label)
         .outline()
-        .dropdown_caret(matches!(slot, ModelSlot::Harness(_)))
+        .dropdown_caret(matches!(slot, ModelSlot::Harness(_)) || mode == SetupMode::Settings)
         .accessibility_label(model_menu_label(slot))
         .dropdown_menu(move |popup, _, _| model_menu(popup, slot, &menu, &current, &view))
 }
@@ -454,6 +531,15 @@ fn model_menu(
 
 impl Render for EvalSetupView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // In Settings the page draws the title; the form is its first groups.
+        if self.mode == SetupMode::Settings {
+            return div()
+                .id("eval-setup")
+                .test_support()
+                .w_full()
+                .child(self.render_body(cx))
+                .into_any_element();
+        }
         div()
             .id("eval-setup-page")
             .size_full()
@@ -486,5 +572,6 @@ impl Render for EvalSetupView {
                     )
                     .child(self.render_body(cx)),
             )
+            .into_any_element()
     }
 }

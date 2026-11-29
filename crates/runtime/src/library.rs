@@ -570,6 +570,7 @@ const fn is_interactive_read(command: &LibraryCommand) -> bool {
             | LibraryCommand::ReadUsageOverview { .. }
             | LibraryCommand::ReadEvalRuns { .. }
             | LibraryCommand::ReadEvalLatestResults { .. }
+            | LibraryCommand::ReadEvalStoredResults { .. }
             | LibraryCommand::ReadEvalSkills { .. }
             | LibraryCommand::ReadEvalRevision { .. }
             | LibraryCommand::ReadEvalIncoming { .. }

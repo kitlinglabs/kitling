@@ -48,6 +48,12 @@ pub fn app_key_bindings() -> Vec<KeyBinding> {
             crate::actions::StopEvals,
             Some(crate::routes::evals::evals_view::EVALS_CONTEXT),
         ),
+        // The Run popover: Return starts its primary button (Run N trials, or Done).
+        KeyBinding::new(
+            "enter",
+            crate::actions::ConfirmRunPopover,
+            Some(crate::routes::evals::evals_view::RUN_POPOVER_CONTEXT),
+        ),
         // The try viewer, Quick Look–style: Space opens and closes it, ← → move between tries.
         KeyBinding::new(
             "space",

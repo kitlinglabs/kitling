@@ -510,6 +510,9 @@ pub(crate) struct SettingsView {
     agent_eval_budget: Entity<super::agent_eval_budget::AgentEvalBudgetView>,
     /// Agent access's Kitling skill switch.
     kitling_skill: Entity<super::kitling_skill_view::KitlingSkillView>,
+    /// Settings › Evals, built when the page opens (it probes the harnesses then) and dropped
+    /// when another page shows, so each visit starts from the saved setup.
+    evals: Option<Entity<super::evals_settings_view::EvalsSettingsView>>,
     sidebar: Entity<SettingsSidebarView>,
     subscriptions: Vec<Subscription>,
 }
@@ -574,7 +577,12 @@ impl SettingsView {
         let subscriptions = vec![
             // The route forwards the updater's notifications, so observing it covers update
             // status.
-            cx.observe(&settings_route, |_, _, cx| cx.notify()),
+            cx.observe(&settings_route, |view, route, cx| {
+                if route.read(cx).page() != SettingsPage::Evals {
+                    view.evals = None;
+                }
+                cx.notify();
+            }),
             cx.observe(&library, |_, _, cx| cx.notify()),
             // Trust requests from the command line are listed on the Agent access page.
             cx.observe(&requests, |_, _, cx| cx.notify()),
@@ -620,6 +628,7 @@ impl SettingsView {
             agent_setup,
             agent_eval_budget,
             kitling_skill,
+            evals: None,
             sidebar,
             subscriptions,
         }
@@ -1334,6 +1343,16 @@ impl Render for SettingsView {
                 .child(self.agent_setup.clone())
                 .child(settings_panel("Teach your agents", None).child(self.kitling_skill.clone()))
                 .into_any_element(),
+            SettingsPage::Evals => {
+                let library = self.library.clone();
+                self.evals
+                    .get_or_insert_with(|| {
+                        let handle = library.read(cx).request_handle();
+                        cx.new(|cx| super::evals_settings_view::EvalsSettingsView::new(handle, cx))
+                    })
+                    .clone()
+                    .into_any_element()
+            }
             SettingsPage::Sources => self.sources.clone().into_any_element(),
             SettingsPage::Appearance => self.render_appearance_settings(cx).into_any_element(),
             SettingsPage::Account => self.account.clone().into_any_element(),
@@ -1386,6 +1405,7 @@ impl SettingsSidebarView {
             SettingsPage::General => "settings-nav-general",
             SettingsPage::Harnesses => "settings-nav-harnesses",
             SettingsPage::Agents => "settings-nav-agents",
+            SettingsPage::Evals => "settings-nav-evals",
             SettingsPage::Sources => "settings-nav-sources",
             SettingsPage::Appearance => "settings-nav-appearance",
             SettingsPage::Account => "settings-nav-account",

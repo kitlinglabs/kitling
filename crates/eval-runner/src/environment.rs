@@ -86,6 +86,7 @@ mod tests {
             model_aliases: Vec::new(),
             delivery_args: Vec::new(),
             budget_args: Vec::new(),
+            turn_args: Vec::new(),
             sandbox: vec!["-s".to_owned(), "workspace-write".to_owned()],
             isolate_env: isolate
                 .iter()
@@ -95,6 +96,7 @@ mod tests {
             min_version: None,
             subcommand: Vec::new(),
             login_errors: Vec::new(),
+            model_errors: Vec::new(),
             helper_args: Vec::new(),
         }
     }

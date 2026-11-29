@@ -66,7 +66,11 @@ pub trait EvalLibrary {
 
 impl EvalLibrary for LibraryRequestHandle {
     fn read_overview(&self, cx: &App) -> Task<Result<EvalOverview, SupervisorRequestError>> {
-        self.read_eval_overview(std::collections::BTreeMap::new(), cx)
+        self.read_eval_overview(
+            std::collections::BTreeMap::new(),
+            engine::eval_reuse::RunContext::default(),
+            cx,
+        )
     }
 
     fn start_run(

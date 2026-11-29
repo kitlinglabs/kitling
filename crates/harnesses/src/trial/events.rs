@@ -239,6 +239,15 @@ impl EventSink {
         });
     }
 
+    /// Tokens model message `message_id` used so far ([`TrialEvent::MessageUsage`]).
+    pub fn message_usage(&mut self, message_id: &str, input_tokens: u64, output_tokens: u64) {
+        self.events.push(TrialEvent::MessageUsage {
+            message_id: message_id.to_owned(),
+            input_tokens,
+            output_tokens,
+        });
+    }
+
     pub fn turn_ended(&mut self) {
         self.events.push(TrialEvent::TurnEnded);
     }
@@ -260,6 +269,16 @@ pub fn str_at<'v>(value: &'v Value, key: &str) -> &'v str {
 #[must_use]
 pub fn u64_at(value: &Value, key: &str) -> u64 {
     value.get(key).and_then(Value::as_u64).unwrap_or(0)
+}
+
+/// Claude Code's `usage` as (input, output) tokens: input counts cache writes and reads too.
+fn claude_tokens(usage: &Value) -> (u64, u64) {
+    (
+        u64_at(usage, "input_tokens")
+            + u64_at(usage, "cache_creation_input_tokens")
+            + u64_at(usage, "cache_read_input_tokens"),
+        u64_at(usage, "output_tokens"),
+    )
 }
 
 /// A Claude Code `Bash` call waiting for its result.
@@ -296,6 +315,15 @@ impl PrintParser {
                     .started(value.get("model").and_then(Value::as_str));
             }
             Some("assistant") => {
+                // Each message carries its usage so far, repeated on every content block of it:
+                // what a trial stopped before its result counts.
+                if let (Some(id), Some(usage)) = (
+                    value.pointer("/message/id").and_then(Value::as_str),
+                    value.pointer("/message/usage"),
+                ) {
+                    let (input, output) = claude_tokens(usage);
+                    self.sink.message_usage(id, input, output);
+                }
                 for block in content_blocks(value) {
                     match block.get("type").and_then(Value::as_str) {
                         Some("text") => {
@@ -324,14 +352,13 @@ impl PrintParser {
             }
             Some("result") => {
                 if let Some(usage) = value.get("usage") {
-                    self.sink.usage(
-                        u64_at(usage, "input_tokens")
-                            + u64_at(usage, "cache_creation_input_tokens")
-                            + u64_at(usage, "cache_read_input_tokens"),
-                        u64_at(usage, "output_tokens"),
-                    );
+                    let (input, output) = claude_tokens(usage);
+                    self.sink.usage(input, output);
                 }
-                if value.get("is_error").and_then(Value::as_bool) == Some(true) {
+                // The turn cap (`--max-turns`, trigger trials) ends the turn; it isn't the
+                // harness failing, so the trial is graded on what it did.
+                let capped = str_at(value, "subtype") == "error_max_turns";
+                if value.get("is_error").and_then(Value::as_bool) == Some(true) && !capped {
                     let message = value
                         .get("result")
                         .and_then(Value::as_str)
@@ -664,6 +691,57 @@ mod tests {
         assert!(events.contains(&TrialEvent::HarnessError {
             message: "Not logged in · Please run /login".to_owned()
         }));
+    }
+
+    /// Shaped like Claude Code 2.1.330's stream-json: one message's usage repeated on each of
+    /// its content blocks, growing, then a second message.
+    const CLAUDE_TWO_MESSAGES: &[&str] = &[
+        r#"{"type":"system","subtype":"init","model":"claude-haiku-4-5"}"#,
+        r#"{"type":"assistant","message":{"id":"msg_1","content":[{"type":"text","text":"Let me look."}],"usage":{"input_tokens":3,"cache_creation_input_tokens":100,"cache_read_input_tokens":900,"output_tokens":1}}}"#,
+        r#"{"type":"assistant","message":{"id":"msg_1","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"ls"}}],"usage":{"input_tokens":3,"cache_creation_input_tokens":100,"cache_read_input_tokens":900,"output_tokens":40}}}"#,
+        r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","is_error":false,"content":""}]}}"#,
+        r#"{"type":"assistant","message":{"id":"msg_2","content":[{"type":"text","text":"Done."}],"usage":{"input_tokens":5,"cache_creation_input_tokens":0,"cache_read_input_tokens":1100,"output_tokens":12}}}"#,
+    ];
+
+    #[test]
+    fn a_claude_trial_stopped_early_counts_each_message_once_and_the_result_replaces_them() {
+        let tokens = |lines: &[&str]| {
+            let observation = engine::eval_trial::TrialObservation {
+                events: parse(PrintFormat::ClaudeStreamJson, Some(skill()), lines),
+                ..engine::eval_trial::TrialObservation::default()
+            };
+            let metrics = observation.metrics(0);
+            (metrics.input_tokens, metrics.output_tokens)
+        };
+        // Stopped before the result: msg_1's last report (1003 in, 40 out) plus msg_2's.
+        assert_eq!(tokens(CLAUDE_TWO_MESSAGES), (Some(2_108), Some(52)));
+        let mut finished = CLAUDE_TWO_MESSAGES.to_vec();
+        finished.push(
+            r#"{"type":"result","subtype":"success","is_error":false,"result":"Done.","usage":{"input_tokens":8,"cache_creation_input_tokens":100,"cache_read_input_tokens":2000,"output_tokens":52}}"#,
+        );
+        assert_eq!(tokens(&finished), (Some(2_108), Some(52)), "never both");
+        assert_eq!(tokens(&[]), (None, None));
+    }
+
+    #[test]
+    fn claude_reaching_its_turn_cap_ends_the_turn_without_a_harness_error() {
+        let events = parse(
+            PrintFormat::ClaudeStreamJson,
+            Some(skill()),
+            &[
+                r#"{"type":"result","subtype":"error_max_turns","is_error":true,"num_turns":2,"usage":{"input_tokens":4,"output_tokens":9}}"#,
+            ],
+        );
+        assert_eq!(
+            events,
+            [
+                TrialEvent::Usage {
+                    input_tokens: 4,
+                    output_tokens: 9
+                },
+                TrialEvent::TurnEnded
+            ]
+        );
     }
 
     /// Recorded from codex-cli 0.144.5 with the skill delivered into a trial `CODEX_HOME`.

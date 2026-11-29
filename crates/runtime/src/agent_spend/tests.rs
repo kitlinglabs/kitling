@@ -166,7 +166,7 @@ fn a_skill_without_earlier_runs_is_estimated_at_the_fallback() -> TestResult {
             without_skill: WithoutSkill::Skipped,
         },
         &cases,
-        1,
+        engine::eval_run::RunDepth::QuickCheck,
     );
     let estimate = SpendEstimate::of(&estimate(
         &runtime,

@@ -33,8 +33,17 @@ pub enum TrialEvent {
     FileWritten { path: String },
     /// Text the agent said.
     AssistantText { text: String },
-    /// Tokens one turn used.
+    /// Tokens one turn used: the harness's total for it, which every message's own
+    /// [`Self::MessageUsage`] is part of.
     Usage {
+        input_tokens: u64,
+        output_tokens: u64,
+    },
+    /// Tokens one model message used, as the stream reports them before the turn's total. They
+    /// count only when no [`Self::Usage`] arrives (a trial stopped early); a message reported
+    /// more than once counts its last report.
+    MessageUsage {
+        message_id: String,
         input_tokens: u64,
         output_tokens: u64,
     },
@@ -156,7 +165,9 @@ impl TrialObservation {
                 }
                 TrialEvent::FileWritten { path } => format!("wrote {path}"),
                 TrialEvent::AssistantText { text } => text.clone(),
-                TrialEvent::Usage { .. } | TrialEvent::TurnEnded => continue,
+                TrialEvent::Usage { .. }
+                | TrialEvent::MessageUsage { .. }
+                | TrialEvent::TurnEnded => continue,
                 TrialEvent::HarnessError { message } => format!("error {message}"),
             };
             trace.push_str(&line);
@@ -166,24 +177,48 @@ impl TrialObservation {
     }
 
     /// Tokens and commands from the events; the runner adds the duration.
+    ///
+    /// Tokens are the turn totals ([`TrialEvent::Usage`]) when any arrived, else the sum of
+    /// each message's last report ([`TrialEvent::MessageUsage`]): never both, so nothing counts
+    /// twice.
     #[must_use]
     pub fn metrics(&self, duration_ms: u64) -> TrialMetrics {
         let mut metrics = TrialMetrics {
             duration_ms,
             ..TrialMetrics::default()
         };
+        let mut messages: std::collections::BTreeMap<&str, (u64, u64)> =
+            std::collections::BTreeMap::new();
+        let mut totals = false;
         for event in &self.events {
             match event {
                 TrialEvent::Usage {
                     input_tokens,
                     output_tokens,
                 } => {
+                    totals = true;
                     *metrics.input_tokens.get_or_insert(0) += input_tokens;
                     *metrics.output_tokens.get_or_insert(0) += output_tokens;
+                }
+                TrialEvent::MessageUsage {
+                    message_id,
+                    input_tokens,
+                    output_tokens,
+                } => {
+                    messages.insert(message_id.as_str(), (*input_tokens, *output_tokens));
                 }
                 TrialEvent::CommandFinished { .. } => metrics.commands += 1,
                 _ => {}
             }
+        }
+        if !totals && !messages.is_empty() {
+            let (input, output) = messages
+                .values()
+                .fold((0_u64, 0_u64), |(input, output), (i, o)| {
+                    (input.saturating_add(*i), output.saturating_add(*o))
+                });
+            metrics.input_tokens = Some(input);
+            metrics.output_tokens = Some(output);
         }
         metrics
     }
@@ -299,6 +334,19 @@ pub fn grade(case: &EvalCase, arm: &Arm, observation: &TrialObservation) -> Tria
         },
         (true, None) => TrialOutcome::Pass,
     }
+}
+
+/// Whether a trial [`grade`]d before any model judge ran waits only on its judges: every other
+/// grader passed, so the judges run now (judge last). A trial that failed, or that a harness
+/// error ended, is never judged.
+#[must_use]
+pub const fn awaits_judge(graded: &TrialOutcome) -> bool {
+    matches!(
+        graded,
+        TrialOutcome::Infrastructure {
+            reason: InfrastructureReason::NotJudged { .. }
+        }
+    )
 }
 
 /// What one grader found.

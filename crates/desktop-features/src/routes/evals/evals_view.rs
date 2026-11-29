@@ -16,6 +16,7 @@ use crate::routes::library::library_session_controller::{
 use crate::routes::resource_editor::controller::submit_resource_mutation;
 use crate::shell::desktop_shell::MutationState;
 use crate::shell::shell_state::ShellState;
+use desktop_app::eval_harnesses::EvalHarnesses;
 use desktop_app::eval_runs::{EvalRun, EvalRuns, EvalRunsEvent};
 use desktop_app::navigation::Route;
 use desktop_app::supervisor::LibraryRequestHandle;
@@ -23,16 +24,17 @@ use desktop_app::supervisor::SupervisorRequestError;
 use domain::harness::HarnessId;
 use domain::identifiers::{ResourceId, RevisionId};
 use engine::errors::FailureClass;
-use engine::eval_checks::{before_update_follows, finish_run, manual_run};
+use engine::eval_checks::before_update_follows;
 use engine::eval_overview::{EvalOverview, EvalSkillCard};
 use engine::eval_records::CheckSwitch;
 use engine::eval_records::EvalChecks;
+use engine::eval_run::ModelRefusal;
 use engine::mutations::LibraryMutation;
 use gpui::{
     AnyWindowHandle, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle,
     ParentElement as _, ScrollHandle, SharedString, Styled as _, Subscription, Task, Window, px,
 };
-use runtime::evals::{EvalRunFailure, EvalRunFinished};
+use runtime::evals::{EvalHarness, EvalRunFailure, EvalRunFailureKind, EvalRunFinished};
 use runtime::outcomes::LibraryMutationUpdate;
 use runtime::preferences::eval_setup::EvalModel;
 
@@ -43,6 +45,7 @@ use super::evals_presenters::{
     EvalsPage, change_failed, check_failed, evals_page, finish_notice, finish_notification,
     follow_up_failed, read_failed, saved_notice,
 };
+use super::run_popover::{PopoverAction, RunChoices, RunPopover, run_popover};
 use desktop_app::preference_writer;
 use gpui_component::WindowExt as _;
 use gpui_component::input::{InputEvent, InputState};
@@ -60,8 +63,19 @@ pub(super) struct TryViewer {
 /// The tag prefix of a finished run's notification; clicking one opens Evals.
 pub(crate) const EVAL_NOTIFICATION_PREFIX: &str = "kitling-eval-";
 
-/// The key context of the Evals page: ↑↓ move the selection, ⌘R runs, ⌘. stops.
+/// The key context of the Evals page: ↑↓ move the selection, ⌘R opens the Run popover, ⌘.
+/// stops.
 pub(crate) const EVALS_CONTEXT: &str = "Evals";
+
+/// The key context of the open Run popover: Return starts its primary button.
+pub(crate) const RUN_POPOVER_CONTEXT: &str = "EvalsRunPopover";
+
+/// The open Run popover: whose, what the person chose, and the popover in words.
+pub(super) struct OpenRunPopover {
+    pub(super) resource_id: ResourceId,
+    pub(super) choices: RunChoices,
+    pub(super) model: Rc<RunPopover>,
+}
 
 /// What the Evals page asks the shell to do.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -144,6 +158,18 @@ pub(crate) struct EvalsView {
     pub(super) picker_search: Option<(Entity<InputState>, Subscription)>,
     /// Whether the header's Add eval picker is open.
     pub(super) picker_open: bool,
+    /// The harnesses evals run in as last probed (installed versions, model aliases): what the
+    /// page decides reuse and staleness against. Probed when the page is made and after each
+    /// run, never on a frame.
+    probed: Rc<[EvalHarness]>,
+    probe_task: Option<Task<()>>,
+    /// The Run popover, while open.
+    pub(super) run_popover: Option<OpenRunPopover>,
+    /// The popover body's focus: it takes focus when the popover opens.
+    pub(super) run_popover_focus: FocusHandle,
+    /// The skill whose last run a harness refused for its model: Change model beside the
+    /// notice reopens the popover on that harness.
+    pub(super) refused: Option<(ResourceId, ModelRefusal)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -219,13 +245,34 @@ impl EvalsView {
             picker_open: false,
             setup: None,
             check_after_setup: None,
+            probed: Rc::from(Vec::new()),
+            probe_task: None,
+            run_popover: None,
+            run_popover_focus: cx.focus_handle(),
+            refused: None,
             _subscriptions: vec![session],
         };
         if let Some(handle) = request_handle {
             view.attach_runs(&handle, cx);
             view.request_handle = Some(handle);
         }
+        view.probe_harnesses(cx);
         view
+    }
+
+    /// Probes the harnesses evals run in, then reads the overview again against their
+    /// versions. A probe starts each harness's version command, off the foreground.
+    fn probe_harnesses(&mut self, cx: &mut Context<Self>) {
+        let probe = EvalHarnesses::probe(cx);
+        self.probe_task = Some(cx.spawn(async move |this, cx| {
+            let probed = probe.await;
+            let _ = this.update(cx, |view, cx| {
+                view.probed = Rc::from(probed);
+                if view.overview.is_some() {
+                    view.refresh(cx);
+                }
+            });
+        }));
     }
 
     /// Follows the Library's runs: progress re-renders, and a finished run says how it ended
@@ -283,13 +330,15 @@ impl EvalsView {
             return;
         };
         self.generation = self.generation.wrapping_add(1);
-        self.setup_models = preference_writer::current_eval_setup(cx)
-            .0
+        let setup = preference_writer::current_eval_setup(cx).0;
+        self.setup_models = setup
+            .as_ref()
             .map(|setup| setup.models().clone())
             .unwrap_or_default();
+        let context = runtime::evals::run_context(setup.as_ref(), &self.probed);
         let generation = self.generation;
         let now_ms = crate::features::relative_time::now_ms(cx);
-        let read = handle.read_eval_overview(self.baselines.clone(), cx);
+        let read = handle.read_eval_overview(self.baselines.clone(), context, cx);
         self.read_task = Some(cx.spawn(async move |this, cx| {
             let result = read.await;
             let _ = this.update(cx, |view, cx| view.receive(generation, now_ms, result, cx));
@@ -358,10 +407,11 @@ impl EvalsView {
     }
 
     /// Derives the page from the shown overview and the selection; a selection no longer
-    /// listed moves to the first row.
+    /// listed moves to the first row. An open Run popover follows the new read.
     fn derive_page(&mut self) {
         let Some(overview) = &self.overview else {
             self.page = None;
+            self.run_popover = None;
             return;
         };
         let page = evals_page(
@@ -372,15 +422,43 @@ impl EvalsView {
         );
         self.selected = page.selected().cloned();
         self.page = Some(Rc::new(page));
+        if let Some(open) = self.run_popover.take() {
+            self.run_popover = self
+                .popover_model(&open.resource_id, &open.choices)
+                .map(|model| OpenRunPopover {
+                    model: Rc::new(model),
+                    ..open
+                });
+        }
     }
 
-    fn selected_card(&self) -> Option<&EvalSkillCard> {
-        let selected = self.selected.as_ref()?;
+    fn card(&self, resource_id: &ResourceId) -> Option<&EvalSkillCard> {
         self.overview
             .as_deref()?
             .skills
             .iter()
-            .find(|card| &card.resource_id == selected)
+            .find(|card| &card.resource_id == resource_id)
+    }
+
+    /// The Run popover for `choices` on `resource_id`'s card, as of the shown overview.
+    fn popover_model(&self, resource_id: &ResourceId, choices: &RunChoices) -> Option<RunPopover> {
+        let overview = self.overview.as_deref()?;
+        Some(run_popover(
+            self.card(resource_id)?,
+            choices,
+            &self.setup_models,
+            &self.probed,
+            &overview.trial_stats,
+        ))
+    }
+
+    fn selected_card(&self) -> Option<&EvalSkillCard> {
+        self.card(self.selected.as_ref()?)
+    }
+
+    /// The skill the inspector shows.
+    pub(super) fn selected_resource(&self) -> Option<&ResourceId> {
+        self.selected.as_ref()
     }
 
     pub(super) fn select(&mut self, resource_id: ResourceId, cx: &mut Context<Self>) {
@@ -431,15 +509,123 @@ impl EvalsView {
                 .is_some_and(|inspector| inspector.runnable)
     }
 
-    /// Runs the selected skill's tests: its head against the version before, in every harness
-    /// that can run them, with the no-skill arm the first time.
+    /// Run eval and ⌘R: opens the Run popover on the selected skill. It never starts a run
+    /// alone.
     pub(crate) fn run_selected(&mut self, cx: &mut Context<Self>) {
         if !self.can_run(cx) {
             return;
         }
+        let Some(card) = self.selected_card() else {
+            return;
+        };
+        let choices = RunChoices::opening(card, &Self::harnesses(cx));
+        self.open_run_popover(choices, cx);
+    }
+
+    /// Finish run: the Run popover, set to the trials the selected skill's stopped run is
+    /// missing.
+    pub(super) fn finish_selected_run(&mut self, cx: &mut Context<Self>) {
+        if !self.can_run(cx) {
+            return;
+        }
+        let Some(choices) = self
+            .selected_card()
+            .and_then(|card| RunChoices::finishing(card, &Self::harnesses(cx)))
+        else {
+            return;
+        };
+        self.open_run_popover(choices, cx);
+    }
+
+    /// Change model beside a refused model: the popover again, that harness ticked so its
+    /// model menu shows.
+    pub(super) fn change_model(&mut self, cx: &mut Context<Self>) {
+        let Some((resource_id, refusal)) = self.refused.clone() else {
+            return;
+        };
+        if self.selected.as_ref() != Some(&resource_id) || !self.can_run(cx) {
+            return;
+        }
+        let Some(card) = self.selected_card() else {
+            return;
+        };
+        let mut choices = RunChoices::opening(card, &Self::harnesses(cx));
+        choices.tick(refusal.harness);
+        self.open_run_popover(choices, cx);
+    }
+
+    fn open_run_popover(&mut self, choices: RunChoices, cx: &mut Context<Self>) {
+        let Some(resource_id) = self.selected.clone() else {
+            return;
+        };
+        let Some(model) = self.popover_model(&resource_id, &choices) else {
+            return;
+        };
+        self.run_popover = Some(OpenRunPopover {
+            resource_id,
+            choices,
+            model: Rc::new(model),
+        });
+        cx.notify();
+    }
+
+    /// The person changed a choice in the open popover: its estimate follows at once.
+    pub(super) fn change_run_choices(
+        &mut self,
+        change: impl FnOnce(&mut RunChoices),
+        cx: &mut Context<Self>,
+    ) {
+        let Some(open) = &mut self.run_popover else {
+            return;
+        };
+        change(&mut open.choices);
+        let (resource_id, choices) = (open.resource_id.clone(), open.choices.clone());
+        if let Some(model) = self.popover_model(&resource_id, &choices)
+            && let Some(open) = &mut self.run_popover
+        {
+            open.model = Rc::new(model);
+        }
+        cx.notify();
+    }
+
+    /// Cancel, Esc, or a click outside: the popover closes and nothing starts.
+    pub(super) fn close_run_popover(&mut self, cx: &mut Context<Self>) {
+        if self.run_popover.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// The popover's primary button (and Return): Run N trials, or Done when up to date.
+    pub(super) fn confirm_run_popover(&mut self, cx: &mut Context<Self>) {
+        let Some(open) = &self.run_popover else {
+            return;
+        };
+        match &open.model.action {
+            PopoverAction::UpToDate { .. } => self.close_run_popover(cx),
+            PopoverAction::Run { enabled: false, .. } => {}
+            PopoverAction::Run { enabled: true, .. } => self.start_from_popover(cx),
+        }
+    }
+
+    /// Run again · N trials: every trial runs, stored results or not.
+    pub(super) fn run_again(&mut self, cx: &mut Context<Self>) {
+        if let Some(open) = &mut self.run_popover {
+            open.choices.stored = engine::eval_checks::StoredResults::RunAgain;
+        }
+        self.start_from_popover(cx);
+    }
+
+    fn start_from_popover(&mut self, cx: &mut Context<Self>) {
+        let Some(open) = self.run_popover.take() else {
+            return;
+        };
+        cx.notify();
+        if !self.can_run(cx) || self.selected.as_ref() != Some(&open.resource_id) {
+            return;
+        }
         let (Some(start), Some((runs, _))) = (
-            self.selected_card()
-                .and_then(|card| manual_run(card, &Self::harnesses(cx))),
+            self.card(&open.resource_id)
+                .and_then(|card| open.choices.start(card)),
             &self.runs,
         ) else {
             return;
@@ -447,37 +633,29 @@ impl EvalsView {
         let runs = runs.clone();
         if runs.update(cx, |runs, cx| runs.start(start, cx)) {
             self.notice = None;
-            cx.notify();
+            self.refused = None;
         }
     }
 
-    /// Finish run: runs only the trials the selected skill's stopped run is missing.
-    pub(super) fn finish_selected_run(&mut self, cx: &mut Context<Self>) {
-        if !self.can_run(cx) {
-            return;
-        }
-        let (Some(start), Some((runs, _))) =
-            (self.selected_card().and_then(finish_run), &self.runs)
-        else {
-            return;
-        };
-        let runs = runs.clone();
-        if runs.update(cx, |runs, cx| runs.start(start, cx)) {
-            self.notice = None;
-            cx.notify();
-        }
-    }
-
-    /// A run ended: say how, and read the overview again.
+    /// A run ended: say how, read the overview again, and probe the harnesses again (an
+    /// update installed meanwhile makes results stale).
     fn finished(
         &mut self,
         resource_id: ResourceId,
         finished: &Result<EvalRunFinished, EvalRunFailure>,
         cx: &mut Context<Self>,
     ) {
+        self.refused = match finished {
+            Err(EvalRunFailure {
+                kind: EvalRunFailureKind::ModelRefused(refusal),
+                ..
+            }) => Some((resource_id.clone(), refusal.clone())),
+            _ => None,
+        };
         self.notify_finished = Some(resource_id);
         self.notice = finish_notice(finished).map(Into::into);
         self.refresh(cx);
+        self.probe_harnesses(cx);
     }
 
     /// What the sheet for `resource_id` builds on: its name and head, from the shown overview.
@@ -514,9 +692,10 @@ impl EvalsView {
             return;
         }
         let handle = self.request_handle.clone();
-        let setup = cx.new(|cx| EvalSetupView::new(handle, cx));
+        let setup = cx.new(|cx| EvalSetupView::new(handle, super::eval_setup::SetupMode::Gate, cx));
         let saved = cx.subscribe(&setup, |view, _, event, cx| match event {
             EvalSetupEvent::Saved => view.setup_saved(cx),
+            EvalSetupEvent::Changed => {}
         });
         self.setup = Some((setup, saved));
     }
@@ -556,7 +735,12 @@ impl EvalsView {
         let title: SharedString = sheet_title(&target.name).into();
         let library = self.library.clone();
         let handle = self.request_handle.clone();
-        let sheet = cx.new(|cx| EvalSheet::new(target, library, handle, window, cx));
+        let stats = self
+            .overview
+            .as_deref()
+            .map(|overview| overview.trial_stats.clone())
+            .unwrap_or_default();
+        let sheet = cx.new(|cx| EvalSheet::new(target, library, handle, stats, window, cx));
         let subscription =
             cx.subscribe_in(&sheet, window, |view, _, event, window, cx| match event {
                 EvalSheetEvent::Saved {

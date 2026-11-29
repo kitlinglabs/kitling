@@ -15,7 +15,7 @@ use domain::identifiers::RevisionId;
 use domain::resource::Resource;
 use engine::canonical_bundle::CanonicalBundle;
 use engine::eval_ending::{ChildEnding, classify, decided};
-use engine::eval_trial::{TrialEvent, TrialObservation, WorkspaceFile, grade};
+use engine::eval_trial::{TrialEvent, TrialObservation, WorkspaceFile, awaits_judge, grade};
 use harnesses::spec::{HeadlessAuth, HeadlessTransport, PromptPlacement};
 use harnesses::trial::delivery::TrialDelivery;
 use harnesses::trial::{Env, Next};
@@ -29,6 +29,10 @@ use super::stand_ins;
 
 /// The most transcript kept from one trial.
 pub(crate) const MAX_TRIAL_TRANSCRIPT_BYTES: usize = 1024 * 1024;
+/// The most turns a trigger trial takes, for a harness with a turn cap (`turn_args`): the skill
+/// loads within the first, or the answer is "didn't load". Not measured yet (docs/evals-plan.md,
+/// Phase 0's early-stop question); 2 leaves room for one tool round before the skill call.
+const TRIGGER_MAX_TURNS: &str = "2";
 /// The most workspace files read for grading, and the largest one.
 const MAX_WORKSPACE_FILES: usize = 200;
 const MAX_WORKSPACE_FILE_BYTES: u64 = 256 * 1024;
@@ -222,14 +226,30 @@ fn run_in(
         });
     let arm = request.arm.arm();
     let ending = child_ending(&finished, request.timeout);
-    let login_errors = &request.setup.spec.login_errors;
-    let outcome =
-        if let Some(outcome) = classify(ending, &finished.stderr, &observation, login_errors) {
-            outcome
-        } else {
+    let spec = &request.setup.spec;
+    let phrases = engine::eval_ending::ErrorPhrases {
+        login: &spec.login_errors,
+        unknown_model: &spec.model_errors,
+    };
+    let outcome = if let Some(outcome) = classify(
+        &request.case.kind,
+        ending,
+        &finished.stderr,
+        &observation,
+        phrases,
+    ) {
+        outcome
+    } else {
+        // Judge last: the other graders decide first, and a judge runs only when every one of
+        // them passed. A trial that already failed is never judged and costs no judge call.
+        let graded = grade(request.case, &arm, &observation);
+        if awaits_judge(&graded) {
             observation.judgements = judgements(request, &observation, cancel);
             grade(request.case, &arm, &observation)
-        };
+        } else {
+            graded
+        }
+    };
     Ok(TrialRun {
         outcome,
         metrics,
@@ -546,6 +566,11 @@ pub(super) fn harness_arguments(
         "plugin" => plugin_text.as_deref(),
         "skill" => skill_text.as_deref(),
         "budget_usd" => request.budget_usd,
+        "max_turns" => request
+            .case
+            .trigger()
+            .is_some()
+            .then_some(TRIGGER_MAX_TURNS),
         _ => None,
     })
 }
