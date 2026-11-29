@@ -23,24 +23,27 @@ pub enum ChildEnding {
 }
 
 /// A harness's own phrases for failures that say nothing about the skill, lowercase: a missing
-/// login (its spec's `[headless] login_errors`) and a model it doesn't know
-/// (`[headless] model_errors`).
+/// login (its spec's `[headless] login_errors`), a model it doesn't know
+/// (`[headless] model_errors`), and a usage or rate limit (`[headless] limit_errors`).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ErrorPhrases<'a> {
     pub login: &'a [String],
     pub unknown_model: &'a [String],
+    pub limit: &'a [String],
 }
 
 /// The infrastructure failure a finished child shows, if any; `None` means grade it.
 ///
 /// The harness's error `phrases` are looked for in its error and its stderr only when the turn
 /// didn't end normally, so a normal turn that merely printed one is graded. A model the harness
-/// doesn't know is [`InfrastructureReason::UnknownModel`], with what the harness said.
+/// doesn't know is [`InfrastructureReason::UnknownModel`], with what the harness said. A usage
+/// or rate limit ([`TrialEvent::LimitReached`], or a limit phrase) is
+/// [`InfrastructureReason::UsageLimit`], with the reset time the harness gave.
 ///
 /// A trigger trial (`kind`) whose harness started is graded however it ended (its turn cap,
 /// its timeout, or an exit mid-turn): it didn't load the skill in time, which is its answer.
-/// Not logged in, an unknown model, a crash before the harness started, and cancelling stay
-/// infrastructure.
+/// Not logged in, a usage limit, an unknown model, a crash before the harness started, and
+/// cancelling stay infrastructure.
 #[must_use]
 pub fn classify(
     kind: &CaseKind,
@@ -79,6 +82,20 @@ pub fn classify(
                 .find(|line| !line.trim().is_empty())
                 .map_or_else(String::new, |line| domain::trust::remote_text(line.trim()));
             return infrastructure(InfrastructureReason::UnknownModel { message });
+        }
+        let resets_at_ms = observation.events.iter().find_map(|event| match event {
+            TrialEvent::LimitReached { resets_at_ms } => Some(*resets_at_ms),
+            _ => None,
+        });
+        if resets_at_ms.is_some()
+            || phrases
+                .limit
+                .iter()
+                .any(|phrase| lower.contains(phrase.as_str()))
+        {
+            return infrastructure(InfrastructureReason::UsageLimit {
+                resets_at_ms: resets_at_ms.flatten(),
+            });
         }
     }
     let started = observation
@@ -133,7 +150,7 @@ mod tests {
     fn phrases(login: &[String]) -> ErrorPhrases<'_> {
         ErrorPhrases {
             login,
-            unknown_model: &[],
+            ..ErrorPhrases::default()
         }
     }
 
@@ -417,6 +434,7 @@ mod tests {
         let phrases = ErrorPhrases {
             login: &login,
             unknown_model: &unknown_model,
+            limit: &[],
         };
         let refused = observe(vec![error(said), TrialEvent::TurnEnded]);
         assert_eq!(
@@ -450,6 +468,68 @@ mod tests {
             ),
             None
         );
+    }
+
+    /// Claude Code's refused turn (its 2.1.332 binary): "You've hit your 5-hour limit · resets
+    /// 3pm" with a `rate_limit_event` carrying the reset; Codex's "try again at" text.
+    #[test]
+    fn a_usage_limit_is_infrastructure_with_its_reset_when_the_harness_gave_one() {
+        let limit = vec!["you've hit your".to_owned()];
+        let phrases = ErrorPhrases {
+            limit: &limit,
+            ..ErrorPhrases::default()
+        };
+        let said = "You've hit your 5-hour limit \u{b7} resets 3pm";
+        let ended = ChildEnding::Exited { exit_code: Some(1) };
+        let limited = |resets_at_ms| {
+            Some(TrialOutcome::Infrastructure {
+                reason: InfrastructureReason::UsageLimit { resets_at_ms },
+            })
+        };
+        let cases: [(Vec<TrialEvent>, Option<TrialOutcome>); 5] = [
+            (
+                vec![
+                    TrialEvent::LimitReached {
+                        resets_at_ms: Some(1_800_000_000_000),
+                    },
+                    error(said),
+                    TrialEvent::TurnEnded,
+                ],
+                limited(Some(1_800_000_000_000)),
+            ),
+            // The phrase alone: no reset known.
+            (vec![error(said), TrialEvent::TurnEnded], limited(None)),
+            // The event alone, with no reset in it.
+            (
+                vec![
+                    TrialEvent::LimitReached { resets_at_ms: None },
+                    error("refused"),
+                ],
+                limited(None),
+            ),
+            // A turn that ended normally is graded: the limit didn't refuse it.
+            (
+                vec![
+                    TrialEvent::LimitReached {
+                        resets_at_ms: Some(1),
+                    },
+                    TrialEvent::AssistantText {
+                        text: said.to_owned(),
+                    },
+                    TrialEvent::TurnEnded,
+                ],
+                None,
+            ),
+            (vec![error("something else broke")], None),
+        ];
+        for (events, expected) in cases {
+            let observation = observe(events.clone());
+            assert_eq!(
+                classify(&task(), ended, "", &observation, phrases),
+                expected,
+                "{events:?}"
+            );
+        }
     }
 
     #[test]

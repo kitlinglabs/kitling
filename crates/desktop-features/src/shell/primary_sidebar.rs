@@ -8,7 +8,11 @@ use crate::features::sidebar::{
     EVALS_ICON_PATH, PROMPTS_ICON_PATH, USAGE_ICON_PATH, sidebar_divided_section, sidebar_frame,
     sidebar_labeled_section, sidebar_section,
 };
+use crate::routes::evals::run_strip::{SidebarRun, sidebar_run};
 use crate::routes::library::library_route::LibraryRoute;
+use crate::routes::library::library_session_controller::{
+    LibrarySessionController, LibrarySessionEvent,
+};
 use crate::routes::settings::account_view::account_needs_attention;
 use crate::shell::project_menu::{project_attention, workspace_path_label};
 use crate::shell::shell_state::ShellState;
@@ -18,7 +22,9 @@ use crate::{
     actions::ShowUsage,
 };
 use desktop_app::account_session::AccountRuntime;
+use desktop_app::eval_runs::EvalRuns;
 use desktop_app::navigation::Route;
+use desktop_app::supervisor::LibraryRequestHandle;
 use desktop_app::workspace_selection::WorkspaceSelection;
 use desktop_ui::primitives::button::icon_button;
 use desktop_ui::tokens::SIDEBAR_MEASUREMENTS;
@@ -74,6 +80,8 @@ pub(crate) struct PrimarySidebarView {
     workspace: WorkspaceSelection,
     projects: Vec<SidebarProject>,
     suggestions: Vec<SidebarSuggestion>,
+    /// The open Library's eval runs, for the Evals item's spinner and time left (E8).
+    eval_runs: Option<(Entity<EvalRuns>, Subscription)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -83,6 +91,7 @@ impl PrimarySidebarView {
     pub(crate) fn new(
         shell_state: Entity<ShellState>,
         library_route: &Entity<LibraryRoute>,
+        library: &Entity<LibrarySessionController>,
         account_runtime: Entity<AccountRuntime>,
         updater: Entity<Updater>,
         cx: &mut Context<Self>,
@@ -113,6 +122,14 @@ impl PrimarySidebarView {
                     cx.notify();
                 }
             }),
+            cx.subscribe(library, |this, _, event, cx| match event {
+                LibrarySessionEvent::Attached(handle) => this.follow_eval_runs(handle, cx),
+                LibrarySessionEvent::Detached => {
+                    this.eval_runs = None;
+                    cx.notify();
+                }
+                _ => {}
+            }),
         ];
         let mut this = Self {
             shell_state,
@@ -121,10 +138,23 @@ impl PrimarySidebarView {
             workspace: WorkspaceSelection::default(),
             projects: Vec::new(),
             suggestions: Vec::new(),
+            eval_runs: None,
             _subscriptions: subscriptions,
         };
         this.read_library_facts(library_route.read(cx));
+        if let Some(handle) = library.read(cx).request_handle() {
+            this.follow_eval_runs(&handle, cx);
+        }
         this
+    }
+
+    /// Follows the Library's eval runs: a run starting, moving on or ending redraws the Evals
+    /// item.
+    fn follow_eval_runs(&mut self, handle: &LibraryRequestHandle, cx: &mut Context<Self>) {
+        let runs = EvalRuns::for_library(handle, cx);
+        let observed = cx.observe(&runs, |_, _, cx| cx.notify());
+        self.eval_runs = Some((runs, observed));
+        cx.notify();
     }
 
     /// Takes the Library facts the sidebar shows from `route`; returns whether any changed.
@@ -468,6 +498,45 @@ impl Render for PrimarySidebarView {
             ShowEvals,
             root_focus.clone(),
         );
+        // Off the Evals page, a run going shows here: a spinner and its time left (E8). On the
+        // page its strip says so instead.
+        let running = (route != Route::Evals)
+            .then(|| {
+                let now_ms = crate::features::relative_time::now_ms(cx);
+                let (runs, _) = self.eval_runs.as_ref()?;
+                let run = runs.read(cx).current()?;
+                Some(sidebar_run(
+                    run,
+                    now_ms,
+                    crate::features::relative_time::zone(cx),
+                ))
+            })
+            .flatten();
+        let evals_item = match running {
+            Some(SidebarRun {
+                time,
+                label,
+                paused,
+            }) => evals_item.accessibility_label(label).suffix(move |_, cx| {
+                h_flex()
+                    .gap_1()
+                    .items_center()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(if paused {
+                        Icon::empty()
+                            .path(crate::features::sidebar::PAUSE_ICON_PATH)
+                            .xsmall()
+                            .into_any_element()
+                    } else {
+                        gpui_component::spinner::Spinner::new()
+                            .xsmall()
+                            .into_any_element()
+                    })
+                    .children(time.clone())
+            }),
+            None => evals_item,
+        };
 
         // Two icons, like a native app's sidebar footer: Settings, and Help with updates.
         let footer = h_flex()

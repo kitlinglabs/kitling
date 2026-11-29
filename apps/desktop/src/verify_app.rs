@@ -304,6 +304,36 @@ impl VerifyApp for KitlingVerify {
                 Err(error) => tracing::warn!(%error, "the seeded agent run found no skill"),
             }
         }
+        let seeded_run = match frame.scenario.seed {
+            Seed::EvalsRunning | Seed::EvalsPaused | Seed::EvalsQueued => {
+                Some(mount::SeededRunHarnesses::ClaudeCode)
+            }
+            Seed::EvalsRunningSeveralHarnesses => {
+                Some(mount::SeededRunHarnesses::ClaudeCodeAndCodex)
+            }
+            _ => None,
+        };
+        if let Some(harnesses) = seeded_run {
+            let seeded = storage::library_store::LibraryStore::open(frame.data_dir)
+                .map_err(HookError::from)
+                .and_then(|store| {
+                    let (resource_id, head) = fixture_skill(&store, "Commit Message")?;
+                    let state = match frame.scenario.seed {
+                        Seed::EvalsPaused => mount::SeededRunState::PausedOnLimit,
+                        Seed::EvalsQueued => mount::SeededRunState::Queuing {
+                            resource_id: fixture_skill(&store, "Code Review")?.0,
+                        },
+                        _ => mount::SeededRunState::Going,
+                    };
+                    Ok((resource_id, head, state))
+                });
+            match seeded {
+                Ok((resource_id, head, state)) => {
+                    mount::show_eval_run(&shell, resource_id, head, harnesses, state, cx);
+                }
+                Err(error) => tracing::warn!(%error, "the seeded run found no skill"),
+            }
+        }
         if frame.scenario.seed == Seed::ClaudeCodePlugins
             && frame.scenario.route == ScenarioRoute::Settings
         {
@@ -378,6 +408,9 @@ fn seed_data_dir(
     }
     if frame.scenario.seed == Seed::AgentEvals {
         seed_agent_evals(frame.data_dir)?;
+    }
+    if frame.scenario.seed == Seed::EvalsQuickCheck {
+        seed_quick_check(frame.data_dir)?;
     }
     if frame.scenario.seed == Seed::ApprovalLink(ApprovalLinkSeed::WaitingTools) {
         seed_waiting_tools(frame.data_dir)?;
@@ -472,6 +505,11 @@ fn plan(
         | Seed::UnreadableEvals
         | Seed::AgentEvals
         | Seed::AgentEvalRunning
+        | Seed::EvalsRunning
+        | Seed::EvalsRunningSeveralHarnesses
+        | Seed::EvalsPaused
+        | Seed::EvalsQueued
+        | Seed::EvalsQuickCheck
         | Seed::PicksFollowed
         | Seed::ApprovalLink(_)
         | Seed::LibraryFile(_)
@@ -771,6 +809,140 @@ fn install_release_notes(
             project_id: None,
         },
     )?;
+    Ok(())
+}
+
+/// What `Seed::EvalsQuickCheck` describes: Test Plan's first eval, saved as a new version, and
+/// its quick check on Claude Code 2.1.330 and haiku, one trial per case, which took 9 minutes.
+fn seed_quick_check(library: &Path) -> Result<(), HookError> {
+    use domain::eval_result::{Arm, GraderFailure, TrialMetrics, TrialOutcome};
+    use engine::eval_records::{EvalArmRecord, EvalRunRecord, EvalTrialRecord, Transcript};
+    /// (case, prompt, grader, passes).
+    const CASES: [(&str, &str, &str, bool); 4] = [
+        (
+            "loads-for-a-release-checklist",
+            "Write a test plan for the release checklist in RELEASE.md.",
+            "---\ntype: skill_loaded\nexpect: should-load\n---\n",
+            true,
+        ),
+        (
+            "loads-for-acceptance-criteria",
+            "What should we check before shipping the new login flow?",
+            "---\ntype: skill_loaded\nexpect: should-load\n---\n",
+            false,
+        ),
+        (
+            "ignores-a-css-question",
+            "Why does my flexbox column overflow its container?",
+            "---\ntype: skill_loaded\nexpect: should-not-load\n---\n",
+            true,
+        ),
+        (
+            "plans-the-login-flow",
+            "Plan the tests for the login flow described in docs/login.md.",
+            "---\ntype: llm\ncriteria: The plan covers a failed login and a locked account.\n---\n",
+            true,
+        ),
+    ];
+    let store = storage::library_store::LibraryStore::open(library)?;
+    let skill = store
+        .eval_skills_including_untested()?
+        .into_iter()
+        .find(|skill| skill.name == "Test Plan")
+        .ok_or("the fixture has no Test Plan skill")?;
+    let head = skill
+        .head()
+        .ok_or("Test Plan has no version")?
+        .revision_id
+        .clone();
+    drop(store);
+    let files: Vec<(String, Vec<u8>)> = CASES
+        .iter()
+        .flat_map(|(case, prompt, grader, _)| {
+            [
+                (
+                    format!("evals/{case}/prompt.md"),
+                    prompt.as_bytes().to_vec(),
+                ),
+                (
+                    format!("evals/{case}/graders/01.md"),
+                    grader.as_bytes().to_vec(),
+                ),
+            ]
+        })
+        .collect();
+    storage::authoring::ResourceAuthoring::default().save_eval_suite(
+        library,
+        &skill.resource_id,
+        &files,
+        &head,
+        domain::revision::RevisionOrigin::EditedInKitling,
+    )?;
+    let mut store = storage::library_store::LibraryStore::open(library)?;
+    let head = store
+        .resource_head(&skill.resource_id)?
+        .ok_or("Test Plan has no head")?
+        .revision_id;
+    let loaded = runtime::evals::loaded_head(store.eval_revision(&skill.resource_id, &head)?)?;
+    let suite = loaded.suite.ok_or("Test Plan's eval doesn't read")?;
+    let delivered = loaded.delivered.ok_or("Test Plan delivers nothing")?;
+    let trials = suite
+        .cases()
+        .iter()
+        .map(|case| {
+            let passes = CASES
+                .iter()
+                .any(|(id, _, _, passes)| *id == case.id.as_str() && *passes);
+            EvalTrialRecord {
+                case_id: case.id.clone(),
+                kind: domain::eval_suite::TrialKind::of(case),
+                trial_no: 1,
+                outcome: if passes {
+                    TrialOutcome::Pass
+                } else {
+                    TrialOutcome::Fail {
+                        failed: vec![GraderFailure {
+                            check: "the skill loaded".to_owned(),
+                            observed: "it didn't load the skill".to_owned(),
+                        }],
+                    }
+                },
+                metrics: TrialMetrics {
+                    input_tokens: Some(30_000),
+                    output_tokens: Some(2_500),
+                    commands: 0,
+                    duration_ms: 135_000,
+                },
+                transcript: Transcript::NotKept,
+                steps: Vec::new(),
+                case_digest: case.digest(),
+                model: Some("haiku".to_owned()),
+                judge_model: None,
+            }
+        })
+        .collect();
+    let now = desktop_features::features::relative_time::VERIFY_NOW_MS;
+    let run = EvalRunRecord {
+        run_id: domain::eval_run::EvalRunId::try_new("seeded-quick-check")?,
+        resource_id: skill.resource_id.clone(),
+        started_at_ms: now - 10 * 60_000,
+        finished_at_ms: now - 60_000,
+        trigger: domain::eval_run::EvalTrigger::Manual,
+        started_by: None,
+        status: domain::eval_run::EvalRunStatus::Done,
+        arms: vec![EvalArmRecord {
+            arm: Arm::Revision(head),
+            harness: domain::harness::HarnessId::ClaudeCode,
+            model: "haiku".to_owned(),
+            asked_model: Some("haiku".to_owned()),
+            harness_version: "2.1.330".to_owned(),
+            suite_digest: suite.digest().clone(),
+            delivered_digest: delivered,
+            trials,
+        }],
+        reused: Vec::new(),
+    };
+    record_run(&mut store, &run)?;
     Ok(())
 }
 

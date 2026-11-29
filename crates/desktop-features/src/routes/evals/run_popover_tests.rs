@@ -21,7 +21,7 @@ use gpui::SharedString;
 use super::evals_presenters::tests::{card, case, setup, summary};
 use super::evals_presenters::{FooterLine, estimate};
 use super::run_popover::{
-    CaseChoice, Depth, PopoverAction, RunChoices, model_refused, run_popover, stale,
+    CaseChoice, Depth, PopoverAction, QueueAhead, RunChoices, model_refused, run_popover, stale,
 };
 
 const VERSION: &str = "2.1.330";
@@ -151,11 +151,18 @@ fn the_popover_reads_its_rows_and_runs_what_they_say() {
         (HarnessId::ClaudeCode, "sonnet"),
         (HarnessId::Codex, "gpt-5"),
     ]);
-    let offered: Vec<HarnessId> = models.keys().copied().collect();
+    let offered: Vec<HarnessId> = models.harnesses();
     let mut tested = card(summary(Some(86), None, Vec::new()), true);
     tested.models.pin(HarnessId::ClaudeCode, "sonnet");
     let choices = RunChoices::opening(&tested, &offered);
-    let popover = run_popover(&tested, &choices, &models, &[], &TrialStats::default());
+    let popover = run_popover(
+        &tested,
+        &choices,
+        &models,
+        &[],
+        &TrialStats::default(),
+        None,
+    );
     assert_eq!(popover.title.as_ref(), "Run eval on v6");
     assert_eq!(
         popover
@@ -217,7 +224,14 @@ fn the_popover_reads_its_rows_and_runs_what_they_say() {
     let mut choices = RunChoices::opening(&tested, &offered);
     choices.depth = Depth::QuickCheck;
     choices.cases = CaseChoice::Failed;
-    let popover = run_popover(&tested, &choices, &models, &[], &TrialStats::default());
+    let popover = run_popover(
+        &tested,
+        &choices,
+        &models,
+        &[],
+        &TrialStats::default(),
+        None,
+    );
     assert_eq!(
         popover
             .cases
@@ -247,7 +261,14 @@ fn the_popover_reads_its_rows_and_runs_what_they_say() {
     for choice in &mut choices.harnesses {
         choice.ticked = false;
     }
-    let popover = run_popover(&tested, &choices, &models, &[], &TrialStats::default());
+    let popover = run_popover(
+        &tested,
+        &choices,
+        &models,
+        &[],
+        &TrialStats::default(),
+        None,
+    );
     assert_eq!(
         popover.action,
         PopoverAction::Run {
@@ -283,7 +304,7 @@ fn another_model_runs_once_and_says_so() {
     };
     let mut choices = RunChoices::opening(&tested, &[HarnessId::ClaudeCode]);
     choices.harnesses[0].model = Some("opus".to_owned());
-    let popover = run_popover(&tested, &choices, &models, &[], &stats);
+    let popover = run_popover(&tested, &choices, &models, &[], &stats, None);
     assert_eq!(
         strings(&popover.notes),
         [
@@ -317,7 +338,14 @@ fn nothing_to_run_is_up_to_date_with_run_again() {
     let tested = stored_card(&cases, 2, "haiku", "haiku");
     let choices = RunChoices::opening(&tested, &[HarnessId::ClaudeCode]);
     assert_eq!(choices.depth, Depth::Standard);
-    let popover = run_popover(&tested, &choices, &models, &[], &TrialStats::default());
+    let popover = run_popover(
+        &tested,
+        &choices,
+        &models,
+        &[],
+        &TrialStats::default(),
+        None,
+    );
     assert_eq!(
         popover.action,
         PopoverAction::UpToDate {
@@ -341,7 +369,7 @@ fn nothing_to_run_is_up_to_date_with_run_again() {
     // On opus nothing stored is on the card: every trial runs.
     let mut opus = RunChoices::opening(&tested, &[HarnessId::ClaudeCode]);
     opus.harnesses[0].model = Some("opus".to_owned());
-    let popover = run_popover(&tested, &opus, &models, &[], &TrialStats::default());
+    let popover = run_popover(&tested, &opus, &models, &[], &TrialStats::default(), None);
     assert_eq!(
         popover.action,
         PopoverAction::Run {
@@ -369,7 +397,14 @@ fn a_changed_judge_reruns_its_tasks_and_says_so() {
     tested.history.clear();
     let choices = RunChoices::opening(&tested, &[HarnessId::ClaudeCode]);
     assert_eq!(choices.depth, Depth::QuickCheck);
-    let popover = run_popover(&tested, &choices, &models, &[], &TrialStats::default());
+    let popover = run_popover(
+        &tested,
+        &choices,
+        &models,
+        &[],
+        &TrialStats::default(),
+        None,
+    );
     assert_eq!(
         strings(&popover.notes),
         ["1 task runs again: the judging model changed since the last run."]
@@ -393,15 +428,22 @@ fn a_long_run_names_the_quicker_option() {
     ]);
     let mut tested = card(summary(Some(86), None, Vec::new()), true);
     tested.cases = super::evals_presenters::tests::tasks(8);
-    let choices = RunChoices::opening(&tested, &models.keys().copied().collect::<Vec<_>>());
-    let popover = run_popover(&tested, &choices, &models, &[], &TrialStats::default());
+    let choices = RunChoices::opening(&tested, &models.harnesses());
+    let popover = run_popover(
+        &tested,
+        &choices,
+        &models,
+        &[],
+        &TrialStats::default(),
+        None,
+    );
     assert_eq!(
         popover.estimate.as_deref(),
-        Some("About 3 h 15 min–4 h 45 min · about 2.9M–4.3M tokens")
+        Some("About 1 h 30 min–2 h 30 min · about 2.9M–4.3M tokens")
     );
     assert_eq!(
         popover.details[0].as_ref(),
-        "Standard in Claude Code and Codex. A quick check takes about 30–50 min."
+        "Standard in Claude Code and Codex. A quick check takes about 15–25 min."
     );
 }
 
@@ -413,7 +455,14 @@ fn finish_run_opens_on_the_missing_trials() {
         super::evals_presenters::tests::stopped(domain::eval_run::EvalRunStatus::Cancelled);
     let choices = RunChoices::finishing(&stopped, &[HarnessId::ClaudeCode])
         .unwrap_or_else(|| panic!("a stopped run"));
-    let popover = run_popover(&stopped, &choices, &models, &[], &TrialStats::default());
+    let popover = run_popover(
+        &stopped,
+        &choices,
+        &models,
+        &[],
+        &TrialStats::default(),
+        None,
+    );
     assert_eq!(
         popover.finishing.as_deref(),
         Some("The 6 trials the stopped run is missing.")
@@ -496,5 +545,41 @@ fn a_refused_model_is_named() {
             model: "sonet".to_owned(),
         }),
         "Claude Code doesn't know the model “sonet”."
+    );
+}
+
+/// While another run goes, the popover queues its run and says when it starts (E5).
+#[test]
+fn a_run_asked_for_while_another_goes_queues() {
+    let models = setup(&[
+        (HarnessId::ClaudeCode, "sonnet"),
+        (HarnessId::Codex, "gpt-5"),
+    ]);
+    let offered: Vec<HarnessId> = models.harnesses();
+    let mut tested = card(summary(Some(86), None, Vec::new()), true);
+    tested.models.pin(HarnessId::ClaudeCode, "sonnet");
+    let choices = RunChoices::opening(&tested, &offered);
+    let ahead = QueueAhead {
+        after: "api-design".to_owned(),
+        wait: Some(std::time::Duration::from_secs(6 * 60)),
+    };
+    let popover = run_popover(
+        &tested,
+        &choices,
+        &models,
+        &[],
+        &TrialStats::default(),
+        Some(&ahead),
+    );
+    assert_eq!(
+        popover.action,
+        PopoverAction::Run {
+            label: "Queue 12 trials".into(),
+            enabled: true
+        }
+    );
+    assert_eq!(
+        popover.details.first().map(AsRef::as_ref),
+        Some("Starts after api-design, in about 6 min.")
     );
 }

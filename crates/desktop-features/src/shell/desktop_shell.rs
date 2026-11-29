@@ -311,6 +311,7 @@ impl KitlingDesktop {
             PrimarySidebarView::new(
                 shell_state.clone(),
                 &library_route,
+                &library,
                 account_runtime,
                 settings_route.read(cx).updater(),
                 cx,

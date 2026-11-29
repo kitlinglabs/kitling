@@ -15,5 +15,6 @@ mod run_popover_render;
 #[cfg(test)]
 #[path = "run_popover_tests.rs"]
 mod run_popover_tests;
+pub(crate) mod run_strip;
 #[cfg(any(test, feature = "test-support", feature = "verify"))]
 pub(crate) mod verify_scenarios;

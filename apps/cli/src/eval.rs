@@ -134,9 +134,14 @@ pub fn run(arguments: &EvalArgs, json: bool) -> i32 {
             .join(", ")
     );
     let cancel = interrupt_flag();
-    let outcome = runtime::evals::run(&plan, &environment, &cancel, &mut |progress| {
-        print_progress(&progress);
-    });
+    // Nobody may be there to sign a harness back in: a sign-out keeps its trial instead.
+    let outcome = runtime::evals::run(
+        &plan,
+        &environment,
+        runtime::evals::waits::SignedOutRuns::KeepTrial,
+        &cancel,
+        &mut |progress| print_progress(&progress),
+    );
     eprintln!("\r\x1b[2K");
     let report = &outcome.report;
     let summary = plan.summary(report);
@@ -195,6 +200,26 @@ fn print_progress(progress: &EvalProgress<'_>) {
             if let TrialOutcome::Infrastructure { reason } = &record.outcome {
                 eprintln!("\r\x1b[2K{}: {reason}", record.case_id);
             }
+        }
+        // The next trial's count says how many are planned so far.
+        EvalProgress::Planned { .. } | EvalProgress::Resumed => {}
+        EvalProgress::Paused(pause) => eprintln!("\r\x1b[2K{}", pause_line(pause)),
+    }
+}
+
+/// What a pause says on stderr: why the run waits.
+fn pause_line(pause: &engine::eval_run::RunPause) -> String {
+    match pause {
+        engine::eval_run::RunPause::UsageLimit { harness, .. } => format!(
+            "Paused: {} hit its usage limit. The run goes on when it resets.",
+            harnesses::spec::display_name(*harness)
+        ),
+        engine::eval_run::RunPause::SignedOut { harness } => format!(
+            "Paused: {} is signed out. The run goes on once it is signed in again.",
+            harnesses::spec::display_name(*harness)
+        ),
+        engine::eval_run::RunPause::Budget { used } => {
+            format!("Paused: the run used its token budget ({used} tokens).")
         }
     }
 }
@@ -298,6 +323,7 @@ fn options(
             .map_or(RunDepth::Standard, RunDepth::Trials),
         timeout: Duration::from_secs(arguments.timeout),
         budget_usd: arguments.budget_usd.clone(),
+        parallelism: engine::eval_estimate::Parallelism::ONE_PER_HARNESS,
     })
 }
 

@@ -9,11 +9,12 @@ use domain::eval_run::{EvalRunId, EvalRunStatus, EvalTrigger};
 use domain::harness::HarnessId;
 use domain::identifiers::{ResourceId, RevisionId};
 use engine::eval_checks::{CheckResult, EvalRunStart, RunSubject};
-use engine::eval_estimate::CaseShape;
+use engine::eval_estimate::{CaseShape, TrialStats};
 use engine::eval_overview::{EvalOverview, RunTook, build_overview};
 use engine::eval_records::{CheckSwitch, EvalChecks, EvalSkill, EvalVersion};
 use engine::mutations::LibraryMutation;
 use gpui::{App, AppContext as _, Entity, Task, TestAppContext};
+use runtime::evals::waits::RunBudget;
 use runtime::evals::{EvalRunEvent, EvalRunFailure, EvalRunFinished};
 use runtime::outcomes::{LibraryMutationError, LibraryMutationUpdate};
 use runtime::preferences::eval_setup::{EvalModel, EvalSetup};
@@ -52,6 +53,8 @@ struct FakeLibrary {
     lane: RefCell<Option<Receiver<()>>>,
     /// The setup each start ran on.
     setups: RefCell<Vec<EvalSetup>>,
+    /// The token budget each start was given.
+    budgets: RefCell<Vec<RunBudget>>,
 }
 
 impl EvalLibrary for Rc<FakeLibrary> {
@@ -68,10 +71,12 @@ impl EvalLibrary for Rc<FakeLibrary> {
         &self,
         start: EvalRunStart,
         setup: EvalSetup,
+        budget: RunBudget,
         _: &App,
     ) -> Task<Result<StartedEvalRun, EvalRunFailure>> {
         self.started.borrow_mut().push(start);
         self.setups.borrow_mut().push(setup);
+        self.budgets.borrow_mut().push(budget);
         Task::ready(
             self.runs
                 .borrow_mut()
@@ -116,6 +121,7 @@ impl FakeLibrary {
         self.runs.borrow_mut().push_back(StartedEvalRun {
             run_id: run_id_of(run_id),
             skipped: Vec::new(),
+            first_pass: engine::eval_estimate::PlannedWork::default(),
             events: receiver,
             done: done_receiver,
         });
@@ -253,7 +259,11 @@ fn nothing_runs_until_evals_are_set_up(cx: &mut TestAppContext) {
         library.started.borrow().is_empty(),
         "a due check waits for setup"
     );
-    assert!(!runs.update(cx, |runs, cx| runs.start(update_check(), cx)));
+    assert!(!runs.update(cx, |runs, cx| runs.start(
+        update_check(),
+        TrialStats::default(),
+        cx
+    )));
     assert!(library.started.borrow().is_empty());
     assert_eq!(cx.update(|cx| EvalRuns::harnesses(cx)), []);
 
@@ -277,13 +287,11 @@ fn a_finished_before_update_check_submits_its_follow_up(cx: &mut TestAppContext)
     *library.overview.borrow_mut() = Some(overview(EvalChecks::default()));
     let (runs, events) = eval_runs(&library, cx);
     let ends = library.queue_run("run-1");
-    let started = runs.update(cx, |runs, cx| runs.start(update_check(), cx));
+    let started = runs.update(cx, |runs, cx| {
+        runs.start(update_check(), TrialStats::default(), cx)
+    });
     assert!(started);
     cx.run_until_parked();
-    assert!(
-        !runs.update(cx, |runs, cx| runs.start(update_check(), cx)),
-        "one run at a time"
-    );
 
     let finished = EvalRunFinished {
         status: EvalRunStatus::Done,
@@ -307,6 +315,7 @@ fn a_finished_before_update_check_submits_its_follow_up(cx: &mut TestAppContext)
     assert!(
         events.contains(&EvalRunsEvent::Finished {
             resource_id: resource(),
+            trigger: EvalTrigger::BeforeUpdate,
             result: Ok(finished),
         }),
         "{events:?}"
@@ -325,7 +334,11 @@ fn a_failed_follow_up_is_reported_not_applied(cx: &mut TestAppContext) {
     *library.follow_up_answer.borrow_mut() = Some(LibraryMutationUpdate::Error(refused.clone()));
     let (runs, events) = eval_runs(&library, cx);
     let ends = library.queue_run("run-1");
-    assert!(runs.update(cx, |runs, cx| runs.start(update_check(), cx)));
+    assert!(runs.update(cx, |runs, cx| runs.start(
+        update_check(),
+        TrialStats::default(),
+        cx
+    )));
     cx.run_until_parked();
 
     let finished = EvalRunFinished {
@@ -348,6 +361,93 @@ fn a_failed_follow_up_is_reported_not_applied(cx: &mut TestAppContext) {
         !events.contains(&EvalRunsEvent::FollowUpApplied),
         "{events:?}"
     );
+}
+
+/// The person's run counts its trials once across every pass, as they land, and says what is
+/// left from the trials that ended: a later pass adds to the count, never restarts it.
+#[gpui::test]
+fn a_running_run_counts_its_trials_once_and_says_what_is_left(cx: &mut TestAppContext) {
+    use domain::eval_result::TrialOutcome;
+    use domain::eval_suite::{CaseId, TrialKind};
+    use engine::eval_estimate::{PlannedGroup, PlannedWork, TimeLeft};
+    use engine::eval_run::RunPass;
+    use runtime::evals::{FinishedTrial, PlannedPass};
+
+    let library = Rc::new(FakeLibrary::default());
+    *library.overview.borrow_mut() = Some(overview(EvalChecks::default()));
+    let (runs, _) = eval_runs(&library, cx);
+    let ends = library.queue_run("run-1");
+    assert!(runs.update(cx, |runs, cx| runs.start(
+        update_check(),
+        TrialStats::default(),
+        cx
+    )));
+    cx.run_until_parked();
+    let left = |cx: &mut TestAppContext, now_ms| {
+        runs.read_with(cx, |runs, _| {
+            runs.current().and_then(|run| run.time_left(now_ms))
+        })
+    };
+    assert_eq!(
+        left(cx, 0),
+        None,
+        "nothing is left to say before the run starts"
+    );
+
+    let pass = |pass, trials| {
+        EvalRunEvent::Planned(PlannedPass {
+            pass,
+            cases: 1,
+            work: PlannedWork {
+                groups: vec![PlannedGroup {
+                    harness: HarnessId::ClaudeCode,
+                    model: Some("sonnet".to_owned()),
+                    kind: TrialKind::ShouldLoad,
+                    trials,
+                    judge_calls: 0,
+                }],
+                confirm_up_to: 0,
+            },
+        })
+    };
+    let ended = FinishedTrial {
+        arm: domain::eval_result::Arm::NoSkill,
+        harness: HarnessId::ClaudeCode,
+        case_id: CaseId::try_new("asks").unwrap_or_else(|error| panic!("{error:?}")),
+        trial_no: 1,
+        kind: TrialKind::ShouldLoad,
+        outcome: TrialOutcome::Pass,
+        tokens: Some(2_000),
+        duration_ms: 30_000,
+        steps: Vec::new(),
+    };
+    for event in [
+        EvalRunEvent::Begun { started_at_ms: 0 },
+        pass(RunPass::First, 2),
+        EvalRunEvent::TrialFinished(ended.clone()),
+        pass(RunPass::Confirm, 3),
+    ] {
+        let _ = ends.events.try_send(event);
+    }
+    cx.run_until_parked();
+    runs.read_with(cx, |runs, _| {
+        let live = runs
+            .current()
+            .and_then(|run| run.live.as_ref())
+            .unwrap_or_else(|| panic!("the person's run keeps its trials"));
+        assert_eq!(
+            (live.planned.trials(), live.finished.len(), live.pass),
+            (5, 1, Some((RunPass::Confirm, 1)))
+        );
+        assert_eq!(live.finished, [ended]);
+    });
+    // Measured only by the one 30 s trial, the 4 left take 120–180 s: about 150 s.
+    assert_eq!(
+        left(cx, 30_000),
+        Some(TimeLeft::About(std::time::Duration::from_secs(150)))
+    );
+    // The defaults put the five at 75–112.5 s; past 1.5 times that, no time is given.
+    assert_eq!(left(cx, 170_000), Some(TimeLeft::LongerThanUsual));
 }
 
 #[gpui::test]
@@ -401,7 +501,7 @@ fn stop_cancels_the_run_even_while_it_is_planned(cx: &mut TestAppContext) {
     let (runs, _) = eval_runs(&library, cx);
     let ends = library.queue_run("run-1");
     runs.update(cx, |runs, cx| {
-        assert!(runs.start(update_check(), cx));
+        assert!(runs.start(update_check(), TrialStats::default(), cx));
         // Stop before the plan answered.
         runs.stop(cx);
     });
@@ -430,11 +530,13 @@ fn agent_run(trial: Option<(usize, usize)>) -> RunningRun {
                     .unwrap_or_else(|error| panic!("{error:?}")),
             )
         }),
+        paused: None,
     }
 }
 
 /// An agent's run shows as the run in flight, follows its trials, stops on Stop, and when it
-/// ends observers read its results; no run of the person's starts while it holds the lane.
+/// ends observers read its results; a run of the person's asked for meanwhile queues behind it
+/// and goes once it ends.
 #[gpui::test]
 fn an_agents_run_shows_as_the_run_in_flight_and_stop_cancels_it(cx: &mut TestAppContext) {
     let library = Rc::new(FakeLibrary::default());
@@ -462,10 +564,17 @@ fn an_agents_run_shows_as_the_run_in_flight_and_stop_cancels_it(cx: &mut TestApp
             .map(|progress| (progress.number, progress.total)))),
         Some((2, 6))
     );
+    let _queued = library.queue_run("run-1");
     assert!(
-        !runs.update(cx, |runs, cx| runs.start(update_check(), cx)),
-        "the person's run waits for the lane"
+        runs.update(cx, |runs, cx| runs.start(
+            update_check(),
+            TrialStats::default(),
+            cx
+        )),
+        "the person's run queues for the lane"
     );
+    cx.run_until_parked();
+    assert_eq!(runs.read_with(cx, |runs, _| runs.queued().count()), 1);
 
     runs.update(cx, EvalRuns::stop);
     assert_eq!(*library.cancelled.borrow(), [run_id_of("agent-run")]);
@@ -480,7 +589,13 @@ fn an_agents_run_shows_as_the_run_in_flight_and_stop_cancels_it(cx: &mut TestApp
     *library.running.borrow_mut() = None;
     let _ = lane_moved.try_send(());
     cx.run_until_parked();
-    assert!(runs.read_with(cx, |runs, _| runs.current().is_none()));
+    runs.read_with(cx, |runs, _| {
+        let run = runs
+            .current()
+            .unwrap_or_else(|| panic!("the queued run moved up"));
+        assert_eq!(run.started_by, None);
+        assert_eq!(runs.queued().count(), 0);
+    });
     assert!(
         events.borrow().contains(&EvalRunsEvent::AgentRunEnded {
             resource_id: resource()
@@ -499,7 +614,11 @@ fn the_persons_own_run_is_not_replaced_by_the_lane(cx: &mut TestAppContext) {
     *library.lane.borrow_mut() = Some(lane);
     let (runs, _) = eval_runs(&library, cx);
     let _ends = library.queue_run("run-1");
-    assert!(runs.update(cx, |runs, cx| runs.start(update_check(), cx)));
+    assert!(runs.update(cx, |runs, cx| runs.start(
+        update_check(),
+        TrialStats::default(),
+        cx
+    )));
     cx.run_until_parked();
     let mut own = agent_run(None);
     own.run_id = run_id_of("run-1");
@@ -513,4 +632,148 @@ fn the_persons_own_run_is_not_replaced_by_the_lane(cx: &mut TestAppContext) {
             .unwrap_or_else(|| panic!("the person's run goes"));
         assert_eq!(run.started_by, None);
     });
+}
+
+fn finished_ok() -> EvalRunEvent {
+    EvalRunEvent::Finished(Ok(EvalRunFinished {
+        status: EvalRunStatus::Done,
+        trials: 2,
+        check: CheckResult::NoRegression,
+        subject: RunSubject::IncomingUpdate,
+        took: TOOK,
+    }))
+}
+
+/// A run asked for while another goes queues (docs/evals-plan.md, E5 "Another run is going")
+/// and goes once the one before ends; one taken out of the queue never starts and ends quietly.
+#[gpui::test]
+fn a_run_asked_for_while_another_goes_queues_and_goes_after_it(cx: &mut TestAppContext) {
+    let library = Rc::new(FakeLibrary::default());
+    *library.overview.borrow_mut() = Some(overview(EvalChecks::default()));
+    let (runs, events) = eval_runs(&library, cx);
+    let first = library.queue_run("run-1");
+    let second = library.queue_run("run-2");
+    let third = library.queue_run("run-3");
+    for _ in 0..3 {
+        assert!(runs.update(cx, |runs, cx| runs.start(
+            update_check(),
+            TrialStats::default(),
+            cx
+        )));
+    }
+    cx.run_until_parked();
+    let order = |cx: &mut TestAppContext| {
+        runs.read_with(cx, |runs, _| {
+            runs.current()
+                .into_iter()
+                .chain(runs.queued())
+                .filter_map(|run| run.run_id.as_ref().map(|id| id.as_str().to_owned()))
+                .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(order(cx), ["run-1", "run-2", "run-3"]);
+    assert_eq!(
+        runs.read_with(cx, |runs, _| runs
+            .last_in_line()
+            .and_then(|run| run.run_id.clone())),
+        Some(run_id_of("run-3"))
+    );
+
+    // Taken out of the queue: the lane is told, and its end says nothing.
+    runs.update(cx, |runs, cx| runs.unqueue(&resource(), cx));
+    assert_eq!(*library.cancelled.borrow(), [run_id_of("run-2")]);
+    assert_eq!(order(cx), ["run-1", "run-3"]);
+    let _ = second
+        .events
+        .try_send(EvalRunEvent::Finished(Err(EvalRunFailure::stopped(
+            "withdrawn",
+        ))));
+    drop(second);
+    cx.run_until_parked();
+    let finished = |events: &Rc<RefCell<Vec<EvalRunsEvent>>>| {
+        events
+            .borrow()
+            .iter()
+            .filter(|event| matches!(event, EvalRunsEvent::Finished { .. }))
+            .count()
+    };
+    assert_eq!(finished(&events), 0);
+
+    // The queued run's thread may start before the one before it says it ended.
+    let _ = third
+        .events
+        .try_send(EvalRunEvent::Begun { started_at_ms: 5 });
+    let _ = first.events.try_send(finished_ok());
+    drop(first);
+    cx.run_until_parked();
+    assert_eq!(order(cx), ["run-3"]);
+    assert_eq!(
+        runs.read_with(cx, |runs, _| runs
+            .current()
+            .and_then(|run| run.live.as_ref())
+            .and_then(|live| live.started_at_ms)),
+        Some(5)
+    );
+    let _ = third.events.try_send(finished_ok());
+    drop(third);
+    cx.run_until_parked();
+    assert_eq!(order(cx), Vec::<String>::new());
+    assert_eq!(finished(&events), 2);
+}
+
+/// A pause the run's thread reports shows on the run until it goes on; raising Set up evals'
+/// token budget reaches the run going.
+#[gpui::test]
+fn a_paused_run_says_why_and_a_raised_budget_reaches_it(cx: &mut TestAppContext) {
+    use engine::eval_run::RunPause;
+    let library = Rc::new(FakeLibrary::default());
+    *library.overview.borrow_mut() = Some(overview(EvalChecks::default()));
+    let budget = std::num::NonZeroU64::new;
+    cx.update(|cx| {
+        drop(set_eval_setup_with(
+            setup().with_run_token_budget(budget(400_000)),
+            cx,
+            |_| Ok(()),
+        ));
+    });
+    let (runs, _) = unset_eval_runs(&library, cx);
+    let ends = library.queue_run("run-1");
+    assert!(runs.update(cx, |runs, cx| runs.start(
+        update_check(),
+        TrialStats::default(),
+        cx
+    )));
+    cx.run_until_parked();
+    let given = library.budgets.borrow()[0].clone();
+    assert_eq!(given.get(), budget(400_000));
+
+    let pause = RunPause::Budget { used: 400_100 };
+    let _ = ends.events.try_send(EvalRunEvent::Paused {
+        pause: pause.clone(),
+        at_ms: 1_000,
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        runs.read_with(cx, |runs, _| runs
+            .current()
+            .and_then(|run| run.paused.clone())),
+        Some(pause)
+    );
+    cx.update(|cx| {
+        drop(set_eval_setup_with(
+            setup().with_run_token_budget(budget(1_000_000)),
+            cx,
+            |_| Ok(()),
+        ));
+    });
+    cx.run_until_parked();
+    assert_eq!(given.get(), budget(1_000_000));
+    let _ = ends.events.try_send(EvalRunEvent::Resumed { at_ms: 2_000 });
+    cx.run_until_parked();
+    assert_eq!(
+        runs.read_with(cx, |runs, _| runs
+            .current()
+            .and_then(|run| run.paused.clone())),
+        None
+    );
 }

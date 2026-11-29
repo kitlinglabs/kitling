@@ -43,7 +43,8 @@ fn sheet_scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
                 Query::role(RoleName::Tab).named("Should trigger · 5"),
             ))
             .expect(Expectation::Present(button("Remove case 5")))
-            .expect(Expectation::Present(button("Save 13 cases"))),
+            .expect(Expectation::Present(button("Save 13 cases")))
+            .expect(Expectation::Present(button("Save and run quick check"))),
         test_plan_sheet("sheet-shouldnt-trigger")?
             .act(Act::Click(
                 Query::role(RoleName::Tab).named("Shouldn't trigger · 5"),
@@ -112,11 +113,19 @@ fn sheet_scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
             .expect(Expectation::Present(
                 Query::role(RoleName::Checkbox).named("Claude Code"),
             ))
-            .expect(Expectation::Present(
-                Query::role(RoleName::Textbox).named("Model for Claude Code"),
-            ))
+            .expect(Expectation::Present(button("Model for Claude Code")))
             .expect(Expectation::Present(button("Done")))
             .expect(Expectation::Present(button("Save 13 cases"))),
+        // Each harness's model menu is Set up evals' own: its aliases and Other model ID….
+        test_plan_sheet("sheet-model-menu")?
+            .act(Act::Click(button(
+                "Change this eval's AI harnesses and models",
+            )))
+            .act(Act::Click(button("Model for Claude Code")))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Menuitem).named("opus"),
+            ))
+            .expect(Expectation::Present(Query::name("Other model ID…"))),
     ])
 }
 
@@ -239,6 +248,33 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
                 Query::role(RoleName::Native(gpui::Role::Label))
                     .named("Took 3 min · 166k tokens"),
             )),
+        // A quick check's result (E9): labelled as one, its counts with no score tile, the note
+        // that it can change, Run standard with its cost, and what it took. Its row sits in
+        // Quick checks.
+        Scenario::new(ScenarioRoute::Evals, "finished-quick", Seed::EvalsQuickCheck)?
+            .act(Act::Click(
+                Query::role(RoleName::Native(gpui::Role::ListBoxOption))
+                    .named("Test Plan, Triggers 2 of 3 · task 1 of 1"),
+            ))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Native(gpui::Role::Group)).named("Quick checks"),
+            ))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Native(gpui::Role::Label))
+                    .named("Quick check · v2 · Claude Code, haiku"),
+            ))
+            .expect(Expectation::Present(native(
+                gpui::Role::Status,
+                "Triggers 2 of 3, task 1 of 1.",
+            )))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Native(gpui::Role::Label))
+                    .named("One trial per case, so this can change."),
+            ))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Native(gpui::Role::Label))
+                    .named("Took 9 min · 130k tokens"),
+            )),
         // A run stopped by a quit (or the person) reads the same after relaunch: how far it got,
         // its counts so far, no score, and Finish run for the trials it is missing.
         Scenario::new(ScenarioRoute::Evals, "stopped", fixture())?
@@ -342,7 +378,7 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         Scenario::new(ScenarioRoute::Evals, "agent-running", Seed::AgentEvalRunning)?
             .act(Act::Click(
                 Query::role(RoleName::Native(gpui::Role::ListBoxOption))
-                    .named("Commit Message, 79 Good, First run"),
+                    .named("Commit Message, Running…"),
             ))
             .expect(Expectation::Present(button("Stop")))
             .expect(Expectation::Present(Query::name("Started by Claude"))),
@@ -350,10 +386,87 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         Scenario::new(ScenarioRoute::Evals, "agent-running-stop", Seed::AgentEvalRunning)?
             .act(Act::Click(
                 Query::role(RoleName::Native(gpui::Role::ListBoxOption))
-                    .named("Commit Message, 79 Good, First run"),
+                    .named("Commit Message, Running…"),
             ))
             .act(Act::Click(button("Stop")))
             .expect(Expectation::Disabled(button("Stop"))),
+        // The person's run as it goes: its count and time left, the counts so far with its
+        // tokens, the failure as it landed with See a trial, and the last result dimmed.
+        Scenario::new(ScenarioRoute::Evals, "running", Seed::EvalsRunning)?
+            .act(Act::Click(
+                Query::role(RoleName::Native(gpui::Role::ListBoxOption))
+                    .named("Commit Message, Running · 4 min left"),
+            ))
+            .expect(Expectation::Present(Query::name("Standard · 3 of 6 trials")))
+            .expect(Expectation::Present(Query::name("about 4 min left")))
+            .expect(Expectation::Present(Query::name("2 passed")))
+            .expect(Expectation::Present(Query::name("1 failed")))
+            .expect(Expectation::Present(Query::name("· 25k tokens so far")))
+            .expect(Expectation::Present(button(
+                "See a trial of follows conventional commits",
+            )))
+            .expect(Expectation::Present(button("Stop"))),
+        // A run in two harnesses side by side counts each harness and names the harness of
+        // each failure.
+        Scenario::new(
+            ScenarioRoute::Evals,
+            "running-several-harnesses",
+            Seed::EvalsRunningSeveralHarnesses,
+        )?
+        .act(Act::Click(
+            Query::role(RoleName::Native(gpui::Role::ListBoxOption))
+                .named("Commit Message, Running · 5 min left"),
+        ))
+        .expect(Expectation::Present(Query::name("Standard · 5 of 12 trials")))
+        .expect(Expectation::Present(Query::name(
+            "Claude Code 3 of 6 · Codex 2 of 6",
+        ))),
+        // Off the Evals page the sidebar's Evals item says a run is going and its time left.
+        Scenario::new(
+            ScenarioRoute::Resources,
+            "eval-running-sidebar",
+            Seed::EvalsRunning,
+        )?
+        .expect(Expectation::Present(Query::name(
+            "Evals, a run is going, about 4 minutes left",
+        ))),
+        // A run paused on Claude Code's usage limit (E7): where it stopped and why, when it
+        // resumes, its counts so far, and Stop run; its row says it waits.
+        Scenario::new(ScenarioRoute::Evals, "paused", Seed::EvalsPaused)?
+            .act(Act::Click(
+                Query::role(RoleName::Native(gpui::Role::ListBoxOption))
+                    .named("Commit Message, Paused · resumes 00:30"),
+            ))
+            .expect(Expectation::Present(Query::name(
+                "Paused at 3 of 6 trials: Claude Code usage limit. Resumes at 00:30.",
+            )))
+            .expect(Expectation::Present(Query::name(
+                "Triggers 1 of 1 so far · Task 1 of 2 so far",
+            )))
+            .expect(Expectation::Present(button("Stop"))),
+        // A quick check queued behind the run going (E5, E8): its row and inspector say when it
+        // starts, with Cancel; Run stays on for a third skill, whose run would queue too.
+        Scenario::new(ScenarioRoute::Evals, "queued", Seed::EvalsQueued)?
+            .act(Act::Click(
+                Query::role(RoleName::Native(gpui::Role::ListBoxOption))
+                    .named("Code Review, Queued · starts in about 4 min"),
+            ))
+            .expect(Expectation::Present(Query::name(
+                "Queued · starts in about 4 min",
+            )))
+            .expect(Expectation::Present(button(
+                "Cancel the queued run of Code Review",
+            ))),
+        Scenario::new(ScenarioRoute::Evals, "queued-popover", Seed::EvalsQueued)?
+            .act(Act::Click(
+                Query::role(RoleName::Native(gpui::Role::ListBoxOption))
+                    .named("API Design, Stopped at 7 of 13"),
+            ))
+            .act(Act::Click(button("Run eval")))
+            .expect(Expectation::Present(button("Queue 4 trials")))
+            .expect(Expectation::Present(Query::name(
+                "Starts after Code Review, in about 14 min.",
+            ))),
         // A skill from a source whose evals/ Kitling can't read: its source's own format, a
         // quiet status, not Needs you.
         Scenario::new(ScenarioRoute::Evals, "not-a-kitling-eval", Seed::UnreadableEvals)?

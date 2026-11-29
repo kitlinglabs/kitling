@@ -174,8 +174,8 @@ impl SpendEstimate {
     }
 }
 
-/// Estimates `work`, a run of `resource_id`, from every skill's measured trials, with trials
-/// one at a time as runs go today.
+/// Estimates `work`, a run of `resource_id`, from every skill's measured trials, with
+/// `parallelism` trials at once (the run's own: [`crate::evals::EvalRunPlan`]'s request).
 ///
 /// # Errors
 ///
@@ -184,14 +184,10 @@ pub fn estimate(
     runtime: &LibraryRuntime,
     resource_id: &ResourceId,
     work: &PlannedWork,
+    parallelism: Parallelism,
 ) -> Result<RunEstimate, EvalError> {
     let stats = read_trial_stats(runtime)?;
-    Ok(run_estimate(
-        work,
-        &stats,
-        resource_id,
-        Parallelism::SEQUENTIAL,
-    ))
+    Ok(run_estimate(work, &stats, resource_id, parallelism))
 }
 
 /// Which limit a run would go over.

@@ -74,6 +74,9 @@ pub enum InfrastructureReason {
     HarnessMissing { detail: String },
     /// The harness says it isn't logged in.
     NotLoggedIn,
+    /// A usage or rate limit refused the trial; `resets_at_ms` is when it resets (Unix
+    /// milliseconds), when the harness said. A run pauses on it instead of keeping the trial.
+    UsageLimit { resets_at_ms: Option<i64> },
     /// The harness doesn't know the model the trial asked for; `message` is what it said.
     UnknownModel { message: String },
     /// No event before the timeout.
@@ -99,6 +102,7 @@ impl fmt::Display for InfrastructureReason {
         match self {
             Self::HarnessMissing { detail } => write!(formatter, "harness unavailable: {detail}"),
             Self::NotLoggedIn => formatter.write_str("the harness isn't logged in"),
+            Self::UsageLimit { .. } => formatter.write_str("the harness's usage limit was reached"),
             Self::UnknownModel { message } => {
                 write!(formatter, "the harness doesn't know the model: {message}")
             }

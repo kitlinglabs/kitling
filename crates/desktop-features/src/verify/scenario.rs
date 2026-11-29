@@ -100,6 +100,23 @@ pub enum Seed {
     /// The fixture Library while an eval run Claude Code started holds Commit Message's eval
     /// lane, at trial 3 of 12 in Codex. No harness runs: the lane is held for the frame.
     AgentEvalRunning,
+    /// The fixture Library while the person's own Standard run of Commit Message goes in
+    /// Claude Code: 3 of 6 trials ended in its first four minutes, one failing
+    /// `follows-conventional-commits`. No harness runs: the lane is held and the run shown for
+    /// the frame.
+    EvalsRunning,
+    /// [`Seed::EvalsRunning`] in Claude Code and Codex side by side: 5 of 12 trials, the same
+    /// case failing in both.
+    EvalsRunningSeveralHarnesses,
+    /// [`Seed::EvalsRunning`] paused: Claude Code hit its usage limit a minute ago, and the run
+    /// resumes at 00:30 on the pinned clock (E7).
+    EvalsPaused,
+    /// [`Seed::EvalsRunning`] with a quick check of Code Review queued behind it (E5, E8).
+    EvalsQueued,
+    /// The fixture Library where Test Plan's first eval (three trigger cases and a task) was
+    /// saved and quick-checked on Claude Code and haiku, one trial per case: triggers 2 of 3,
+    /// task 1 of 1, nine minutes ago.
+    EvalsQuickCheck,
     /// No Library is open, and Discover's catalog lists the sandbox's picks
     /// (`desktop_app::catalog::CatalogService::install_offline_with_picks`), so the picks, their
     /// ⟳, and how their refresh went are drawn above Popular.

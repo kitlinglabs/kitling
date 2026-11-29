@@ -19,7 +19,7 @@ use engine::eval_run::{EvalCell, ModelRefusal, RunDepth};
 use gpui::SharedString;
 use runtime::evals::{EvalHarness, run_models};
 use runtime::harness_catalog::display_name;
-use runtime::preferences::eval_setup::EvalModel;
+use runtime::preferences::eval_setup::{EvalModel, EvalSetup};
 
 use super::evals_presenters::{duration_range, token_range, trials};
 
@@ -32,6 +32,38 @@ pub(super) const DONE: &str = "Done";
 pub(super) const CHANGE_MODEL: &str = "Change model";
 /// A run longer than this is never the default: the popover leads with its time.
 const LONG_RUN: Duration = Duration::from_secs(30 * 60);
+
+/// What runs go on, from Set up evals: each harness's model, and how many trials go at once
+/// (every harness side by side, each with its trials at once).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct RunSetup {
+    pub(super) models: BTreeMap<HarnessId, EvalModel>,
+    pub(super) parallelism: Parallelism,
+}
+
+impl RunSetup {
+    /// `setup`'s choices; no harness, one trial at a time, before evals are set up.
+    pub(super) fn of(setup: Option<&EvalSetup>) -> Self {
+        setup.map_or_else(Self::default, |setup| Self {
+            models: setup.models().clone(),
+            parallelism: setup.parallelism(),
+        })
+    }
+
+    /// The harnesses runs are offered in, in order.
+    pub(super) fn harnesses(&self) -> Vec<HarnessId> {
+        self.models.keys().copied().collect()
+    }
+}
+
+impl Default for RunSetup {
+    fn default() -> Self {
+        Self {
+            models: BTreeMap::new(),
+            parallelism: Parallelism::ONE_PER_HARNESS,
+        }
+    }
+}
 
 /// How many trials each case gets, as the popover offers it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -127,6 +159,25 @@ impl RunChoices {
         })
     }
 
+    /// Run standard under a quick check's result: the popover as it opens, set to Standard.
+    #[must_use]
+    pub(super) fn standard(card: &EvalSkillCard, offered: &[HarnessId]) -> Self {
+        Self {
+            depth: Depth::Standard,
+            ..Self::opening(card, offered)
+        }
+    }
+
+    /// Save and run quick check: the popover's opening choices set to a quick check, which
+    /// starts without the popover (the sheet's footer already said what it takes).
+    #[must_use]
+    pub(super) fn quick_check(card: &EvalSkillCard, offered: &[HarnessId]) -> Self {
+        Self {
+            depth: Depth::QuickCheck,
+            ..Self::opening(card, offered)
+        }
+    }
+
     /// The run these choices start on `card`; `None` with no harness ticked or no head.
     #[must_use]
     pub(super) fn start(&self, card: &EvalSkillCard) -> Option<EvalRunStart> {
@@ -180,24 +231,23 @@ pub(super) struct PlannedRun {
 }
 
 /// Plans `start` on `card` as the runtime will: only the cells nothing stored fills, each
-/// harness on its model (`setup` when neither the run nor the eval names one), estimated from
-/// `stats`.
+/// harness on its model (`setup`'s when neither the run nor the eval names one), estimated from
+/// `stats` with `setup`'s trials at once.
 #[must_use]
 pub(super) fn plan(
     card: &EvalSkillCard,
     start: EvalRunStart,
-    setup: &BTreeMap<HarnessId, EvalModel>,
+    setup: &RunSetup,
     stats: &TrialStats,
 ) -> PlannedRun {
     let to_run = cells_to_run(card, &start);
     let models = run_models(
         &card.models.overridden_by(&start.models),
         &start.harnesses,
-        setup,
+        &setup.models,
     );
     let work = PlannedWork::reusing(&start, &card.cases, &models, &to_run);
-    let estimate =
-        eval_estimate::estimate(&work, stats, &card.resource_id, Parallelism::SEQUENTIAL);
+    let estimate = eval_estimate::estimate(&work, stats, &card.resource_id, setup.parallelism);
     PlannedRun {
         start,
         to_run,
@@ -335,11 +385,12 @@ pub(super) struct RunPopover {
 fn default_model(
     card: &EvalSkillCard,
     harness: HarnessId,
-    setup: &BTreeMap<HarnessId, EvalModel>,
+    setup: &RunSetup,
 ) -> Option<(String, &'static str)> {
     card.models.model_for(harness).map_or_else(
         || {
             setup
+                .models
                 .get(&harness)
                 .map(|model| (model.as_str().to_owned(), "your default"))
         },
@@ -350,7 +401,7 @@ fn default_model(
 fn harness_row(
     card: &EvalSkillCard,
     choice: &HarnessChoice,
-    setup: &BTreeMap<HarnessId, EvalModel>,
+    setup: &RunSetup,
     probed: &[EvalHarness],
 ) -> HarnessRow {
     let default = default_model(card, choice.harness, setup);
@@ -365,7 +416,7 @@ fn harness_row(
     let others = aliases
         .iter()
         .map(String::as_str)
-        .chain(setup.get(&choice.harness).map(EvalModel::as_str))
+        .chain(setup.models.get(&choice.harness).map(EvalModel::as_str))
         .chain(choice.model.as_deref());
     for model in others {
         let listed = default.as_ref().is_some_and(|(own, _)| own == model)
@@ -392,15 +443,26 @@ fn harness_row(
     }
 }
 
+/// Another run a run started now waits for (docs/evals-plan.md, E5 "Another run is going"): the
+/// skill it starts after, and about how long until it starts.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct QueueAhead {
+    pub(super) after: String,
+    pub(super) wait: Option<std::time::Duration>,
+}
+
 /// The popover for `choices` on `card`: its rows, what the run takes on `setup`'s models
-/// estimated from `stats`, and its buttons. `probed` lends each harness's model aliases.
+/// estimated from `stats`, and its buttons. `probed` lends each harness's model aliases. While
+/// another run goes (`ahead`), the run queues: "Queue 13 trials", "Starts after api-design, in
+/// about 6 min.".
 #[must_use]
 pub(super) fn run_popover(
     card: &EvalSkillCard,
     choices: &RunChoices,
-    setup: &BTreeMap<HarnessId, EvalModel>,
+    setup: &RunSetup,
     probed: &[EvalHarness],
     stats: &TrialStats,
+    ahead: Option<&QueueAhead>,
 ) -> RunPopover {
     let title = card.head.as_ref().map_or_else(
         || "Run eval".to_owned(),
@@ -517,7 +579,10 @@ pub(super) fn run_popover(
             ),
         }
     }
-    let mut details: Vec<SharedString> = Vec::new();
+    let mut details: Vec<SharedString> = ahead
+        .map(|ahead| super::run_strip::starts_after(&ahead.after, ahead.wait).into())
+        .into_iter()
+        .collect();
     if planned.estimate.duration.high > LONG_RUN
         && choices.depth == Depth::Standard
         && choices.finish.is_none()
@@ -565,7 +630,12 @@ pub(super) fn run_popover(
         estimate: Some(planned.time_and_tokens().into()),
         details,
         action: PopoverAction::Run {
-            label: format!("Run {}", trials(planned.estimate.trials)).into(),
+            label: format!(
+                "{} {}",
+                if ahead.is_some() { "Queue" } else { "Run" },
+                trials(planned.estimate.trials)
+            )
+            .into(),
             enabled: true,
         },
     }
@@ -575,7 +645,7 @@ pub(super) fn run_popover(
 fn rows(
     card: &EvalSkillCard,
     choices: &RunChoices,
-    setup: &BTreeMap<HarnessId, EvalModel>,
+    setup: &RunSetup,
     probed: &[EvalHarness],
 ) -> (Vec<Choice<Depth>>, Vec<Choice<CaseChoice>>, Vec<HarnessRow>) {
     let depths = [Depth::QuickCheck, Depth::Standard]
@@ -620,7 +690,7 @@ fn rows(
 pub(super) fn stale(
     card: &EvalSkillCard,
     offered: &[HarnessId],
-    setup: &BTreeMap<HarnessId, EvalModel>,
+    setup: &RunSetup,
     stats: &TrialStats,
 ) -> Option<(SharedString, SharedString)> {
     if card.stale.is_empty() {
@@ -657,4 +727,27 @@ pub(super) fn stale(
         )
     );
     Some((line.into(), action.into()))
+}
+
+/// "Run standard · about 35 min" under a quick check's result: the standard run as the popover
+/// opens it for Run standard, reusing the quick check's trials.
+#[must_use]
+pub(super) fn run_standard(
+    card: &EvalSkillCard,
+    offered: &[HarnessId],
+    setup: &RunSetup,
+    stats: &TrialStats,
+) -> Option<SharedString> {
+    let start = RunChoices::standard(card, offered).start(card)?;
+    let planned = plan(card, start, setup, stats);
+    Some(
+        format!(
+            "Run standard · about {}",
+            duration_range(
+                planned.estimate.duration.low,
+                planned.estimate.duration.high
+            )
+        )
+        .into(),
+    )
 }

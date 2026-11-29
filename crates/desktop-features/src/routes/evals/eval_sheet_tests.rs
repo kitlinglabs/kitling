@@ -7,9 +7,9 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use super::eval_sheet::{
-    CaseTab, DRAFTED, DRAFTING, OWN_GRADERS, PassesWhen, READING, SheetCases, SheetModel,
-    SheetPhase, SheetProblem, draft_failed, passes_when_label, prompt_label, read_failed,
-    remove_label, save_failed, save_label, saving_makes, title,
+    AfterSave, CaseTab, DRAFTED, DRAFTING, OWN_GRADERS, PassesWhen, READING, SheetCases,
+    SheetModel, SheetPhase, SheetProblem, draft_failed, passes_when_label, prompt_label,
+    read_failed, remove_label, save_failed, save_label, saving_makes, title,
 };
 use super::eval_sheet_view::SheetSource;
 use super::evals_view::EvalsView;
@@ -221,7 +221,13 @@ fn save_is_disabled_at_zero_cases_and_while_saving() {
     assert_eq!(sheet.tab_label(CaseTab::Should), "Should trigger");
     sheet.cases.set_prompt(CaseTab::Should, 0, "Review this");
     assert!(sheet.can_save());
-    sheet.saving();
+    assert_eq!(
+        sheet.primary_save(),
+        AfterSave::RunQuickCheck,
+        "a first eval's sheet leads with Save and run quick check"
+    );
+    sheet.saving(AfterSave::RunQuickCheck);
+    assert_eq!(sheet.after_save, AfterSave::RunQuickCheck);
     assert!(!sheet.can_save());
     sheet.save_failed(save_failed("the head moved"));
     assert_eq!(
@@ -541,7 +547,7 @@ fn a_save_that_can_t_start_keeps_the_sheet_and_its_edits(cx: &mut gpui::TestAppC
     let (shell, cx) = root_shell_window(cx);
     install_drafter(Ok(drafted()), cx);
     let (view, sheet) = open_sheet(&shell, source(), cx);
-    sheet.update(cx, super::eval_sheet_view::EvalSheet::save);
+    sheet.update(cx, |sheet, cx| sheet.save(AfterSave::Close, cx));
     settle(cx);
     let (problem, count) = sheet.read_with(cx, |sheet, _| {
         (
@@ -632,15 +638,21 @@ fn the_sheet_s_models_start_from_the_eval_s_and_save_exactly_the_ticked() {
     let shapes = drafted_sheet().cases.shapes(None);
     let resource_id = resource("code-review");
     let stats = engine::eval_estimate::TrialStats::default();
+    let one = engine::eval_estimate::Parallelism::ONE_PER_HARNESS;
+    // The two harnesses run side by side: as long as one harness's 4 trials.
     assert_eq!(
-        models.footer_line(&shapes, &stats, &resource_id).as_deref(),
-        Some("8 trials · about 6–9 min · Claude Code, sonnet · Codex, o3")
+        models
+            .footer_line(&shapes, &stats, one, &resource_id)
+            .as_deref(),
+        Some("8 trials · about 3–5 min · Claude Code, sonnet · Codex, o3")
     );
     models.toggle(Codex, false);
     models.set_model(ClaudeCode, "opus");
     assert!(models.changed());
     assert_eq!(
-        models.footer_line(&shapes, &stats, &resource_id).as_deref(),
+        models
+            .footer_line(&shapes, &stats, one, &resource_id)
+            .as_deref(),
         Some("4 trials · about 3–5 min · Claude Code, opus")
     );
     let chosen = models
@@ -673,7 +685,7 @@ fn the_sheet_s_models_start_from_the_eval_s_and_save_exactly_the_ticked() {
         ["Choose an AI harness for evals to run in."]
     );
     assert_eq!(
-        models.footer_line(&shapes, &stats, &resource_id),
+        models.footer_line(&shapes, &stats, one, &resource_id),
         None,
         "nothing ticked, no estimate"
     );
@@ -720,9 +732,22 @@ fn the_sheet_saves_the_models_changed_in_it(cx: &mut gpui::TestAppContext) {
     let change = cx.update(|window, _| rendered_node(window, "eval-sheet-change-models"));
     cx.simulate_click(change.bounds().center(), gpui::Modifiers::none());
     settle(cx);
-    cx.simulate_keystrokes("cmd-a");
-    cx.simulate_input("opus");
+    sheet.update_in(cx, |sheet, window, cx| {
+        sheet.pick_model(
+            ClaudeCode,
+            super::eval_setup::ModelPick::Chosen("opus".to_owned()),
+            window,
+            cx,
+        );
+    });
     settle(cx);
+    cx.update(|window, _| {
+        assert_eq!(
+            rendered_node(window, "eval-sheet-model-menu-claude-code").label(),
+            Some("Model for Claude Code"),
+            "each harness picks its model from Set up evals' menu"
+        );
+    });
     let codex = cx.update(|window, _| rendered_node(window, "eval-sheet-model-tick-codex"));
     cx.simulate_click(codex.bounds().center(), gpui::Modifiers::none());
     settle(cx);
@@ -746,9 +771,207 @@ fn the_sheet_saves_the_models_changed_in_it(cx: &mut gpui::TestAppContext) {
             gpui_base::test_support::find(window, &[], &"eval-sheet-save".into()).is_some(),
             "Save stays in the footer under the editor"
         );
+        assert_eq!(
+            rendered_node(window, "eval-sheet-save-and-run").label(),
+            Some("Save and run quick check"),
+            "Save and run quick check sits beside Save"
+        );
     });
     assert_eq!(
         config.as_deref(),
         Some("[models]\nclaude-code = \"opus\"\n")
     );
+}
+
+/// A Library that records each run it is asked to start and holds it going: nothing runs, and
+/// a run queued behind another stays queued.
+struct HoldingRecorder(Rc<RefCell<Vec<engine::eval_checks::EvalRunStart>>>);
+
+impl desktop_app::eval_runs::EvalLibrary for HoldingRecorder {
+    fn read_overview(
+        &self,
+        _: &App,
+    ) -> Task<Result<EvalOverview, desktop_app::supervisor::SupervisorRequestError>> {
+        Task::ready(Err(
+            desktop_app::supervisor::SupervisorRequestError::Failed("no overview".to_owned()),
+        ))
+    }
+
+    fn start_run(
+        &self,
+        start: engine::eval_checks::EvalRunStart,
+        _: runtime::preferences::eval_setup::EvalSetup,
+        _: runtime::evals::waits::RunBudget,
+        cx: &App,
+    ) -> Task<Result<desktop_app::supervisor::evals::StartedEvalRun, runtime::evals::EvalRunFailure>>
+    {
+        self.0.borrow_mut().push(start);
+        cx.background_executor().spawn(std::future::pending())
+    }
+
+    fn cancel_run(&self, _: &domain::eval_run::EvalRunId) -> bool {
+        false
+    }
+
+    fn submit(
+        &self,
+        _: engine::mutations::LibraryMutation,
+    ) -> Option<async_channel::Receiver<runtime::outcomes::LibraryMutationUpdate>> {
+        None
+    }
+
+    fn watch_changes(&self) -> Option<async_channel::Receiver<()>> {
+        None
+    }
+
+    fn running_run(&self) -> Option<runtime::scheduling::eval_lane::RunningRun> {
+        None
+    }
+
+    fn watch_lane(&self) -> Option<async_channel::Receiver<()>> {
+        None
+    }
+}
+
+/// Save and run quick check on a real Library: the sheet saves the eval as the skill's next
+/// version, the page reads it again, and the quick check of that version starts, or, while
+/// `another` skill's run goes, queues behind it. Returns the runs and what was asked to start.
+fn save_and_run_quick_check(
+    another: Option<&str>,
+    cx: &mut gpui::TestAppContext,
+) -> (
+    ResourceId,
+    Entity<desktop_app::eval_runs::EvalRuns>,
+    Vec<engine::eval_checks::EvalRunStart>,
+    Option<(RevisionId, u32)>,
+) {
+    use crate::test_harness::{TempLibrary, open_library, settle_library};
+    use domain::harness::HarnessId;
+    use gpui::AppContext as _;
+
+    let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+    let skill = library
+        .create_described_skill(
+            "code-review",
+            "Reviews a diff for bugs before it is merged.",
+            "# Code review\n",
+        )
+        .unwrap_or_else(|error| panic!("{error}"));
+    let (shell, cx) = open_library(cx, &library);
+    install_drafter(Ok(drafted()), cx);
+    cx.update(|_, cx| {
+        desktop_app::eval_harnesses::EvalHarnesses::install_fixed(
+            vec![(HarnessId::ClaudeCode, "2.1.330")],
+            cx,
+        );
+        drop(desktop_app::preference_writer::set_eval_setup_with(
+            eval_setup(&[(HarnessId::ClaudeCode, "sonnet")]),
+            cx,
+            |_| Ok(()),
+        ));
+    });
+    shell.update_in(cx, |shell, window, cx| {
+        shell.show_evals(&ShowEvals, window, cx);
+    });
+    settle_library(cx);
+    let view = shell.read_with(cx, |shell, _| {
+        shell
+            .evals_view
+            .clone()
+            .unwrap_or_else(|| panic!("visiting Evals builds its view"))
+    });
+    let started = Rc::new(RefCell::new(Vec::new()));
+    let recorder: Rc<dyn desktop_app::eval_runs::EvalLibrary> =
+        Rc::new(HoldingRecorder(Rc::clone(&started)));
+    let runs = view.update(cx, |view, cx| {
+        let runs = cx.new(|cx| desktop_app::eval_runs::EvalRuns::new(recorder, cx));
+        if let Some(another) = another {
+            runs.update(cx, |runs, cx| {
+                runs.show_run(
+                    resource(another),
+                    domain::eval_run::EvalRunId::try_new("run-1")
+                        .unwrap_or_else(|error| panic!("{error:?}")),
+                    desktop_app::eval_runs::LiveRun::new(
+                        engine::eval_run::RunDepth::QuickCheck,
+                        engine::eval_estimate::Parallelism::ONE_PER_HARNESS,
+                        engine::eval_estimate::TrialStats::default(),
+                    ),
+                    cx,
+                );
+            });
+        }
+        view.follow_runs(runs.clone(), cx);
+        view.refresh(cx);
+        runs
+    });
+    settle_library(cx);
+    view.update_in(cx, |view, window, cx| view.open_sheet(&skill, window, cx));
+    settle_library(cx);
+    let sheet = view.read_with(cx, |view, _| {
+        view.sheet()
+            .cloned()
+            .unwrap_or_else(|| panic!("the sheet opened"))
+    });
+    assert!(
+        sheet.read_with(cx, |sheet, _| sheet.model.can_save()),
+        "the drafted cases can be saved"
+    );
+    sheet.update(cx, |sheet, cx| sheet.save(AfterSave::RunQuickCheck, cx));
+    settle_library(cx);
+    assert!(
+        view.read_with(cx, |view, _| view.sheet().is_none()),
+        "the save landed and the sheet closed"
+    );
+    let head = view.read_with(cx, |view, _| {
+        view.card(&skill).and_then(|card| card.head.clone())
+    });
+    let started = started.borrow().clone();
+    (skill, runs, started, head)
+}
+
+/// Save and run quick check saves through the Library, reads the page again, then starts a
+/// quick check of exactly the version it saved.
+#[gpui::test]
+fn save_and_run_quick_check_starts_the_saved_version(cx: &mut gpui::TestAppContext) {
+    let (skill, runs, started, head) = save_and_run_quick_check(None, cx);
+    let (revision, version) = head.unwrap_or_else(|| panic!("the page shows the saved eval"));
+    assert_eq!(version, 2, "the eval saved as the skill's v2");
+    assert_eq!(started.len(), 1, "one run starts: {started:?}");
+    assert_eq!(
+        (
+            &started[0].resource_id,
+            &started[0].head,
+            started[0].depth,
+            started[0].baseline.as_ref()
+        ),
+        (
+            &skill,
+            &revision,
+            engine::eval_run::RunDepth::QuickCheck,
+            None
+        )
+    );
+    assert_eq!(
+        cx.update(|cx| runs.read(cx).current().map(|run| run.resource_id.clone())),
+        Some(skill)
+    );
+}
+
+/// While another skill's run goes, Save and run quick check queues the quick check behind it.
+#[gpui::test]
+fn save_and_run_quick_check_queues_while_another_run_goes(cx: &mut gpui::TestAppContext) {
+    let (skill, runs, started, _) = save_and_run_quick_check(Some("api-design"), cx);
+    assert_eq!(started.len(), 1, "its start was asked for: {started:?}");
+    assert_eq!(started[0].resource_id, skill);
+    let (current, queued) = cx.update(|cx| {
+        let runs = runs.read(cx);
+        (
+            runs.current().map(|run| run.resource_id.clone()),
+            runs.queued()
+                .map(|run| run.resource_id.clone())
+                .collect::<Vec<_>>(),
+        )
+    });
+    assert_eq!(current, Some(resource("api-design")));
+    assert_eq!(queued, [skill]);
 }

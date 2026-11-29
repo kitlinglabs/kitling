@@ -420,6 +420,7 @@ mod tests {
             quality_pct: 100,
             security: SecurityLevel::None,
             scored: None,
+            quick_check: false,
             uplift: None,
             baseline_score: None,
             comparison,

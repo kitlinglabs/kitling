@@ -423,6 +423,248 @@ pub fn hold_agent_eval_run(shell: &Entity<KitlingDesktop>, resource_id: Resource
     .detach();
 }
 
+/// Where the person's run [`show_eval_run`] shows goes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SeededRunHarnesses {
+    /// Claude Code on haiku: 3 of 6 trials.
+    ClaudeCode,
+    /// Claude Code on haiku and Codex on gpt-5 side by side: 5 of 12 trials.
+    ClaudeCodeAndCodex,
+}
+
+/// How the person's run [`show_eval_run`] shows stands.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum SeededRunState {
+    /// It goes.
+    Going,
+    /// Claude Code hit its usage limit a minute before the pinned clock; the run resumes half
+    /// an hour after it (E7).
+    PausedOnLimit,
+    /// A quick check of another skill (`resource_id`) waits behind it (E5, E8).
+    Queuing { resource_id: ResourceId },
+}
+
+/// The stand-in admission [`show_eval_run`] holds the eval lane with, for the frame.
+#[derive(Default)]
+struct HeldPersonRun(Option<runtime::scheduling::eval_lane::EvalAdmission>);
+
+impl gpui::Global for HeldPersonRun {}
+
+/// Shows the person's own Standard run of `resource_id` (Commit Message) going in `harnesses`,
+/// once `shell`'s Library is registered: started four minutes before the pinned clock, with
+/// trials landed and one case failing with its steps and tokens, standing as `state` says. The
+/// lane is held so nothing else starts; nothing runs.
+pub fn show_eval_run(
+    shell: &Entity<KitlingDesktop>,
+    resource_id: ResourceId,
+    head: domain::identifiers::RevisionId,
+    harnesses: SeededRunHarnesses,
+    state: SeededRunState,
+    cx: &mut App,
+) {
+    use crate::routes::library::library_session_controller::LibrarySessionEvent;
+    let library = shell.read(cx).library.clone();
+    let show = move |handle: &desktop_app::supervisor::LibraryRequestHandle, cx: &mut App| {
+        if cx
+            .try_global::<HeldPersonRun>()
+            .is_some_and(|held| held.0.is_some())
+        {
+            return;
+        }
+        let Ok(run_id) = domain::eval_run::EvalRunId::try_new("seeded-person-run") else {
+            return;
+        };
+        let Some(live) = seeded_live_run(&head, harnesses) else {
+            return;
+        };
+        let label = runtime::scheduling::eval_lane::RunLabel {
+            started_by: None,
+            skill: "commit-message".to_owned(),
+            resource_id: Some(resource_id.clone()),
+        };
+        let admission = handle.hold_eval_lane(run_id.clone(), label);
+        cx.set_global(HeldPersonRun(admission));
+        let runs = desktop_app::eval_runs::EvalRuns::for_library(handle, cx);
+        runs.update(cx, |runs, cx| {
+            runs.show_run(resource_id.clone(), run_id, live, cx);
+            match &state {
+                SeededRunState::Going => {}
+                SeededRunState::PausedOnLimit => {
+                    let now = crate::features::relative_time::VERIFY_NOW_MS;
+                    runs.show_paused(
+                        Some(engine::eval_run::RunPause::UsageLimit {
+                            harness: domain::harness::HarnessId::ClaudeCode,
+                            resumes_at_ms: now + 30 * 60_000,
+                        }),
+                        now - 60_000,
+                        cx,
+                    );
+                }
+                SeededRunState::Queuing {
+                    resource_id: queued,
+                } => {
+                    if let Ok(queued_run) =
+                        domain::eval_run::EvalRunId::try_new("seeded-queued-run")
+                    {
+                        runs.show_queued(queued.clone(), queued_run, seeded_quick_check(), cx);
+                    }
+                }
+            }
+        });
+    };
+    if let Some(handle) = library.read(cx).request_handle() {
+        show(&handle, cx);
+        return;
+    }
+    cx.subscribe(&library, move |_, event, cx| {
+        if let LibrarySessionEvent::Attached(handle) = event {
+            show(handle, cx);
+        }
+    })
+    .detach();
+}
+
+/// The quick check [`SeededRunState::Queuing`] queues: one trial of each of four tasks in
+/// Claude Code on haiku, as planned before it starts.
+fn seeded_quick_check() -> desktop_app::eval_runs::LiveRun {
+    use engine::eval_estimate::{Parallelism, PlannedGroup, PlannedWork, TrialStats};
+    let mut live = desktop_app::eval_runs::LiveRun::new(
+        engine::eval_run::RunDepth::QuickCheck,
+        Parallelism::ONE_PER_HARNESS,
+        TrialStats::default(),
+    );
+    live.first_pass = Some(PlannedWork {
+        groups: vec![PlannedGroup {
+            harness: domain::harness::HarnessId::ClaudeCode,
+            model: Some("haiku".to_owned()),
+            kind: domain::eval_suite::TrialKind::Task,
+            trials: 4,
+            judge_calls: 0,
+        }],
+        confirm_up_to: 0,
+    });
+    live
+}
+
+/// The run [`show_eval_run`] shows: Commit Message's three cases, two trials each per harness,
+/// started four minutes before the verify clock.
+fn seeded_live_run(
+    head: &domain::identifiers::RevisionId,
+    harnesses: SeededRunHarnesses,
+) -> Option<desktop_app::eval_runs::LiveRun> {
+    use domain::eval_result::{Arm, GraderFailure, TrialOutcome};
+    use domain::eval_run::TryStepKind;
+    use domain::eval_suite::{CaseId, TrialKind};
+    use domain::harness::HarnessId;
+    use engine::eval_estimate::{Parallelism, PlannedGroup, PlannedWork, TrialStats};
+    use engine::eval_run::{RunDepth, RunPass};
+    use engine::eval_trial::TryStep;
+    use runtime::evals::FinishedTrial;
+
+    let on = match harnesses {
+        SeededRunHarnesses::ClaudeCode => vec![(HarnessId::ClaudeCode, "haiku")],
+        SeededRunHarnesses::ClaudeCodeAndCodex => vec![
+            (HarnessId::ClaudeCode, "haiku"),
+            (HarnessId::Codex, "gpt-5"),
+        ],
+    };
+    let groups = on
+        .iter()
+        .flat_map(|(harness, model)| {
+            [(TrialKind::ShouldNotLoad, 2), (TrialKind::Task, 4)].map(|(kind, trials)| {
+                PlannedGroup {
+                    harness: *harness,
+                    model: Some((*model).to_owned()),
+                    kind,
+                    trials,
+                    judge_calls: 0,
+                }
+            })
+        })
+        .collect();
+    let ended = |harness, case: &str, kind, outcome, tokens, steps| {
+        CaseId::try_new(case).ok().map(|case_id| FinishedTrial {
+            arm: Arm::Revision(head.clone()),
+            harness,
+            case_id,
+            trial_no: 1,
+            kind,
+            outcome,
+            tokens: Some(tokens),
+            duration_ms: 50_000,
+            steps,
+        })
+    };
+    let failed = || TrialOutcome::Fail {
+        failed: vec![GraderFailure {
+            check: "the subject follows Conventional Commits".to_owned(),
+            observed: "the subject has no type prefix".to_owned(),
+        }],
+    };
+    let steps = || {
+        vec![
+            TryStep {
+                exit_code: None,
+                kind: TryStepKind::SkillLoaded,
+                text: "commit-message".to_owned(),
+            },
+            TryStep {
+                exit_code: Some(0),
+                kind: TryStepKind::Command,
+                text: "git diff --staged".to_owned(),
+            },
+            TryStep {
+                exit_code: None,
+                kind: TryStepKind::Reply,
+                text: "Update the parser to read empty lines".to_owned(),
+            },
+        ]
+    };
+    let mut finished = Vec::new();
+    for (harness, _) in &on {
+        finished.push(ended(
+            *harness,
+            "skips-a-css-question",
+            TrialKind::ShouldNotLoad,
+            TrialOutcome::Pass,
+            4_000,
+            Vec::new(),
+        )?);
+        finished.push(ended(
+            *harness,
+            "follows-conventional-commits",
+            TrialKind::Task,
+            failed(),
+            12_000,
+            steps(),
+        )?);
+    }
+    finished.insert(
+        1,
+        ended(
+            HarnessId::ClaudeCode,
+            "writes-from-staged-changes",
+            TrialKind::Task,
+            TrialOutcome::Pass,
+            9_000,
+            Vec::new(),
+        )?,
+    );
+    let mut live = desktop_app::eval_runs::LiveRun::new(
+        RunDepth::Standard,
+        Parallelism::ONE_PER_HARNESS,
+        TrialStats::default(),
+    );
+    live.started_at_ms = Some(crate::features::relative_time::VERIFY_NOW_MS - 4 * 60_000);
+    live.planned = PlannedWork {
+        groups,
+        confirm_up_to: 0,
+    };
+    live.pass = Some((RunPass::First, 3));
+    live.finished = finished;
+    Some(live)
+}
+
 /// Reads the harnesses' plugins once the Library `shell` shows is open, as opening Settings
 /// from another page does: a frame that opens on Settings came from no other page.
 pub fn read_harness_plugins(shell: &Entity<KitlingDesktop>, window: &mut Window, cx: &mut App) {
@@ -529,9 +771,12 @@ pub fn show_batched_review(shell: &Entity<KitlingDesktop>, window: &mut Window, 
 /// Closing a window alone keeps it registered (the app keeps serving it), and a copy of
 /// the same Library (the next scenario's) is refused while the original is registered.
 pub fn release_library(shell: &Entity<KitlingDesktop>, cx: &mut App) {
-    // A held agent run frees the lane first.
+    // A held run frees the lane first.
     if cx.has_global::<HeldAgentRun>() {
         cx.remove_global::<HeldAgentRun>();
+    }
+    if cx.has_global::<HeldPersonRun>() {
+        cx.remove_global::<HeldPersonRun>();
     }
     let library = shell.read(cx).library.clone();
     library.update(cx, |library, _| library.session_mut().switch_library());

@@ -136,6 +136,14 @@ sandbox = ["-s", "workspace-write"]
 isolate_env = { CODEX_HOME = "config", HOME = "home" }
 auth = { kind = "link-file", files = ["auth.json"] }
 login_errors = ["not logged in", "no api key", "please run /login", "401 unauthorized", "invalid api key", "not authenticated"]
+# Usage limits (read 2026-11-29 from the codex-cli 0.144.5 binary; this machine's Codex login is
+# revoked, so no limit was watched): "You've hit your usage limit. … or try again at 3:04 PM."
+# (`UsageLimitReachedError`, time as `%-I:%M %p`, a date before it when the reset is days away).
+# Whether `exec --json` reports it as `error` or `turn.failed` wasn't observed; both are read.
+limit_errors = ["you've hit your usage limit"]
+# `codex login status` exits 0 when signed in ("Logged in using ChatGPT"), 1 with "Not logged
+# in" (checked 2026-11-29, 0.144.5).
+login_check_args = ["login", "status"]
 min_version = "0.140.0"
 
 # Marketplaces (checked 2026-11-23 with codex-cli 0.144.5; docs/marketplace-publishing-plan.md,

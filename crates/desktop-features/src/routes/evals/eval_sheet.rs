@@ -31,6 +31,7 @@ pub(super) const DRAFTING: &str = "Drafting cases from the description…";
 pub(super) const TRY_AGAIN: &str = "Try again";
 pub(super) const CANCEL: &str = "Cancel";
 pub(super) const SAVING: &str = "Saving…";
+pub(super) const SAVE_AND_RUN_QUICK_CHECK: &str = "Save and run quick check";
 pub(super) const ADD_CASE: &str = "Add a case";
 pub(super) const ADD_TASK: &str = "Add a task";
 pub(super) const PASSES_WHEN: &str = "Passes when";
@@ -360,6 +361,17 @@ pub(super) enum SheetPhase {
     Saving,
 }
 
+/// What happens once Save made the version.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(super) enum AfterSave {
+    /// The sheet closes on the skill.
+    #[default]
+    Close,
+    /// The sheet closes and a quick check of the new version starts on the eval's models:
+    /// the footer already said what it takes.
+    RunQuickCheck,
+}
+
 /// What went wrong, shown over the tabs until the next try.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum SheetProblem {
@@ -403,6 +415,8 @@ pub(super) struct SheetModel {
     drafted: bool,
     /// The harnesses and models Save writes into `evals/config.toml`.
     pub(super) models: SheetModels,
+    /// What the Save in flight does once it lands.
+    pub(super) after_save: AfterSave,
 }
 
 impl SheetModel {
@@ -418,6 +432,7 @@ impl SheetModel {
             saved: None,
             drafted: false,
             models: SheetModels::default(),
+            after_save: AfterSave::default(),
         }
     }
 
@@ -473,10 +488,21 @@ impl SheetModel {
         }
     }
 
-    /// Save was submitted.
-    pub(super) fn saving(&mut self) {
+    /// Save was submitted, to do `after` once it lands.
+    pub(super) fn saving(&mut self, after: AfterSave) {
         self.problem = None;
         self.phase = SheetPhase::Saving;
+        self.after_save = after;
+    }
+
+    /// The footer's primary button: Save and run quick check for a first eval, Save once the
+    /// eval has saved cases (the other one sits beside it).
+    pub(super) const fn primary_save(&self) -> AfterSave {
+        if self.saved.is_none() {
+            AfterSave::RunQuickCheck
+        } else {
+            AfterSave::Close
+        }
     }
 
     /// Save made no version: the edits stay, with `message` saying why.
@@ -636,12 +662,14 @@ impl SheetModels {
         self.chosen().is_ok_and(|models| models != self.opened)
     }
 
-    /// The footer line: a quick check of `cases` on the ticked harnesses, "13 trials · about
-    /// 10 min · Claude Code, sonnet"; `None` without a case or a ticked harness.
+    /// The footer line: a quick check of `cases` on the ticked harnesses with `parallelism`
+    /// trials at once, "13 trials · about 10 min · Claude Code, sonnet"; `None` without a case
+    /// or a ticked harness.
     pub(super) fn footer_line(
         &self,
         cases: &[CaseShape],
         stats: &TrialStats,
+        parallelism: Parallelism,
         resource_id: &ResourceId,
     ) -> Option<String> {
         let ticked: Vec<&SheetModelRow> = self.rows.iter().filter(|row| row.ticked).collect();
@@ -664,7 +692,7 @@ impl SheetModels {
             cases,
             RunDepth::QuickCheck,
         );
-        let estimate = eval_estimate::estimate(&work, stats, resource_id, Parallelism::SEQUENTIAL);
+        let estimate = eval_estimate::estimate(&work, stats, resource_id, parallelism);
         let runs_on = ticked
             .iter()
             .map(|row| {

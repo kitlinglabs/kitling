@@ -17,24 +17,29 @@ use domain::eval_run::EvalRunId;
 use domain::identifiers::{ResourceId, RevisionId};
 use engine::commands::{CommandResult, LibraryCommand};
 use engine::eval_checks::EvalRunStart;
+use engine::eval_estimate::PlannedWork;
 use engine::eval_overview::EvalOverview;
 use engine::eval_records::{EvalRevision, EvalRunRecord};
 use engine::insights::models_seen::HarnessModelsSeen;
 use engine::mutations::LibraryMutation;
 use gpui::{App, AppContext as _, Task};
+use runtime::evals::waits::RunBudget;
 use runtime::evals::{
-    EvalEnvironment, EvalRunEvent, EvalRunFailure, EvalRunFailureKind, SkippedHarness,
+    EvalEnvironment, EvalRunEvent, EvalRunFailure, EvalRunFailureKind, SkippedHarness, WhenBusy,
 };
 use runtime::outcomes::LibraryMutationUpdate;
 use runtime::preferences::eval_setup::EvalSetup;
 use runtime::scheduling::eval_lane::RunningRun;
 
-/// A run the Library started.
+/// A run the Library started, or queued behind the run going.
 pub struct StartedEvalRun {
     pub run_id: EvalRunId,
     /// Chosen harnesses that can't run here, and why.
     pub skipped: Vec<SkippedHarness>,
-    /// Progress in order, ending with `EvalRunEvent::Finished`.
+    /// Its first pass as planned: what it is expected to take while it waits its turn.
+    pub first_pass: PlannedWork,
+    /// Progress in order, ending with `EvalRunEvent::Finished`; nothing arrives while it is
+    /// queued.
     pub events: Receiver<EvalRunEvent>,
     /// Closes once the run's thread is done.
     pub done: Receiver<()>,
@@ -74,12 +79,14 @@ impl LibraryRequestHandle {
     }
 
     /// Plans `start` off the foreground (reading its versions and probing its harnesses), then
-    /// starts it in the Library's eval lane, on a thread of its own. Each harness runs on the
-    /// eval's model for it, else `setup`'s.
+    /// starts it in the Library's eval lane, on a thread of its own, or queues it there behind
+    /// the run going. Each harness runs on the eval's model for it, else `setup`'s; `budget` is
+    /// the run's token budget, which may be raised while it goes.
     pub fn start_eval_run(
         &self,
         start: EvalRunStart,
         setup: EvalSetup,
+        budget: RunBudget,
         cx: &App,
     ) -> Task<Result<StartedEvalRun, EvalRunFailure>> {
         let Some(runtime) = self.handle.registered_runtime(&self.library) else {
@@ -89,20 +96,23 @@ impl LibraryRequestHandle {
             }));
         };
         cx.background_spawn(async move {
-            let environment = EvalEnvironment::of_process();
+            let environment = EvalEnvironment::of_process().with_run_budget(budget);
             let plan = runtime::evals::plan_library(&runtime, &start, &setup, &environment)?;
             let skipped = plan.skipped.clone();
-            let handle = runtime::evals::start(runtime, plan, environment)?;
+            let first_pass = plan.work.clone();
+            let handle = runtime::evals::start(runtime, plan, environment, WhenBusy::Queue)?;
             Ok(StartedEvalRun {
                 run_id: handle.run_id,
                 skipped,
+                first_pass,
                 events: handle.events,
                 done: handle.done,
             })
         })
     }
 
-    /// Asks the Library's run `run_id` to stop; `false` when it isn't the run going.
+    /// Asks the Library's run `run_id` to stop, or takes it out of the queue; `false` when the
+    /// lane neither runs nor queues it.
     #[must_use]
     pub fn cancel_eval_run(&self, run_id: &EvalRunId) -> bool {
         self.handle

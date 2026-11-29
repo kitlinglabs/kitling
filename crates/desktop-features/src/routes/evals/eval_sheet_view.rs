@@ -6,9 +6,11 @@
 //! reports each edit there, and runs the read, the draft and the save. Drafting is the app's
 //! (`desktop_app::eval_drafts`), so tests and the verify sandbox never start Claude Code.
 
-use super::eval_setup::SetupProblem;
+use super::eval_setup::{ModelMenu, ModelPick, SetupProblem};
+use super::eval_setup_view::{OnModelPick, model_menu};
 use super::eval_sheet::{
-    self as copy, CaseTab, PassesWhen, SheetCase, SheetModel, SheetModels, SheetPhase, SheetProblem,
+    self as copy, AfterSave, CaseTab, PassesWhen, SheetCase, SheetModel, SheetModels, SheetPhase,
+    SheetProblem,
 };
 use super::evals_presenters::change_failed;
 use crate::routes::library::library_session_controller::LibrarySessionController;
@@ -23,7 +25,7 @@ use domain::eval_suite_reader::{
 };
 use domain::harness::HarnessId;
 use domain::identifiers::{ResourceId, RevisionId};
-use engine::eval_estimate::TrialStats;
+use engine::eval_estimate::{Parallelism, TrialStats};
 use engine::eval_records::EvalRevision;
 use engine::mutations::LibraryMutation;
 use gpui::{
@@ -38,12 +40,14 @@ use gpui_component::{
     checkbox::Checkbox,
     h_flex,
     input::{Input, InputEvent, InputState},
+    menu::DropdownMenu as _,
     tab::{Tab, TabBar},
     v_flex,
 };
 use runtime::harness_catalog::display_name;
 use runtime::outcomes::LibraryMutationUpdate;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 /// The sheet's width; a narrow window shrinks it.
 pub(super) const EVAL_SHEET_WIDTH: f32 = 640.;
@@ -117,11 +121,13 @@ pub(super) fn saved_files(
 /// What the sheet tells the Evals page.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum EvalSheetEvent {
-    /// Save made version `version` of `resource_id` with `cases` cases.
+    /// Save made version `version` of `resource_id` with `cases` cases; `then` says whether a
+    /// quick check of it starts.
     Saved {
         resource_id: ResourceId,
         version: u32,
         cases: usize,
+        then: AfterSave,
     },
 }
 
@@ -147,8 +153,11 @@ pub(crate) struct EvalSheet {
     focus: FocusHandle,
     /// Earlier trials, for the footer's quick-check estimate.
     stats: TrialStats,
-    /// The model editor's field per harness row, made when it opens.
-    model_fields: Vec<(HarnessId, Entity<InputState>, Subscription)>,
+    /// The models Usage saw each harness use, most recent first: the model menus' recent part.
+    seen: BTreeMap<HarnessId, Vec<String>>,
+    seen_task: Option<Task<()>>,
+    /// The typed model ID per harness whose menu holds Other model ID…, made when it is chosen.
+    other_fields: BTreeMap<HarnessId, (Entity<InputState>, Subscription)>,
 }
 
 impl EventEmitter<EvalSheetEvent> for EvalSheet {}
@@ -175,10 +184,47 @@ impl EvalSheet {
             task: None,
             focus: cx.focus_handle(),
             stats,
-            model_fields: Vec::new(),
+            seen: BTreeMap::new(),
+            seen_task: None,
+            other_fields: BTreeMap::new(),
         };
         sheet.read(window, cx);
+        sheet.read_models_seen(cx);
         sheet
+    }
+
+    /// Reads the models Usage saw each harness use, for the model menus.
+    fn read_models_seen(&mut self, cx: &mut Context<Self>) {
+        let Some(handle) = self.request_handle.clone() else {
+            return;
+        };
+        let since = crate::features::relative_time::now_ms(cx)
+            .saturating_sub(super::eval_setup_view::USAGE_WINDOW_MS);
+        let read = handle.read_harness_models_seen(since, cx);
+        self.seen_task = Some(cx.spawn(async move |this, cx| match read.await {
+            Ok(seen) => {
+                let _ = this.update(cx, |sheet, cx| {
+                    sheet.seen = seen.models;
+                    cx.notify();
+                });
+            }
+            Err(error) => {
+                tracing::warn!(%error, "the eval sheet couldn't read the models Usage saw");
+            }
+        }));
+    }
+
+    /// `harness`'s model menu: its aliases, the models Usage saw it use, and `model` (the one
+    /// it holds) when neither lists it.
+    fn model_menu(&self, harness: HarnessId, model: &str) -> ModelMenu {
+        let mut menu = ModelMenu::of(
+            runtime::evals::EvalHarness::of(harness, None).model_aliases,
+            self.seen.get(&harness).map_or(&[][..], Vec::as_slice),
+        );
+        if !model.is_empty() && !self.other_fields.contains_key(&harness) {
+            menu.offer(model);
+        }
+        menu
     }
 
     /// Reads the head: its description and any cases it has.
@@ -227,7 +273,7 @@ impl EvalSheet {
         let setup = desktop_app::preference_writer::current_eval_setup(cx).0;
         let setup_models = setup.as_ref().map(|setup| setup.models().clone());
         self.model.models = SheetModels::new(&setup_models.unwrap_or_default(), &pins);
-        self.model_fields.clear();
+        self.other_fields.clear();
         self.source = source.ok();
         self.rebuild_fields(window, cx);
         if draft {
@@ -413,9 +459,10 @@ impl EvalSheet {
         )
     }
 
-    /// Save: writes the cases, and the eval's models into `evals/config.toml`, into the head's
-    /// `evals/` folder as a new version.
-    pub(super) fn save(&mut self, cx: &mut Context<Self>) {
+    /// Save (`after` [`AfterSave::Close`]) or Save and run quick check: writes the cases, and
+    /// the eval's models into `evals/config.toml`, into the head's `evals/` folder as a new
+    /// version.
+    pub(super) fn save(&mut self, after: AfterSave, cx: &mut Context<Self>) {
         if !self.model.can_save() {
             return;
         }
@@ -442,7 +489,7 @@ impl EvalSheet {
                 return;
             }
         };
-        self.model.saving();
+        self.model.saving(after);
         let (version, cases) = (self.model.next_version, self.model.save_count());
         self.task = Some(cx.spawn(async move |this, cx| {
             let answer = receiver.recv().await;
@@ -451,6 +498,7 @@ impl EvalSheet {
                     resource_id,
                     version,
                     cases,
+                    then: after,
                 }),
                 Ok(LibraryMutationUpdate::Error(error)) => {
                     sheet
@@ -471,30 +519,62 @@ impl EvalSheet {
 }
 
 impl EvalSheet {
-    /// Change: opens the model editor with one field per harness row, focusing the first.
-    pub(super) fn open_models(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Change: opens the model editor, one model menu per harness row.
+    pub(super) fn open_models(&mut self, cx: &mut Context<Self>) {
         self.model.models.editing = true;
-        if self.model_fields.is_empty() {
-            let rows = self.model.models.rows.clone();
-            for row in rows {
-                let harness = row.harness;
-                let field = cx.new(|cx| {
-                    InputState::new(window, cx)
-                        .placeholder(super::eval_setup::OTHER_MODEL_PLACEHOLDER)
-                        .default_value(row.model.clone())
-                });
-                let changed = cx.subscribe(&field, move |sheet, field, event, cx| {
-                    if matches!(event, InputEvent::Change) {
-                        let typed = field.read(cx).value().to_string();
-                        sheet.model.models.set_model(harness, &typed);
-                        cx.notify();
-                    }
-                });
-                self.model_fields.push((harness, field, changed));
-            }
+        cx.notify();
+    }
+
+    /// What `harness`'s model menu holds: Other model ID… while its field shows, else its
+    /// model.
+    fn model_pick(&self, harness: HarnessId, model: &str) -> ModelPick {
+        if self.other_fields.contains_key(&harness) {
+            ModelPick::Other
+        } else if model.is_empty() {
+            ModelPick::Unchosen
+        } else {
+            ModelPick::Chosen(model.to_owned())
         }
-        if let Some((_, field, _)) = self.model_fields.first() {
-            field.update(cx, |field, cx| field.focus(window, cx));
+    }
+
+    /// Sets what `harness`'s model menu holds; Other model ID… shows a field to type it in,
+    /// focused.
+    pub(super) fn pick_model(
+        &mut self,
+        harness: HarnessId,
+        pick: ModelPick,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match pick {
+            ModelPick::Chosen(model) => {
+                self.other_fields.remove(&harness);
+                self.model.models.set_model(harness, &model);
+            }
+            ModelPick::Other => {
+                let field = match self.other_fields.get(&harness) {
+                    Some((field, _)) => field.clone(),
+                    None => {
+                        let field = cx.new(|cx| {
+                            InputState::new(window, cx)
+                                .placeholder(super::eval_setup::OTHER_MODEL_PLACEHOLDER)
+                        });
+                        let changed = cx.subscribe(&field, move |sheet, field, event, cx| {
+                            if matches!(event, InputEvent::Change) {
+                                let typed = field.read(cx).value().to_string();
+                                sheet.model.models.set_model(harness, &typed);
+                                cx.notify();
+                            }
+                        });
+                        self.other_fields.insert(harness, (field.clone(), changed));
+                        field
+                    }
+                };
+                let typed = field.read(cx).value().to_string();
+                self.model.models.set_model(harness, &typed);
+                field.update(cx, |field, cx| field.focus(window, cx));
+            }
+            ModelPick::Unchosen => {}
         }
         cx.notify();
     }
@@ -524,10 +604,15 @@ impl EvalSheet {
                 .as_ref()
                 .and_then(|source| source.suite.as_ref().ok()?.as_ref()),
         );
-        let line = this
-            .model
-            .models
-            .footer_line(&shapes, &this.stats, &this.target.resource_id)?;
+        let parallelism = desktop_app::preference_writer::current_eval_setup(cx)
+            .0
+            .map_or(Parallelism::ONE_PER_HARNESS, |setup| setup.parallelism());
+        let line = this.model.models.footer_line(
+            &shapes,
+            &this.stats,
+            parallelism,
+            &this.target.resource_id,
+        )?;
         let open = sheet.clone();
         Some(
             h_flex()
@@ -547,8 +632,8 @@ impl EvalSheet {
                             .accessibility_label(copy::CHANGE_MODELS_LABEL)
                             .ghost()
                             .small()
-                            .on_click(move |_, window, cx| {
-                                open.update(cx, |sheet, cx| sheet.open_models(window, cx));
+                            .on_click(move |_, _, cx| {
+                                open.update(cx, |sheet, cx| sheet.open_models(cx));
                             }),
                     )
                 })
@@ -567,11 +652,23 @@ impl EvalSheet {
         let rows = this.model.models.rows.iter().map(|row| {
             let harness = row.harness;
             let toggle = sheet.clone();
-            let field = this
-                .model_fields
-                .iter()
-                .find(|(field_harness, ..)| *field_harness == harness)
-                .map(|(_, field, _)| field.clone());
+            let pick = this.model_pick(harness, &row.model);
+            let menu = this.model_menu(harness, &row.model);
+            let label = match &pick {
+                ModelPick::Chosen(model) => model.clone(),
+                ModelPick::Other => super::eval_setup::OTHER_MODEL.to_owned(),
+                ModelPick::Unchosen => super::eval_setup::CHOOSE_MODEL.to_owned(),
+            };
+            let on_pick: OnModelPick = {
+                let sheet = sheet.clone();
+                Rc::new(move |pick, window, cx| {
+                    sheet.update(cx, |sheet, cx| sheet.pick_model(harness, pick, window, cx));
+                })
+            };
+            let typed = this
+                .other_fields
+                .get(&harness)
+                .map(|(field, _)| field.clone());
             let problem = problems
                 .iter()
                 .find(|problem| {
@@ -606,16 +703,35 @@ impl EvalSheet {
                             }),
                         )
                         .child(div().flex_1().min_w_0().child(display_name(harness)))
-                        .when_some(field.filter(|_| row.ticked), |this, field| {
+                        .when(row.ticked, |this| {
                             this.child(
-                                div().w(gpui::px(200.)).child(
-                                    Input::new(&field)
-                                        .small()
-                                        .aria_label(copy::sheet_model_label(harness)),
+                                app_button(
+                                    SharedString::from(format!(
+                                        "eval-sheet-model-menu-{}",
+                                        harness.wire_value()
+                                    )),
+                                    ButtonRole::Neutral,
+                                )
+                                .label(label)
+                                .outline()
+                                .small()
+                                .dropdown_caret(true)
+                                .accessibility_label(copy::sheet_model_label(harness))
+                                .dropdown_menu(
+                                    move |popup, _, _| model_menu(popup, &menu, &pick, &on_pick),
                                 ),
                             )
                         }),
                 )
+                .when_some(typed.filter(|_| row.ticked), |this, field| {
+                    this.child(div().pl(gpui::px(28.)).child(
+                        Input::new(&field).small().aria_label(
+                            super::eval_setup::other_model_label(
+                                super::eval_setup::ModelSlot::Harness(harness),
+                            ),
+                        ),
+                    ))
+                })
                 .when_some(problem.filter(|_| row.ticked), |this, message| {
                     this.child(desktop_ui::primitives::status::status_line(
                         SharedString::from(format!(
@@ -682,12 +798,40 @@ impl EvalSheet {
 
 impl EvalSheet {
     /// The footer, pinned under the cases: the quick check's estimate with Change (and the
-    /// model editor it opens), what Save makes, Cancel, and Save.
+    /// model editor it opens), what Save makes, Cancel, Save, and Save and run quick check
+    /// (the primary one for a first eval).
     pub(super) fn footer(sheet: &Entity<Self>, cx: &App) -> AnyElement {
         let model = &sheet.read(cx).model;
         let saving = model.phase == SheetPhase::Saving;
         let shows_cases = model.shows_cases();
-        let save = sheet.clone();
+        let primary = model.primary_save();
+        let save_button = |after: AfterSave| {
+            let (id, label) = match after {
+                AfterSave::Close => ("eval-sheet-save", copy::save_label(model.save_count())),
+                AfterSave::RunQuickCheck => (
+                    "eval-sheet-save-and-run",
+                    copy::SAVE_AND_RUN_QUICK_CHECK.to_owned(),
+                ),
+            };
+            let in_flight = saving && model.after_save == after;
+            let save = sheet.clone();
+            app_button(
+                id,
+                if after == primary {
+                    ButtonRole::Primary
+                } else {
+                    ButtonRole::Neutral
+                },
+            )
+            .label(if in_flight {
+                copy::SAVING.to_owned()
+            } else {
+                label
+            })
+            .loading(in_flight)
+            .disabled(!model.can_save())
+            .on_click(move |_, _, cx| save.update(cx, |sheet, cx| sheet.save(after, cx)))
+        };
         let buttons = h_flex()
             .w_full()
             .gap_2()
@@ -708,17 +852,8 @@ impl EvalSheet {
                     }),
             )
             .when(shows_cases, |this| {
-                this.child(
-                    app_button("eval-sheet-save", ButtonRole::Primary)
-                        .label(if saving {
-                            copy::SAVING.to_owned()
-                        } else {
-                            copy::save_label(model.save_count())
-                        })
-                        .loading(saving)
-                        .disabled(!model.can_save())
-                        .on_click(move |_, _, cx| save.update(cx, Self::save)),
-                )
+                this.child(save_button(AfterSave::Close))
+                    .child(save_button(AfterSave::RunQuickCheck))
             });
         v_flex()
             .id("eval-sheet-footer")

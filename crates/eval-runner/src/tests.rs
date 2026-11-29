@@ -17,8 +17,10 @@ use tempfile::TempDir;
 
 use super::arm::{SkillUnderEval, from_folder};
 use super::probe::HarnessSetup;
-use super::runner::{ConfirmChanged, EvalRunRequest, run_eval};
+use super::runner::{ConfirmChanged, EvalProgress, EvalRunRequest, NeverPause, RunWaits, run_eval};
 use super::trial::{ArmInput, TrialRequest, run_trial};
+use engine::eval_estimate::Parallelism;
+use engine::eval_run::{RunDepth, RunPass, RunPause};
 
 const INIT: &str = r#"{"type":"system","subtype":"init","model":"claude-haiku-4-5"}"#;
 const RESULT: &str = r#"{"type":"result","subtype":"success","is_error":false,"result":"ok","usage":{"input_tokens":10,"output_tokens":5}}"#;
@@ -235,9 +237,18 @@ fn no_load_passes_a_should_not_load_case_and_a_dash_prompt_stays_a_prompt()
     Ok(())
 }
 
+/// A crash, a sign-out, and a timeout before the harness started are infrastructure; so is a
+/// task trial's timeout. A trigger trial that started and then timed out is graded: it didn't
+/// load the skill in time, which is its answer (a should-load case fails, a shouldn't passes).
 #[test]
 fn crash_timeout_and_login_are_infrastructure() -> Result<(), Box<dyn std::error::Error>> {
-    let fixture = skill()?;
+    let fixture = skill_with(&[
+        ("evals/writes/prompt.md", "Write a haiku about rain."),
+        (
+            "evals/writes/graders/file.md",
+            "---\ntype: file_exists\npath: poem.md\n---\n",
+        ),
+    ])?;
     let never = AtomicBool::new(false);
 
     let crash = fake_harness(fixture.folder.path(), "echo 'segfault in node' >&2\nexit 3")?;
@@ -249,20 +260,64 @@ fn crash_timeout_and_login_are_infrastructure() -> Result<(), Box<dyn std::error
     };
     assert_eq!((exit_code, detail.as_str()), (Some(3), "segfault in node"));
 
-    let slow = fake_harness(
-        fixture.folder.path(),
-        &format!("{}\nsleep 30", printing(&[INIT])),
-    )?;
+    let timed_out = TrialOutcome::Infrastructure {
+        reason: InfrastructureReason::TimedOut { seconds: 0 },
+    };
+    let never_started = fake_harness(fixture.folder.path(), "sleep 30")?;
     let started = Instant::now();
     assert_eq!(
-        trial(&fixture, &slow, "asks", Duration::from_millis(500), &never)?,
-        TrialOutcome::Infrastructure {
-            reason: InfrastructureReason::TimedOut { seconds: 0 }
-        }
+        trial(
+            &fixture,
+            &never_started,
+            "asks",
+            Duration::from_millis(500),
+            &never
+        )?,
+        timed_out,
+        "a trigger trial that never started is infrastructure"
     );
     assert!(
         started.elapsed() < Duration::from_secs(10),
         "the timeout kills the child"
+    );
+
+    let slow = fake_harness(
+        fixture.folder.path(),
+        &format!("{}\nsleep 30", printing(&[INIT])),
+    )?;
+    let TrialOutcome::Fail { failed } =
+        trial(&fixture, &slow, "asks", Duration::from_millis(500), &never)?
+    else {
+        panic!("a started should-load trial that timed out fails");
+    };
+    assert_eq!(
+        failed
+            .iter()
+            .map(|failure| failure.observed.as_str())
+            .collect::<Vec<_>>(),
+        ["the skill didn't load"]
+    );
+    assert_eq!(
+        trial(
+            &fixture,
+            &slow,
+            "unrelated",
+            Duration::from_millis(500),
+            &never
+        )?,
+        TrialOutcome::Pass,
+        "a started shouldn't-load trial that timed out passes"
+    );
+    assert_eq!(
+        trial(
+            &fixture,
+            &slow,
+            "writes",
+            Duration::from_millis(500),
+            &never
+        )?,
+        timed_out,
+        "a task trial's timeout is infrastructure"
     );
 
     let logged_out = fake_harness(fixture.folder.path(), &printing(&[INIT, NOT_LOGGED_IN]))?;
@@ -401,12 +456,14 @@ fn a_run_counts_every_case_and_records_counts_only() -> Result<(), Box<dyn std::
         timeout: Duration::from_secs(20),
         budget_usd: None,
         scratch: fixture.folder.path().join("scratch"),
+        parallelism: Parallelism::ONE_PER_HARNESS,
         judge: None,
     };
     let mut started = 0;
     let report = run_eval(
         &request,
         &lookup,
+        &NeverPause,
         &AtomicBool::new(false),
         &mut |progress| {
             if matches!(progress, super::runner::EvalProgress::TrialStarted { .. }) {
@@ -425,6 +482,124 @@ fn a_run_counts_every_case_and_records_counts_only() -> Result<(), Box<dyn std::
     assert_eq!((unrelated.passes(), unrelated.tries()), (0, 2));
     assert_eq!(record.model, "claude-haiku-4-5");
     assert!(report.trials.iter().all(|trial| trial.arm != Arm::NoSkill));
+    Ok(())
+}
+
+/// The haiku skill's two cases as a quick check in `setups`, `workers` at once per harness.
+fn quick_check(fixture: &Fixture, setups: Vec<HarnessSetup>, workers: u32) -> EvalRunRequest {
+    EvalRunRequest {
+        suite: fixture
+            .skill
+            .suite
+            .clone()
+            .unwrap_or_else(|| panic!("tests")),
+        arms: vec![fixture.skill.arm.clone()],
+        harnesses: setups,
+        models: BTreeMap::new(),
+        cases: Vec::new(),
+        depth: RunDepth::QuickCheck,
+        cells: engine::eval_run::RunCells::All,
+        reused: Vec::new(),
+        confirm: ConfirmChanged::No,
+        timeout: Duration::from_secs(20),
+        budget_usd: None,
+        parallelism: Parallelism {
+            workers_per_harness: std::num::NonZeroU32::new(workers)
+                .unwrap_or(std::num::NonZeroU32::MIN),
+        },
+        scratch: fixture.folder.path().join("scratch"),
+        judge: None,
+    }
+}
+
+/// A fake harness in its own `folder` that marks its trial `arrived.<pid>` in `meeting`, then
+/// answers once `together` trials arrived (bounded at 20 s, the trial's timeout): it answers
+/// only when that many trials run at once.
+fn meeting_harness(
+    folder: &Path,
+    harness: HarnessId,
+    meeting: &Path,
+    together: usize,
+) -> Result<HarnessSetup, Box<dyn std::error::Error>> {
+    fs::create_dir_all(folder)?;
+    let body = format!(
+        "touch '{meeting}/arrived.'$$\ni=0\nwhile [ \"$(ls '{meeting}' | wc -l)\" -lt {together} ] && [ $i -lt 2000 ]; do sleep 0.01; i=$((i+1)); done\n{}",
+        printing(&[INIT, LOAD, RESULT]),
+        meeting = meeting.display(),
+    );
+    Ok(HarnessSetup {
+        harness,
+        ..fake_harness(folder, &body)?
+    })
+}
+
+/// Every harness runs at once, and each runs up to its workers at once: trials that only end
+/// when that many run together all end, graded. The run counts its trials once.
+#[test]
+fn harnesses_run_side_by_side_each_with_its_workers() -> Result<(), Box<dyn std::error::Error>> {
+    let fixture = skill()?;
+    let root = fixture.folder.path().to_path_buf();
+    let table = [
+        // Two harnesses, one worker each: Claude Code's first trial waits for Codex's.
+        (
+            "side-by-side",
+            vec![HarnessId::ClaudeCode, HarnessId::Codex],
+            1,
+            2,
+        ),
+        // One harness, two workers: its two trials wait for each other.
+        ("two-workers", vec![HarnessId::ClaudeCode], 2, 2),
+    ];
+    for (name, harnesses, workers, together) in table {
+        let meeting = root.join(format!("meeting-{name}"));
+        fs::create_dir_all(&meeting)?;
+        let setups = harnesses
+            .iter()
+            .map(|harness| {
+                let folder = root.join(format!("{name}-{}", harness.wire_value()));
+                meeting_harness(&folder, *harness, &meeting, together)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let request = quick_check(&fixture, setups, workers);
+        let (mut planned, mut started) = (Vec::new(), Vec::new());
+        let report = run_eval(
+            &request,
+            &lookup,
+            &NeverPause,
+            &AtomicBool::new(false),
+            &mut |progress| match progress {
+                EvalProgress::Planned { pass, cases, work } => {
+                    planned.push((pass, cases, work.trials()));
+                }
+                EvalProgress::TrialStarted { number, total, .. } => started.push((number, total)),
+                EvalProgress::TrialFinished { .. }
+                | EvalProgress::Paused(_)
+                | EvalProgress::Resumed => {}
+            },
+        );
+        let trials = 2 * harnesses.len();
+        assert_eq!(
+            planned,
+            [(RunPass::First, 2, u32::try_from(trials)?)],
+            "{name}"
+        );
+        assert_eq!(
+            started,
+            (1..=trials)
+                .map(|number| (number, trials))
+                .collect::<Vec<_>>(),
+            "{name}"
+        );
+        assert_eq!(report.trials.len(), trials, "{name}");
+        assert!(
+            report
+                .trials
+                .iter()
+                .all(|trial| !matches!(trial.outcome, TrialOutcome::Infrastructure { .. })),
+            "{name}: every trial met the others and was graded: {:?}",
+            report.trials
+        );
+    }
     Ok(())
 }
 
@@ -457,9 +632,16 @@ fn a_standard_run_adds_a_third_trial_only_where_two_disagree()
         timeout: Duration::from_secs(20),
         budget_usd: None,
         scratch: fixture.folder.path().join("scratch"),
+        parallelism: Parallelism::ONE_PER_HARNESS,
         judge: None,
     };
-    let report = run_eval(&request, &lookup, &AtomicBool::new(false), &mut |_| {});
+    let report = run_eval(
+        &request,
+        &lookup,
+        &NeverPause,
+        &AtomicBool::new(false),
+        &mut |_| {},
+    );
     let ran: Vec<(&str, u32, bool)> = report
         .trials
         .iter()
@@ -504,9 +686,16 @@ fn a_model_the_harness_does_not_know_stops_the_run() -> Result<(), Box<dyn std::
         timeout: Duration::from_secs(20),
         budget_usd: None,
         scratch: fixture.folder.path().join("scratch"),
+        parallelism: Parallelism::ONE_PER_HARNESS,
         judge: None,
     };
-    let report = run_eval(&request, &lookup, &AtomicBool::new(false), &mut |_| {});
+    let report = run_eval(
+        &request,
+        &lookup,
+        &NeverPause,
+        &AtomicBool::new(false),
+        &mut |_| {},
+    );
     assert_eq!(report.trials.len(), 1, "no trial after the refused one");
     assert!(matches!(
         &report.trials[0].outcome,
@@ -521,6 +710,215 @@ fn a_model_the_harness_does_not_know_stops_the_run() -> Result<(), Box<dyn std::
             model: "sonet".to_owned(),
         })
     );
+    Ok(())
+}
+
+/// A stand-in for the runtime's waits: a fixed clock, a budget the test can raise, and every
+/// pause noted and waited out at once (raising the budget past what the run used).
+struct NotedWaits {
+    budget: std::sync::atomic::AtomicU64,
+    waited: std::sync::Mutex<Vec<RunPause>>,
+}
+
+impl NotedWaits {
+    fn new(budget: u64) -> Self {
+        Self {
+            budget: std::sync::atomic::AtomicU64::new(budget),
+            waited: std::sync::Mutex::new(Vec::new()),
+        }
+    }
+
+    fn waited(&self) -> Vec<RunPause> {
+        self.waited
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+}
+
+impl RunWaits for NotedWaits {
+    fn now_ms(&self) -> i64 {
+        1_000
+    }
+
+    fn budget(&self) -> Option<std::num::NonZeroU64> {
+        std::num::NonZeroU64::new(self.budget.load(Ordering::Relaxed))
+    }
+
+    fn pauses_on(&self, _pause: &RunPause) -> bool {
+        true
+    }
+
+    fn wait(&self, pause: &RunPause, _cancel: &AtomicBool) {
+        if let RunPause::Budget { used } = pause {
+            self.budget.store(used + 1_000, Ordering::Relaxed);
+        }
+        self.waited
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(pause.clone());
+    }
+}
+
+/// A fake harness whose `refused` first calls print `refusal`, and later ones load the skill.
+fn refusing_first(
+    fixture: &Fixture,
+    refused: usize,
+    refusal: &[&str],
+) -> Result<HarnessSetup, Box<dyn std::error::Error>> {
+    let count = fixture.folder.path().join("calls");
+    let body = format!(
+        "n=$(( $(cat '{count}' 2>/dev/null || echo 0) + 1 ))\necho $n > '{count}'\nif [ $n -le {refused} ]; then\n{}\nexit 1\nfi\n{}",
+        printing(refusal),
+        printing(&[INIT, LOAD, RESULT]),
+        count = count.display(),
+    );
+    fake_harness(fixture.folder.path(), &body)
+}
+
+/// What a run reported, in order: trials started and finished (by case), pauses and resumes.
+fn noted_run(
+    request: &EvalRunRequest,
+    waits: &dyn RunWaits,
+) -> (engine::eval_run::EvalRunReport, Vec<String>) {
+    let mut noted = Vec::new();
+    let report = run_eval(
+        request,
+        &lookup,
+        waits,
+        &AtomicBool::new(false),
+        &mut |progress| {
+            noted.push(match progress {
+                EvalProgress::Planned { .. } => return,
+                EvalProgress::TrialStarted {
+                    number, case_id, ..
+                } => {
+                    format!("started {number} {case_id}")
+                }
+                EvalProgress::TrialFinished { record, .. } => {
+                    format!("finished {}", record.case_id)
+                }
+                EvalProgress::Paused(pause) => format!("paused {pause:?}"),
+                EvalProgress::Resumed => "resumed".to_owned(),
+            });
+        },
+    );
+    (report, noted)
+}
+
+/// A usage limit isn't a result: the run pauses until the reset the harness gave, then runs
+/// the refused trial again; it counts once.
+#[test]
+fn a_usage_limit_pauses_the_run_and_runs_the_refused_trial_again()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fixture = skill()?;
+    let limited = r#"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1800000000}}"#;
+    let refused = r#"{"type":"result","subtype":"success","is_error":true,"result":"You have hit your 5-hour limit"}"#;
+    let setup = refusing_first(&fixture, 1, &[INIT, limited, refused])?;
+    let request = quick_check(&fixture, vec![setup], 1);
+    let waits = NotedWaits::new(0);
+    let (report, noted) = noted_run(&request, &waits);
+    let pause = RunPause::UsageLimit {
+        harness: HarnessId::ClaudeCode,
+        resumes_at_ms: 1_800_000_000_000,
+    };
+    assert_eq!(waits.waited(), [pause.clone()]);
+    assert_eq!(
+        noted,
+        [
+            "started 1 asks".to_owned(),
+            format!("paused {pause:?}"),
+            "resumed".to_owned(),
+            "finished asks".to_owned(),
+            "started 2 unrelated".to_owned(),
+            "finished unrelated".to_owned(),
+        ]
+    );
+    assert_eq!(report.trials.len(), 2, "the refused trial isn't kept");
+    assert_eq!(report.trials[0].outcome, TrialOutcome::Pass);
+    Ok(())
+}
+
+/// Signed out mid-run pauses too; a run whose waits don't pause keeps the trial as "not
+/// logged in", as before.
+#[test]
+fn a_sign_out_pauses_the_run_until_it_is_signed_in() -> Result<(), Box<dyn std::error::Error>> {
+    let fixture = skill()?;
+    let setup = refusing_first(&fixture, 1, &[INIT, NOT_LOGGED_IN])?;
+    let request = quick_check(&fixture, vec![setup], 1);
+    let waits = NotedWaits::new(0);
+    let (report, _) = noted_run(&request, &waits);
+    assert_eq!(
+        waits.waited(),
+        [RunPause::SignedOut {
+            harness: HarnessId::ClaudeCode
+        }]
+    );
+    assert_eq!(report.trials.len(), 2);
+
+    let fixture = skill()?;
+    let setup = refusing_first(&fixture, 1, &[INIT, NOT_LOGGED_IN])?;
+    let request = quick_check(&fixture, vec![setup], 1);
+    let (report, _) = noted_run(&request, &NeverPause);
+    assert_eq!(
+        report.trials[0].outcome,
+        TrialOutcome::Infrastructure {
+            reason: InfrastructureReason::NotLoggedIn
+        }
+    );
+    Ok(())
+}
+
+/// The token budget pauses the run before its next trial once its own trials used it; raising
+/// it lets the run go on.
+#[test]
+fn the_token_budget_pauses_the_run_before_its_next_trial() -> Result<(), Box<dyn std::error::Error>>
+{
+    let fixture = skill()?;
+    let setup = fake_harness(fixture.folder.path(), &printing(&[INIT, REPLY, RESULT]))?;
+    let request = quick_check(&fixture, vec![setup], 1);
+    // Each trial ends its turn and uses 15 tokens.
+    let waits = NotedWaits::new(15);
+    let (report, noted) = noted_run(&request, &waits);
+    assert_eq!(waits.waited(), [RunPause::Budget { used: 15 }]);
+    assert_eq!(
+        noted,
+        [
+            "started 1 asks",
+            "finished asks",
+            "paused Budget { used: 15 }",
+            "resumed",
+            "started 2 unrelated",
+            "finished unrelated",
+        ]
+    );
+    assert_eq!(report.trials.len(), 2);
+    Ok(())
+}
+
+/// A harness says whether it is signed in by its spec's check's exit code (Claude Code: `auth
+/// status`); one with no check can't say.
+#[test]
+fn a_harness_says_whether_it_is_signed_in_by_its_check() -> Result<(), Box<dyn std::error::Error>> {
+    use super::probe::{SignIn, signed_in};
+    let fixture = skill()?;
+    let signed_out = fake_harness(fixture.folder.path(), "exit 1")?;
+    assert_eq!(signed_in(&signed_out, &lookup), SignIn::SignedOut);
+    assert_eq!(
+        arguments(fixture.folder.path()),
+        ["auth".to_owned(), "status".to_owned()]
+    );
+    let signed = fake_harness(fixture.folder.path(), "exit 0")?;
+    assert_eq!(signed_in(&signed, &lookup), SignIn::SignedIn);
+    let pi_spec = harnesses::spec::spec(HarnessId::Pi)
+        .headless
+        .as_ref()
+        .ok_or("Pi has a headless spec")?;
+    let unchecked = HarnessSetup {
+        spec: pi_spec,
+        ..signed
+    };
+    assert_eq!(signed_in(&unchecked, &lookup), SignIn::Unknown);
     Ok(())
 }
 

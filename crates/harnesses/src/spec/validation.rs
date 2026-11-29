@@ -416,6 +416,15 @@ impl HeadlessSpec {
                 )));
             }
         }
+        if let Some(argument) = self
+            .login_check_args
+            .iter()
+            .find(|argument| placeholders(argument).next().is_some())
+        {
+            return Err(invalid(format!(
+                "headless login_check_args entry {argument:?} takes no placeholder"
+            )));
+        }
         for argument in &self.helper_args {
             if let Some(name) =
                 placeholders(argument).find(|name| !HELPER_PLACEHOLDERS.contains(name))
@@ -450,6 +459,7 @@ impl HeadlessSpec {
         for (key, phrases) in [
             ("login_errors", &self.login_errors),
             ("model_errors", &self.model_errors),
+            ("limit_errors", &self.limit_errors),
         ] {
             for phrase in phrases {
                 if phrase.trim().is_empty()

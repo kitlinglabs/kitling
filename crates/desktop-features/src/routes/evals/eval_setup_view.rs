@@ -4,6 +4,7 @@
 //! [`super::eval_setup`]'s.
 
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use desktop_app::eval_harnesses::EvalHarnesses;
 use desktop_app::preference_writer;
@@ -39,7 +40,7 @@ use runtime::preferences::eval_setup::EvalSetup;
 /// The form's widest extent.
 const SETUP_WIDTH: f32 = 560.;
 /// How far back Usage's models and most used harness are read.
-const USAGE_WINDOW_MS: i64 = 30 * 24 * 60 * 60 * 1000;
+pub(super) const USAGE_WINDOW_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 
 /// What Set up evals tells the Evals page, or Settings › Evals.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -489,32 +490,35 @@ fn model_button(
     view: &WeakEntity<EvalSetupView>,
 ) -> impl IntoElement {
     let (menu, current, view) = (menu.clone(), current.clone(), view.clone());
+    let on_pick: OnModelPick = Rc::new(move |pick, window, cx| {
+        let _ = view.update(cx, |view, cx| view.pick(slot, pick, window, cx));
+    });
     app_button(id, ButtonRole::Neutral)
         .label(label)
         .outline()
         .dropdown_caret(matches!(slot, ModelSlot::Harness(_)) || mode == SetupMode::Settings)
         .accessibility_label(model_menu_label(slot))
-        .dropdown_menu(move |popup, _, _| model_menu(popup, slot, &menu, &current, &view))
+        .dropdown_menu(move |popup, _, _| model_menu(popup, &menu, &current, &on_pick))
 }
 
-/// A model menu: the harness's aliases, the models Usage saw it use, and Other model ID….
-fn model_menu(
+/// What a model menu does with the person's pick.
+pub(super) type OnModelPick = Rc<dyn Fn(ModelPick, &mut Window, &mut App)>;
+
+/// A model menu: the harness's aliases, the models Usage saw it use, and Other model ID…,
+/// `current` checked; Set up evals' and the review sheet's.
+pub(super) fn model_menu(
     popup: PopupMenu,
-    slot: ModelSlot,
     menu: &ModelMenu,
     current: &ModelPick,
-    view: &WeakEntity<EvalSetupView>,
+    on_pick: &OnModelPick,
 ) -> PopupMenu {
     let item = |popup: PopupMenu, label: &str, pick: ModelPick| {
-        let view = view.clone();
+        let on_pick = Rc::clone(on_pick);
         let checked = *current == pick;
         popup.item(
             PopupMenuItem::new(label.to_owned())
                 .checked(checked)
-                .on_click(move |_, window, cx| {
-                    let pick = pick.clone();
-                    let _ = view.update(cx, |view, cx| view.pick(slot, pick, window, cx));
-                }),
+                .on_click(move |_, window, cx| on_pick(pick.clone(), window, cx)),
         )
     };
     let mut popup = menu.aliases.iter().fold(popup, |popup, model| {

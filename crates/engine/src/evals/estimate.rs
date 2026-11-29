@@ -19,7 +19,7 @@ use domain::harness::HarnessId;
 use domain::identifiers::ResourceId;
 
 use crate::eval_checks::{EvalRunStart, RunSubject};
-use crate::eval_run::{EvalCell, RunCells, RunDepth};
+use crate::eval_run::{EvalCell, PlannedTrial, RunCells, RunDepth};
 use crate::eval_statistics::CONFIRM_TRIALS;
 
 /// Tokens one trial or judge call is assumed to use when nothing was measured.
@@ -332,6 +332,104 @@ impl PlannedWork {
         }
         harnesses
     }
+
+    /// The trials of `planned` (one pass of a run on `harnesses`, each harness on its model in
+    /// `models`), counted per (harness, kind), with no confirm bound: what a running run
+    /// announces as it plans each pass.
+    #[must_use]
+    pub fn of_trials(
+        planned: &[PlannedTrial<'_>],
+        harnesses: &[HarnessId],
+        models: &BTreeMap<HarnessId, String>,
+    ) -> Self {
+        let mut groups: Vec<PlannedGroup> = Vec::new();
+        for trial in planned {
+            let harness = harnesses[trial.harness];
+            let kind = TrialKind::of(trial.case);
+            let calls = trial.case.judge_calls();
+            match groups
+                .iter_mut()
+                .find(|group| group.harness == harness && group.kind == kind)
+            {
+                Some(group) => {
+                    group.trials = group.trials.saturating_add(1);
+                    group.judge_calls = group.judge_calls.saturating_add(calls);
+                }
+                None => groups.push(PlannedGroup {
+                    harness,
+                    model: models.get(&harness).cloned(),
+                    kind,
+                    trials: 1,
+                    judge_calls: calls,
+                }),
+            }
+        }
+        Self {
+            groups,
+            confirm_up_to: 0,
+        }
+    }
+
+    /// Adds `more`'s trials (a later pass of the same run) to these.
+    pub fn extend(&mut self, more: Self) {
+        for added in more.groups {
+            match self.groups.iter_mut().find(|group| {
+                (group.harness, &group.model, group.kind)
+                    == (added.harness, &added.model, added.kind)
+            }) {
+                Some(group) => {
+                    group.trials = group.trials.saturating_add(added.trials);
+                    group.judge_calls = group.judge_calls.saturating_add(added.judge_calls);
+                }
+                None => self.groups.push(added),
+            }
+        }
+        self.confirm_up_to = self.confirm_up_to.saturating_add(more.confirm_up_to);
+    }
+
+    /// The trials left once `finished` ended, each group's judge calls in proportion, with no
+    /// confirm bound.
+    #[must_use]
+    pub fn after(&self, finished: &[FinishedTime]) -> Self {
+        // Finished trials not yet taken off a group, per (harness, kind): earlier groups take
+        // theirs first.
+        let mut done: Vec<(HarnessId, TrialKind, u32)> = Vec::new();
+        for trial in finished {
+            match done
+                .iter_mut()
+                .find(|(harness, kind, _)| (*harness, *kind) == (trial.harness, trial.kind))
+            {
+                Some(entry) => entry.2 = entry.2.saturating_add(1),
+                None => done.push((trial.harness, trial.kind, 1)),
+            }
+        }
+        let mut groups = Vec::new();
+        for group in &self.groups {
+            let taken = done
+                .iter_mut()
+                .find(|(harness, kind, _)| (*harness, *kind) == (group.harness, group.kind))
+                .map_or(0, |entry| {
+                    let taken = entry.2.min(group.trials);
+                    entry.2 -= taken;
+                    taken
+                });
+            let left = group.trials - taken;
+            if left > 0 {
+                groups.push(PlannedGroup {
+                    trials: left,
+                    judge_calls: u32::try_from(
+                        u64::from(group.judge_calls) * u64::from(left) / u64::from(group.trials),
+                    )
+                    .unwrap_or(u32::MAX),
+                    ..group.clone()
+                });
+            }
+        }
+        Self {
+            groups,
+            confirm_up_to: 0,
+        }
+    }
 }
 
 fn count(value: usize) -> u32 {
@@ -425,26 +523,19 @@ impl TrialStats {
     }
 }
 
-/// How many workers run trials at once.
+/// How many trials a run has going at once (docs/evals-plan.md, Engine: time 2): its harnesses
+/// run side by side (separate vendors, separate rate limits), each with up to
+/// `workers_per_harness` trials at once (Set up evals' "trials at once, per harness", 1 to 4).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Parallelism {
     /// Trials at once in each harness.
     pub workers_per_harness: NonZeroU32,
-    pub harnesses: HarnessOrder,
-}
-
-/// Whether a run's harnesses run one after another or side by side.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum HarnessOrder {
-    OneAfterAnother,
-    AtOnce,
 }
 
 impl Parallelism {
-    /// One trial at a time, harness after harness: how runs go today.
-    pub const SEQUENTIAL: Self = Self {
+    /// One trial at a time in each harness: the default, and the command line's.
+    pub const ONE_PER_HARNESS: Self = Self {
         workers_per_harness: NonZeroU32::MIN,
-        harnesses: HarnessOrder::OneAfterAnother,
     };
 }
 
@@ -561,28 +652,17 @@ pub fn estimate(
             })
             .saturating_add(judge_tokens);
     }
+    // Harnesses run side by side, so the run takes as long as its longest harness.
     let workers = parallelism.workers_per_harness.get();
-    let per_worker = |time: Duration| time / workers;
-    let duration = match parallelism.harnesses {
-        HarnessOrder::OneAfterAnother => {
-            per_harness
-                .values()
-                .fold(Bounds::default(), |sum: Bounds<Duration>, time| Bounds {
-                    low: sum.low.saturating_add(per_worker(time.low)),
-                    high: sum.high.saturating_add(per_worker(time.high)),
-                })
-        }
-        HarnessOrder::AtOnce => {
-            per_harness
-                .values()
-                .fold(Bounds::default(), |longest: Bounds<Duration>, time| {
-                    Bounds {
-                        low: longest.low.max(per_worker(time.low)),
-                        high: longest.high.max(per_worker(time.high)),
-                    }
-                })
-        }
-    };
+    let duration =
+        per_harness
+            .values()
+            .fold(Bounds::default(), |longest: Bounds<Duration>, time| {
+                Bounds {
+                    low: longest.low.max(time.low / workers),
+                    high: longest.high.max(time.high / workers),
+                }
+            });
     let measured = if !work.groups.is_empty() && enough_groups == work.groups.len() {
         Measured::Enough
     } else if measured_groups > 0 {
@@ -599,6 +679,78 @@ pub fn estimate(
         measured,
         basis,
     }
+}
+
+/// One finished trial of a running run, as its time left counts it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FinishedTime {
+    pub harness: HarnessId,
+    pub kind: TrialKind,
+    /// How long it took; `None` for an infrastructure failure, whose time says nothing about
+    /// the next trial's.
+    pub took: Option<Duration>,
+}
+
+/// What is left of a running run (docs/evals-plan.md, "Estimating time and tokens").
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TimeLeft {
+    /// About this long, as one figure.
+    About(Duration),
+    /// The run went past 1.5 times its estimate: a time left would be wrong, so none is given.
+    LongerThanUsual,
+}
+
+/// What is left of a run of `planned` (every pass planned so far) on `resource_id` after
+/// `finished` trials and `elapsed` time, with `parallelism` workers.
+///
+/// The trials left are estimated from `stats` and the run's own finished trials, so the figure
+/// follows the trials as they end. Past 1.5 times the run's estimate from `stats` alone (its
+/// high figure) it is [`TimeLeft::LongerThanUsual`].
+#[must_use]
+pub fn time_left(
+    planned: &PlannedWork,
+    finished: &[FinishedTime],
+    stats: &TrialStats,
+    resource_id: &ResourceId,
+    parallelism: Parallelism,
+    elapsed: Duration,
+) -> TimeLeft {
+    let expected = estimate(planned, stats, resource_id, parallelism)
+        .duration
+        .high;
+    if elapsed.saturating_mul(2) > expected.saturating_mul(3) {
+        return TimeLeft::LongerThanUsual;
+    }
+    let mut measured = stats.clone();
+    for trial in finished {
+        let Some(took) = trial.took else { continue };
+        let model = planned
+            .groups
+            .iter()
+            .find(|group| group.harness == trial.harness && group.kind == trial.kind)
+            .and_then(|group| group.model.clone())
+            .unwrap_or_default();
+        measured.rows.push(TrialStatsRow {
+            resource_id: resource_id.clone(),
+            harness: trial.harness,
+            model,
+            kind: trial.kind,
+            sums: TrialSums {
+                trials: 1,
+                duration_ms: u64::try_from(took.as_millis()).unwrap_or(u64::MAX),
+                token_trials: 0,
+                tokens: 0,
+            },
+        });
+    }
+    let left = estimate(
+        &planned.after(finished),
+        &measured,
+        resource_id,
+        parallelism,
+    )
+    .duration;
+    TimeLeft::About(left.low + (left.high.saturating_sub(left.low)) / 2)
 }
 
 #[cfg(test)]
@@ -823,7 +975,7 @@ mod tests {
             &work,
             &TrialStats::default(),
             &resource("skill"),
-            Parallelism::SEQUENTIAL,
+            Parallelism::ONE_PER_HARNESS,
         );
         // 5 × 15 s + 5 × 20 s + 3 × 120 s, plus 3 judge calls of 15 s; the trials widen by half.
         assert_eq!(
@@ -862,7 +1014,12 @@ mod tests {
             let stats = TrialStats {
                 rows: vec![row("skill", "sonnet", TrialKind::ShouldLoad, trials, 8)],
             };
-            let estimate = estimate(&work, &stats, &resource("skill"), Parallelism::SEQUENTIAL);
+            let estimate = estimate(
+                &work,
+                &stats,
+                &resource("skill"),
+                Parallelism::ONE_PER_HARNESS,
+            );
             assert_eq!(
                 (estimate.measured, estimate.duration),
                 (measured, Bounds { low, high }),
@@ -918,7 +1075,7 @@ mod tests {
                 &work,
                 &TrialStats { rows },
                 &resource("skill"),
-                Parallelism::SEQUENTIAL,
+                Parallelism::ONE_PER_HARNESS,
             );
             assert_eq!(
                 (estimate.duration.low, estimate.basis),
@@ -929,7 +1086,7 @@ mod tests {
     }
 
     #[test]
-    fn harnesses_at_once_take_the_longest_harness() {
+    fn harnesses_run_side_by_side_so_the_longest_harness_decides() {
         let work = PlannedWork::new(
             &on(&[HarnessId::ClaudeCode, HarnessId::Codex]),
             RunArms::of(&[revision('b')]),
@@ -937,18 +1094,10 @@ mod tests {
             exactly(4),
         );
         let table = [
-            (Parallelism::SEQUENTIAL, secs(120)),
-            (
-                Parallelism {
-                    workers_per_harness: NonZeroU32::MIN,
-                    harnesses: HarnessOrder::AtOnce,
-                },
-                secs(60),
-            ),
+            (Parallelism::ONE_PER_HARNESS, secs(60)),
             (
                 Parallelism {
                     workers_per_harness: NonZeroU32::new(2).unwrap_or(NonZeroU32::MIN),
-                    harnesses: HarnessOrder::AtOnce,
                 },
                 secs(30),
             ),
@@ -957,5 +1106,113 @@ mod tests {
             let estimate = estimate(&work, &TrialStats::default(), &resource("s"), parallelism);
             assert_eq!(estimate.duration.low, low, "{parallelism:?}");
         }
+    }
+
+    #[test]
+    fn time_left_follows_the_trials_that_ended_and_gives_up_past_one_and_a_half_times() {
+        // Four should-load trials, measured at 10 s each: the run's estimate is 40 s.
+        let work = PlannedWork::new(
+            &on(&[HarnessId::ClaudeCode]),
+            RunArms::of(&[revision('b')]),
+            &[shape(0, TrialKind::ShouldLoad, 0)],
+            exactly(4),
+        );
+        let stats = TrialStats {
+            rows: vec![row("skill", "sonnet", TrialKind::ShouldLoad, 10, 10)],
+        };
+        let ended = |took: Option<u64>| FinishedTime {
+            harness: HarnessId::ClaudeCode,
+            kind: TrialKind::ShouldLoad,
+            took: took.map(secs),
+        };
+        let two = Parallelism {
+            workers_per_harness: NonZeroU32::new(2).unwrap_or(NonZeroU32::MIN),
+        };
+        let one = Parallelism::ONE_PER_HARNESS;
+        let table = [
+            ("nothing ended", vec![], one, 0, TimeLeft::About(secs(40))),
+            (
+                // 12 measured trials, 160 s: 13.333 s each for the 2 left.
+                "two slow trials ended",
+                vec![ended(Some(30)), ended(Some(30))],
+                one,
+                20,
+                TimeLeft::About(Duration::from_millis(26_666)),
+            ),
+            (
+                "an infrastructure failure ends a trial but measures nothing",
+                vec![ended(None)],
+                one,
+                5,
+                TimeLeft::About(secs(30)),
+            ),
+            ("two at once", vec![], two, 0, TimeLeft::About(secs(20))),
+            (
+                "exactly 1.5 times",
+                vec![ended(Some(10))],
+                one,
+                60,
+                TimeLeft::About(secs(30)),
+            ),
+            (
+                "past 1.5 times",
+                vec![ended(Some(10))],
+                one,
+                61,
+                TimeLeft::LongerThanUsual,
+            ),
+        ];
+        for (name, finished, parallelism, elapsed, left) in table {
+            assert_eq!(
+                time_left(
+                    &work,
+                    &finished,
+                    &stats,
+                    &resource("skill"),
+                    parallelism,
+                    secs(elapsed),
+                ),
+                left,
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_later_pass_adds_to_the_run_and_ended_trials_leave_it() {
+        let mut work = PlannedWork::new(
+            &on(&[HarnessId::ClaudeCode]),
+            RunArms::of(&[revision('b')]),
+            &[
+                shape(0, TrialKind::Task, 1),
+                shape(1, TrialKind::ShouldLoad, 0),
+            ],
+            exactly(2),
+        );
+        work.extend(PlannedWork::new(
+            &on(&[HarnessId::ClaudeCode]),
+            RunArms::of(&[revision('b')]),
+            &[shape(0, TrialKind::Task, 1)],
+            exactly(1),
+        ));
+        let count = |work: &PlannedWork| -> Vec<(TrialKind, u32, u32)> {
+            work.groups
+                .iter()
+                .map(|group| (group.kind, group.trials, group.judge_calls))
+                .collect()
+        };
+        assert_eq!(
+            count(&work),
+            [(TrialKind::ShouldLoad, 2, 0), (TrialKind::Task, 3, 3)]
+        );
+        let task = FinishedTime {
+            harness: HarnessId::ClaudeCode,
+            kind: TrialKind::Task,
+            took: Some(secs(100)),
+        };
+        assert_eq!(
+            count(&work.after(&[task, task])),
+            [(TrialKind::ShouldLoad, 2, 0), (TrialKind::Task, 1, 1)]
+        );
     }
 }

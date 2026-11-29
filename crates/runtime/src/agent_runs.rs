@@ -95,8 +95,13 @@ impl AgentRun {
                 progress.last = Some((*number, *total, *harness));
             }
             EvalRunEvent::Finished(finished) => progress.finished = Some(finished.clone()),
-            // An agent follows trials as they start; a stored trial changes nothing it reads.
-            EvalRunEvent::TrialFinished(_) => return,
+            // An agent follows trials as they start; a stored trial, a planned pass or a pause
+            // changes nothing it reads (the lane says why a run waits).
+            EvalRunEvent::TrialFinished(_)
+            | EvalRunEvent::Begun { .. }
+            | EvalRunEvent::Planned(_)
+            | EvalRunEvent::Paused { .. }
+            | EvalRunEvent::Resumed { .. } => return,
         }
         progress.updated_at_ms = now_ms().max(progress.updated_at_ms);
         drop(progress);

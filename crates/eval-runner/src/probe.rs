@@ -123,6 +123,44 @@ fn probe_within(
     })
 }
 
+/// How long a harness may take to say whether it is signed in.
+const LOGIN_CHECK_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// Whether a harness is signed in, by its own check.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SignIn {
+    SignedIn,
+    SignedOut,
+    /// The harness has no check (`login_check_args` is empty), or the check couldn't run.
+    Unknown,
+}
+
+/// Asks `setup`'s harness whether it is signed in (its spec's `login_check_args`, which exit 0
+/// when it is), with the app's `PATH` and `HOME`, as the probe does.
+#[must_use]
+pub fn signed_in(setup: &HarnessSetup, env: Env<'_>) -> SignIn {
+    if setup.spec.login_check_args.is_empty() {
+        return SignIn::Unknown;
+    }
+    let mut check = Command::new(&setup.command);
+    check.args(&setup.spec.login_check_args).env_clear().envs(
+        ["PATH", "HOME"]
+            .iter()
+            .filter_map(|key| env(key).map(|value| (*key, value))),
+    );
+    match process::run(
+        &mut check,
+        Stdin::Null,
+        LOGIN_CHECK_TIMEOUT,
+        &AtomicBool::new(false),
+        |_| Next::Continue,
+    ) {
+        Ok(finished) if finished.status.is_some_and(|status| status.success()) => SignIn::SignedIn,
+        Ok(finished) if finished.status.is_some() => SignIn::SignedOut,
+        Ok(_) | Err(_) => SignIn::Unknown,
+    }
+}
+
 /// The first `major.minor.patch` in a version banner.
 #[must_use]
 fn parse_version(text: &str) -> Option<String> {

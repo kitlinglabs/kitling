@@ -328,11 +328,73 @@ impl PlannedTrial<'_> {
     }
 }
 
+/// Which pass of a run a set of trials belongs to: the run strip says "Confirming 2 changed
+/// cases" for the last.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RunPass {
+    /// The trials every case gets ([`RunDepth::first_pass`]).
+    First,
+    /// A third trial where a case's first two disagree ([`tie_breaks`]).
+    TieBreaks,
+    /// Confirm trials for the cases whose counts moved between two versions ([`changed_cases`]).
+    Confirm,
+}
+
+/// How long a run waits on a usage or rate limit whose harness gave no reset time
+/// (docs/evals-plan.md, Engine: time 5).
+pub const LIMIT_WAIT: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+
+/// Why a run waits before its next trial (docs/evals-plan.md, E7). The trial that met it isn't
+/// a result: it runs again once the run goes on.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum RunPause {
+    /// A harness's usage or rate limit: the run goes on at `resumes_at_ms` (Unix milliseconds),
+    /// the reset the harness gave, else [`LIMIT_WAIT`] after the limit was met.
+    UsageLimit {
+        harness: HarnessId,
+        resumes_at_ms: i64,
+    },
+    /// A harness signed out mid-run: the run goes on once it is signed in again.
+    SignedOut { harness: HarnessId },
+    /// The run used `used` tokens, its whole budget (Settings › Evals): it goes on once the
+    /// budget is raised past that.
+    Budget { used: u64 },
+}
+
+impl RunPause {
+    /// The pause a trial's `outcome` calls for, met at `now_ms`: a usage limit or a sign-out on
+    /// `harness`; `None` for any other outcome.
+    #[must_use]
+    pub fn of_outcome(outcome: &TrialOutcome, harness: HarnessId, now_ms: i64) -> Option<Self> {
+        let TrialOutcome::Infrastructure { reason } = outcome else {
+            return None;
+        };
+        match reason {
+            domain::eval_result::InfrastructureReason::UsageLimit { resets_at_ms } => {
+                Some(Self::UsageLimit {
+                    harness,
+                    resumes_at_ms: resets_at_ms.filter(|at| *at > now_ms).unwrap_or_else(|| {
+                        now_ms.saturating_add(
+                            i64::try_from(LIMIT_WAIT.as_millis()).unwrap_or(i64::MAX),
+                        )
+                    }),
+                })
+            }
+            domain::eval_result::InfrastructureReason::NotLoggedIn => {
+                Some(Self::SignedOut { harness })
+            }
+            _ => None,
+        }
+    }
+}
+
 /// The trials numbered `first..=last` of every case in every arm on `harnesses`, of those
 /// `cells` includes.
 ///
-/// They run harness by harness, so the run strip reads one harness at a time. A trigger case
-/// never runs without the skill: nothing can load there, so it says nothing.
+/// They interleave case, then trial, then arm, then harness (docs/evals-plan.md, Engine: time
+/// 3), so a run cut short holds each case's versions and harnesses side by side and its partial
+/// results compare like with like. A trigger case never runs without the skill: nothing can
+/// load there, so it says nothing.
 #[must_use]
 pub fn plan<'a>(
     harnesses: &[HarnessId],
@@ -343,13 +405,13 @@ pub fn plan<'a>(
     cells: &RunCells,
 ) -> Vec<PlannedTrial<'a>> {
     let mut planned = Vec::new();
-    for harness in 0..harnesses.len() {
-        for case in cases {
-            for trial_no in first..=last {
-                for (index, arm) in arms.iter().enumerate() {
-                    if *arm == Arm::NoSkill && case.trigger().is_some() {
-                        continue;
-                    }
+    for case in cases {
+        for trial_no in first..=last {
+            for (index, arm) in arms.iter().enumerate() {
+                if *arm == Arm::NoSkill && case.trigger().is_some() {
+                    continue;
+                }
+                for harness in 0..harnesses.len() {
                     let trial = PlannedTrial {
                         harness,
                         arm: index,
@@ -489,7 +551,7 @@ mod tests {
     }
 
     #[test]
-    fn a_plan_runs_harness_by_harness_and_never_a_trigger_case_without_the_skill() {
+    fn a_plan_interleaves_case_trial_arm_then_harness_and_never_a_trigger_case_without_the_skill() {
         let (asks, writes) = (trigger("asks"), task("writes"));
         let arms = [revision('a'), Arm::NoSkill];
         let planned: Vec<(usize, usize, &str, u32)> = plan(
@@ -510,18 +572,23 @@ mod tests {
             )
         })
         .collect();
-        let mut expected = Vec::new();
-        for harness in 0..2 {
-            expected.extend([
-                (harness, 0, "asks", 2),
-                (harness, 0, "asks", 3),
-                (harness, 0, "writes", 2),
-                (harness, 1, "writes", 2),
-                (harness, 0, "writes", 3),
-                (harness, 1, "writes", 3),
-            ]);
-        }
-        assert_eq!(planned, expected);
+        assert_eq!(
+            planned,
+            [
+                (0, 0, "asks", 2),
+                (1, 0, "asks", 2),
+                (0, 0, "asks", 3),
+                (1, 0, "asks", 3),
+                (0, 0, "writes", 2),
+                (1, 0, "writes", 2),
+                (0, 1, "writes", 2),
+                (1, 1, "writes", 2),
+                (0, 0, "writes", 3),
+                (1, 0, "writes", 3),
+                (0, 1, "writes", 3),
+                (1, 1, "writes", 3),
+            ]
+        );
     }
 
     #[test]
@@ -549,8 +616,8 @@ mod tests {
         assert_eq!(
             planned,
             [
-                cell(&Arm::NoSkill, HarnessId::ClaudeCode, "writes", 1),
                 cell(&head, HarnessId::Codex, "asks", 3),
+                cell(&Arm::NoSkill, HarnessId::ClaudeCode, "writes", 1),
             ]
         );
     }

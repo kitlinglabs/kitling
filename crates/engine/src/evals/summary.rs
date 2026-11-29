@@ -165,8 +165,11 @@ pub enum SummaryStatus {
 pub struct EvalSummary {
     pub quality_pct: u32,
     pub security: SecurityLevel,
-    /// `None` when no try was graded.
+    /// `None` when no try was graded, or when the result is a quick check.
     pub scored: Option<Scored>,
+    /// Whether the head's result holds at most one trial per case on each harness (a quick
+    /// check, reused trials included): one trial per case can't carry a score.
+    pub quick_check: bool,
     pub uplift: Option<Uplift>,
     pub baseline_score: Option<u32>,
     pub comparison: Comparison,
@@ -266,10 +269,19 @@ pub fn summarize(input: &SummaryInput) -> EvalSummary {
         .iter()
         .flat_map(|run| run.current.rates())
         .collect();
-    let scored = impact_pct(&rates).map(|impact_pct| Scored {
-        impact_pct,
-        score: score(impact_pct, quality),
-    });
+    let quick_check = !rates.is_empty()
+        && input.runs.iter().all(|run| {
+            run.current
+                .cases
+                .values()
+                .all(|counts| counts.tries() + counts.infrastructure() <= 1)
+        });
+    let scored = impact_pct(&rates)
+        .filter(|_| !quick_check)
+        .map(|impact_pct| Scored {
+            impact_pct,
+            score: score(impact_pct, quality),
+        });
     let current_score = scored.map(|scored| scored.score);
 
     let mut not_comparable = None;
@@ -362,6 +374,7 @@ pub fn summarize(input: &SummaryInput) -> EvalSummary {
         quality_pct: quality,
         security: input.security,
         scored,
+        quick_check,
         uplift,
         baseline_score,
         comparison,
@@ -492,6 +505,29 @@ mod tests {
         assert_eq!(summary.comparison, Comparison::NoBaseline);
         assert_eq!(summary.status(), SummaryStatus::FirstRun);
         assert_eq!(summary.cases[0].change, CaseChange::NoBaseline);
+    }
+
+    /// One trial per case can't carry a score; a second trial on any case can.
+    #[test]
+    fn a_result_of_one_trial_per_case_is_a_quick_check_with_no_score() {
+        let quick = summarize(&input(vec![HarnessRun {
+            key: key('a'),
+            current: arm(&[("a", 1, 1), ("b", 0, 1)]),
+            baseline: None,
+            without_skill: None,
+        }]));
+        assert_eq!((quick.quick_check, quick.scored), (true, None));
+        assert_eq!(quick.cases.len(), 2, "its counts stay");
+        let standard = summarize(&input(vec![HarnessRun {
+            key: key('a'),
+            current: arm(&[("a", 1, 1), ("b", 1, 2)]),
+            baseline: None,
+            without_skill: None,
+        }]));
+        assert!(!standard.quick_check);
+        assert!(standard.scored.is_some());
+        let nothing = summarize(&input(Vec::new()));
+        assert!(!nothing.quick_check, "no graded trial is no quick check");
     }
 
     #[test]

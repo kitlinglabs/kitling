@@ -172,6 +172,7 @@ fn a_skill_without_earlier_runs_is_estimated_at_the_fallback() -> TestResult {
         &runtime,
         &ResourceId::try_new("never-run")?,
         &work,
+        engine::eval_estimate::Parallelism::ONE_PER_HARNESS,
     )?);
     assert_eq!(estimate, SpendEstimate::at_fallback(12));
     assert_eq!(estimate.tokens, 12 * FALLBACK_TOKENS_PER_TRIAL);

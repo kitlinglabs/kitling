@@ -51,6 +51,9 @@ pub enum TrialEvent {
     TurnEnded,
     /// The harness reported an error (login, API, budget).
     HarnessError { message: String },
+    /// The harness said a usage or rate limit refused the turn, with when it resets (Unix
+    /// milliseconds) when it said. Only a trial whose turn didn't end normally reads it.
+    LimitReached { resets_at_ms: Option<i64> },
 }
 
 /// A stand-in tool's logged call.
@@ -167,6 +170,7 @@ impl TrialObservation {
                 TrialEvent::AssistantText { text } => text.clone(),
                 TrialEvent::Usage { .. }
                 | TrialEvent::MessageUsage { .. }
+                | TrialEvent::LimitReached { .. }
                 | TrialEvent::TurnEnded => continue,
                 TrialEvent::HarnessError { message } => format!("error {message}"),
             };

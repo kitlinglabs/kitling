@@ -230,6 +230,7 @@ fn run_in(
     let phrases = engine::eval_ending::ErrorPhrases {
         login: &spec.login_errors,
         unknown_model: &spec.model_errors,
+        limit: &spec.limit_errors,
     };
     let outcome = if let Some(outcome) = classify(
         &request.case.kind,

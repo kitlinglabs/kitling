@@ -219,6 +219,16 @@ pub struct HeadlessSpec {
     /// harness doesn't know the model", and the run stops there.
     #[serde(default)]
     pub model_errors: Vec<String>,
+    /// Lowercase phrases the harness says when a usage or rate limit refused the trial. A trial
+    /// whose turn didn't end normally and whose error or stderr holds one isn't a result: the run
+    /// pauses until the limit resets and runs it again (docs/evals-plan.md, Engine: time 5).
+    #[serde(default)]
+    pub limit_errors: Vec<String>,
+    /// Arguments that ask the harness whether it is signed in, exiting 0 when it is. A run paused
+    /// because the harness signed out checks this at a slow interval and resumes once it passes.
+    /// Empty: the harness has no such check, so the paused trial is tried again instead.
+    #[serde(default)]
+    pub login_check_args: Vec<String>,
     /// Arguments for a one-shot, read-only question with no tools whose answer follows a JSON
     /// schema (model judges, drafted tests), with `{model}` and `{schema}`; the prompt follows
     /// `--`. Empty: the harness answers no such question.

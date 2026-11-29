@@ -8,14 +8,15 @@
 //!   model judge, and counts the trials of the first pass.
 //! - **Start** ([`start`], `StartEvalRun`): admits the plan to the Library's eval lane
 //!   (`scheduling::eval_lane`, one run per Library), then runs it on a thread of its own, never on
-//!   an executor worker: a scratch folder deleted afterwards, every trial one at a time, and the
-//!   check result from the engine (`engine::eval_checks::run_check`). The run is recorded as it
-//!   goes: `BeginEvalRun` before its first trial, `RecordEvalTrial` as each ends, and
-//!   `FinishEvalRun` at its end, so a quit or crash loses no finished trial. Progress arrives in
-//!   order on the run's channel, which ends with [`EvalRunEvent::Finished`] and closes once the
-//!   thread is done.
+//!   an executor worker: a scratch folder deleted afterwards, every harness side by side with up
+//!   to Set up evals' trials at once each (`eval_runner::runner`), and the check result from the
+//!   engine (`engine::eval_checks::run_check`). The run is recorded as it goes: `BeginEvalRun`
+//!   before its first trial, `RecordEvalTrial` as each ends, and `FinishEvalRun` at its end, so a
+//!   quit or crash loses no finished trial. Progress arrives in order on the run's channel (its
+//!   start, each pass as planned, each trial as it starts and once stored, counted once across
+//!   the run), which ends with [`EvalRunEvent::Finished`] and closes once the thread is done.
 //! - **Cancel** ([`cancel`], `CancelEvalRun`): sets the run's flag in the lane; the run kills
-//!   its current trial and records what finished as cancelled. Closing the Library cancels too.
+//!   every trial going and records what finished as cancelled. Closing the Library cancels too.
 //! - **Overview** ([`read_overview`]): the Evals page's cards, from the listed skills, each
 //!   skill's newest results per (arm, harness, case) and newest run, and each head Revision
 //!   ([`loaded_head`]), read once per head. A run found still running that the lane doesn't run
@@ -46,7 +47,7 @@ use domain::harness::HarnessId;
 use domain::identifiers::{ResourceId, RevisionId};
 use engine::commands::{CommandResult, LibraryCommand};
 use engine::eval_checks::{CheckResult, EvalRunStart, RunSubject, run_check};
-use engine::eval_estimate::{CaseShape, PlannedWork, RunArms, TrialStats};
+use engine::eval_estimate::{CaseShape, Parallelism, PlannedWork, RunArms, TrialStats};
 use engine::eval_overview::{
     EvalOverview, LoadedHead, LoadedSkill, RunTook, SuiteError, build_overview,
 };
@@ -56,10 +57,12 @@ use engine::eval_records::{
 };
 use engine::eval_reuse::{Reusable, RunContext};
 use engine::eval_run::{
-    EvalCell, EvalRunReport, ModelRefusal, RunCells, RunDepth, TrialRecord, compared_arms,
+    EvalCell, EvalRunReport, ModelRefusal, RunCells, RunDepth, RunPass, RunPause, TrialRecord,
+    compared_arms,
 };
 use engine::eval_statistics::RunOn;
 use engine::eval_summary::{EvalSummary, SummaryInput, summarize};
+use engine::eval_trial::TryStep;
 use engine::operation::Actor;
 use eval_runner::arm::{
     SkillLoadError, SkillUnderEval, from_revision, revision_arm_and_suite, revision_facts,
@@ -71,9 +74,11 @@ use harnesses::trial::Env;
 
 use crate::library::LibraryRuntime;
 use crate::preferences::eval_setup::{EvalModel, EvalSetup};
-use crate::scheduling::eval_lane::EvalLaneRefusal;
+use crate::scheduling::eval_lane::{EvalLaneRefusal, RunLabel};
+use waits::{RunBudget, RunWaiter, SignedOutRuns, WaitSeams};
 
 pub mod models_seen;
+pub mod waits;
 
 /// Reads one environment variable.
 type Lookup = dyn Fn(&str) -> Option<OsString> + Send + Sync;
@@ -82,22 +87,27 @@ type Lookup = dyn Fn(&str) -> Option<OsString> + Send + Sync;
 type Probe = dyn Fn(HarnessId, Env<'_>) -> Result<HarnessSetup, ProbeError> + Send + Sync;
 
 /// What a run reads from the machine: environment variables (the child's allowlist, `PATH` and
-/// `HOME` for finding harnesses), how harnesses are probed, and where scratch folders go.
+/// `HOME` for finding harnesses), how harnesses are probed, where scratch folders go, how a
+/// paused run waits ([`WaitSeams`]), and the run's token budget.
 #[derive(Clone)]
 pub struct EvalEnvironment {
     lookup: Arc<Lookup>,
     probe: Arc<Probe>,
     scratch_root: PathBuf,
+    waits: WaitSeams,
+    budget: RunBudget,
 }
 
 impl EvalEnvironment {
-    /// This process's environment and temporary folder.
+    /// This process's environment, temporary folder and clock, with no token budget.
     #[must_use]
     pub fn of_process() -> Self {
         Self {
             lookup: Arc::new(|name| std::env::var_os(name)),
             probe: Arc::new(probe),
             scratch_root: std::env::temp_dir(),
+            waits: WaitSeams::of_process(),
+            budget: RunBudget::default(),
         }
     }
 
@@ -119,10 +129,27 @@ impl EvalEnvironment {
                     })
             }),
             scratch_root,
+            waits: WaitSeams::of_process(),
+            budget: RunBudget::default(),
         }
     }
 
-    fn lookup(&self) -> impl Fn(&str) -> Option<OsString> + '_ {
+    /// This environment with the run's token budget: raising it while the run waits on it lets
+    /// the run go on.
+    #[must_use]
+    pub fn with_run_budget(mut self, budget: RunBudget) -> Self {
+        self.budget = budget;
+        self
+    }
+
+    /// This environment with another clock, sleep and sign-in check, for tests.
+    #[must_use]
+    pub fn with_wait_seams(mut self, waits: WaitSeams) -> Self {
+        self.waits = waits;
+        self
+    }
+
+    fn lookup(&self) -> impl Fn(&str) -> Option<OsString> + Sync + '_ {
         |name| (self.lookup)(name)
     }
 }
@@ -198,6 +225,9 @@ pub struct EvalRunOptions {
     pub timeout: Duration,
     /// The most a trial may spend, in USD, for a harness with a spending cap.
     pub budget_usd: Option<String>,
+    /// How many trials go at once in each harness (Set up evals' "trials at once"); harnesses
+    /// always run side by side.
+    pub parallelism: Parallelism,
 }
 
 /// One AI harness evals can run in, as Set up evals lists it.
@@ -525,6 +555,7 @@ fn plan_library_from(
         depth: start.depth,
         timeout: eval_runner::runner::DEFAULT_TRIAL_TIMEOUT,
         budget_usd: None,
+        parallelism: setup.parallelism(),
     };
     let library = LibraryRun {
         resource_id: start.resource_id.clone(),
@@ -695,6 +726,7 @@ fn plan_arms(
             confirm,
             timeout: options.timeout,
             budget_usd: options.budget_usd.clone(),
+            parallelism: options.parallelism,
             scratch: environment
                 .scratch_root
                 .join(format!("kitling-eval-{}", uuid::Uuid::new_v4().simple())),
@@ -716,14 +748,25 @@ pub struct EvalRunOutcome {
 
 /// Runs `plan` on the calling thread until done or `cancel` is set, reporting each trial to
 /// `progress`. Its scratch folder is deleted afterwards. Nothing is recorded.
+///
+/// A usage limit or the environment's token budget pauses it until it may go on; a harness
+/// that signs out pauses it too, or (`signed_out`) keeps that trial as "not logged in".
 pub fn run(
     plan: &EvalRunPlan,
     environment: &EvalEnvironment,
+    signed_out: SignedOutRuns,
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(EvalProgress<'_>),
 ) -> EvalRunOutcome {
     let lookup = environment.lookup();
-    let report = run_eval(&plan.request, &lookup, cancel, progress);
+    let waiter = RunWaiter {
+        seams: &environment.waits,
+        env: &lookup,
+        harnesses: &plan.request.harnesses,
+        budget: &environment.budget,
+        signed_out,
+    };
+    let report = run_eval(&plan.request, &lookup, &waiter, cancel, progress);
     if let Err(error) = std::fs::remove_dir_all(&plan.request.scratch)
         && error.kind() != std::io::ErrorKind::NotFound
     {
@@ -750,18 +793,39 @@ pub fn run(
 /// then how the run ended.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum EvalRunEvent {
-    /// "Try 7 of 20 · Codex".
+    /// The run is recorded as started, at this time: its time left counts from here.
+    Begun { started_at_ms: i64 },
+    /// A pass planned its trials: the first pass, tie breaks, or confirm trials. They add to
+    /// the run's one count.
+    Planned(PlannedPass),
+    /// "Trial 7 of 20 · Codex", counted across the whole run.
     TrialStarted {
-        /// 1-based within its pass.
+        /// 1-based, across the whole run: it never restarts at 1.
         number: usize,
+        /// Trials planned so far, across the whole run.
         total: usize,
         harness: HarnessId,
         case_id: CaseId,
     },
     /// A trial ended and is stored: what the run strip counts as it goes.
     TrialFinished(FinishedTrial),
+    /// The run waits, for this reason, before its next trial; the trial that met a limit or a
+    /// sign-out runs again once it goes on. `at_ms` is when it paused, on the run's clock.
+    Paused { pause: RunPause, at_ms: i64 },
+    /// The run goes on after a pause, at `at_ms`: its time left leaves the pause out.
+    Resumed { at_ms: i64 },
     /// The run ended; the channel closes after this.
     Finished(Result<EvalRunFinished, EvalRunFailure>),
+}
+
+/// One pass of a running run, as planned.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlannedPass {
+    pub pass: RunPass,
+    /// The cases it runs: "Confirming 2 changed cases".
+    pub cases: usize,
+    /// Its trials per harness, model and kind.
+    pub work: PlannedWork,
 }
 
 /// One stored trial of a running run, as the run strip counts it.
@@ -770,11 +834,15 @@ pub struct FinishedTrial {
     pub arm: Arm,
     pub harness: HarnessId,
     pub case_id: CaseId,
+    pub trial_no: u32,
     /// What kind of trial it was: trigger trials and task trials are counted apart.
     pub kind: TrialKind,
     pub outcome: TrialOutcome,
     /// Input and output tokens together; `None` when the harness reported none.
     pub tokens: Option<u64>,
+    pub duration_ms: u64,
+    /// What it did, as stored: what See trial shows before the run ends.
+    pub steps: Vec<TryStep>,
 }
 
 /// Why a run on a Library ended without a result. `Clone`, so every follower of the run sees
@@ -864,23 +932,37 @@ pub struct EvalRunHandle {
     pub done: async_channel::Receiver<()>,
 }
 
-/// Starts `plan` on its Library (`StartEvalRun`): admits it to the eval lane and runs it on a
-/// thread of its own.
+/// What [`start`] does while another run of the Library goes or waits.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WhenBusy {
+    /// Refuse it ([`EvalError::Lane`]): an agent's run, told whose run holds the lane.
+    Refuse,
+    /// Queue it behind the others: it starts once every run before it ended (the person's
+    /// runs and automatic runs). Cancelling it takes it out of the queue.
+    Queue,
+}
+
+/// Starts `plan` on its Library (`StartEvalRun`): admits it to the eval lane, or queues it
+/// there (`when_busy`), and runs it on a thread of its own once it has the lane.
 ///
 /// The run is recorded as it goes: `running` before the first trial, each trial as it ends
 /// (then [`EvalRunEvent::TrialFinished`]), and its status at the end. A run the person cancels
 /// keeps its finished trials; one cut short by a quit keeps them too and reads as interrupted
-/// later ([`read_overview`]).
+/// later ([`read_overview`]). A queued run sends nothing until it has the lane
+/// ([`EvalRunEvent::Begun`]); one cancelled while queued ends with a [`EvalRunFailureKind::Busy`]
+/// failure and records nothing. A usage limit, a sign-out (the person's runs only) and the
+/// environment's token budget pause the run ([`EvalRunEvent::Paused`], also on the lane).
 ///
 /// # Errors
 ///
 /// Returns [`EvalError::UpToDate`] when every cell already ran (nothing starts),
-/// [`EvalError::Lane`] while another run of the Library goes or once it closed,
+/// [`EvalError::Lane`] while another run of the Library goes (when refusing) or once it closed,
 /// [`EvalError::NotALibraryRun`] for a folder plan, or [`EvalError::Thread`].
 pub fn start(
     runtime: Arc<LibraryRuntime>,
     plan: EvalRunPlan,
     environment: EvalEnvironment,
+    when_busy: WhenBusy,
 ) -> Result<EvalRunHandle, EvalError> {
     let Some(target) = plan.library.clone() else {
         return Err(EvalError::NotALibraryRun);
@@ -890,7 +972,7 @@ pub fn start(
     }
     let run_id = EvalRunId::try_new(uuid::Uuid::new_v4().to_string())
         .map_err(|error| EvalError::Library(error.message))?;
-    let label = crate::scheduling::eval_lane::RunLabel {
+    let label = RunLabel {
         started_by: target.started_by.clone(),
         skill: match plan.subject() {
             Some(ArmInput::Revision { resource, .. }) => resource.slug.as_str().to_owned(),
@@ -898,64 +980,118 @@ pub fn start(
         },
         resource_id: Some(target.resource_id.clone()),
     };
-    let admission = runtime
-        .scheduler()
-        .eval_lane()
-        .admit(run_id.clone(), label)?;
+    let lane = runtime.scheduler().eval_lane().clone();
+    let admitting = match when_busy {
+        WhenBusy::Refuse => Admitting::Now(lane.admit(run_id.clone(), label)?),
+        WhenBusy::Queue => Admitting::Queued(lane.enqueue(run_id.clone(), label)?),
+    };
+    // Nobody watches an agent's run closely enough to sign a harness in for it.
+    let signed_out = if target.started_by.is_some() {
+        SignedOutRuns::KeepTrial
+    } else {
+        SignedOutRuns::Pause
+    };
     let (sender, events) = async_channel::unbounded();
     let (thread_done, done) = async_channel::bounded::<()>(1);
     let thread_run_id = run_id.clone();
-    std::thread::Builder::new()
+    let spawned = std::thread::Builder::new()
         .name("kitling-eval-run".to_owned())
         .spawn(move || {
             // Dropped when the thread ends, however it ends, which closes `done`.
             let _done = thread_done;
+            let admission = match admitting {
+                Admitting::Now(admission) => admission,
+                Admitting::Queued(queued) => match queued.wait() {
+                    Ok(admission) => admission,
+                    Err(refusal) => {
+                        let _ = sender.try_send(EvalRunEvent::Finished(Err(EvalRunFailure::from(
+                            EvalError::Lane(refusal),
+                        ))));
+                        return;
+                    }
+                },
+            };
             let finished = RunRecorder::begin(&runtime, &plan, &target, thread_run_id).and_then(
                 |mut recorder| {
+                    let _ = sender.try_send(EvalRunEvent::Begun {
+                        started_at_ms: recorder.started_at_ms,
+                    });
                     let cancel = admission.cancel_flag();
-                    let outcome = run(&plan, &environment, cancel, &mut |event| match event {
-                        EvalProgress::TrialStarted {
-                            number,
-                            total,
-                            case_id,
-                            harness,
-                        } => {
-                            admission.reached((number, total), harness, case_id);
-                            let _ = sender.try_send(EvalRunEvent::TrialStarted {
+                    let outcome = run(&plan, &environment, signed_out, cancel, &mut |event| {
+                        match event {
+                            EvalProgress::Planned { pass, cases, work } => {
+                                let _ = sender.try_send(EvalRunEvent::Planned(PlannedPass {
+                                    pass,
+                                    cases,
+                                    work,
+                                }));
+                            }
+                            EvalProgress::TrialStarted {
                                 number,
                                 total,
+                                case_id,
                                 harness,
-                                case_id: case_id.clone(),
-                            });
-                        }
-                        EvalProgress::TrialFinished { record, transcript } => {
-                            match recorder.record(record, transcript) {
-                                Ok(trial) => {
-                                    let _ = sender.try_send(EvalRunEvent::TrialFinished(trial));
+                            } => {
+                                admission.reached((number, total), harness, case_id);
+                                let _ = sender.try_send(EvalRunEvent::TrialStarted {
+                                    number,
+                                    total,
+                                    harness,
+                                    case_id: case_id.clone(),
+                                });
+                            }
+                            EvalProgress::TrialFinished { record, transcript } => {
+                                match recorder.record(record, transcript) {
+                                    Ok(trial) => {
+                                        let _ = sender.try_send(EvalRunEvent::TrialFinished(trial));
+                                    }
+                                    // A run that can't keep its trials stops spending on them.
+                                    Err(error) => {
+                                        recorder.failed.get_or_insert(error);
+                                        cancel.store(true, Ordering::Relaxed);
+                                    }
                                 }
-                                // A run that can't keep its trials stops spending on them.
-                                Err(error) => {
-                                    recorder.failed.get_or_insert(error);
-                                    cancel.store(true, Ordering::Relaxed);
-                                }
+                            }
+                            EvalProgress::Paused(pause) => {
+                                admission.paused(Some(pause.clone()));
+                                let _ = sender.try_send(EvalRunEvent::Paused {
+                                    pause,
+                                    at_ms: environment.waits.now_ms(),
+                                });
+                            }
+                            EvalProgress::Resumed => {
+                                admission.paused(None);
+                                let _ = sender.try_send(EvalRunEvent::Resumed {
+                                    at_ms: environment.waits.now_ms(),
+                                });
                             }
                         }
                     });
                     recorder.finish(&outcome)
                 },
             );
-            // The lane frees before the last event, so whoever reads it can start the next run.
+            // The lane passes on before the last event, so the next queued run starts at once.
             drop(admission);
             let _ = sender.try_send(EvalRunEvent::Finished(
                 finished.map_err(EvalRunFailure::from),
             ));
-        })
-        .map_err(|error| EvalError::Thread(error.to_string()))?;
+        });
+    if let Err(error) = spawned {
+        // A queued run whose thread never started must not hold its place.
+        let _ = lane.cancel(&run_id);
+        return Err(EvalError::Thread(error.to_string()));
+    }
     Ok(EvalRunHandle {
         run_id,
         events,
         done,
     })
+}
+
+/// A run admitted at once, or waiting its turn.
+enum Admitting {
+    Now(crate::scheduling::eval_lane::EvalAdmission),
+    Queued(crate::scheduling::eval_lane::QueuedRun),
 }
 
 /// Asks the Library's run `run_id` to stop (`CancelEvalRun`); `false` when it isn't the run
@@ -1030,6 +1166,7 @@ impl<'a> RunRecorder<'a> {
             .iter()
             .find(|(arm, _)| *arm == trial.arm)
             .map_or_else(DeliveredDigest::nothing, |(_, digest)| digest.clone());
+        let steps = engine::eval_trial::try_steps(&trial.events);
         let write = EvalTrialWrite {
             run_id: self.run_id.clone(),
             ended_at_ms: now_ms().max(self.started_at_ms),
@@ -1049,7 +1186,7 @@ impl<'a> RunRecorder<'a> {
                 outcome: trial.outcome.clone(),
                 metrics: trial.metrics,
                 transcript: Transcript::recorded(transcript),
-                steps: engine::eval_trial::try_steps(&trial.events),
+                steps: steps.clone(),
                 case_digest: trial.case_digest.clone(),
                 model: trial.ran_on.clone(),
                 judge_model: trial.judge_model.clone(),
@@ -1063,6 +1200,7 @@ impl<'a> RunRecorder<'a> {
                 arm: trial.arm.clone(),
                 harness: trial.harness,
                 case_id: trial.case_id.clone(),
+                trial_no: trial.trial_no,
                 kind,
                 outcome: trial.outcome.clone(),
                 tokens: (trial.metrics.input_tokens.is_some()
@@ -1071,6 +1209,8 @@ impl<'a> RunRecorder<'a> {
                     trial.metrics.input_tokens.unwrap_or(0)
                         + trial.metrics.output_tokens.unwrap_or(0)
                 }),
+                duration_ms: trial.metrics.duration_ms,
+                steps,
             }),
             _ => Err(unexpected("an eval write")),
         }

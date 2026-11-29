@@ -199,6 +199,15 @@ impl EvalSetup {
         self.trials_at_once
     }
 
+    /// How runs go at once: every harness side by side, each with [`Self::trials_at_once`].
+    #[must_use]
+    pub fn parallelism(&self) -> engine::eval_estimate::Parallelism {
+        engine::eval_estimate::Parallelism {
+            workers_per_harness: std::num::NonZeroU32::new(u32::from(self.trials_at_once.get()))
+                .unwrap_or(std::num::NonZeroU32::MIN),
+        }
+    }
+
     /// The token budget per run, if any.
     #[must_use]
     pub const fn run_token_budget(&self) -> Option<NonZeroU64> {

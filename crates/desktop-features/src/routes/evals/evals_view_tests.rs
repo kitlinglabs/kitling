@@ -439,7 +439,18 @@ fn the_page_is_derived_per_read_not_per_frame(cx: &mut gpui::TestAppContext) {
     });
     settle(cx);
     let read = page(&view, cx);
-    assert_eq!(*read, evals_page(&overview, None, 0, &BTreeMap::new()));
+    let sonnet =
+        crate::routes::evals::evals_presenters::tests::setup(&[(HarnessId::ClaudeCode, "sonnet")]);
+    assert_eq!(
+        *read,
+        evals_page(
+            &overview,
+            None,
+            0,
+            &sonnet,
+            &crate::routes::evals::evals_presenters::PageRuns::idle()
+        )
+    );
     view.update(cx, |_, cx| cx.notify());
     settle(cx);
     assert!(
@@ -471,7 +482,9 @@ fn the_page_is_derived_per_read_not_per_frame(cx: &mut gpui::TestAppContext) {
 }
 
 /// A Library that records each run it is asked to start and starts none.
-struct StartRecorder(Rc<std::cell::RefCell<Vec<engine::eval_checks::EvalRunStart>>>);
+pub(in crate::routes::evals) struct StartRecorder(
+    pub(in crate::routes::evals) Rc<std::cell::RefCell<Vec<engine::eval_checks::EvalRunStart>>>,
+);
 
 impl desktop_app::eval_runs::EvalLibrary for StartRecorder {
     fn read_overview(
@@ -487,6 +500,7 @@ impl desktop_app::eval_runs::EvalLibrary for StartRecorder {
         &self,
         start: engine::eval_checks::EvalRunStart,
         _: runtime::preferences::eval_setup::EvalSetup,
+        _: runtime::evals::waits::RunBudget,
         _: &App,
     ) -> Task<Result<desktop_app::supervisor::evals::StartedEvalRun, EvalRunFailure>> {
         self.0.borrow_mut().push(start);
@@ -602,6 +616,29 @@ fn finish_run_starts_exactly_the_missing_trials(cx: &mut gpui::TestAppContext) {
     );
 }
 
+/// Run standard under a quick check opens the Run popover set to Standard; it starts nothing
+/// alone.
+#[gpui::test]
+fn run_standard_opens_the_popover_set_to_standard(cx: &mut gpui::TestAppContext) {
+    use crate::routes::evals::run_popover::Depth;
+    let mut quick = summary(None, None, Vec::new());
+    quick.quick_check = true;
+    let mut checked = card(quick, false);
+    checked.summary.cases = vec![case("task-0", 1, None, CaseChange::NoBaseline)];
+    checked.summary.cases[0].counts = domain::eval_result::CaseCounts::try_new(1, 1, 0)
+        .unwrap_or_else(|error| panic!("{error:?}"));
+    let (view, started, cx) = recording_view(overview_of(vec![checked]), cx);
+    click("evals-run-standard", cx);
+    assert_eq!(
+        view.read_with(cx, |view, _| view
+            .run_popover
+            .as_ref()
+            .map(|open| open.choices.depth)),
+        Some(Depth::Standard)
+    );
+    assert!(started.borrow().is_empty(), "nothing started");
+}
+
 /// Run eval and ⌘R open the Run popover with focus in it; Cancel and Esc close it; none of
 /// them starts a run. Options with no cases aren't offered.
 #[gpui::test]
@@ -682,4 +719,84 @@ fn run_n_trials_starts_the_chosen_run(cx: &mut gpui::TestAppContext) {
         started[0].models.model_for(HarnessId::ClaudeCode),
         Some("opus")
     );
+}
+
+/// See a trial on a failure that landed while the run goes opens that trial's steps, listed
+/// after the result's own tries.
+#[gpui::test]
+fn see_a_trial_opens_a_failure_while_the_run_goes(cx: &mut gpui::TestAppContext) {
+    use crate::routes::evals::run_strip::tests::{live_run, shown};
+    let skill = two_harness_skill();
+    let runs = shown(&skill, live_run(false), cx);
+    let (shell, cx) = shell_window(cx);
+    set_up(cx);
+    let view = show_evals(&shell, cx);
+    view.update(cx, |view, cx| {
+        view.follow_runs(runs, cx);
+        view.show_overview_for_test(overview_of(vec![skill]), 0, cx);
+    });
+    settle(cx);
+    let see = cx.update(|window, _| {
+        let see = rendered_node(window, ("evals-run-see-try", 0_usize));
+        assert_eq!(
+            see.label(),
+            Some("See a trial of follows conventional commits")
+        );
+        see
+    });
+    cx.simulate_click(see.bounds().center(), gpui::Modifiers::none());
+    settle(cx);
+    assert_eq!(
+        view.read_with(cx, |view, _| view.viewer),
+        Some(TryViewer {
+            comparison: 2,
+            index: 0
+        }),
+        "after the result's two tries of asks"
+    );
+    cx.update(|window, _| {
+        assert_eq!(
+            rendered_node(window, "evals-try-viewer").label(),
+            Some("follows conventional commits · Claude Code")
+        );
+    });
+}
+
+#[test]
+fn automatic_runs_notify_only_on_a_regression() {
+    use domain::eval_run::{EvalRunStatus, EvalTrigger};
+    use engine::eval_checks::{CheckResult, RunSubject};
+    use engine::eval_overview::RunTook;
+
+    let ended = |check| {
+        Ok(EvalRunFinished {
+            status: EvalRunStatus::Done,
+            trials: 13,
+            check,
+            subject: RunSubject::Head,
+            took: RunTook {
+                duration_ms: 540_000,
+                tokens: 130_000,
+            },
+        })
+    };
+    let failed = Err(EvalRunFailure {
+        kind: EvalRunFailureKind::Plan,
+        detail: "no harness can run".to_owned(),
+    });
+    let results = [
+        ended(CheckResult::Regressed),
+        ended(CheckResult::NoRegression),
+        ended(CheckResult::NotCompared),
+        failed,
+    ];
+    let said = |trigger| {
+        results
+            .iter()
+            .map(|result| notifies(trigger, result))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(said(EvalTrigger::Manual), [true, true, true, true]);
+    assert_eq!(said(EvalTrigger::OnSave), [true, false, false, false]);
+    assert_eq!(said(EvalTrigger::BeforeUpdate), [true, false, false, false]);
 }

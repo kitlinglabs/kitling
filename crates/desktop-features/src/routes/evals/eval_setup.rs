@@ -138,7 +138,9 @@ pub(crate) struct ModelMenu {
 }
 
 impl ModelMenu {
-    fn of(aliases: &[String], seen: &[String]) -> Self {
+    /// `aliases`, then the models in `seen` that aren't aliases, in `seen`'s order.
+    #[must_use]
+    pub(crate) fn of(aliases: &[String], seen: &[String]) -> Self {
         Self {
             aliases: aliases.to_vec(),
             recent: seen
@@ -146,6 +148,19 @@ impl ModelMenu {
                 .filter(|model| !aliases.contains(model))
                 .cloned()
                 .collect(),
+        }
+    }
+
+    /// Lists `model` first among the recent models when the menu doesn't list it yet, so the
+    /// menu can check it.
+    pub(crate) fn offer(&mut self, model: &str) {
+        if !self
+            .aliases
+            .iter()
+            .chain(&self.recent)
+            .any(|known| known == model)
+        {
+            self.recent.insert(0, model.to_owned());
         }
     }
 }
@@ -267,22 +282,12 @@ impl SetupForm {
     /// Shows `setup` as saved: its harnesses ticked on their models, and its drafting model.
     /// A model no menu lists joins that menu's recent models, so the menu checks it.
     pub(crate) fn seed(&mut self, setup: &EvalSetup) {
-        let offer = |menu: &mut ModelMenu, model: &str| {
-            if !menu
-                .aliases
-                .iter()
-                .chain(&menu.recent)
-                .any(|known| known == model)
-            {
-                menu.recent.insert(0, model.to_owned());
-            }
-        };
         for row in &mut self.rows {
             match setup.model_for(row.harness) {
                 Some(model) => {
                     row.ticked = true;
                     row.model = ModelPick::Chosen(model.as_str().to_owned());
-                    offer(&mut row.menu, model.as_str());
+                    row.menu.offer(model.as_str());
                 }
                 None => {
                     row.ticked = false;
@@ -293,7 +298,7 @@ impl SetupForm {
         let drafting = setup.drafting_model().as_str();
         self.drafting = ModelPick::Chosen(drafting.to_owned());
         if let Some(menu) = &mut self.drafting_menu {
-            offer(menu, drafting);
+            menu.offer(drafting);
         }
     }
 

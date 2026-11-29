@@ -257,6 +257,11 @@ impl EventSink {
             message: bounded(message, MAX_EVENT_CHARS),
         });
     }
+
+    /// A usage or rate limit refused the turn, resetting at `resets_at_ms` when the harness said.
+    pub fn limit_reached(&mut self, resets_at_ms: Option<i64>) {
+        self.events.push(TrialEvent::LimitReached { resets_at_ms });
+    }
 }
 
 /// The string at `key` in `value`, or `""`.
@@ -279,6 +284,43 @@ fn claude_tokens(usage: &Value) -> (u64, u64) {
             + u64_at(usage, "cache_read_input_tokens"),
         u64_at(usage, "output_tokens"),
     )
+}
+
+/// When a Claude Code limit resets, in Unix milliseconds, from a `rate_limit_info` object
+/// (`resetsAt` is Unix seconds).
+fn claude_resets_at(info: Option<&Value>) -> Option<i64> {
+    info?
+        .get("resetsAt")
+        .and_then(Value::as_i64)
+        .and_then(|seconds| seconds.checked_mul(1000))
+}
+
+/// When Codex's usage-limit message says to try again ("… or try again at 3:04 PM."), as Unix
+/// milliseconds: the next time of day after `now`, read in `now`'s time zone. `None` when the
+/// message names no time of day this reads (a reset days away also names a date, whose format
+/// wasn't observed).
+#[must_use]
+pub fn codex_retry_at<Tz: chrono::TimeZone>(
+    message: &str,
+    now: &chrono::DateTime<Tz>,
+) -> Option<i64> {
+    const MARKER: &str = "try again at ";
+    let lower = message.to_lowercase();
+    let start = lower.find(MARKER)? + MARKER.len();
+    let said = message.get(start..)?.trim().trim_end_matches('.').trim();
+    let time = chrono::NaiveTime::parse_from_str(said, "%I:%M %p").ok()?;
+    let today = now.date_naive().and_time(time);
+    let at = now
+        .timezone()
+        .from_local_datetime(&today)
+        .earliest()
+        .filter(|at| at > now)
+        .or_else(|| {
+            now.timezone()
+                .from_local_datetime(&(today + chrono::Duration::days(1)))
+                .earliest()
+        })?;
+    Some(at.timestamp_millis())
 }
 
 /// A Claude Code `Bash` call waiting for its result.
@@ -315,6 +357,12 @@ impl PrintParser {
                     .started(value.get("model").and_then(Value::as_str));
             }
             Some("assistant") => {
+                // A refused turn says so on its message: `api_error: "usage_limit_reached"`.
+                if str_at(value, "api_error") == "usage_limit_reached" {
+                    self.sink.limit_reached(claude_resets_at(
+                        value.pointer("/api_error_params/rate_limit_info"),
+                    ));
+                }
                 // Each message carries its usage so far, repeated on every content block of it:
                 // what a trial stopped before its result counts.
                 if let (Some(id), Some(usage)) = (
@@ -349,6 +397,16 @@ impl PrintParser {
                         _ => {}
                     }
                 }
+            }
+            // The limit refused a request; a warning (`allowed_warning`) isn't one.
+            Some("rate_limit_event")
+                if value
+                    .pointer("/rate_limit_info/status")
+                    .and_then(Value::as_str)
+                    == Some("rejected") =>
+            {
+                self.sink
+                    .limit_reached(claude_resets_at(value.get("rate_limit_info")));
             }
             Some("result") => {
                 if let Some(usage) = value.get("usage") {
@@ -553,13 +611,13 @@ impl PrintParser {
                 }
                 self.sink.turn_ended();
             }
-            Some("turn.failed") => self.sink.harness_error(
+            Some("turn.failed") => self.codex_error(
                 value
                     .pointer("/error/message")
                     .and_then(Value::as_str)
                     .unwrap_or("the turn failed"),
             ),
-            Some("error") => self.sink.harness_error(
+            Some("error") => self.codex_error(
                 value
                     .get("message")
                     .and_then(Value::as_str)
@@ -567,6 +625,17 @@ impl PrintParser {
             ),
             _ => {}
         }
+    }
+
+    /// A Codex error; a limit's ("… usage limit … try again at 3:04 PM.") also says when the
+    /// limit resets.
+    fn codex_error(&mut self, message: &str) {
+        if message.to_lowercase().contains("limit")
+            && let Some(resets_at_ms) = codex_retry_at(message, &chrono::Local::now())
+        {
+            self.sink.limit_reached(Some(resets_at_ms));
+        }
+        self.sink.harness_error(message);
     }
 }
 
@@ -691,6 +760,61 @@ mod tests {
         assert!(events.contains(&TrialEvent::HarnessError {
             message: "Not logged in · Please run /login".to_owned()
         }));
+    }
+
+    /// Shaped from the Claude Code 2.1.332 binary's stream-json schema (no limit was hit to
+    /// record one): `rate_limit_event` with `rate_limit_info.status = "rejected"` and `resetsAt`
+    /// in Unix seconds, then the refused message's `api_error`, then an error result.
+    #[test]
+    fn claude_reports_a_refusing_limit_and_when_it_resets() {
+        let events = parse(
+            PrintFormat::ClaudeStreamJson,
+            Some(skill()),
+            &[
+                r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","resetsAt":1800000000,"rateLimitType":"five_hour"}}"#,
+                r#"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1800003600,"rateLimitType":"five_hour"}}"#,
+                r#"{"type":"assistant","error":"rate_limit","api_error":"usage_limit_reached","api_error_params":{"rate_limit_info":{"status":"rejected","resetsAt":1800003600}},"message":{"content":[{"type":"text","text":"You've hit your 5-hour limit \u00b7 resets 3pm"}]}}"#,
+                r#"{"type":"result","subtype":"success","is_error":true,"result":"You've hit your 5-hour limit \u00b7 resets 3pm"}"#,
+            ],
+        );
+        let limits: Vec<&TrialEvent> = events
+            .iter()
+            .filter(|event| matches!(event, TrialEvent::LimitReached { .. }))
+            .collect();
+        let reached = TrialEvent::LimitReached {
+            resets_at_ms: Some(1_800_003_600_000),
+        };
+        assert_eq!(limits, [&reached, &reached]);
+        assert!(events.contains(&TrialEvent::HarnessError {
+            message: "You've hit your 5-hour limit \u{b7} resets 3pm".to_owned()
+        }));
+    }
+
+    #[test]
+    fn codex_says_when_to_try_again_as_the_next_such_time() {
+        use chrono::TimeZone as _;
+        let zone = chrono::FixedOffset::east_opt(3600).unwrap_or_else(|| panic!("an offset"));
+        let at = |hour, minute| {
+            zone.with_ymd_and_hms(2026, 11, 29, hour, minute, 0)
+                .single()
+                .unwrap_or_else(|| panic!("a time"))
+        };
+        let said = "You've hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), \
+                    or try again at 3:04 PM.";
+        assert_eq!(
+            codex_retry_at(said, &at(10, 0)),
+            Some(at(15, 4).timestamp_millis())
+        );
+        // Past that time today: tomorrow's.
+        assert_eq!(
+            codex_retry_at(said, &at(16, 0)),
+            Some((at(15, 4) + chrono::Duration::days(1)).timestamp_millis())
+        );
+        assert_eq!(
+            codex_retry_at("You've hit your usage limit.", &at(10, 0)),
+            None
+        );
+        assert_eq!(codex_retry_at("try again at noon", &at(10, 0)), None);
     }
 
     /// Shaped like Claude Code 2.1.330's stream-json: one message's usage repeated on each of

@@ -674,9 +674,14 @@ impl Host {
             .per_run
             .usd_cents
             .map(|cents| agent_spend::usd_text(cents.saturating_mul(10_000)));
-        let estimate = agent_spend::estimate(&self.runtime, &resolved.resource_id, &plan.work)
-            .map(|estimate| SpendEstimate::of(&estimate))
-            .map_err(Self::eval_error)?;
+        let estimate = agent_spend::estimate(
+            &self.runtime,
+            &resolved.resource_id,
+            &plan.work,
+            plan.request.parallelism,
+        )
+        .map(|estimate| SpendEstimate::of(&estimate))
+        .map_err(Self::eval_error)?;
         let mut notes = Vec::new();
         if held_out.is_empty() {
             notes.push(TUNING_ONLY.to_owned());
@@ -763,11 +768,16 @@ impl Host {
         let plan = self.plan_data(&planned)?;
         let budget_usd = planned.plan.request.budget_usd.clone();
         let environment = self.environment()?.clone();
-        let handle = crate::evals::start(Arc::clone(&self.runtime), planned.plan, environment)
-            .map_err(|error| match error {
-                EvalError::Lane(EvalLaneRefusal::Busy { running }) => busy(&running, actor),
-                other => Self::eval_error(other),
-            })?;
+        let handle = crate::evals::start(
+            Arc::clone(&self.runtime),
+            planned.plan,
+            environment,
+            crate::evals::WhenBusy::Refuse,
+        )
+        .map_err(|error| match error {
+            EvalError::Lane(EvalLaneRefusal::Busy { running }) => busy(&running, actor),
+            other => Self::eval_error(other),
+        })?;
         let run_id = handle.run_id.clone();
         let runtime = Arc::clone(&self.runtime);
         let clock = Arc::clone(&self.clock);

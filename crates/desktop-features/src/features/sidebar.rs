@@ -16,6 +16,8 @@ pub const PROMPTS_ICON_PATH: &str = "ui/message-square-text.svg";
 pub const USAGE_ICON_PATH: &str = "ui/chart-column.svg";
 /// The Evals route's icon: a flask, as in the Usage wireframe's sidebar.
 pub const EVALS_ICON_PATH: &str = "ui/flask-conical.svg";
+/// A paused eval run's glyph (E7, E8): gpui-component's catalog has no pause.
+pub const PAUSE_ICON_PATH: &str = "ui/pause.svg";
 
 /// A borderless sidebar row that opens a menu, such as the workspace switcher.
 ///

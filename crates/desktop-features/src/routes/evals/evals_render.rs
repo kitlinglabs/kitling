@@ -4,10 +4,11 @@
 
 use super::evals_presenters::{
     self as copy, Callout, CalloutAction, EvalRow, EvalsPage, FailureGroup, FooterLine,
-    HarnessGrid, Inspector, PickerRow, RowGroup, ScoreTile, SheetAction, StatusKind, StoppedStrip,
-    Tests, TryColumn, TryModel, matching_rows,
+    HarnessGrid, Inspector, PickerRow, QueuedLine, RowGroup, ScoreTile, SheetAction, StatusKind,
+    StoppedStrip, Tests, TryColumn, TryModel, matching_rows,
 };
 use super::evals_view::{CheckKind, EVALS_CONTEXT, EvalsView, EvalsViewEvent, TRY_VIEWER_CONTEXT};
+use super::run_strip::{self, RunningStrip};
 use crate::actions::{
     CloseTry, NextTry, OpenTry, PreviousTry, RunEvals, SelectNextResource, SelectPreviousResource,
     StopEvals,
@@ -29,6 +30,7 @@ use gpui::{
     SharedString, WeakEntity, Window, div, prelude::*, px,
 };
 use gpui_base::TestSupportExt as _;
+use gpui_component::Sizable as _;
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Icon, IconName,
     alert::Alert,
@@ -39,6 +41,7 @@ use gpui_component::{
     input::{Input, InputState},
     menu::{DropdownMenu as _, PopupMenuItem},
     popover::Popover,
+    progress::Progress,
     scroll::ScrollableElement as _,
     v_flex,
 };
@@ -119,6 +122,34 @@ const fn pass_icon(passed: bool) -> (IconName, Tone) {
     } else {
         (IconName::CircleX, Tone::Error)
     }
+}
+
+/// Work in flight that changes as it goes ("Running · 4 min left"): a spinner and a label that
+/// is read when reached, never announced as it changes.
+fn running_line(id: impl Into<gpui::ElementId>, label: SharedString, cx: &App) -> AnyElement {
+    h_flex()
+        .gap_1()
+        .text_xs()
+        .text_color(cx.theme().muted_foreground)
+        .child(gpui_component::spinner::Spinner::new().xsmall())
+        .child(text_line(id, label).min_w_0())
+        .into_any_element()
+}
+
+/// A paused run's line (E7): a pause glyph, not a spinner, then why it waits.
+fn paused_line(id: impl Into<gpui::ElementId>, label: SharedString, cx: &App) -> AnyElement {
+    h_flex()
+        .gap_1()
+        .text_xs()
+        .text_color(cx.theme().muted_foreground)
+        .child(
+            Icon::empty()
+                .path(crate::features::sidebar::PAUSE_ICON_PATH)
+                .xsmall()
+                .text_color(cx.theme().warning),
+        )
+        .child(text_line(id, label).min_w_0())
+        .into_any_element()
 }
 
 /// The score with its band word; color only tints it, the word says it.
@@ -348,11 +379,10 @@ impl EvalsView {
         cx: &Context<Self>,
     ) -> AnyElement {
         let theme = cx.theme();
-        let running = self
-            .current_run(cx)
-            .is_some_and(|run| run.resource_id == row.resource_id);
-        let status = if running {
-            busy_line(("evals-row-status", index), copy::RUNNING, cx).into_any_element()
+        // The run's own row says how long is left; the count lives in the strip. Not a live
+        // region: a screen reader hears the run's start and end there, never each trial.
+        let status = if let Some(running) = &row.running {
+            running_line(("evals-row-status", index), running.clone(), cx)
         } else {
             kind_status_line(
                 ("evals-row-status", index),
@@ -661,12 +691,16 @@ impl EvalsView {
             .into_any_element()
     }
 
-    /// The run in flight for the selected skill, its stopped run, or the last run's notice.
+    /// The run in flight for the selected skill, its queued run, its stopped run, or the last
+    /// run's notice.
     fn render_run_strip(&self, inspector: &Inspector, cx: &Context<Self>) -> Option<AnyElement> {
         let Some(run) = self
             .current_run(cx)
             .filter(|run| run.resource_id == inspector.resource_id)
         else {
+            if let Some(queued) = &inspector.queued {
+                return Some(Self::render_queued(queued, cx));
+            }
             if let Some(stopped) = &inspector.stopped {
                 return Some(self.render_stopped(stopped, cx));
             }
@@ -677,6 +711,9 @@ impl EvalsView {
                 .filter(|notice| inspector.took.as_ref() != Some(notice))
                 .map(|notice| self.render_notice(notice, cx));
         };
+        if let Some(strip) = &inspector.running {
+            return Some(self.render_running(strip, run, cx));
+        }
         Some(
             v_flex()
                 .id("evals-run-strip")
@@ -695,6 +732,139 @@ impl EvalsView {
                 }))
                 .into_any_element(),
         )
+    }
+
+    /// A run of the selected skill waiting behind another (E5 "Another run is going"): when it
+    /// starts, and Cancel, which takes it out of the queue.
+    fn render_queued(queued: &QueuedLine, cx: &Context<Self>) -> AnyElement {
+        h_flex()
+            .id("evals-run-queued")
+            .gap_2()
+            .items_center()
+            .flex_wrap()
+            .child(muted_line("evals-run-queued-line", queued.line.clone(), cx))
+            .child(
+                app_button("evals-run-unqueue", ButtonRole::Neutral)
+                    .label(queued.cancel.clone())
+                    .accessibility_label(queued.cancel_label.clone())
+                    .on_click(cx.listener(|this, _, _, cx| this.unqueue_selected(cx))),
+            )
+            .into_any_element()
+    }
+
+    /// The person's run as it goes (E6) or waits (E7): one live region that announces its
+    /// start and a pause only, the count and time left (or why it waits), a progress bar, the
+    /// counts so far, and each failure as it lands.
+    fn render_running(
+        &self,
+        strip: &RunningStrip,
+        run: &desktop_app::eval_runs::EvalRun,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let theme = cx.theme();
+        let line = if run.stopping {
+            SharedString::from(copy::STOPPING)
+        } else {
+            strip.line.clone()
+        };
+        let counts = h_flex()
+            .gap_2()
+            .items_center()
+            .flex_wrap()
+            .children(strip.passed.clone().map(|passed| {
+                status_line(
+                    "evals-run-passed",
+                    passed,
+                    Tone::Success,
+                    IconName::Check,
+                    cx,
+                )
+                .into_any_element()
+            }))
+            .children(strip.failed.clone().map(|failed| {
+                status_line("evals-run-failed", failed, Tone::Error, IconName::Close, cx)
+                    .into_any_element()
+            }))
+            .children(
+                strip
+                    .tokens
+                    .clone()
+                    .map(|tokens| muted_line("evals-run-tokens", tokens, cx)),
+            );
+        v_flex()
+            .id("evals-run-strip")
+            .test_support()
+            .role(Role::Status)
+            .aria_live(gpui::Live::Polite)
+            .aria_label(strip.announcement.clone())
+            .gap_1p5()
+            .child(
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .flex_wrap()
+                    .child(if strip.paused && !run.stopping {
+                        paused_line("evals-run-progress", line, cx)
+                    } else {
+                        running_line("evals-run-progress", line, cx)
+                    })
+                    .children(
+                        strip
+                            .time
+                            .clone()
+                            .map(|time| muted_line("evals-run-time-left", time, cx)),
+                    ),
+            )
+            .children(
+                strip
+                    .pause_note
+                    .clone()
+                    .map(|note| muted_line("evals-run-pause-note", note, cx)),
+            )
+            .child(
+                Progress::new("evals-run-progress-bar")
+                    .small()
+                    .value(f32::from(strip.percent))
+                    .accessibility_label(strip.line.clone()),
+            )
+            .child(counts)
+            .children(
+                strip
+                    .so_far
+                    .clone()
+                    .map(|so_far| muted_line("evals-run-so-far", so_far, cx)),
+            )
+            .children(
+                strip
+                    .harnesses
+                    .clone()
+                    .map(|harnesses| muted_line("evals-run-harnesses", harnesses, cx)),
+            )
+            .children(run.skipped.iter().enumerate().map(|(index, skipped)| {
+                muted_line(("evals-run-skipped", index), copy::skipped(skipped), cx)
+            }))
+            .when(!strip.failures.is_empty(), |this| {
+                this.child(
+                    v_flex()
+                        .id("evals-run-failures")
+                        .test_support()
+                        .role(Role::Group)
+                        .aria_label(run_strip::FAILED_SO_FAR)
+                        .pt_1()
+                        .border_t_1()
+                        .border_color(theme.border)
+                        .gap_1()
+                        .children(strip.failures.iter().enumerate().map(|(index, group)| {
+                            Self::render_failure(
+                                ("evals-run-failure", "evals-run-see-try"),
+                                group,
+                                index,
+                                cx,
+                            )
+                        })),
+                )
+            })
+            .into_any_element()
     }
 
     /// A stopped run: how far it got, its counts so far, and Finish run.
@@ -745,6 +915,9 @@ impl EvalsView {
                             kind_status_line("evals-status", status, inspector.kind, cx)
                         }),
                     )
+                    .children(inspector.quick.as_ref().map(|quick| {
+                        muted_line("evals-quick-check-label", quick.label.clone(), cx)
+                    }))
                     .child(
                         div()
                             .id("evals-headline-text")
@@ -753,7 +926,24 @@ impl EvalsView {
                             .aria_label(inspector.headline.clone())
                             .text_base()
                             .child(inspector.headline.clone()),
+                    )
+                    .children(
+                        inspector.quick.as_ref().map(|quick| {
+                            muted_line("evals-quick-check-note", quick.note.clone(), cx)
+                        }),
                     ),
+            )
+            .into_any_element()
+    }
+
+    /// Run standard under a quick check: opens the Run popover set to Standard.
+    fn render_run_standard(&self, label: SharedString, cx: &Context<Self>) -> AnyElement {
+        h_flex()
+            .child(
+                app_button("evals-run-standard", ButtonRole::Neutral)
+                    .label(label)
+                    .disabled(!self.can_run(cx))
+                    .on_click(cx.listener(|this, _, _, cx| this.run_standard(cx))),
             )
             .into_any_element()
     }
@@ -996,9 +1186,16 @@ impl EvalsView {
         )
     }
 
-    fn render_failure(group: &FailureGroup, index: usize, cx: &Context<Self>) -> AnyElement {
+    /// One failing test; `ids` name its group and its See a trial button, so the run strip's
+    /// failures and the result's never share an id.
+    fn render_failure(
+        ids: (&'static str, &'static str),
+        group: &FailureGroup,
+        index: usize,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let see = group.try_index.map(|comparison| {
-            app_button(("evals-see-try", index), ButtonRole::Neutral)
+            app_button((ids.1, index), ButtonRole::Neutral)
                 .label(copy::SEE_A_TRY)
                 .accessibility_label(group.see_a_try_label())
                 .ghost()
@@ -1007,7 +1204,7 @@ impl EvalsView {
                 }))
         });
         v_flex()
-            .id(("evals-failure", index))
+            .id((ids.0, index))
             .test_support()
             .role(Role::Group)
             .aria_label(group.label())
@@ -1042,7 +1239,9 @@ impl EvalsView {
         let rows = groups
             .iter()
             .enumerate()
-            .map(|(index, group)| Self::render_failure(group, index, cx))
+            .map(|(index, group)| {
+                Self::render_failure(("evals-failure", "evals-see-try"), group, index, cx)
+            })
             .collect();
         section("evals-failures", heading.into(), rows, cx)
     }
@@ -1382,7 +1581,25 @@ impl EvalsView {
     /// The inspector's sections, answer first: the score and what needs doing, then what the
     /// score is made of and how it works, then the evidence.
     fn inspector_sections(&self, inspector: &Inspector, cx: &Context<Self>) -> Vec<AnyElement> {
-        let mut body = vec![Self::render_headline(inspector, cx)];
+        let headline = Self::render_headline(inspector, cx);
+        // While a run goes, the previous result stays, dimmed and labelled, until the run
+        // replaces it.
+        let headline = match &inspector.last_result {
+            Some(label) => v_flex()
+                .gap_1()
+                .child(muted_line("evals-last-result", label.clone(), cx))
+                .child(div().opacity(0.6).child(headline))
+                .into_any_element(),
+            None => headline,
+        };
+        let mut body = vec![headline];
+        body.extend(
+            inspector
+                .quick
+                .as_ref()
+                .and_then(|quick| quick.run_standard.clone())
+                .map(|label| self.render_run_standard(label, cx)),
+        );
         body.extend(self.render_run_strip(inspector, cx));
         body.extend(
             inspector

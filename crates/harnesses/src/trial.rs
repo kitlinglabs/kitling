@@ -23,8 +23,9 @@ use crate::spec::HeadlessTransport;
 use acp::AcpClient;
 use events::{EventSink, PrintParser, SkillUnderTest};
 
-/// Reads one variable of the app's environment.
-pub type Env<'a> = &'a dyn Fn(&str) -> Option<OsString>;
+/// Reads one variable of the app's environment. `Sync`, so a run's trials in several harnesses
+/// read it from their own threads.
+pub type Env<'a> = &'a (dyn Fn(&str) -> Option<OsString> + Sync);
 
 /// Whether the harness should run on after a line.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

@@ -382,8 +382,14 @@ fn a_run_reports_each_trial_in_order_then_records_its_check() -> TestResult {
         [HarnessId::Codex]
     );
     assert_eq!(plan.work.trials(), 2);
+    let planned_groups = plan.work.groups.clone();
 
-    let handle = start(Arc::clone(&fixture.runtime), plan, environment)?;
+    let handle = start(
+        Arc::clone(&fixture.runtime),
+        plan,
+        environment,
+        WhenBusy::Refuse,
+    )?;
     let asks = CaseId::try_new("asks")?;
     let trial = |number| EvalRunEvent::TrialStarted {
         number,
@@ -401,6 +407,17 @@ fn a_run_reports_each_trial_in_order_then_records_its_check() -> TestResult {
     assert_eq!(
         started,
         [
+            &EvalRunEvent::Begun {
+                started_at_ms: runs[0].started_at_ms
+            },
+            &EvalRunEvent::Planned(PlannedPass {
+                pass: engine::eval_run::RunPass::First,
+                cases: 1,
+                work: engine::eval_estimate::PlannedWork {
+                    groups: planned_groups,
+                    confirm_up_to: 0,
+                },
+            }),
             &trial(1),
             &trial(2),
             &EvalRunEvent::Finished(Ok(EvalRunFinished {
@@ -413,15 +430,22 @@ fn a_run_reports_each_trial_in_order_then_records_its_check() -> TestResult {
         ]
     );
     // Each trial is reported once stored, right after it started, in order.
-    let EvalRunEvent::TrialFinished(stored) = &events[1] else {
-        return Err(format!("{:?}", events[1]).into());
+    let EvalRunEvent::TrialFinished(stored) = &events[3] else {
+        return Err(format!("{:?}", events[3]).into());
     };
     // A trigger trial stops once the skill loads, before the harness reports usage (S5).
     assert_eq!(
-        (&stored.case_id, stored.harness, stored.kind, stored.tokens),
-        (&asks, HarnessId::ClaudeCode, TrialKind::ShouldLoad, None)
+        (
+            &stored.case_id,
+            stored.trial_no,
+            stored.harness,
+            stored.kind,
+            stored.tokens
+        ),
+        (&asks, 1, HarnessId::ClaudeCode, TrialKind::ShouldLoad, None)
     );
-    assert!(matches!(&events[3], EvalRunEvent::TrialFinished(_)));
+    assert!(!stored.steps.is_empty(), "See trial shows what it did");
+    assert!(matches!(&events[5], EvalRunEvent::TrialFinished(_)));
     assert_eq!(runs[0].run_id, handle.run_id);
     assert_eq!(runs[0].status, EvalRunStatus::Done);
     // Storage returns arms in no particular order (by revision digest), so compare as a set.
@@ -441,6 +465,206 @@ fn a_run_reports_each_trial_in_order_then_records_its_check() -> TestResult {
     assert_eq!(
         fs::read_dir(fixture.folder.path().join("scratch")).map_or(0, Iterator::count),
         0
+    );
+    Ok(())
+}
+
+/// A queued run waits for the run holding the lane, then starts; a usage limit pauses it (on the
+/// lane too) until the reset the harness gave, on the environment's clock, and the refused trial
+/// runs again: nothing of it is recorded.
+#[test]
+fn a_queued_run_starts_after_the_lane_frees_and_pauses_on_a_usage_limit() -> TestResult {
+    use std::sync::atomic::{AtomicI64, Ordering};
+    let fixture = library()?;
+    let calls = fixture.folder.path().join("calls");
+    let limited = r#"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1800000600}}"#;
+    let refused = r#"{"type":"result","subtype":"success","is_error":true,"result":"You have hit your 5-hour limit"}"#;
+    let body = format!(
+        "n=$(( $(cat '{calls}' 2>/dev/null || echo 0) + 1 ))\necho $n > '{calls}'\nif [ $n -eq 1 ]; then\n{}\nexit 1\nfi\n{}",
+        printing(&[INIT, limited, refused]),
+        printing(&[INIT, LOAD, RESULT]),
+        calls = calls.display(),
+    );
+    let setup = fake_claude(fixture.folder.path(), &body)?;
+    let clock = Arc::new(AtomicI64::new(1_800_000_000_000));
+    let (now, slept) = (Arc::clone(&clock), Arc::clone(&clock));
+    let environment =
+        EvalEnvironment::with_harnesses(vec![setup], fixture.folder.path().join("scratch"))
+            .with_wait_seams(waits::WaitSeams::new(
+                move || now.load(Ordering::Relaxed),
+                move |duration| {
+                    slept.fetch_add(
+                        i64::try_from(duration.as_millis()).unwrap_or(i64::MAX),
+                        Ordering::Relaxed,
+                    );
+                },
+                |_| eval_runner::probe::SignIn::SignedIn,
+            ));
+    let plan = plan_library(
+        &fixture.runtime,
+        &start_on(&fixture, &fixture.head, None),
+        &eval_setup(),
+        &environment,
+    )?;
+    let lane = fixture.runtime.scheduler().eval_lane().clone();
+    let holding = lane
+        .admit(
+            EvalRunId::try_new("holding")?,
+            RunLabel {
+                skill: "api-design".to_owned(),
+                ..RunLabel::default()
+            },
+        )
+        .map_err(|error| error.to_string())?;
+    let handle = start(
+        Arc::clone(&fixture.runtime),
+        plan,
+        environment,
+        WhenBusy::Queue,
+    )?;
+    assert_eq!(
+        lane.queued()
+            .iter()
+            .map(|queued| queued.run_id.clone())
+            .collect::<Vec<_>>(),
+        [handle.run_id.clone()]
+    );
+    assert!(
+        handle.events.try_recv().is_err(),
+        "nothing starts while it waits"
+    );
+    drop(holding);
+    let events = events_until_finished(&handle);
+    let pause = RunPause::UsageLimit {
+        harness: HarnessId::ClaudeCode,
+        resumes_at_ms: 1_800_000_600_000,
+    };
+    let said: Vec<&EvalRunEvent> = events
+        .iter()
+        .filter(|event| {
+            matches!(
+                event,
+                EvalRunEvent::Paused { .. } | EvalRunEvent::Resumed { .. }
+            )
+        })
+        .collect();
+    // The pause is stamped when the run's thread passes it on: the fake sleep moves the clock
+    // at once, so only its bounds are fixed; the resume is stamped at the reset.
+    let [
+        EvalRunEvent::Paused {
+            pause: paused,
+            at_ms: paused_at,
+        },
+        EvalRunEvent::Resumed { at_ms: resumed_at },
+    ] = said.as_slice()
+    else {
+        return Err(format!("one pause and its resume: {said:?}").into());
+    };
+    assert_eq!(paused, &pause);
+    assert!(
+        (1_800_000_000_000..1_800_000_600_000).contains(paused_at),
+        "{paused_at}"
+    );
+    assert_eq!(*resumed_at, 1_800_000_600_000);
+    assert_eq!(clock.load(Ordering::Relaxed), 1_800_000_600_000);
+    let Some(EvalRunEvent::Finished(Ok(finished))) = events.last() else {
+        return Err(format!("the run finished: {events:?}").into());
+    };
+    assert_eq!((finished.status, finished.trials), (EvalRunStatus::Done, 1));
+    let runs = recorded(&fixture.runtime, &fixture.resource_id)?;
+    let trials: usize = runs[0].arms.iter().map(|arm| arm.trials.len()).sum();
+    assert_eq!(trials, 1, "the refused trial isn't recorded");
+    assert_eq!(lane.current(), None);
+    Ok(())
+}
+
+/// Both harnesses run at once, each with Set up evals' two trials at once: four trials that end
+/// only once all four run together all end, each is recorded once, and the run counts them once.
+#[test]
+fn a_run_goes_side_by_side_records_every_trial_and_counts_once() -> TestResult {
+    let fixture = library()?;
+    let edited = edit_skill(&fixture, "# Haiku\n\nCount the syllables.\n")?;
+    let meeting = fixture.folder.path().join("meeting");
+    fs::create_dir_all(&meeting)?;
+    let body = format!(
+        "touch '{meeting}/arrived.'$$\ni=0\nwhile [ \"$(ls '{meeting}' | wc -l)\" -lt 4 ] && [ $i -lt 2000 ]; do sleep 0.01; i=$((i+1)); done\n{}",
+        printing(&[INIT, LOAD, RESULT]),
+        meeting = meeting.display(),
+    );
+    let codex_folder = fixture.folder.path().join("codex");
+    fs::create_dir_all(&codex_folder)?;
+    let setups = vec![
+        fake_claude(fixture.folder.path(), &body)?,
+        HarnessSetup {
+            harness: HarnessId::Codex,
+            ..fake_claude(&codex_folder, &body)?
+        },
+    ];
+    let environment =
+        EvalEnvironment::with_harnesses(setups, fixture.folder.path().join("scratch"));
+    let setup = EvalSetup::new(
+        BTreeMap::from([
+            (HarnessId::ClaudeCode, model("sonnet")),
+            (HarnessId::Codex, model("o3")),
+        ]),
+        model("opus"),
+    )?
+    .with_trials_at_once(
+        crate::preferences::eval_setup::TrialsAtOnce::new(2).ok_or("2 is in range")?,
+    );
+    let plan = plan_library(
+        &fixture.runtime,
+        &start_on(&fixture, &edited, Some(fixture.head.clone())),
+        &setup,
+        &environment,
+    )?;
+    assert_eq!(plan.work.trials(), 4);
+    let handle = start(
+        Arc::clone(&fixture.runtime),
+        plan,
+        environment,
+        WhenBusy::Refuse,
+    )?;
+    let events = events_until_finished(&handle);
+    let started: Vec<(usize, usize)> = events
+        .iter()
+        .filter_map(|event| match event {
+            EvalRunEvent::TrialStarted { number, total, .. } => Some((*number, *total)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(started, [(1, 4), (2, 4), (3, 4), (4, 4)]);
+    let finished: Vec<&FinishedTrial> = events
+        .iter()
+        .filter_map(|event| match event {
+            EvalRunEvent::TrialFinished(trial) => Some(trial),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(finished.len(), 4);
+    assert!(
+        finished
+            .iter()
+            .all(|trial| trial.outcome == TrialOutcome::Pass),
+        "every trial met the others: {finished:?}"
+    );
+    let runs = recorded(&fixture.runtime, &fixture.resource_id)?;
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    assert_eq!(runs[0].status, EvalRunStatus::Done);
+    let mut cells: Vec<(HarnessId, usize)> = runs[0]
+        .arms
+        .iter()
+        .map(|arm| (arm.harness, arm.trials.len()))
+        .collect();
+    cells.sort_unstable();
+    assert_eq!(
+        cells,
+        [
+            (HarnessId::ClaudeCode, 1),
+            (HarnessId::ClaudeCode, 1),
+            (HarnessId::Codex, 1),
+            (HarnessId::Codex, 1)
+        ]
     );
     Ok(())
 }
@@ -491,7 +715,12 @@ fn one_run_at_a_time_and_cancel_records_what_ran_as_cancelled() -> TestResult {
             &eval_setup(),
             environment,
         )?;
-        start(Arc::clone(&fixture.runtime), plan, environment.clone())
+        start(
+            Arc::clone(&fixture.runtime),
+            plan,
+            environment.clone(),
+            WhenBusy::Refuse,
+        )
     };
     let first = start_run(&environment)?;
     // Returns once the first trial's harness is running.
@@ -554,7 +783,12 @@ fn closing_the_library_cancels_the_run() -> TestResult {
         &eval_setup(),
         &environment,
     )?;
-    let handle = start(Arc::clone(&fixture.runtime), plan, environment)?;
+    let handle = start(
+        Arc::clone(&fixture.runtime),
+        plan,
+        environment,
+        WhenBusy::Refuse,
+    )?;
     assert_eq!(fs::read_to_string(&started)?, "started\n");
     fixture.runtime.scheduler().close();
     let events = events_until_finished(&handle);
@@ -608,7 +842,12 @@ fn a_plan_names_why_it_cannot_run() -> TestResult {
             ),
         )?
     };
-    let refused = start(Arc::clone(&fixture.runtime), folder_plan, nothing);
+    let refused = start(
+        Arc::clone(&fixture.runtime),
+        folder_plan,
+        nothing,
+        WhenBusy::Refuse,
+    );
     assert!(
         matches!(refused, Err(EvalError::NotALibraryRun)),
         "{:?}",
@@ -937,7 +1176,12 @@ fn run_to_end(
     plan: EvalRunPlan,
     environment: &EvalEnvironment,
 ) -> TestResult<EvalRunFinished> {
-    let handle = start(Arc::clone(&fixture.runtime), plan, environment.clone())?;
+    let handle = start(
+        Arc::clone(&fixture.runtime),
+        plan,
+        environment.clone(),
+        WhenBusy::Refuse,
+    )?;
     match events_until_finished(&handle).pop() {
         Some(EvalRunEvent::Finished(Ok(finished))) => Ok(finished),
         other => Err(format!("{other:?}").into()),
@@ -994,7 +1238,12 @@ fn a_run_reuses_stored_results_and_runs_only_what_changed() -> TestResult {
     assert!(again.is_up_to_date());
     assert_eq!((again.work.trials(), again.reused_trials()), (0, 3));
     assert!(matches!(
-        start(Arc::clone(&fixture.runtime), again, environment.clone()),
+        start(
+            Arc::clone(&fixture.runtime),
+            again,
+            environment.clone(),
+            WhenBusy::Refuse
+        ),
         Err(EvalError::UpToDate)
     ));
     // Run again runs every trial anyway; another model for this run reuses nothing stored on

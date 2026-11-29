@@ -29,6 +29,17 @@ pub(crate) fn now_ms(cx: &App) -> i64 {
         |clock| clock.0,
     )
 }
+
+/// The zone pages read a clock time in ("Resumes at 15:00"): UTC under a [`PinnedClock`], so a
+/// verify frame reads the same everywhere, else the Mac's own.
+pub(crate) fn zone(cx: &App) -> chrono::FixedOffset {
+    use chrono::Offset as _;
+    if cx.has_global::<PinnedClock>() {
+        chrono::Utc.fix()
+    } else {
+        chrono::Local::now().offset().fix()
+    }
+}
 const HOUR: i64 = 60;
 const DAY: i64 = 24 * HOUR;
 

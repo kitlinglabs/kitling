@@ -97,6 +97,8 @@ mod tests {
             subcommand: Vec::new(),
             login_errors: Vec::new(),
             model_errors: Vec::new(),
+            limit_errors: Vec::new(),
+            login_check_args: Vec::new(),
             helper_args: Vec::new(),
         }
     }

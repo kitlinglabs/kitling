@@ -1,19 +1,30 @@
 //! Runs a suite: every selected case, in every arm, on every harness.
 //!
-//! Trials run one at a time (docs/evals-plan.md, Runtime). Every trial shares the user's one rate limit, so trials never
-//! run in parallel by default.
+//! Harnesses run side by side (docs/evals-plan.md, Engine: time 2): separate vendors, separate
+//! rate limits. Each harness has up to [`Parallelism::workers_per_harness`] trials going at once
+//! (one by default), taken in plan order, so its trials share the person's one login and rate
+//! limit for that harness. Progress is reported on the caller's thread only: whoever records the
+//! trials never sees two at once.
+//!
+//! A run pauses (Engine: time 5, E7) when a harness's usage limit refuses a trial, when a
+//! harness signs out mid-run, or when the run used its token budget: the refused trial isn't a
+//! result, no trial starts while the run waits ([`RunWaits::wait`]), and the refused trial runs
+//! again once it goes on. Trials already going finish and are kept.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::num::NonZeroU64;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Mutex, PoisonError, mpsc};
 use std::time::Duration;
 
-use domain::eval_result::{Arm, TrialOutcome};
+use domain::eval_result::{Arm, InfrastructureReason, TrialOutcome};
 use domain::eval_suite::{CaseId, EvalCase, EvalSuite};
 use domain::harness::HarnessId;
+use engine::eval_estimate::{Parallelism, PlannedWork};
 use engine::eval_run::{
-    EvalCell, EvalRunReport, PlannedTrial, RunCells, RunDepth, TrialRecord, changed_cases, plan,
-    tie_breaks,
+    EvalCell, EvalRunReport, PlannedTrial, RunCells, RunDepth, RunPass, RunPause, TrialRecord,
+    changed_cases, plan, tie_breaks,
 };
 use engine::eval_statistics::CONFIRM_TRIALS;
 use harnesses::trial::Env;
@@ -38,6 +49,51 @@ pub enum ConfirmChanged {
     No,
 }
 
+/// What a run does when it can't go on for now: the runtime's clock, sign-in check and token
+/// budget in the app; a stand-in in tests.
+pub trait RunWaits: Sync {
+    /// Now, in Unix milliseconds.
+    fn now_ms(&self) -> i64;
+    /// The most tokens the run's own trials may use; read before each trial starts, so raising
+    /// it resumes a run paused on it.
+    fn budget(&self) -> Option<NonZeroU64>;
+    /// Whether the run pauses on `pause`. A limit or sign-out it doesn't pause on keeps the trial
+    /// as an infrastructure failure, as any other.
+    fn pauses_on(&self, pause: &RunPause) -> bool;
+    /// Blocks until the run may go on after `pause`, or `cancel` is set.
+    fn wait(&self, pause: &RunPause, cancel: &AtomicBool);
+}
+
+/// A run that never pauses: every limited or signed-out trial is kept as infrastructure, and
+/// no budget applies.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NeverPause;
+
+impl RunWaits for NeverPause {
+    fn now_ms(&self) -> i64 {
+        system_now_ms()
+    }
+
+    fn budget(&self) -> Option<NonZeroU64> {
+        None
+    }
+
+    fn pauses_on(&self, _pause: &RunPause) -> bool {
+        false
+    }
+
+    fn wait(&self, _pause: &RunPause, _cancel: &AtomicBool) {}
+}
+
+/// The system clock in Unix milliseconds.
+fn system_now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| {
+            i64::try_from(since.as_millis()).unwrap_or(i64::MAX)
+        })
+}
+
 /// One run.
 pub struct EvalRunRequest {
     pub suite: EvalSuite,
@@ -60,18 +116,31 @@ pub struct EvalRunRequest {
     pub confirm: ConfirmChanged,
     pub timeout: Duration,
     pub budget_usd: Option<String>,
+    /// How many trials go at once in each harness; harnesses always run side by side.
+    pub parallelism: Parallelism,
     /// Where trial folders are made; each is deleted after its trial.
     pub scratch: PathBuf,
     /// The model judge for `llm` graders.
     pub judge: Option<ClaudeHelper>,
 }
 
-/// Progress for the run strip: "Case 7 of 20 · Codex".
+/// Progress for the run strip: "Quick check · 7 of 13 trials".
+///
+/// Trials are counted once across the whole run: a later pass (tie breaks, confirm trials)
+/// adds to the count, which never restarts at 1.
 #[derive(Debug)]
 pub enum EvalProgress<'a> {
+    /// A pass planned its trials, counted per harness and kind: they add to the run's total.
+    Planned {
+        pass: RunPass,
+        /// The cases the pass runs.
+        cases: usize,
+        work: PlannedWork,
+    },
     TrialStarted {
-        /// 1-based.
+        /// 1-based, across the whole run.
         number: usize,
+        /// Trials planned so far, across the whole run.
         total: usize,
         case_id: &'a CaseId,
         harness: HarnessId,
@@ -82,12 +151,22 @@ pub enum EvalProgress<'a> {
         record: &'a TrialRecord,
         transcript: Vec<u8>,
     },
+    /// The run waits, for `RunPause`'s reason; no trial starts until [`Self::Resumed`].
+    Paused(RunPause),
+    /// The run goes on after a pause.
+    Resumed,
 }
 
 /// Runs `request`, reporting each trial to `progress`, until done or `cancel` is set.
+///
+/// Every harness runs at once, each on up to `request.parallelism` workers; `progress` is
+/// called on this thread only, in the order trials start and end. Setting `cancel` stops every
+/// trial going and starts no other. A usage limit, a sign-out or the token budget pauses the run
+/// as `waits` says.
 pub fn run_eval(
     request: &EvalRunRequest,
     env: Env<'_>,
+    waits: &dyn RunWaits,
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(EvalProgress<'_>),
 ) -> EvalRunReport {
@@ -103,10 +182,25 @@ pub fn run_eval(
         .iter()
         .map(|setup| setup.harness)
         .collect();
-    let mut report = EvalRunReport {
-        trials: request.reused.clone(),
-        reused: request.reused.len(),
-        cancelled: false,
+    let pausing = Pausing {
+        waits,
+        gate: Mutex::new(()),
+        ended: AtomicU64::new(0),
+        used: AtomicU64::new(0),
+    };
+    let mut run = Passes {
+        request,
+        env,
+        cancel,
+        harnesses: &harness_ids,
+        progress,
+        count: Count::default(),
+        pausing: &pausing,
+        report: EvalRunReport {
+            trials: request.reused.clone(),
+            reused: request.reused.len(),
+            cancelled: false,
+        },
     };
     let first_pass = plan(
         &harness_ids,
@@ -116,12 +210,12 @@ pub fn run_eval(
         request.depth.first_pass(),
         &request.cells,
     );
-    run_planned(request, &first_pass, env, cancel, progress, &mut report);
-    if stops_here(&report) {
-        return report;
+    run.pass(RunPass::First, &first_pass);
+    if stops_here(&run.report) {
+        return run.report;
     }
     if request.depth.breaks_ties() {
-        let third = tie_breaks(&report);
+        let third = tie_breaks(&run.report);
         if !third.is_empty() {
             let third = plan(
                 &harness_ids,
@@ -131,23 +225,22 @@ pub fn run_eval(
                 engine::eval_run::TIE_BREAK_TRIAL,
                 &RunCells::Only(third),
             );
-            run_planned(request, &third, env, cancel, progress, &mut report);
-            if stops_here(&report) {
-                return report;
+            run.pass(RunPass::TieBreaks, &third);
+            if stops_here(&run.report) {
+                return run.report;
             }
         }
     }
     if request.confirm == ConfirmChanged::No {
-        return report;
+        return run.report;
     }
     let most = request.depth.most_per_case();
-    let changed = changed_cases(&cases, &arms, &harness_ids, &report, most);
+    let changed = changed_cases(&cases, &arms, &harness_ids, &run.report, most);
     if changed.is_empty() {
-        return report;
+        return run.report;
     }
     // A confirm trial already stored (reused) isn't run again.
-    let held: std::collections::BTreeSet<EvalCell> =
-        report.trials.iter().map(TrialRecord::cell).collect();
+    let held: BTreeSet<EvalCell> = run.report.trials.iter().map(TrialRecord::cell).collect();
     let confirm: Vec<PlannedTrial<'_>> = plan(
         &harness_ids,
         &arms,
@@ -159,99 +252,277 @@ pub fn run_eval(
     .into_iter()
     .filter(|trial| !held.contains(&trial.cell(&arms, &harness_ids)))
     .collect();
-    run_planned(request, &confirm, env, cancel, progress, &mut report);
-    report
+    run.pass(RunPass::Confirm, &confirm);
+    run.report
 }
 
-fn run_planned(
-    request: &EvalRunRequest,
-    planned: &[PlannedTrial<'_>],
-    env: Env<'_>,
-    cancel: &AtomicBool,
-    progress: &mut dyn FnMut(EvalProgress<'_>),
-    report: &mut EvalRunReport,
-) {
-    let total = planned.len();
-    for (index, planned) in planned.iter().enumerate() {
-        if cancel.load(Ordering::Relaxed) {
-            report.cancelled = true;
-            return;
+/// The run's one count: trials started and planned so far, across every pass.
+#[derive(Clone, Copy, Debug, Default)]
+struct Count {
+    started: usize,
+    planned: usize,
+}
+
+/// How a run's workers wait together: one pause at a time, held in `gate` while it lasts.
+struct Pausing<'run> {
+    waits: &'run dyn RunWaits,
+    /// Held while the run waits; every worker takes it before a trial starts.
+    gate: Mutex<()>,
+    /// Pauses ended so far: a worker whose trial met a limit that a pause already waited out
+    /// runs it again at once.
+    ended: AtomicU64,
+    /// Tokens the run's own trials used, against its budget.
+    used: AtomicU64,
+}
+
+impl Pausing<'_> {
+    /// Waits out `pause`, telling the run's thread as it starts and ends. The caller holds the
+    /// gate.
+    fn wait_out(&self, pause: RunPause, sender: &mpsc::Sender<Worked<'_>>, cancel: &AtomicBool) {
+        let _ = sender.send(Worked::Paused(pause.clone()));
+        self.waits.wait(&pause, cancel);
+        self.ended.fetch_add(1, Ordering::Relaxed);
+        let _ = sender.send(Worked::Resumed);
+    }
+
+    /// Before a trial starts: waits while another worker waits, and while the run's token
+    /// budget is used up. `false` once the run is cancelled.
+    fn before_trial(&self, sender: &mpsc::Sender<Worked<'_>>, cancel: &AtomicBool) -> bool {
+        let _gate = self.gate.lock().unwrap_or_else(PoisonError::into_inner);
+        let used = self.used.load(Ordering::Relaxed);
+        if self
+            .waits
+            .budget()
+            .is_some_and(|budget| used >= budget.get())
+        {
+            self.wait_out(RunPause::Budget { used }, sender, cancel);
         }
-        let case = planned.case;
-        let setup = &request.harnesses[planned.harness];
-        let arm_input = &request.arms[planned.arm];
-        progress(EvalProgress::TrialStarted {
-            number: index + 1,
-            total,
-            case_id: &case.id,
-            harness: setup.harness,
-        });
-        let model = request.models.get(&setup.harness).map(String::as_str);
-        let run = run_trial(
-            &TrialRequest {
-                setup,
-                case,
-                arm: arm_input,
-                model,
-                timeout: if case.trigger().is_some() {
-                    request.timeout.min(TRIGGER_TRIAL_TIMEOUT)
-                } else {
-                    request.timeout
-                },
-                budget_usd: request.budget_usd.as_deref(),
-                scratch: &request.scratch,
-                env,
-                judge: request.judge.as_ref(),
-                mcp: None,
-            },
-            cancel,
-        );
-        let ran_on = run
-            .reported_model
-            .clone()
-            .or_else(|| model.map(str::to_owned));
-        let record = TrialRecord {
-            arm: arm_input.arm(),
-            harness: setup.harness,
-            case_id: case.id.clone(),
-            trial_no: planned.trial_no,
-            outcome: run.outcome,
-            metrics: run.metrics,
-            model: model.map(str::to_owned),
-            ran_on,
-            harness_version: setup.version.clone(),
-            case_digest: case.digest(),
-            judge_model: request
-                .judge
-                .as_ref()
-                .filter(|_| case.is_model_judged())
-                .map(|judge| judge.model.clone()),
-            events: run.events,
-        };
-        let refused = matches!(
-            record.outcome,
-            TrialOutcome::Infrastructure {
-                reason: domain::eval_result::InfrastructureReason::UnknownModel { .. }
+        !cancel.load(Ordering::Relaxed)
+    }
+
+    /// Runs `trial` until it is a result: a trial a limit or a sign-out refused is waited out
+    /// and run again. `None` once the run is cancelled while it waited.
+    fn run_until_result(
+        &self,
+        sender: &mpsc::Sender<Worked<'_>>,
+        cancel: &AtomicBool,
+        mut run: impl FnMut() -> (TrialRecord, Vec<u8>),
+    ) -> Option<(TrialRecord, Vec<u8>)> {
+        loop {
+            let ended_before = self.ended.load(Ordering::Relaxed);
+            let (record, transcript) = run();
+            let Some(pause) =
+                RunPause::of_outcome(&record.outcome, record.harness, self.waits.now_ms())
+                    .filter(|pause| self.waits.pauses_on(pause))
+            else {
+                let tokens = record.metrics.input_tokens.unwrap_or(0)
+                    + record.metrics.output_tokens.unwrap_or(0);
+                self.used.fetch_add(tokens, Ordering::Relaxed);
+                return Some((record, transcript));
+            };
+            let gate = self.gate.lock().unwrap_or_else(PoisonError::into_inner);
+            // A pause that ended since this trial started already waited this limit out.
+            if self.ended.load(Ordering::Relaxed) == ended_before {
+                self.wait_out(pause, sender, cancel);
             }
-        );
-        if matches!(
-            record.outcome,
-            TrialOutcome::Infrastructure {
-                reason: domain::eval_result::InfrastructureReason::Cancelled
+            drop(gate);
+            if cancel.load(Ordering::Relaxed) {
+                return None;
             }
-        ) {
-            report.cancelled = true;
-        }
-        progress(EvalProgress::TrialFinished {
-            record: &record,
-            transcript: run.transcript,
-        });
-        report.trials.push(record);
-        // A model the harness doesn't know fails every trial alike: the run stops at the first.
-        if report.cancelled || refused {
-            return;
         }
     }
+}
+
+/// A run going pass after pass, reporting to its caller.
+struct Passes<'run, 'progress> {
+    request: &'run EvalRunRequest,
+    env: Env<'run>,
+    cancel: &'run AtomicBool,
+    harnesses: &'run [HarnessId],
+    progress: &'progress mut dyn FnMut(EvalProgress<'_>),
+    count: Count,
+    pausing: &'run Pausing<'run>,
+    report: EvalRunReport,
+}
+
+/// What a worker tells the run's thread.
+enum Worked<'a> {
+    Started(&'a PlannedTrial<'a>),
+    Finished(Box<TrialRecord>, Vec<u8>),
+    Paused(RunPause),
+    Resumed,
+}
+
+impl Passes<'_, '_> {
+    /// Runs `planned`: each harness's trials in plan order on its own workers, every harness
+    /// at once. A cancel stops the trials going and starts no other; a model the harness
+    /// doesn't know fails every trial alike, so no trial starts after the first refusal.
+    fn pass(&mut self, pass: RunPass, planned: &[PlannedTrial<'_>]) {
+        if planned.is_empty() {
+            return;
+        }
+        self.count.planned += planned.len();
+        let cases: BTreeSet<&CaseId> = planned.iter().map(|trial| &trial.case.id).collect();
+        (self.progress)(EvalProgress::Planned {
+            pass,
+            cases: cases.len(),
+            work: PlannedWork::of_trials(planned, self.harnesses, &self.request.models),
+        });
+        let queues: Vec<Vec<&PlannedTrial<'_>>> = (0..self.harnesses.len())
+            .map(|harness| {
+                planned
+                    .iter()
+                    .filter(|trial| trial.harness == harness)
+                    .collect()
+            })
+            .collect();
+        let workers = usize::try_from(self.request.parallelism.workers_per_harness.get())
+            .unwrap_or(usize::MAX);
+        let refused = AtomicBool::new(false);
+        // Each harness's workers take its trials in plan order.
+        let next: Vec<AtomicUsize> = queues.iter().map(|_| AtomicUsize::new(0)).collect();
+        let (request, env, cancel, pausing) = (self.request, self.env, self.cancel, self.pausing);
+        std::thread::scope(|scope| {
+            let (sender, received) = mpsc::channel::<Worked<'_>>();
+            for (queue, next) in queues.iter().zip(&next) {
+                for _ in 0..workers.min(queue.len()) {
+                    let (sender, refused) = (sender.clone(), &refused);
+                    scope.spawn(move || {
+                        while !cancel.load(Ordering::Relaxed) && !refused.load(Ordering::Relaxed) {
+                            let Some(trial) = queue.get(next.fetch_add(1, Ordering::Relaxed))
+                            else {
+                                return;
+                            };
+                            if !pausing.before_trial(&sender, cancel)
+                                || sender.send(Worked::Started(trial)).is_err()
+                            {
+                                return;
+                            }
+                            let Some((record, transcript)) =
+                                pausing.run_until_result(&sender, cancel, || {
+                                    run_one(request, trial, env, cancel)
+                                })
+                            else {
+                                return;
+                            };
+                            if is_refusal(&record.outcome) {
+                                refused.store(true, Ordering::Relaxed);
+                            }
+                            if sender
+                                .send(Worked::Finished(Box::new(record), transcript))
+                                .is_err()
+                            {
+                                return;
+                            }
+                        }
+                    });
+                }
+            }
+            drop(sender);
+            for worked in received {
+                self.receive(worked);
+            }
+        });
+        if cancel.load(Ordering::Relaxed) {
+            self.report.cancelled = true;
+        }
+    }
+
+    fn receive(&mut self, worked: Worked<'_>) {
+        match worked {
+            Worked::Started(trial) => {
+                self.count.started += 1;
+                (self.progress)(EvalProgress::TrialStarted {
+                    number: self.count.started,
+                    total: self.count.planned,
+                    case_id: &trial.case.id,
+                    harness: self.harnesses[trial.harness],
+                });
+            }
+            Worked::Finished(record, transcript) => {
+                if matches!(
+                    record.outcome,
+                    TrialOutcome::Infrastructure {
+                        reason: InfrastructureReason::Cancelled
+                    }
+                ) {
+                    self.report.cancelled = true;
+                }
+                (self.progress)(EvalProgress::TrialFinished {
+                    record: &record,
+                    transcript,
+                });
+                self.report.trials.push(*record);
+            }
+            Worked::Paused(pause) => (self.progress)(EvalProgress::Paused(pause)),
+            Worked::Resumed => (self.progress)(EvalProgress::Resumed),
+        }
+    }
+}
+
+/// Runs one planned trial and says what it was, with its transcript.
+fn run_one(
+    request: &EvalRunRequest,
+    planned: &PlannedTrial<'_>,
+    env: Env<'_>,
+    cancel: &AtomicBool,
+) -> (TrialRecord, Vec<u8>) {
+    let case = planned.case;
+    let setup = &request.harnesses[planned.harness];
+    let arm_input = &request.arms[planned.arm];
+    let model = request.models.get(&setup.harness).map(String::as_str);
+    let run = run_trial(
+        &TrialRequest {
+            setup,
+            case,
+            arm: arm_input,
+            model,
+            timeout: if case.trigger().is_some() {
+                request.timeout.min(TRIGGER_TRIAL_TIMEOUT)
+            } else {
+                request.timeout
+            },
+            budget_usd: request.budget_usd.as_deref(),
+            scratch: &request.scratch,
+            env,
+            judge: request.judge.as_ref(),
+            mcp: None,
+        },
+        cancel,
+    );
+    let ran_on = run
+        .reported_model
+        .clone()
+        .or_else(|| model.map(str::to_owned));
+    let record = TrialRecord {
+        arm: arm_input.arm(),
+        harness: setup.harness,
+        case_id: case.id.clone(),
+        trial_no: planned.trial_no,
+        outcome: run.outcome,
+        metrics: run.metrics,
+        model: model.map(str::to_owned),
+        ran_on,
+        harness_version: setup.version.clone(),
+        case_digest: case.digest(),
+        judge_model: request
+            .judge
+            .as_ref()
+            .filter(|_| case.is_model_judged())
+            .map(|judge| judge.model.clone()),
+        events: run.events,
+    };
+    (record, run.transcript)
+}
+
+/// Whether the harness refused the trial's model.
+const fn is_refusal(outcome: &TrialOutcome) -> bool {
+    matches!(
+        outcome,
+        TrialOutcome::Infrastructure {
+            reason: InfrastructureReason::UnknownModel { .. }
+        }
+    )
 }
 
 /// Whether the run ends after a pass: it was cancelled, or a harness refused its model.
