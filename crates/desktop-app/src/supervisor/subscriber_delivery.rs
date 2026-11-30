@@ -274,10 +274,13 @@ pub(super) fn invalidate_mutation_queries(
         | MutationOutcome::AttemptSaved { resource_id, .. }
         | MutationOutcome::SharedSourceUpdated { resource_id }
         | MutationOutcome::AvailabilityRemoved { resource_id, .. }
-        | MutationOutcome::ResourceDeleted { resource_id, .. } => {
+        | MutationOutcome::ResourceDeleted { resource_id, .. }
+        | MutationOutcome::TurnedOff { resource_id, .. }
+        | MutationOutcome::TurnedOn { resource_id } => {
             invalidate_resource_ids(registration, Some(std::slice::from_ref(resource_id)))
         }
-        MutationOutcome::Adoption { resource_ids, .. } => {
+        MutationOutcome::Adoption { resource_ids, .. }
+        | MutationOutcome::Retagged { resource_ids } => {
             invalidate_resource_ids(registration, Some(resource_ids))
         }
         MutationOutcome::ActivityHistoryCleared { .. } => invalidate_query_families(

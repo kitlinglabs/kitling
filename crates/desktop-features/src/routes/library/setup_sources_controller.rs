@@ -49,6 +49,7 @@ impl LibrarySessionController {
             Arc::clone(&git),
             source.clone(),
             None,
+            None,
             FetchControls::new(authority),
             cx,
         );

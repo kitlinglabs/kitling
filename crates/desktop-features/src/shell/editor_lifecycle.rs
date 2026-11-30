@@ -403,7 +403,11 @@ impl KitlingDesktop {
         else {
             return;
         };
-        let date = chrono::Local::now().format("%Y-%m-%d").to_string();
+        // The app's clock, not the system's: the verify sandbox pins it, so the name it shows
+        // reads the same on every day.
+        let date = crate::features::relative_time::today(cx)
+            .format("%Y-%m-%d")
+            .to_string();
         let aside = runtime::library_folder::aside_path(&root, &date)
             .and_then(|aside| {
                 aside

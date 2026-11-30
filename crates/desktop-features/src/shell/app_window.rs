@@ -205,6 +205,8 @@ pub fn open_main_window(
                 .detach();
             });
             let frame = cx.new(|cx| AppFrame::new(view, cx));
+            // The first window since an update shows what changed, once its root is in place.
+            crate::routes::settings::whats_new::show_after_update(window, cx);
             diagnostics::event(Milestone::WindowRootCreated);
             cx.new(|cx| {
                 let background = sidebar_surface_mode.background(cx.theme().background);

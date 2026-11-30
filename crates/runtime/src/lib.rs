@@ -27,6 +27,7 @@
 pub mod agent_runs;
 pub mod agent_spend;
 pub mod catalog;
+pub mod custom_harness;
 pub mod discovery;
 pub mod errors;
 pub mod evals;
@@ -50,6 +51,7 @@ mod private_fs;
 mod process;
 pub mod project_suggestions;
 pub mod reconciliation_request;
+pub mod revision_changes;
 pub mod scheduling;
 pub mod sources;
 #[cfg(test)]

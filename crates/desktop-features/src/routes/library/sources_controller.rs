@@ -6,7 +6,7 @@
 
 use super::LibrarySessionController;
 use crate::routes::library::add_from_git::{
-    ADD_TITLE, AddFromGitSheet, FetchToken, ProposedRequest, REQUEST_TITLE, host,
+    ADD_TITLE, AddFromGitSheet, Begun, FetchToken, ProposedRequest, REQUEST_TITLE, host,
 };
 use crate::routes::library::add_from_git_view::{AddFromGitFooter, AddFromGitView};
 use crate::routes::library::git_sheet_preview::{Discovered, SourceRequestRef};
@@ -302,6 +302,44 @@ impl LibrarySessionController {
             });
         })
         .detach();
+    }
+
+    /// See changes on a waiting update: what the update waiting for `resource_id` would change
+    /// in its current version `head`, read off the foreground. `None` when the Library is not
+    /// open or `resource_id` follows no source.
+    pub(crate) fn read_waiting_update_changes(
+        &self,
+        resource_id: &ResourceId,
+        head: domain::identifiers::RevisionId,
+        cx: &App,
+    ) -> Option<
+        gpui::Task<
+            Result<
+                Option<engine::revision_changes::RevisionChanges>,
+                desktop_app::supervisor::SupervisorRequestError,
+            >,
+        >,
+    > {
+        let library = self.library_id()?;
+        let source_id = self
+            .sources
+            .read(cx)
+            .for_resource(resource_id)?
+            .source
+            .id
+            .clone();
+        Some(
+            cx.global::<ApplicationSupervisor>()
+                .handle()
+                .read_waiting_update_changes(
+                    &library,
+                    SourceAccess::of_app(self.data_root.clone(), cx),
+                    source_id,
+                    resource_id.clone(),
+                    head,
+                    cx,
+                ),
+        )
     }
 
     /// Update on a source's waiting update (the Resource page's source line). The update is
@@ -674,7 +712,11 @@ impl LibrarySessionController {
             return;
         };
         let (url, reference, path) = view.read(cx).fields(cx);
-        let Some((source, token)) = self
+        let Some(Begun {
+            source,
+            skill,
+            token,
+        }) = self
             .add_from_git
             .update(cx, |sheet, cx| sheet.begin(&url, &reference, &path, cx))
         else {
@@ -710,6 +752,7 @@ impl LibrarySessionController {
             &library,
             git,
             source,
+            skill,
             project_id,
             FetchControls::new(authority)
                 .cancelled_by(token.flag())
@@ -750,8 +793,12 @@ impl LibrarySessionController {
                                 .update(cx, |sheet, cx| sheet.finished(&token, cx));
                             this.add_from_git_view = None;
                             this.close_sheet(Sheet::AddFromGit, window, cx);
+                            // Tried again, `owner/repo@skill` reads the folder it resolved to.
                             let retry = super::one_click::git_retry(
-                                &marketplace_source,
+                                &preview
+                                    .kind
+                                    .proposed()
+                                    .unwrap_or_else(|| marketplace_source.clone()),
                                 request.as_ref(),
                                 authority,
                             );

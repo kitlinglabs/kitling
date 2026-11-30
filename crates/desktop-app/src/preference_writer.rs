@@ -50,6 +50,7 @@ pub struct StoredPreferences {
     setup_error: Option<String>,
     dismissed_suggestions: Vec<PathBuf>,
     window_frame: Option<WindowFrame>,
+    whats_new_seen: Option<String>,
 }
 
 impl StoredPreferences {
@@ -70,6 +71,7 @@ impl StoredPreferences {
             setup_error,
             dismissed_suggestions: store.load_dismissed_project_suggestions(),
             window_frame: store.load_window_frame(),
+            whats_new_seen: store.load_whats_new_seen(),
         }
     }
 
@@ -158,6 +160,7 @@ enum WriteKey {
     Setup,
     DismissedSuggestions,
     WindowFrame,
+    WhatsNewSeen,
 }
 
 /// A write waiting for the worker, and every caller waiting on it: the writes it replaced settle
@@ -225,6 +228,8 @@ pub struct PreferenceWriter {
     dismissed_suggestions: Vec<PathBuf>,
     /// The main window's frame as last saved, or as read at startup.
     window_frame: Option<WindowFrame>,
+    /// The version whose What's new was last seen, as read at startup or recorded since.
+    whats_new_seen: Option<String>,
     /// `None` once quit stopped admitting writes.
     queue: Option<WriteQueue>,
     task: Option<Task<()>>,
@@ -254,7 +259,7 @@ impl PreferenceWriter {
             WriteKey::EvalSetup => self.eval_setup.generation,
             WriteKey::DailyUpdateChecks => self.daily_update_checks.generation,
             WriteKey::Setup => self.setup.generation,
-            WriteKey::DismissedSuggestions | WriteKey::WindowFrame => 0,
+            WriteKey::DismissedSuggestions | WriteKey::WindowFrame | WriteKey::WhatsNewSeen => 0,
         }
     }
 
@@ -266,7 +271,7 @@ impl PreferenceWriter {
             WriteKey::EvalSetup => Some(&mut self.eval_setup.error),
             WriteKey::DailyUpdateChecks => Some(&mut self.daily_update_checks.error),
             WriteKey::Setup => Some(&mut self.setup.error),
-            WriteKey::DismissedSuggestions | WriteKey::WindowFrame => None,
+            WriteKey::DismissedSuggestions | WriteKey::WindowFrame | WriteKey::WhatsNewSeen => None,
         }
     }
 }
@@ -336,6 +341,7 @@ pub fn install(stored: StoredPreferences, cx: &mut App) {
         setup_error,
         dismissed_suggestions,
         window_frame,
+        whats_new_seen,
     } = stored;
     cx.set_global(PreferenceWriter {
         appearance: Slot::loaded(appearance, appearance_error.map(PreferenceError::Load)),
@@ -348,6 +354,7 @@ pub fn install(stored: StoredPreferences, cx: &mut App) {
         unsaved_setup: Vec::new(),
         dismissed_suggestions,
         window_frame,
+        whats_new_seen,
         queue: Some(WriteQueue { pending, wake }),
         task: Some(task),
         drained,
@@ -686,6 +693,40 @@ pub fn save_window_frame(frame: WindowFrame, cx: &mut App) {
     }));
 }
 
+/// The version whose What's new was last seen, as read at startup or recorded since; `None`
+/// when none was ever recorded (a first install).
+pub fn whats_new_seen(cx: &mut App) -> Option<String> {
+    ensure_writer(cx);
+    cx.global::<PreferenceWriter>().whats_new_seen.clone()
+}
+
+/// Records `version` as the one whose What's new was seen and persists it through the
+/// background writer. An unchanged version is not written again.
+pub fn set_whats_new_seen(version: &str, cx: &mut App) {
+    ensure_writer(cx);
+    let writer = cx.global_mut::<PreferenceWriter>();
+    if writer.whats_new_seen.as_deref() == Some(version) {
+        return;
+    }
+    writer.whats_new_seen = Some(version.to_owned());
+    let store = Host::get(cx).preferences;
+    let version = version.to_owned();
+    drop(queue_write(cx, WriteKey::WhatsNewSeen, move || {
+        store
+            .save_whats_new_seen(&version)
+            .map_err(PreferenceError::Save)
+    }));
+}
+
+/// Reads the What's new version seen from the store again, for a verify frame that starts from
+/// a cleared (or seeded) store while the process keeps running.
+pub fn reload_whats_new_seen(cx: &mut App) {
+    if cx.has_global::<PreferenceWriter>() {
+        let seen = Host::get(cx).preferences.load_whats_new_seen();
+        cx.global_mut::<PreferenceWriter>().whats_new_seen = seen;
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub enum SetupPreferenceChange {
     Seen,
@@ -693,7 +734,7 @@ pub enum SetupPreferenceChange {
     Resumed,
     Completed,
     AutomaticSourceChecks(bool),
-    Harnesses { confirmed: bool, enabled_mask: u8 },
+    Harnesses { confirmed: bool, enabled_mask: u16 },
     LaunchAtLogin(bool),
 }
 
@@ -1296,11 +1337,12 @@ mod tests {
         });
     }
 
-    /// A store that keeps the dismissed folders in memory, counts the times any preference is
-    /// read, and otherwise stores the defaults.
+    /// A store that keeps the dismissed folders and the What's new version seen in memory,
+    /// counts the times any preference is read, and otherwise stores the defaults.
     #[derive(Default)]
     struct DismissalStore {
         dismissed: Mutex<Vec<PathBuf>>,
+        whats_new_seen: Mutex<Option<String>>,
         loads: AtomicUsize,
     }
 
@@ -1378,6 +1420,20 @@ mod tests {
         fn save_window_frame(&self, _: WindowFrame) -> Result<(), String> {
             Ok(())
         }
+        fn load_whats_new_seen(&self) -> Option<String> {
+            self.loaded();
+            self.whats_new_seen
+                .lock()
+                .unwrap_or_else(|error| panic!("seen: {error}"))
+                .clone()
+        }
+        fn save_whats_new_seen(&self, version: &str) -> Result<(), String> {
+            *self
+                .whats_new_seen
+                .lock()
+                .unwrap_or_else(|error| panic!("seen: {error}")) = Some(version.to_owned());
+            Ok(())
+        }
         fn reconcile_launch_at_login(&self, _: bool) -> Result<(), String> {
             Ok(())
         }
@@ -1394,6 +1450,21 @@ mod tests {
             .install(cx);
             install(stored, cx);
         });
+    }
+
+    /// The version whose What's new was seen reads back at once and reaches the store.
+    #[gpui::test]
+    fn the_whats_new_version_seen_is_remembered_and_saved(cx: &mut TestAppContext) {
+        let store = Arc::new(DismissalStore {
+            whats_new_seen: Mutex::new(Some("0.1.0".to_owned())),
+            ..DismissalStore::default()
+        });
+        install_store(&store, cx);
+        assert_eq!(cx.update(whats_new_seen).as_deref(), Some("0.1.0"));
+        cx.update(|cx| set_whats_new_seen("0.2.0", cx));
+        assert_eq!(cx.update(whats_new_seen).as_deref(), Some("0.2.0"));
+        cx.run_until_parked();
+        assert_eq!(store.load_whats_new_seen().as_deref(), Some("0.2.0"));
     }
 
     /// The installed preferences answer every read: the store is read once, at startup.

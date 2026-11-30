@@ -158,7 +158,8 @@ Nothing in R2 calls the sync service. The desktop shows no Sync section in this 
 
 ### R3: the migration framework and the schema freeze
 
-Built 2026-11-23 except the first fixture and the freeze, which come with R5.
+Built 2026-11-23 except the first fixture, which comes with R5. The freeze started early, on
+2026-11-30 (item 4).
 
 1. **Upgrades on open** (built): `crates/storage/src/library_store/migrations.rs`. A Library
    from a released version older than this build (`FIRST_RELEASED_SCHEMA_VERSION` = 31 onward)
@@ -168,16 +169,18 @@ Built 2026-11-23 except the first fixture and the freeze, which come with R5.
    copied to `workspace.before-upgrade.db`. A newer, pre-release (below 31) or unknown version
    still fails closed with `unsupported_schema_version`; opening never downgrades. A
    compile-time check fails the build if `DATABASE_SCHEMA_VERSION` moves without a step.
-   `MIGRATIONS` is empty until the first schema change after release.
+   The first step, 31 → 32, was added on 2026-11-30.
 2. **Release fixtures** (harness built): each published release adds a Library it created to
    `crates/storage/tests/fixtures/libraries/` (the README there says how). A test opens every
    fixture with the current build, checks its Resources and Revisions survive, and compares its
    schema with a new Library's. The first fixture is made from the first published tag (R5).
 3. **Portable packages** (built): a version-5 Library file still imports into version 6; a newer
    one is refused with a plain message.
-4. **Freeze:** from the first published tag, stop changing `schema.sql` in place; every change
-   bumps `DATABASE_SCHEMA_VERSION` and adds a step. CLAUDE.md and architecture.md already
-   describe the rule.
+4. **Freeze** (started 2026-11-30, ahead of the first tag, so Libraries already made by version
+   31 builds stay supported): `schema.sql` never changes in place. Every change bumps
+   `DATABASE_SCHEMA_VERSION` and adds a step that starts from the frozen previous version. Version
+   31 is kept as `crates/storage/tests/fixtures/schemas/v31.sql`, which the upgrade tests build
+   from until the first release fixture exists. CLAUDE.md and architecture.md describe the rule.
 
 ### R4: legal and the website
 

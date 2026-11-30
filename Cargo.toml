@@ -64,6 +64,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 signal-hook = "0.3"
+# Line diffs of a version's files (Version history, waiting updates).
+similar = { version = "2", default-features = false, features = ["text"] }
 tar = { version = "0.4", default-features = false }
 tempfile = "3"
 thiserror = "2"
@@ -97,19 +99,23 @@ nursery = { level = "warn", priority = -1 }
 expect_used = "deny"
 unwrap_used = "deny"
 
-# macOS defaults dev builds to `unpacked` debuginfo: every incremental rebuild leaves new loose `.o`
-# files that nothing deletes, so a long-lived tree grows without bound. `packed` writes one .dSYM
-# per binary instead; debuggers still find it.
+# No debug info for workspace crates in dev and test builds. With it, macOS runs `dsymutil` on
+# every link: 60 s of a 100 s `desktop-features` test build (measured 2026-11-30), and 800–900 MB
+# .dSYM bundles for each test binary and the verify runner. Panics still report file and line;
+# backtraces show function names only. To debug in lldb, rebuild only the workspace crates with
+# it: `CARGO_PROFILE_DEV_DEBUG=true cargo build -p <crate>` (dependencies keep theirs below).
+# `packed` matters only for such builds: macOS's default `unpacked` leaves loose `.o` files that
+# nothing deletes, so a long-lived tree grows without bound.
 [profile.dev]
+debug = false
 split-debuginfo = "packed"
 
-# Keep first-party crates fully debuggable while reducing debug metadata in
-# third-party dependencies. This lowers development disk usage without
-# changing the optimized release artifact.
+# Dependencies keep limited debug info, so an lldb build of the workspace crates (above) still
+# steps into them; changing this rebuilds every dependency.
 [profile.dev.package."*"]
 debug = 1
 # GPUI, font shaping, SVG rasterization and SQLite are unusably slow unoptimized; first-party
-# crates stay at opt-level 0 so they rebuild quickly and debug cleanly.
+# crates stay at opt-level 0 so they rebuild quickly.
 opt-level = 2
 
 # The verify orchestrator compares every screenshot with its baseline pixel by pixel (76 shots of

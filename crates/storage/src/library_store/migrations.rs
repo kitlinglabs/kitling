@@ -30,19 +30,109 @@ pub(super) type MigrationStep = fn(&Connection) -> Result<(), LibraryError>;
 
 /// `MIGRATIONS[i]` upgrades a Library from `FIRST_RELEASED_SCHEMA_VERSION + i` to the next
 /// version.
-pub(super) const MIGRATIONS: &[MigrationStep] = &[add_eval_efforts_drop_session_models];
+pub(super) const MIGRATIONS: &[MigrationStep] = &[upgrade_31_to_32];
 
-/// 31 → 32: the reasoning effort a run asked for (`eval_arm_runs.asked_effort`) and each trial
-/// ran at (`eval_trials.effort`), `NULL` (the harness's default) for every earlier result; and
-/// no more `usage_session_models`, since model menus list each harness's own catalog.
-fn add_eval_efforts_drop_session_models(connection: &Connection) -> Result<(), LibraryError> {
+/// 31 → 32. Drops `usage_session_models` (model menus list each harness's own catalog; only
+/// development builds had it). Discards old eval results: `eval_runs`, `eval_arm_runs` and
+/// `eval_trials` are recreated empty, since 32 keys results on columns (`delivered_digest`,
+/// `kind`, `case_digest`) older rows can't honestly fill, and results are machine-local and
+/// disposable; their transcript files are removed by the next transcript sweep, which deletes
+/// every file no trial names. Rebuilds `upstream_member_updates`, keeping its rows, for the new
+/// `paused` values. Adds `resource_off`.
+fn upgrade_31_to_32(connection: &Connection) -> Result<(), LibraryError> {
     connection
         .execute_batch(
-            "ALTER TABLE eval_arm_runs ADD COLUMN asked_effort TEXT CHECK (asked_effort IS NULL OR length(CAST(asked_effort AS BLOB)) BETWEEN 1 AND 32);
-             ALTER TABLE eval_trials ADD COLUMN effort TEXT CHECK (effort IS NULL OR length(CAST(effort AS BLOB)) BETWEEN 1 AND 32);
-             DROP TABLE usage_session_models;",
+            "DROP TABLE IF EXISTS usage_session_models;
+
+             DROP TABLE eval_trials;
+             DROP TABLE eval_arm_runs;
+             DROP TABLE eval_runs;
+
+             CREATE TABLE eval_runs (
+                 run_id TEXT PRIMARY KEY NOT NULL CHECK (length(CAST(run_id AS BLOB)) BETWEEN 1 AND 64),
+                 resource_id TEXT NOT NULL,
+                 started_at_ms INTEGER NOT NULL CHECK (started_at_ms >= 0),
+                 finished_at_ms INTEGER NOT NULL CHECK (finished_at_ms >= started_at_ms),
+                 trigger TEXT NOT NULL CHECK (trigger IN ('manual', 'on-save', 'before-update', 'agent')),
+                 status TEXT NOT NULL CHECK (status IN ('running', 'done', 'cancelled', 'failed', 'interrupted')),
+                 started_by TEXT CHECK (started_by IS NULL OR length(CAST(started_by AS BLOB)) BETWEEN 1 AND 256),
+                 planned_json TEXT NOT NULL DEFAULT '[]' CHECK (length(CAST(planned_json AS BLOB)) <= 2097152),
+                 reused_json TEXT NOT NULL DEFAULT '[]' CHECK (length(CAST(reused_json AS BLOB)) <= 2097152),
+                 FOREIGN KEY (resource_id) REFERENCES resources(id) ON DELETE CASCADE
+             ) STRICT;
+
+             CREATE INDEX eval_runs_resource_idx ON eval_runs (resource_id, started_at_ms);
+
+             CREATE TABLE eval_arm_runs (
+                 run_id TEXT NOT NULL,
+                 arm TEXT NOT NULL CHECK (length(CAST(arm AS BLOB)) BETWEEN 1 AND 128),
+                 harness TEXT NOT NULL CHECK (length(CAST(harness AS BLOB)) BETWEEN 1 AND 512),
+                 model TEXT NOT NULL CHECK (length(CAST(model AS BLOB)) BETWEEN 1 AND 256),
+                 harness_version TEXT NOT NULL CHECK (length(CAST(harness_version AS BLOB)) BETWEEN 1 AND 64),
+                 suite_digest TEXT NOT NULL CHECK (length(CAST(suite_digest AS BLOB)) = 71),
+                 delivered_digest TEXT NOT NULL CHECK (length(CAST(delivered_digest AS BLOB)) = 71),
+                 asked_model TEXT CHECK (asked_model IS NULL OR length(CAST(asked_model AS BLOB)) BETWEEN 1 AND 256),
+                 asked_effort TEXT CHECK (asked_effort IS NULL OR length(CAST(asked_effort AS BLOB)) BETWEEN 1 AND 32),
+                 PRIMARY KEY (run_id, arm, harness),
+                 FOREIGN KEY (run_id) REFERENCES eval_runs(run_id) ON DELETE CASCADE
+             ) STRICT, WITHOUT ROWID;
+
+             CREATE INDEX eval_arm_runs_delivered_idx ON eval_arm_runs (harness, delivered_digest);
+
+             CREATE TABLE eval_trials (
+                 run_id TEXT NOT NULL,
+                 arm TEXT NOT NULL,
+                 harness TEXT NOT NULL,
+                 case_id TEXT NOT NULL CHECK (length(CAST(case_id AS BLOB)) BETWEEN 1 AND 96),
+                 trial_no INTEGER NOT NULL CHECK (trial_no >= 1),
+                 outcome TEXT NOT NULL CHECK (outcome IN ('pass', 'fail', 'infrastructure')),
+                 outcome_json TEXT NOT NULL CHECK (length(CAST(outcome_json AS BLOB)) <= 65536),
+                 input_tokens INTEGER CHECK (input_tokens IS NULL OR input_tokens >= 0),
+                 output_tokens INTEGER CHECK (output_tokens IS NULL OR output_tokens >= 0),
+                 commands INTEGER NOT NULL CHECK (commands >= 0),
+                 duration_ms INTEGER NOT NULL CHECK (duration_ms >= 0),
+                 transcript_file TEXT CHECK (transcript_file IS NULL OR length(CAST(transcript_file AS BLOB)) BETWEEN 1 AND 256),
+                 transcript_bytes INTEGER NOT NULL DEFAULT 0 CHECK (transcript_bytes >= 0),
+                 steps_json TEXT NOT NULL DEFAULT '[]' CHECK (length(CAST(steps_json AS BLOB)) <= 65536),
+                 kind TEXT NOT NULL CHECK (kind IN ('should-load', 'should-not-load', 'task')),
+                 case_digest TEXT NOT NULL CHECK (length(CAST(case_digest AS BLOB)) = 71),
+                 model TEXT CHECK (model IS NULL OR length(CAST(model AS BLOB)) BETWEEN 1 AND 256),
+                 judge_model TEXT CHECK (judge_model IS NULL OR length(CAST(judge_model AS BLOB)) BETWEEN 1 AND 256),
+                 effort TEXT CHECK (effort IS NULL OR length(CAST(effort AS BLOB)) BETWEEN 1 AND 32),
+                 PRIMARY KEY (run_id, arm, harness, case_id, trial_no),
+                 FOREIGN KEY (run_id, arm, harness) REFERENCES eval_arm_runs(run_id, arm, harness)
+                     ON DELETE CASCADE
+             ) STRICT, WITHOUT ROWID;
+
+             CREATE INDEX eval_trials_transcript_idx ON eval_trials (transcript_file)
+                 WHERE transcript_file IS NOT NULL;
+
+             CREATE INDEX eval_trials_case_idx ON eval_trials (harness, case_digest);
+
+             ALTER TABLE upstream_member_updates RENAME TO upstream_member_updates_31;
+
+             CREATE TABLE upstream_member_updates (
+                 resource_id TEXT PRIMARY KEY NOT NULL,
+                 paused TEXT CHECK (paused IS NULL OR paused IN ('went_back', 'chosen', 'checking', 'regressed', 'unfinished', 'too_close')),
+                 held_digest TEXT CHECK (held_digest IS NULL OR length(CAST(held_digest AS BLOB)) BETWEEN 1 AND 128),
+                 resumed_digest TEXT
+                     CHECK (resumed_digest IS NULL OR length(CAST(resumed_digest AS BLOB)) BETWEEN 1 AND 128),
+                 CHECK (paused IS NOT NULL OR held_digest IS NOT NULL OR resumed_digest IS NOT NULL),
+                 FOREIGN KEY (resource_id) REFERENCES upstream_members(resource_id) ON DELETE CASCADE
+             ) STRICT;
+
+             INSERT INTO upstream_member_updates (resource_id, paused, held_digest, resumed_digest)
+                 SELECT resource_id, paused, held_digest, resumed_digest FROM upstream_member_updates_31;
+
+             DROP TABLE upstream_member_updates_31;
+
+             CREATE TABLE resource_off (
+                 resource_id TEXT PRIMARY KEY NOT NULL
+                     CHECK (length(CAST(resource_id AS BLOB)) BETWEEN 1 AND 128),
+                 FOREIGN KEY (resource_id) REFERENCES resources(id) ON DELETE CASCADE
+             ) STRICT, WITHOUT ROWID;",
         )
-        .map_err(|source| sqlite_error("add eval efforts and drop session models", source))
+        .map_err(|source| sqlite_error("upgrade the Library from version 31 to 32", source))
 }
 
 const _: () = assert!(

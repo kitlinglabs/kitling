@@ -876,7 +876,7 @@ impl SqliteLibraryBackend {
                 &self.data_root,
                 resource_id.as_str(),
                 resource.bundle_digest.as_str(),
-                &source,
+                (&source, storage::authoring::CopyOrigin::Adopted),
                 imported_folder(&copy).files,
             )?;
             recoverable = self.recoverable_digests(&resource);

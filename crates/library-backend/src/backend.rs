@@ -128,6 +128,55 @@ pub(super) fn upstream_plugin(
     }))
 }
 
+impl SqliteLibraryBackend {
+    /// The Targets of `targets` a harness plugin provides `resource` to, or whose delivery waits
+    /// for the first plugin observation.
+    pub(super) fn plugin_targets_of(
+        &self,
+        plugins: &engine::plugin_provision::PluginInventory,
+        resource: &domain::resource::Resource,
+        upstream_plugin: Option<&engine::plugin_provision::UpstreamPlugin>,
+        targets: &[domain::installation::HarnessTarget],
+        projects: &[domain::library::Project],
+    ) -> engine::plugin_provision::PluginTargets {
+        let mut plugin_targets = engine::plugin_provision::plugin_targets(
+            plugins,
+            &harnesses::plugins::plugin_harnesses(),
+            resource.kind,
+            &resource.bundle_digest,
+            upstream_plugin,
+            targets,
+            projects,
+        );
+        // A harness whose copy is a link into a plugin's folder reads that plugin's skill, and
+        // Kitling never writes into a plugin's folder: the Target counts as provided by it.
+        for (target_id, plugin) in harnesses::plugins::targets_linked_into_plugins(
+            &self.harness_environment,
+            resource,
+            targets,
+        ) {
+            if plugin_targets
+                .provided
+                .iter()
+                .any(|provided| provided.target_id == target_id)
+            {
+                continue;
+            }
+            plugin_targets
+                .deferred
+                .retain(|deferred| *deferred != target_id);
+            plugin_targets
+                .provided
+                .push(engine::read_models::PluginProvidedTarget {
+                    target_id,
+                    plugin: domain::trust::visible_text(&plugin),
+                    marketplace_repository: None,
+                });
+        }
+        plugin_targets
+    }
+}
+
 impl LibraryBackend for SqliteLibraryBackend {
     type Error = SqliteLibraryBackendError;
 
@@ -210,6 +259,7 @@ impl LibraryBackend for SqliteLibraryBackend {
             installation_receipts,
             withheld_by_project,
             excluded_target_ids,
+            off,
             awaiting_approval,
             declined_permissions,
             upstream_plugin,
@@ -231,6 +281,7 @@ impl LibraryBackend for SqliteLibraryBackend {
             let installation_receipts = store.installations_for_resource(resource_id.as_str())?;
             let withheld_by_project = !store.withholding_projects(&resource)?.is_empty();
             let excluded_target_ids = store.delivery_exclusions(resource_id.as_str())?;
+            let off = store.is_off(resource_id.as_str())?;
             let awaiting_approval = awaiting_approval_count(store, &resource)?;
             let declined_permissions = declined_permissions(store, &resource)?;
             let upstream_plugin = upstream_plugin(store, &resource, &plugins)?;
@@ -242,6 +293,7 @@ impl LibraryBackend for SqliteLibraryBackend {
                 installation_receipts,
                 withheld_by_project,
                 excluded_target_ids,
+                off,
                 awaiting_approval,
                 declined_permissions,
                 upstream_plugin,
@@ -261,40 +313,13 @@ impl LibraryBackend for SqliteLibraryBackend {
             ignored_source_paths: None,
         };
         self.apply_inventory(&mut snapshot);
-        let mut plugin_targets = engine::plugin_provision::plugin_targets(
+        let plugin_targets = self.plugin_targets_of(
             &plugins,
-            &harnesses::plugins::plugin_harnesses(),
-            resource.kind,
-            &resource.bundle_digest,
+            &resource,
             upstream_plugin.as_ref(),
             &snapshot.targets,
             &snapshot.projects,
         );
-        // A harness whose copy is a link into a plugin's folder reads that plugin's skill, and
-        // Kitling never writes into a plugin's folder: the Target counts as provided by it.
-        for (target_id, plugin) in harnesses::plugins::targets_linked_into_plugins(
-            &self.harness_environment,
-            &resource,
-            &snapshot.targets,
-        ) {
-            if plugin_targets
-                .provided
-                .iter()
-                .any(|provided| provided.target_id == target_id)
-            {
-                continue;
-            }
-            plugin_targets
-                .deferred
-                .retain(|deferred| *deferred != target_id);
-            plugin_targets
-                .provided
-                .push(engine::read_models::PluginProvidedTarget {
-                    target_id,
-                    plugin: domain::trust::visible_text(&plugin),
-                    marketplace_repository: None,
-                });
-        }
         // Only the app's detail view reviews copies on disk; reconciliation and protocol reads
         // inspect nothing.
         let removable_copies = if review_plugin_copies {
@@ -318,6 +343,7 @@ impl LibraryBackend for SqliteLibraryBackend {
             installation_receipts: snapshot.installation_receipts,
             withheld_by_project,
             excluded_target_ids,
+            off,
             awaiting_approval,
             declined_permissions,
             plugin_provided: plugin_targets.provided,
@@ -524,6 +550,32 @@ impl LibraryBackend for SqliteLibraryBackend {
             return Ok(OperationResult::Cancelled);
         }
         Ok(OperationResult::Completed(files))
+    }
+
+    fn read_revision_changes(
+        &mut self,
+        library: &LibraryId,
+        resource_id: &ResourceId,
+        revision_id: &domain::identifiers::RevisionId,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<engine::revision_changes::RevisionChanges>, Self::Error> {
+        let _span = tracing::debug_span!(
+            "library.read_revision_changes",
+            library_id = %library,
+            resource_id = %resource_id,
+            revision_id = %revision_id,
+            generation = operation.generation().get(),
+        )
+        .entered();
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        let changes =
+            self.with_index_store(|store| store.revision_changes(resource_id, revision_id))?;
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        Ok(OperationResult::Completed(changes))
     }
 
     fn read_resource_revisions(
@@ -897,6 +949,7 @@ impl LibraryBackend for SqliteLibraryBackend {
         Ok(OperationResult::Completed(drafts))
     }
 
+    #[allow(clippy::too_many_lines)]
     fn observe_sources(
         &mut self,
         library: &LibraryId,
@@ -975,14 +1028,16 @@ impl LibraryBackend for SqliteLibraryBackend {
         );
         // An edit made in a harness to a copy that held the head (delivered or tracked) becomes
         // the new head before the reviewed copies and the bytes read at each tracked source are
-        // persisted, so the copy it refreshed never reads as changed.
-        let edits_adopted = self.adopt_edited_copies(library, operation);
+        // persisted, so the copy it refreshed never reads as changed. A delivered copy still
+        // settling keeps its receipt as it was, so the next observation finds the edit again.
+        let edits = self.adopt_edited_copies(library, operation);
         let statuses_persisted = self.persist_source_statuses(
             &result.missing_sources,
             &recovered_sources,
             &ownership_changes,
             &forgotten,
             &deselected,
+            &edits.settling,
             operation.operation_id().get(),
         )?;
         // Resources adopted earlier from Kitling's own delivered copies leave on their own.
@@ -995,7 +1050,7 @@ impl LibraryBackend for SqliteLibraryBackend {
         };
         let indexed_model = if statuses_persisted
             || echoes_removed
-            || edits_adopted
+            || edits.adopted
             || !result.missing_sources.is_empty()
         {
             self.indexed_read_model()?
@@ -1016,7 +1071,10 @@ impl LibraryBackend for SqliteLibraryBackend {
         // not by a user review queue. Keep actionable Library/recovery attention separate.
         Ok(OperationResult::Completed(SourceRefreshOutcome {
             read_model,
-            result,
+            result: engine::read_models::SourceRefreshResult {
+                settling_edits: edits.settling_edits,
+                ..result
+            },
         }))
     }
 

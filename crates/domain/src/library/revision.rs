@@ -79,6 +79,15 @@ pub enum RevisionOrigin {
         /// file name for an import). Revisions written earlier may hold the absolute path.
         path: String,
     },
+    /// A copy Kitling delivered to a harness, edited there and taken in as the next version
+    /// (docs/library-control-plan.md, Phase 5): the version history says "Edited in
+    /// <harness>". Like every origin it is display metadata, so it travels with the history.
+    EditedInHarness {
+        /// The harness whose copy was edited.
+        harness: HarnessId,
+        /// The copy's folder or file, in its portable form (`~/…`, or relative to a Project).
+        path: String,
+    },
     /// Produced by resolving a conflict between Kitling and a native source.
     Merged,
     /// Restores the content of an earlier revision of the same Resource.
@@ -709,6 +718,10 @@ mod tests {
             RevisionOrigin::EditedInKitling,
             RevisionOrigin::AdoptedFromSource {
                 path: "/home/.claude/skills/a".into(),
+            },
+            RevisionOrigin::EditedInHarness {
+                harness: HarnessId::ClaudeCode,
+                path: "~/.claude/skills/kitling/skills/a".into(),
             },
             RevisionOrigin::Merged,
             RevisionOrigin::ReceivedFromSync {

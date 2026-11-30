@@ -10,8 +10,8 @@ use desktop_features::shell::desktop_shell::KitlingDesktop;
 use desktop_features::verify::mount::{self, MountLibrary, MountPlan};
 use desktop_features::verify::registry;
 use desktop_features::verify::scenario::{
-    ApprovalLinkSeed, LIBRARY_FILE_NAME, LIBRARY_FIXTURE, LibraryFileSeed, OpenArchiveSeed,
-    ScenarioRoute, Seed, theme_preference,
+    ApprovalLinkSeed, HelpSeed, LIBRARY_FILE_NAME, LIBRARY_FIXTURE, LibraryFileSeed,
+    OpenArchiveSeed, ScenarioRoute, Seed, theme_preference,
 };
 use gpui::{App, AssetSource, Entity, Window};
 use gpui_component::Root;
@@ -47,9 +47,10 @@ struct UnknownFixture(String);
 
 /// The verify sandbox's composition: every port inert (credentials in memory, no hosted
 /// service, browser, Keychain, or native watch), agent setup confined to the sandbox's home,
-/// running no program and writing no system folder, and preferences in the sandbox's own
-/// files. Unit tests run under the real user's `HOME`, so their preferences stay inert.
-pub(crate) fn sandbox_host() -> desktop_app::host::Host {
+/// running no program and writing no system folder, preferences in the sandbox's own files, and
+/// the logs and Downloads of Help under `home`. Unit tests run under the real user's `HOME`, so
+/// their preferences stay inert.
+pub(crate) fn sandbox_host(home: &Path) -> desktop_app::host::Host {
     let preferences: Arc<dyn desktop_app::preferences::PreferenceStore> = if cfg!(test) {
         Arc::new(desktop_app::preferences::InertPreferences)
     } else {
@@ -60,6 +61,7 @@ pub(crate) fn sandbox_host() -> desktop_app::host::Host {
             crate::infrastructure::agent_connections::AgentConnections::sandboxed(),
         ),
         preferences,
+        help: Arc::new(crate::infrastructure::help_files::LogFolder::under(home)),
         ..desktop_app::host::Host::inert()
     }
 }
@@ -160,7 +162,7 @@ impl VerifyApp for KitlingVerify {
     }
 
     fn prepare(home: &Path, cx: &mut App) -> Result<(), HookError> {
-        Ok(mount::prepare_app(sandbox_host(), home, cx)?)
+        Ok(mount::prepare_app(sandbox_host(home), home, cx)?)
     }
 
     fn before_window(
@@ -188,6 +190,7 @@ impl VerifyApp for KitlingVerify {
         }
         restore_harness_configuration(cx);
         seed_agent_setup(frame.scenario.seed == Seed::AgentConnected, cx);
+        seed_more_harnesses(&frame.scenario.seed, &home, cx)?;
         set_automatic_source_checks(
             matches!(
                 frame.scenario.seed,
@@ -219,6 +222,9 @@ impl VerifyApp for KitlingVerify {
         seed_other_harnesses(frame.scenario.seed == Seed::EveryHarness, cx)?;
         if frame.scenario.seed == Seed::TakenCopies {
             seed_taken_copies(frame.data_dir, &home)?;
+        }
+        if let Seed::HarnessEdit(seed) = frame.scenario.seed {
+            harness_edit::seed(seed, frame.data_dir, &home)?;
         }
         if frame.scenario.seed == Seed::EditedCopy {
             seed_edited_copy(frame.data_dir, &home)?;
@@ -253,6 +259,7 @@ impl VerifyApp for KitlingVerify {
         }
         desktop_app::preference_writer::reload_dismissed_project_suggestions(cx);
         desktop_app::preference_writer::reload_agent_access(cx);
+        seed_help(&frame.scenario.seed, &home, cx)?;
         mount::install_eval_harnesses(frame.scenario.seed.eval_harnesses(), cx);
         mount::seed_eval_setup(frame.scenario.seed.eval_setup(), cx)?;
         let plan = plan(frame)?;
@@ -445,6 +452,9 @@ fn seed_data_dir(
     if frame.scenario.seed == Seed::ApprovalLink(ApprovalLinkSeed::WaitingTools) {
         seed_waiting_tools(frame.data_dir)?;
     }
+    if let Seed::SourceUpdate(seed) = frame.scenario.seed {
+        source_update::seed(seed, frame.data_dir)?;
+    }
     if frame.scenario.seed == Seed::DamagedLibrary {
         damage_library(frame.data_dir)?;
     }
@@ -503,8 +513,11 @@ fn choose_seeded_harnesses(seed: &Seed, cx: &mut App) {
         Seed::TakenCopies | Seed::BrokenLinks => &[HarnessId::Cursor, HarnessId::Pi],
         // Chosen, so Kitling would deliver Code Review there, over the person's edit.
         Seed::EditedCopy => &[HarnessId::Cursor],
+        // Chosen, so the copies Kitling delivered there are its to review.
+        Seed::HarnessEdit(seed) => seed.harnesses(),
         Seed::ClaudeCodeAndCodex => &[HarnessId::ClaudeCode, HarnessId::Codex],
-        Seed::EveryHarness => &HarnessId::BUILT_IN,
+        // The six Kitling knows in full; the skills-only ones wait for Turn on.
+        Seed::EveryHarness => &HarnessId::BUILT_IN[..6],
         // Codex chosen, so a check reads its folder.
         Seed::HarnessUnreadable => &[HarnessId::Codex],
         _ => return,
@@ -512,6 +525,7 @@ fn choose_seeded_harnesses(seed: &Seed, cx: &mut App) {
     let handle = cx
         .global::<desktop_app::supervisor::ApplicationSupervisor>()
         .handle();
+    debug_assert!(chosen.iter().all(|harness| !harness.is_skills_only()));
     let _ = handle.configure_harnesses(cx, true, chosen.iter().copied());
 }
 
@@ -570,7 +584,12 @@ fn plan(
         | Seed::LibraryFile(_)
         | Seed::DamagedLibrary
         | Seed::OpenArchive(_)
-        | Seed::Marketplace(_) => MountLibrary::Opened(frame.data_dir.to_path_buf()),
+        | Seed::Marketplace(_)
+        | Seed::SourceUpdate(_)
+        | Seed::HarnessEdit(_)
+        | Seed::MoreHarnesses
+        | Seed::Help(_)
+        | Seed::CustomHarness => MountLibrary::Opened(frame.data_dir.to_path_buf()),
         Seed::Fixture(name) => return Err(UnknownFixture(name.clone())),
     };
     let project = frame
@@ -856,6 +875,21 @@ fn install_release_notes(
     library: &Path,
     extra: Vec<storage::authoring::AdoptedResourceFile>,
 ) -> Result<(), HookError> {
+    install_release_notes_with(
+        library,
+        "---\nname: release-notes\ndescription: Writes release notes from merged changes.\n---\n\n\
+         # Release notes\n",
+        extra,
+    )
+}
+
+/// Installs Release notes from Kitling's catalog with `skill` as its `SKILL.md`, and `extra`
+/// files.
+fn install_release_notes_with(
+    library: &Path,
+    skill: &str,
+    extra: Vec<storage::authoring::AdoptedResourceFile>,
+) -> Result<(), HookError> {
     use domain::upstream::{CommitId, UpstreamName, UpstreamPin, UpstreamSourceKind};
     use storage::authoring::AdoptedResourceFile;
     use storage::authoring::folder_import::ImportedFolder;
@@ -864,9 +898,7 @@ fn install_release_notes(
     };
     let mut files = vec![AdoptedResourceFile {
         relative_path: "SKILL.md".to_owned(),
-        content: b"---\nname: release-notes\ndescription: Writes release notes from merged \
-                   changes.\n---\n\n# Release notes\n"
-            .to_vec(),
+        content: skill.as_bytes().to_vec(),
         executable: false,
         media_type: "text/markdown".to_owned(),
     }];
@@ -1881,6 +1913,110 @@ fn seed_other_harnesses(installed: bool, cx: &App) -> Result<(), HookError> {
     Ok(())
 }
 
+/// The folders of Gemini CLI and GitHub Copilot, which [`Seed::MoreHarnesses`] makes so both
+/// are detected, and of an app Kitling doesn't know, holding [`HERMES_SKILLS`].
+const MORE_HARNESS_FOLDERS: [&str; 3] = [".gemini", ".copilot", ".hermes"];
+
+/// The skills in `~/.hermes/skills`, which Add a harness finds there.
+const HERMES_SKILLS: [&str; 4] = ["deploy", "standup-notes", "review", "release-notes"];
+
+/// The id of the session before the one a [`HelpSeed::CrashedLastTime`] frame shows: the one
+/// that didn't quit cleanly.
+const CRASHED_SESSION: &str = "5f0c1d2e-8a41-4c7e-9b3a-2d6f1e0a7c55";
+
+/// Writes the logs a [`Seed::Help`] frame reads and sets its What's new version seen and crash
+/// notice; every other frame has no logs, no crash notice, and the version seen its preferences
+/// hold (none in a fresh home, so What's new is only recorded).
+fn seed_help(seed: &Seed, home: &Path, cx: &mut App) -> Result<(), HookError> {
+    let help = match seed {
+        Seed::Help(help) => Some(*help),
+        _ => None,
+    };
+    if matches!(help, Some(HelpSeed::Logs | HelpSeed::CrashedLastTime)) {
+        let logs = home.join("Library/Logs/Kitling");
+        std::fs::create_dir_all(&logs)?;
+        std::fs::write(logs.join("kitling.log"), help_log(home))?;
+    }
+    if help == Some(HelpSeed::UpdatedFromEarlier) {
+        desktop_app::preference_writer::set_whats_new_seen("0.0.9", cx);
+    } else {
+        desktop_app::preference_writer::reload_whats_new_seen(cx);
+    }
+    desktop_app::help::CrashNotice::install(
+        (help == Some(HelpSeed::CrashedLastTime)).then(|| desktop_app::help::UncleanExit {
+            session_id: CRASHED_SESSION.to_owned(),
+        }),
+        cx,
+    );
+    Ok(())
+}
+
+/// Two sessions' logs: the one that crashed (a warning naming a folder under `home` and a
+/// token, then a panic) and this one.
+fn help_log(home: &Path) -> String {
+    let home = home.display();
+    [
+        format!(
+            r#"{{"timestamp":"2026-11-30T09:12:03.120Z","level":"INFO","fields":{{"message":"Kitling logging initialized","session_id":"{CRASHED_SESSION}","process_id":4121,"version":"0.1.0"}},"target":"kitling::infrastructure::logging"}}"#
+        ),
+        r#"{"timestamp":"2026-11-30T09:12:04.002Z","level":"INFO","fields":{"message":"Harness registry loaded","custom":0},"target":"kitling::infrastructure::harness_specs"}"#.to_owned(),
+        format!(
+            r#"{{"timestamp":"2026-11-30T09:14:41.530Z","level":"WARN","fields":{{"message":"failed to read a harness folder","error":"permission denied","path":"{home}/.codex/skills","token":"ghp_0123456789abcdefABCDEF0123456789"}},"target":"harnesses::inventory"}}"#
+        ),
+        r#"{"timestamp":"2026-11-30T09:15:02.871Z","level":"ERROR","fields":{"message":"Rust panic observed","location":"crates/runtime/src/library.rs:412:9"},"target":"kitling::infrastructure::logging"}"#.to_owned(),
+        r#"{"timestamp":"2026-11-30T10:01:00.000Z","level":"INFO","fields":{"message":"Kitling logging initialized","session_id":"9b7e4c10-2f3d-4e5a-8c6b-1a0d9f8e7b62","process_id":5230,"version":"0.1.0"},"target":"kitling::infrastructure::logging"}"#.to_owned(),
+        r#"{"timestamp":"2026-11-30T10:01:01.410Z","level":"INFO","fields":{"message":"Library opened","resources":11},"target":"runtime::library"}"#.to_owned(),
+        String::new(),
+    ]
+    .join("\n")
+}
+
+/// Points the frame's ports at a harness spec folder in the frame's home, where Add a harness
+/// saves, and seeds the skills-only harnesses and the app [`Seed::MoreHarnesses`] and
+/// [`Seed::CustomHarness`] describe; a frame that wants none removes any an earlier seed made.
+fn seed_more_harnesses(seed: &Seed, home: &Path, cx: &mut App) -> Result<(), HookError> {
+    let specs = home.join("Library/Application Support/Kitling/harnesses");
+    let mut host = desktop_app::host::Host::get(cx);
+    host.harness_specs = Some(specs.clone());
+    host.install(cx);
+    let wanted = matches!(seed, Seed::MoreHarnesses | Seed::CustomHarness);
+    for folder in MORE_HARNESS_FOLDERS
+        .iter()
+        .map(|folder| home.join(folder))
+        .chain([specs.clone()])
+    {
+        if let Err(error) = std::fs::remove_dir_all(&folder)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            return Err(error.into());
+        }
+    }
+    if !wanted {
+        return Ok(());
+    }
+    for folder in &MORE_HARNESS_FOLDERS[..2] {
+        std::fs::create_dir_all(home.join(folder))?;
+    }
+    for skill in HERMES_SKILLS {
+        let folder = home.join(".hermes/skills").join(skill);
+        std::fs::create_dir_all(&folder)?;
+        std::fs::write(
+            folder.join("SKILL.md"),
+            format!("---\nname: {skill}\ndescription: A skill Hermes reads.\n---\n\n# {skill}\n"),
+        )?;
+    }
+    if *seed == Seed::CustomHarness {
+        let draft = runtime::custom_harness::HarnessDraft {
+            name: "Hermes".to_owned(),
+            skills_folder: "~/.hermes/skills".to_owned(),
+            project_folder: ".hermes/skills".to_owned(),
+        };
+        runtime::custom_harness::save(&specs, home, &draft, None, &[])
+            .map_err(|error| format!("couldn't save the seeded Hermes spec: {error}"))?;
+    }
+    Ok(())
+}
+
 /// The home the sandboxed supervisor reads, refused unless it is the sandbox's or a temporary
 /// one: seeding `what` there must never touch the real user's folders.
 fn confined_home(what: &str, cx: &App) -> Result<std::path::PathBuf, HookError> {
@@ -1899,6 +2035,15 @@ fn confined_home(what: &str, cx: &App) -> Result<std::path::PathBuf, HookError> 
         .into());
     }
     Ok(home)
+}
+
+/// Whether the preference files this process resolves from its `HOME` (the
+/// `runtime::preferences::save_*` functions without a home) lie under the frame's `home`: under
+/// the runner the sandbox's `HOME` is the frame's; under `cargo test` it is the real user's,
+/// which a seed must never write. A seed writes those files only when this holds, and otherwise
+/// writes under `home` itself (`runtime::preferences::*_in`).
+pub(crate) fn process_preferences_in(home: &Path) -> bool {
+    runtime::preferences::support_directory().is_some_and(|support| support.starts_with(home))
 }
 
 /// Two skills the person wrote in Claude Code before Kitling, in the `~/.claude` that
@@ -2103,8 +2248,9 @@ const SEEDED_SESSION_FOLDER: &str = "-kitling-verify-comfy-app";
 fn seed_agent_history(wanted: bool, cx: &App) -> Result<(), HookError> {
     let home = confined_home("agent history", cx)?;
     // Under the runner every frame starts with no folder dismissed; the preferences live in the
-    // sandbox there. Unit tests read inert preferences and never reach the real file.
-    if std::env::var_os("KITLING_VERIFY_SANDBOX").is_some() {
+    // sandbox there. Unit tests read inert preferences, and the process's support folder is the
+    // real user's, which a seed never writes.
+    if process_preferences_in(&home) {
         runtime::preferences::save_dismissed_project_suggestions(&[])?;
     }
     if !wanted {
@@ -2161,8 +2307,9 @@ fn seed_taken_copies(library: &Path, home: &Path) -> Result<(), HookError> {
 }
 
 /// Delivers Code Review to Cursor, moves the Library on to a newer version, then edits the copy
-/// Cursor got and observes it, as a scan does ([`Seed::EditedCopy`]): the copy started from the
-/// older version, so both sides changed and the edit waits for the person.
+/// Cursor got and records its receipt modified, as an observation leaves it once the edit
+/// settled ([`Seed::EditedCopy`]): the copy started from the older version and both changed
+/// SKILL.md, so the edit waits for the person.
 fn seed_edited_copy(library: &Path, home: &Path) -> Result<(), HookError> {
     use domain::harness::HarnessId;
     use domain::resource::ResourceKind;
@@ -2251,11 +2398,10 @@ fn seed_edited_copy(library: &Path, home: &Path) -> Result<(), HookError> {
         &skill,
         format!("{content}\nAlways name the file and line.\n"),
     )?;
-    runtime.execute(LibraryCommand::ObserveSources {
-        generation: generation()?,
-        request: engine::library_runtime::SourceRefreshRequest::full_scan(),
-    })?;
-    Ok(())
+    // An observation leaves the edited copy's receipt modified once the edit settled, after a
+    // quiet period a verify frame never waits for: the seed records it.
+    drop(runtime);
+    harness_edit::mark_modified(library, &[copy])
 }
 
 /// Leaves `old-notes` in Pi's skills folder as a link to a folder that is gone
@@ -2560,6 +2706,12 @@ mod tests {
         );
     }
 }
+
+#[path = "verify_app_source_update.rs"]
+mod source_update;
+
+#[path = "verify_app_harness_edit.rs"]
+mod harness_edit;
 
 #[path = "verify_app_marketplace.rs"]
 mod marketplace;

@@ -45,6 +45,8 @@ mod backend;
 mod content;
 mod deletion;
 mod delivery;
+pub mod edit_flow;
+mod edit_review;
 mod edited_copies;
 mod file_approvals;
 mod folder_install;
@@ -70,6 +72,7 @@ mod taken_instruction;
 #[cfg(feature = "test-hooks")]
 pub mod test_hooks;
 mod trash;
+mod turn_off;
 mod upstream;
 mod usage;
 
@@ -145,6 +148,8 @@ pub struct SqliteLibraryBackend {
     awaited_delivery: awaited_delivery::SharedAwaitedDelivery,
     /// Where a copy that changed in a harness goes when the person deletes it anyway.
     trash: trash::Trash,
+    /// When an edit made to Kitling's copy in a harness is taken in, shared by every lane.
+    edit_flow: edit_flow::EditFlow,
     runtime_evidence: Vec<(HarnessId, HarnessRuntimeEvidence)>,
     token_footprints_initialized: bool,
     #[cfg(test)]
@@ -162,7 +167,8 @@ impl SqliteLibraryBackend {
     /// receipt status, so an edit made in the harness that was not adopted as the new head
     /// ([`Self::adopt_edited_copies`], which runs first and refreshes the receipts it adopts, so
     /// they no longer match) reads as the user's own copy, listed for them to choose what
-    /// becomes of it.
+    /// becomes of it. A copy still `settling` keeps its receipt as it was.
+    #[allow(clippy::too_many_arguments)]
     fn persist_source_statuses(
         &self,
         missing_sources: &[MissingTrackedSource],
@@ -170,6 +176,7 @@ impl SqliteLibraryBackend {
         ownership_changes: &[source_reconciliation::SourceOwnershipChange],
         forgotten: &[source_reconciliation::ForgottenTrackedSource],
         deselected: &[(&str, Vec<String>)],
+        settling: &[domain::identifiers::InstallationId],
         operation_id: u64,
     ) -> Result<bool, SqliteLibraryBackendError> {
         let reviewed_copies = self.source_inventory.reviewed_copies();
@@ -251,7 +258,10 @@ impl SqliteLibraryBackend {
                 *resource = next_resource;
                 changed = true;
             }
-            for reviewed in reviewed_copies {
+            for reviewed in reviewed_copies
+                .iter()
+                .filter(|reviewed| !settling.contains(&reviewed.receipt.id))
+            {
                 if let Some(receipt) = snapshot
                     .installation_receipts
                     .iter_mut()
@@ -304,6 +314,7 @@ impl SqliteLibraryBackend {
             own_harness_writes: own_writes::OwnHarnessWrites::default(),
             awaited_delivery: awaited_delivery::SharedAwaitedDelivery::default(),
             trash,
+            edit_flow: edit_flow::EditFlow::default(),
             runtime_evidence: Vec::new(),
             token_footprints_initialized: false,
             #[cfg(test)]
@@ -362,6 +373,14 @@ impl SqliteLibraryBackend {
     #[must_use]
     pub fn with_trash_folder(mut self, folder: impl Into<PathBuf>) -> Self {
         self.trash = trash::Trash::Folder(folder.into());
+        self
+    }
+
+    /// Takes edits made to Kitling's copies in harness folders in by `flow`'s rules: its quiet
+    /// period and clock, and whether agents may change the Library.
+    #[must_use]
+    pub fn with_edit_flow(mut self, flow: edit_flow::EditFlow) -> Self {
+        self.edit_flow = flow;
         self
     }
 
@@ -679,6 +698,12 @@ impl SqliteLibraryBackend {
         let result = self.execute_admitted_mutation(library, mutation, operation);
         if !retired.is_empty() && !matches!(result, Ok(OperationResult::Completed(_))) {
             self.put_back_retired_copies(&retired);
+        }
+        // Turn off: the Resource is off first, then each copy Kitling wrote leaves.
+        if let LibraryMutation::TurnOff { resource_id } = mutation
+            && let Ok(OperationResult::Completed(execution)) = result
+        {
+            return self.remove_copies_of_off(library, resource_id, execution, operation);
         }
         result
     }

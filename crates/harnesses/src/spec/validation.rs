@@ -43,6 +43,9 @@ impl HarnessSpec {
         {
             return Err(self.invalid("install_url must be an https address"));
         }
+        if self.skills_only && self.kinds != [ResourceKind::Skill] {
+            return Err(self.invalid("a skills_only harness lists exactly kinds = [\"skill\"]"));
+        }
         let mut kinds = BTreeSet::new();
         for kind in &self.kinds {
             if !kinds.insert(format!("{kind:?}")) {
@@ -148,9 +151,8 @@ impl HarnessSpec {
         {
             self.safe(path, false)?;
         }
-        if self.project.layouts.is_empty() {
-            return Err(self.invalid("at least one project layout is required"));
-        }
+        // A harness with no Project folder of its own (a skills-only one, or a spec added in
+        // Settings with no "In each project" folder) lists no project layout.
         for reference in &self.project.layouts {
             self.known_layout(&reference.layout)?;
             for path in reference.prefix.iter().chain(&reference.require_dir) {
@@ -322,7 +324,7 @@ impl HarnessSpec {
     }
 
     fn scope_paths(&self, paths: &ScopePaths) -> Result<(), SpecError> {
-        for path in [&paths.user, &paths.project] {
+        for path in std::iter::once(&paths.user).chain(&paths.project) {
             self.safe(path, false)?;
             self.template(path)?;
         }

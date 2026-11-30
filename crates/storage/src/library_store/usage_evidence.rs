@@ -315,7 +315,9 @@ impl LibraryStore {
                         json_extract(resource.payload_json, '$.createdAt'),
                         (SELECT MIN(first.created_at_ms) FROM resource_revisions AS first
                          WHERE first.resource_id = resource.id),
-                        keep.bundle_digest
+                        keep.bundle_digest,
+                        EXISTS(SELECT 1 FROM resource_off AS off
+                               WHERE off.resource_id = resource.id)
                  FROM resources AS resource
                  JOIN resource_heads AS head ON head.resource_id = resource.id
                  JOIN resource_revisions AS revision ON revision.revision_id = head.revision_id
@@ -337,12 +339,13 @@ impl LibraryStore {
                     row.get::<_, Option<String>>(6)?,
                     row.get::<_, Option<i64>>(7)?,
                     row.get::<_, Option<String>>(8)?,
+                    row.get::<_, bool>(9)?,
                 ))
             })
             .map_err(|source| sqlite_error("query usage resources", source))?;
         let mut resources = BTreeMap::new();
         for row in rows {
-            let (id, name, kind, head, digest, origin, created_at, first_revision_ms, kept) =
+            let (id, name, kind, head, digest, origin, created_at, first_revision_ms, kept, off) =
                 row.map_err(|source| sqlite_error("decode usage resource", source))?;
             let invalid = |field: &str| {
                 LibraryError::Invalid(format!("indexed Resource {id} has an invalid {field}"))
@@ -378,6 +381,7 @@ impl LibraryStore {
                 kept_bundle_digest: kept
                     .map(|kept| BundleDigest::try_new(kept).map_err(|_| invalid("kept digest")))
                     .transpose()?,
+                off,
             };
             resources.insert(id, evidence);
         }

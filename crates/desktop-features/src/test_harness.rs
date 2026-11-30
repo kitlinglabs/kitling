@@ -317,6 +317,28 @@ impl TempLibrary {
         Ok(resource.id.clone())
     }
 
+    /// Creates a Resource of `kind` carrying `tags`, through the authoring path the app's own
+    /// writes use.
+    pub(crate) fn create_tagged(
+        &self,
+        name: &str,
+        kind: domain::resource::ResourceKind,
+        tags: &[&str],
+    ) -> Result<domain::identifiers::ResourceId, Box<dyn std::error::Error>> {
+        let resource = storage::authoring::ResourceAuthoring::default().create_resource(
+            self.path(),
+            domain::inputs::CreateResourceInput {
+                name: name.into(),
+                description: format!("{name}, tagged."),
+                kind,
+                content: format!("# {name}"),
+                tags: tags.iter().map(|tag| (*tag).to_owned()).collect(),
+                invocation_policy: domain::resource::InvocationPolicy::default(),
+            },
+        )?;
+        Ok(resource.id.clone())
+    }
+
     /// Creates `harness`'s user-wide instructions, as Settings' Add instructions does.
     pub(crate) fn create_harness_instruction(
         &self,

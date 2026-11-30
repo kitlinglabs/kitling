@@ -149,6 +149,67 @@ pub enum MutationOutcome {
     },
     /// The mutation committed without a more specific identity.
     Completed,
+    /// A Resource was turned off: `removed` copies Kitling wrote left the harness folders, and
+    /// `left` lists the copies that stayed (changed in the harness, or the user's own).
+    TurnedOff {
+        resource_id: ResourceId,
+        removed: usize,
+        left: Vec<CopyLeft>,
+    },
+    /// A Resource was turned on again; automatic delivery puts its copies back.
+    TurnedOn { resource_id: ResourceId },
+    /// Tags changed: each Resource in `resource_ids` got a new version with its new tags.
+    /// Resources the change left as they were are not listed.
+    Retagged { resource_ids: Box<[ResourceId]> },
+}
+
+/// One change to the Library's tags (docs/library-control-plan.md, Phase 3).
+///
+/// Tags are part of a Resource's content, so every Resource it changes gets a new version; one
+/// already as asked is left alone. It applies to each Resource's head as the change commits: a
+/// tag is a label added or taken away, not an edit that could overwrite another.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum TagChange {
+    /// Gives `tag` (as typed: [`domain::identifiers::tag_name`] makes it lowercase words and
+    /// hyphens) to each Resource.
+    Add {
+        tag: String,
+        resource_ids: Vec<ResourceId>,
+    },
+    /// Takes `tag` (as stored) from each Resource.
+    Remove {
+        tag: String,
+        resource_ids: Vec<ResourceId>,
+    },
+    /// Rename tag: every Resource carrying `tag` carries `to` instead (as typed). One already
+    /// carrying `to` keeps it once.
+    Rename { tag: String, to: String },
+    /// Remove tag: every Resource carrying `tag` stops carrying it. No Resource is deleted.
+    Delete { tag: String },
+}
+
+/// Turn off refused: an Instruction is always on.
+///
+/// Turning one off would empty a harness's instruction file (`CLAUDE.md`, `AGENTS.md`). Only
+/// Skills, Agents and Commands can be off (docs/library-control-plan.md, Decision 2).
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+#[error("Instructions can't be turned off: their harness instruction file would be emptied")]
+pub struct InstructionStaysOn;
+
+/// A copy of an Off Resource that Turn off left in a harness folder, and why.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CopyLeft {
+    pub harness: HarnessId,
+    pub reason: CopyLeftReason,
+}
+
+/// Why Turn off left a copy where it is: it only removes copies exactly as Kitling wrote them.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CopyLeftReason {
+    /// A copy Kitling wrote that was changed in the harness since, or one it could not check.
+    Changed,
+    /// The user's own copy: one Kitling adopted rather than wrote.
+    Own,
 }
 
 /// A client-chosen key that makes one create retry-safe.
@@ -302,6 +363,14 @@ pub enum LibraryMutation {
     },
     /// Takes back a Keep (its Undo). Nothing kept is a no-op.
     UnkeepResource { resource_id: ResourceId },
+    /// Turn off: no harness loads this Skill, Agent or Command, now or on a harness or Project
+    /// added later. Recorded first (portable, never a Revision), then every copy Kitling wrote
+    /// leaves through its receipt-checked removal (`RemoveAvailability` rules); a copy changed
+    /// in the harness or the user's own stays and is reported. Refused for an Instruction
+    /// ([`InstructionStaysOn`]). Turn on undoes it, so any writer may submit it.
+    TurnOff { resource_id: ResourceId },
+    /// Turn on: automatic delivery reaches every Target again and puts the copies back.
+    TurnOn { resource_id: ResourceId },
     /// Imports one skill folder through the discovery bundle reader, bound to what the user
     /// reviewed: the bundle digest and an answer for every permission. Allowing any
     /// of them is a trust grant.
@@ -431,6 +500,9 @@ pub enum LibraryMutation {
     /// for delivery, and the request goes. Don't allow dismisses the request
     /// (`ContextMutation::DismissProposal`).
     AllowRequestedPermissions { request_id: String },
+    /// Tags one or several Resources, untags them, or renames or removes a tag everywhere, as
+    /// one operation ([`TagChange`]).
+    ChangeTags { change: TagChange },
 }
 
 impl LibraryMutation {

@@ -1,6 +1,6 @@
--- Database schema of a Kitling Library (`workspace.db`); a Library with any other version is
--- refused. Until the first release, change this file in place and bump nothing; there are no
--- migrations. From the first release on, every change is a numbered migration in `schema.rs`.
+-- Database schema of a Kitling Library (`workspace.db`) at `DATABASE_SCHEMA_VERSION`. Frozen
+-- since version 31: never change it in place. Every change bumps the version and adds a step to
+-- `MIGRATIONS` in `migrations.rs`.
 
 CREATE TABLE workspace_meta (
     key TEXT PRIMARY KEY NOT NULL,
@@ -688,6 +688,15 @@ CREATE TABLE delivery_exclusions (
 ) STRICT, WITHOUT ROWID;
 
 CREATE INDEX delivery_exclusions_project_idx ON delivery_exclusions (project_id);
+
+-- Off (docs/library-control-plan.md, Decision 1): a Skill, Agent or Command no harness loads.
+-- Portable: the user's intent, carried by Export and Import Library (and personal sync), never
+-- part of a Revision or the authority digest. Instructions are never off (refused on write).
+CREATE TABLE resource_off (
+    resource_id TEXT PRIMARY KEY NOT NULL
+        CHECK (length(CAST(resource_id AS BLOB)) BETWEEN 1 AND 128),
+    FOREIGN KEY (resource_id) REFERENCES resources(id) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
 
 CREATE TABLE content_proposals (
     id TEXT PRIMARY KEY NOT NULL CHECK (length(CAST(id AS BLOB)) BETWEEN 1 AND 128),

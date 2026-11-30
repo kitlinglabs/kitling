@@ -297,18 +297,20 @@ pub fn automatic_delivery_order(
 
 /// Applies Resource membership, Target availability, Project trust, and install choices.
 ///
-/// The rule holds independently of host scheduling. A Resource withheld by an untrusted Project
-/// is eligible for no Target, a Target the user deselected at install is skipped, and so is a
-/// Target an enabled harness plugin already provides the Resource to, or one that waits for the
-/// first plugin observation ([`crate::plugin_provision::plugin_targets`]). An Instruction never
-/// reaches a Project Target automatically: a Project's instruction file belongs to the repository,
-/// so only an explicit install writes one there (see [`TargetApplication::prepare_install_plan`]).
+/// The rule holds independently of host scheduling. An Off Resource is eligible for no Target,
+/// present or future, and neither is one withheld by an untrusted Project; a Target the user
+/// deselected at install is skipped, and so is a Target an enabled harness plugin already
+/// provides the Resource to, or one that waits for the first plugin observation
+/// ([`crate::plugin_provision::plugin_targets`]). An Instruction never reaches a Project Target
+/// automatically: a Project's instruction file belongs to the repository, so only an explicit
+/// install writes one there (see [`TargetApplication::prepare_install_plan`]).
 #[must_use]
 pub fn automatic_target_is_eligible(
     detail: &crate::read_models::ResourceDetail,
     target: &HarnessTarget,
 ) -> bool {
-    target.available
+    !detail.off
+        && target.available
         && (detail.resource.kind != domain::resource::ResourceKind::Instruction
             || target.scope != Scope::Project)
         && !detail.withheld_by_project
@@ -1630,6 +1632,7 @@ mod tests {
             installation_receipts: Vec::new(),
             withheld_by_project: false,
             excluded_target_ids: Vec::new(),
+            off: false,
             awaiting_approval: 0,
             declined_permissions: Vec::new(),
             plugin_provided: Vec::new(),
@@ -1653,6 +1656,47 @@ mod tests {
         target.available = true;
         target.project_id = Some("other-project".into());
         assert!(!automatic_target_is_eligible(&detail, &target));
+    }
+
+    /// Off is a fact about the Resource, not a list of Targets: a user Target and a Project
+    /// Target (as for a harness or Project added later) are both skipped.
+    #[test]
+    fn an_off_resource_is_eligible_for_no_target() {
+        let mut target = test_target();
+        let mut detail = crate::read_models::ResourceDetail {
+            resource: test_resource(),
+            head_revision_id: crate::test_support::test_id::<RevisionId>("revision"),
+            head_origin: None,
+            projects: Vec::new(),
+            targets: Vec::new(),
+            installation_receipts: Vec::new(),
+            withheld_by_project: false,
+            excluded_target_ids: Vec::new(),
+            off: false,
+            awaiting_approval: 0,
+            declined_permissions: Vec::new(),
+            plugin_provided: Vec::new(),
+            plugin_deferred: Vec::new(),
+            own_copy_targets: Vec::new(),
+            removable_copies: Vec::new(),
+            taken_instruction_files: Vec::new(),
+            instruction_overrides: Vec::new(),
+            taken_copies: Vec::new(),
+        };
+        assert!(automatic_target_is_eligible(&detail, &target));
+        detail.off = true;
+        assert!(!automatic_target_is_eligible(&detail, &target));
+        target.scope = Scope::Project;
+        target.project_id = Some("added-later".into());
+        detail.projects.push(Project {
+            id: "added-later".into(),
+            name: "Added later".into(),
+            path: "/added-later".into(),
+            resource_ids: vec![detail.resource.id.to_string()],
+        });
+        assert!(!automatic_target_is_eligible(&detail, &target));
+        detail.off = false;
+        assert!(automatic_target_is_eligible(&detail, &target));
     }
 
     #[test]
@@ -1716,6 +1760,7 @@ mod tests {
             installation_receipts: Vec::new(),
             withheld_by_project: false,
             excluded_target_ids: Vec::new(),
+            off: false,
             awaiting_approval: 0,
             declined_permissions: Vec::new(),
             plugin_provided: Vec::new(),
@@ -1771,6 +1816,7 @@ mod tests {
             installation_receipts: Vec::new(),
             withheld_by_project: false,
             excluded_target_ids: Vec::new(),
+            off: false,
             awaiting_approval: 0,
             declined_permissions: Vec::new(),
             plugin_provided: Vec::new(),
@@ -2064,6 +2110,7 @@ mod tests {
             installation_receipts: Vec::new(),
             withheld_by_project: false,
             excluded_target_ids: Vec::new(),
+            off: false,
             awaiting_approval: 0,
             declined_permissions: Vec::new(),
             plugin_provided: Vec::new(),

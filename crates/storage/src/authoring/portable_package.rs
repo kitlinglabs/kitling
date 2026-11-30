@@ -109,6 +109,9 @@ pub(super) struct PortableLibrary {
     pub(super) heads: BTreeMap<String, RevisionId>,
     pub(super) sources: Vec<PortableSource>,
     pub(super) followed_marketplaces: Vec<PortableMarketplace>,
+    /// The Resources that are off (Turn off): the user's intent, so it travels with the
+    /// Library, never as part of a Revision.
+    pub(super) off: Vec<ResourceId>,
 }
 
 /// The version-6 wire layout. The machine-local keys of version 5 stay, always empty.
@@ -128,6 +131,10 @@ struct PortableLibraryWire {
     heads: BTreeMap<String, RevisionId>,
     sources: Vec<PortableSource>,
     followed_marketplaces: Vec<PortableMarketplace>,
+    /// The Resources that are off. Absent in a package written before Off, which reads as
+    /// none off; every reader of version 6 reads it, so the version stays.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    off: Vec<ResourceId>,
 }
 
 impl PortableLibrary {
@@ -155,6 +162,7 @@ impl PortableLibrary {
             heads: self.heads.clone(),
             sources: self.sources.clone(),
             followed_marketplaces: self.followed_marketplaces.clone(),
+            off: self.off.clone(),
         }
     }
 
@@ -188,6 +196,7 @@ impl PortableLibrary {
             heads: wire.heads,
             sources: wire.sources,
             followed_marketplaces: wire.followed_marketplaces,
+            off: wire.off,
         })
     }
 }

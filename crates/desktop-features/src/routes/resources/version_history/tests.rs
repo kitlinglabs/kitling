@@ -2,9 +2,8 @@
 
 use super::*;
 use chrono::TimeZone as _;
-use desktop_app::revision_diff::FileDiff;
 use domain::resource::{InvocationPolicy, ResourceKind};
-use gpui::{AppContext as _, TestAppContext, VisualTestContext, WindowOptions};
+use gpui::{TestAppContext, VisualTestContext, WindowOptions};
 use std::collections::BTreeMap;
 
 fn revision(id: &str) -> RevisionId {
@@ -358,66 +357,123 @@ fn only_a_stale_head_restore_failure_is_retryable() {
 
 #[test]
 fn diff_lines_carry_a_visible_marker() {
-    assert_eq!(diff_line_text(&DiffLine::Added("new".into())), "+ new");
-    assert_eq!(diff_line_text(&DiffLine::Removed("old".into())), "− old");
-    assert_eq!(diff_line_text(&DiffLine::Context("same".into())), "  same");
-    assert_eq!(diff_line_text(&DiffLine::Skipped(1)), "⋯ 1 unchanged line");
-    assert_eq!(diff_line_text(&DiffLine::Skipped(4)), "⋯ 4 unchanged lines");
-}
-
-#[test]
-fn a_changed_description_leads_the_comparison() {
-    let unchanged = version_diff(&[], &[], ("Same", "Same"));
-    assert!(unchanged.is_empty());
-    let changed = version_diff(&[], &[], ("Reviews diffs", "Reviews pull requests"));
-    assert_eq!(changed.len(), 1);
-    assert_eq!(changed[0].relative_path, "description");
+    assert_eq!(diff_line_text(&ChangedLine::Added("new".into())), "+ new");
+    assert_eq!(diff_line_text(&ChangedLine::Removed("old".into())), "− old");
     assert_eq!(
-        changed[0].change,
-        FileChange::TextChanged(vec![
-            DiffLine::Removed("Reviews diffs".into()),
-            DiffLine::Added("Reviews pull requests".into()),
-        ])
+        diff_line_text(&ChangedLine::Unchanged("same".into())),
+        "  same"
+    );
+    assert_eq!(
+        diff_line_text(&ChangedLine::Skipped(1)),
+        "⋯ 1 unchanged line"
+    );
+    assert_eq!(
+        diff_line_text(&ChangedLine::Skipped(4)),
+        "⋯ 4 unchanged lines"
     );
 }
 
-/// Each file says in words what using the version would change, so the summary never relies
-/// on colour.
+/// An open version with nothing changed.
+fn no_changes() -> DiffRows {
+    DiffRows::build(
+        &RevisionChanges {
+            resource_id: ResourceId::try_new("review").unwrap_or_else(|error| panic!("{error}")),
+            revision_id: None,
+            base: None,
+            description: None,
+            files: Vec::new(),
+        },
+        &[],
+    )
+}
+
+fn changed_file(
+    presence: FilePresence,
+    content: ContentChanges,
+    executable_change: ExecutableChange,
+    runs_code: bool,
+) -> FileChanges {
+    FileChanges {
+        path: "scripts/check.sh".to_owned(),
+        presence,
+        executable: false,
+        executable_change,
+        runs_code,
+        content,
+    }
+}
+
+/// Each file says in words what the version did to it (L5): its +/− line counts, new or
+/// removed, a binary file changed, whether it became a program or brings code that runs, and
+/// that its permissions are not allowed yet. The words never rely on colour.
 #[test]
-fn file_summaries_say_what_changes_in_words() {
-    let lines = vec![
-        DiffLine::Context("same".into()),
-        DiffLine::Added("back".into()),
-        DiffLine::Added("also back".into()),
-        DiffLine::Removed("gone".into()),
-    ];
+fn file_summaries_say_what_changed_in_words() {
+    use engine::revision_changes::TextChanges;
+    let text = |added, removed| {
+        ContentChanges::Text(TextChanges {
+            added,
+            removed,
+            ..TextChanges::default()
+        })
+    };
+    let summary = |presence, content, exec, runs, not_allowed| {
+        file_change_summary(&changed_file(presence, content, exec, runs), not_allowed)
+    };
+    let unchanged = ExecutableChange::Unchanged;
     assert_eq!(
-        file_change_summary(&FileChange::TextChanged(lines)),
-        Some("+2 added · −1 removed".to_owned())
+        summary(FilePresence::Kept, text(3, 1), unchanged, false, false),
+        "+3 −1"
     );
     assert_eq!(
-        file_change_summary(&FileChange::TextChanged(vec![DiffLine::Added("x".into())])),
-        Some("+1 added".to_owned())
+        summary(FilePresence::Added, text(2, 0), unchanged, true, true),
+        "new · runs code · not allowed yet"
     );
     assert_eq!(
-        file_change_summary(&FileChange::TextChanged(vec![DiffLine::Removed(
-            "x".into()
-        )])),
-        Some("−1 removed".to_owned())
+        summary(FilePresence::Added, text(2, 0), unchanged, false, false),
+        "new"
     );
     assert_eq!(
-        file_change_summary(&FileChange::Added),
-        Some("Added".to_owned())
+        summary(FilePresence::Removed, text(0, 2), unchanged, false, false),
+        "removed"
     );
     assert_eq!(
-        file_change_summary(&FileChange::Removed),
-        Some("Removed".to_owned())
+        summary(
+            FilePresence::Kept,
+            ContentChanges::Binary,
+            unchanged,
+            false,
+            false
+        ),
+        "changed"
     );
     assert_eq!(
-        file_change_summary(&FileChange::BinaryChanged),
-        Some("Binary file changed".to_owned())
+        summary(
+            FilePresence::Kept,
+            ContentChanges::Same,
+            ExecutableChange::Became,
+            true,
+            false
+        ),
+        "now runs as a program"
     );
-    assert_eq!(file_change_summary(&FileChange::Unchanged), None);
+    assert_eq!(
+        summary(
+            FilePresence::Kept,
+            ContentChanges::Same,
+            ExecutableChange::NoLonger,
+            false,
+            false
+        ),
+        "no longer runs as a program"
+    );
+    assert_eq!(
+        binary_file_line("assets/image.png", FilePresence::Kept),
+        "image.png changed"
+    );
+    assert_eq!(
+        same_text_line(ExecutableChange::Became),
+        "Its text is the same; it now runs as a program."
+    );
 }
 
 /// A version of an agent or command whose entrypoint sits at another path is in another format
@@ -455,7 +511,7 @@ fn an_expanded_version_in_another_format_is_marked_unusable(cx: &mut TestAppCont
             let request = history
                 .begin_selection(revision("sha256:old"))
                 .unwrap_or_else(|| panic!("an earlier version is compared"));
-            assert!(history.complete_diff_request(&request, Ok(DiffRows::build(&[]))));
+            assert!(history.complete_diff_request(&request, Ok(Some(no_changes()))));
             assert_eq!(
                 history.selected_item().map(|item| item.use_state),
                 Some(VersionUse::OtherFormat)
@@ -650,9 +706,7 @@ fn open_with(
     clippy::needless_pass_by_ref_mut,
     reason = "`#[gpui::test]` passes its context by mutable reference"
 )]
-fn the_newest_earlier_version_is_expanded_and_compared_from_the_current_one(
-    cx: &mut TestAppContext,
-) {
+fn the_newest_earlier_version_opens_and_each_shows_what_it_changed(cx: &mut TestAppContext) {
     let (history, mut cx) = history_window(cx);
     cx.update(|_, cx| {
         history.update(cx, |history, _| {
@@ -670,34 +724,35 @@ fn the_newest_earlier_version_is_expanded_and_compared_from_the_current_one(
             // A superseded comparison is ignored.
             let superseded = history
                 .begin_selection(revision("sha256:older"))
-                .unwrap_or_else(|| panic!("an earlier version is compared"));
+                .unwrap_or_else(|| panic!("a version is compared"));
             let request = history
                 .begin_selection(revision("sha256:old"))
-                .unwrap_or_else(|| panic!("an earlier version is compared"));
-            // What changes if you use it: from the current version to the selected one.
-            assert_eq!(request.current, revision("sha256:head"));
-            assert_eq!(request.selected, revision("sha256:old"));
+                .unwrap_or_else(|| panic!("a version is compared"));
+            // What it changed: the version with the one before it.
             assert_eq!(
-                request.descriptions,
-                (
-                    "sha256:head description".to_owned(),
-                    "sha256:old description".to_owned()
-                )
+                request.subject,
+                DiffSubject::Version(revision("sha256:old"))
             );
             assert_eq!(history.diff(), &VersionDiffState::Loading);
-            assert!(!history.complete_diff_request(&superseded, Ok(DiffRows::build(&[]))));
-            assert!(history.complete_diff_request(
-                &request,
-                Ok(DiffRows::build(&[FileDiff {
-                    relative_path: "SKILL.md".into(),
-                    change: FileChange::Unchanged,
-                }])),
-            ));
+            assert!(!history.complete_diff_request(&superseded, Ok(Some(no_changes()))));
+            assert!(history.complete_diff_request(&request, Ok(Some(no_changes()))));
             assert_eq!(history.selected_index(), Some(1));
+            assert_eq!(history.diff(), &VersionDiffState::Loaded);
 
-            // The current version does not expand: there is nothing to use.
-            assert_eq!(history.begin_selection(revision("sha256:head")), None);
-            assert_eq!(history.selected_index(), Some(1));
+            // The current version expands too: what the last change did.
+            let current = history
+                .begin_selection(revision("sha256:head"))
+                .unwrap_or_else(|| panic!("the current version is compared"));
+            assert_eq!(
+                current.subject,
+                DiffSubject::Version(revision("sha256:head"))
+            );
+            assert_eq!(history.selected_index(), Some(0));
+            assert_eq!(
+                history.begin_restore(),
+                Err(RESTORE_FAILED),
+                "nothing to use"
+            );
         });
     });
 }
@@ -707,9 +762,7 @@ fn the_newest_earlier_version_is_expanded_and_compared_from_the_current_one(
     clippy::needless_pass_by_ref_mut,
     reason = "`#[gpui::test]` passes its context by mutable reference"
 )]
-fn a_requested_earlier_version_is_expanded_and_a_lone_version_expands_nothing(
-    cx: &mut TestAppContext,
-) {
+fn a_requested_version_is_expanded_and_a_lone_version_expands_nothing(cx: &mut TestAppContext) {
     let (history, mut cx) = history_window(cx);
     cx.update(|_, cx| {
         history.update(cx, |history, _| {
@@ -724,19 +777,56 @@ fn a_requested_earlier_version_is_expanded_and_a_lone_version_expands_nothing(
             );
             assert_eq!(selected, Some(revision("sha256:older")));
 
-            // The current version is never expanded, even when asked for.
-            let selected = open_with(
-                history,
-                Some("sha256:head"),
-                vec![item("sha256:head", true), item("sha256:old", false)],
-            );
-            assert_eq!(selected, Some(revision("sha256:old")));
-
             let selected = open_with(history, None, vec![item("sha256:only", true)]);
             assert_eq!(selected, None);
-            assert_eq!(history.begin_selection(revision("sha256:only")), None);
             assert_eq!(history.selected_index(), None);
             assert_eq!(history.diff(), &VersionDiffState::Idle);
+        });
+    });
+}
+
+/// See changes on a waiting update opens the history with the update's row expanded: it is
+/// compared with the current version, and no update left to show says so.
+#[gpui::test]
+#[expect(
+    clippy::needless_pass_by_ref_mut,
+    reason = "`#[gpui::test]` passes its context by mutable reference"
+)]
+fn a_waiting_update_opens_compared_with_the_current_version(cx: &mut TestAppContext) {
+    let (history, mut cx) = history_window(cx);
+    cx.update(|_, cx| {
+        history.update(cx, |history, _| {
+            history.begin_open(desktop_app::test_id("resource:history"), None);
+            history.waiting = true;
+            let request = history
+                .begin_list_request()
+                .unwrap_or_else(|| panic!("the history is open"));
+            let list = VersionListState::Loaded(
+                vec![item("sha256:head", true), item("sha256:old", false)].into(),
+            );
+            assert_eq!(
+                history.complete_list_request(&request, list),
+                None,
+                "the waiting row expands, not a version"
+            );
+            let waiting = history
+                .begin_waiting_selection()
+                .unwrap_or_else(|| panic!("the waiting update is compared"));
+            assert_eq!(
+                waiting.subject,
+                DiffSubject::WaitingUpdate {
+                    head: revision("sha256:head")
+                }
+            );
+            assert!(history.waiting_update_open());
+            assert_eq!(history.selected_index(), None);
+            assert!(history.complete_diff_request(&waiting, Ok(None)));
+            assert_eq!(history.diff(), &VersionDiffState::NothingWaiting);
+            assert_eq!(
+                history.begin_restore(),
+                Err(RESTORE_FAILED),
+                "nothing to use"
+            );
         });
     });
 }
@@ -766,8 +856,8 @@ fn toggling_an_expanded_version_collapses_it(cx: &mut TestAppContext) {
             history.toggle_version(revision("sha256:head"), cx);
             assert_eq!(
                 history.selected_index(),
-                None,
-                "the current version stays shut"
+                Some(0),
+                "the current version opens to what it changed"
             );
         });
     });

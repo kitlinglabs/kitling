@@ -16,6 +16,7 @@ use crate::insights::{
 };
 use crate::queries::{
     ResourceFilterOperator, ResourceInstructionFilter, ResourcePageRequest, ResourceScope,
+    ResourceTagFilter,
 };
 use crate::recovery::RecoveryOperationSummary;
 
@@ -90,6 +91,19 @@ pub struct SourceRefreshResult {
     pub missing_sources: Vec<MissingTrackedSource>,
     /// Exact roots whose changes can invalidate this observation.
     pub watch_roots: Vec<std::path::PathBuf>,
+    /// Edits to Kitling's copies this observation found, still waiting for their quiet period
+    /// before they are taken in (docs/library-control-plan.md, Phase 5); `None` when none wait.
+    pub settling_edits: Option<SettlingEdits>,
+}
+
+/// Copies edited in a harness that become a version once they have been quiet for a while, so
+/// a burst of saves makes one version. The host observes `paths` again after `due_in`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SettlingEdits {
+    /// How long until the first of them has been quiet long enough.
+    pub due_in: std::time::Duration,
+    /// The edited copies' folders or files, for a localized observation.
+    pub paths: Vec<std::path::PathBuf>,
 }
 
 /// Bounded metadata for one registered project in the Library catalogue.
@@ -213,6 +227,38 @@ pub struct LibraryStatusReadModel {
     pub targets: Vec<HarnessTarget>,
     /// Bounded durable operations that started and have not finished, newest first.
     pub running_operations: Vec<RunningOperationSummary>,
+    /// The tags the Library's Resources carry, by name: the sidebar's Tags, Filters › Tag, and
+    /// each tag's page.
+    pub tags: Vec<TagSummary>,
+    /// How many Resources carry no tag (Filters › Tag › Untagged).
+    pub untagged_count: usize,
+}
+
+/// One tag, as its page and the lists of tags show it (docs/library-control-plan.md, Phase 3).
+/// A tag exists while a Resource carries it: there is no empty tag.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TagSummary {
+    /// The tag, as stored.
+    pub name: String,
+    /// How many Resources carry it, Instructions included.
+    pub resource_count: usize,
+    /// Its Skills, Agents and Commands, by name: what the page's Turn off acts on. An
+    /// Instruction is never off, so it is left out.
+    pub switchable: Vec<TagMember>,
+    /// What those that are on cost at the start of every session: the sum of their listing
+    /// tokens in the harness where it is largest, with that harness. `None` when none of them
+    /// has a known listing.
+    pub idle_tokens: Option<(HarnessId, u64)>,
+}
+
+/// A Skill, Agent or Command carrying a tag.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TagMember {
+    pub resource_id: ResourceId,
+    pub name: String,
+    pub kind: ResourceKind,
+    /// Whether it is off (Turn off).
+    pub off: bool,
 }
 
 /// One durable operation that started and has not finished.
@@ -351,10 +397,27 @@ pub struct ResourceListEntry {
     /// The head the list read saw, so a Delete from the list names its version without a
     /// detail read. `None` on a row the list read did not produce (an optimistic row).
     pub head: Option<ListedHead>,
+    /// Whether the Resource is off (Turn off): no harness loads it. The row says "Off" and its
+    /// kind icon dims.
+    pub off: bool,
     /// The folder holding the Resource's first native source (present sources first, then by
     /// path), so rows sharing a name can say where each came from. `None` when Kitling holds
     /// the only copy.
     pub origin_summary: Option<String>,
+    /// The current version is an edit made to Kitling's copy in a harness, taken in on its own:
+    /// the row says "Edited in Claude Code · just now". `None` for any other current version.
+    pub edited_in: Option<EditedIn>,
+    /// A harness whose copy of Kitling's was changed and waits for the user (its receipt is
+    /// `Modified`): the row says "Needs you". `None` when no copy waits.
+    pub waiting_edit: Option<HarnessId>,
+}
+
+/// Where and when the current version was edited outside Kitling.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct EditedIn {
+    pub harness: HarnessId,
+    /// When the version was taken in, in milliseconds since the Unix epoch.
+    pub at_ms: i64,
 }
 
 /// A listed Resource's head revision and its canonical bundle digest.
@@ -404,6 +467,10 @@ pub struct ResourcePage {
     pub instruction_filter: ResourceInstructionFilter,
     /// Request attention filter echoed for UI reconciliation.
     pub needs_attention: bool,
+    /// Request Off filter echoed for UI reconciliation.
+    pub only_off: bool,
+    /// Request Tag filter echoed for UI reconciliation.
+    pub tag: Option<ResourceTagFilter>,
     /// Offset used to produce this page.
     pub offset: usize,
     /// Limit used to produce this page.
@@ -436,6 +503,8 @@ impl ResourcePage {
             && self.sort == request.sort
             && self.instruction_filter == request.instruction_filter
             && self.needs_attention == request.needs_attention
+            && self.only_off == request.only_off
+            && self.tag == request.tag
     }
 }
 
@@ -470,6 +539,9 @@ pub struct ResourceDetail {
     pub withheld_by_project: bool,
     /// Targets the user deselected when installing the Resource; automatic delivery skips them.
     pub excluded_target_ids: Vec<String>,
+    /// Whether the Resource is off (Turn off): automatic delivery reaches no Target, present or
+    /// future. Never true for an Instruction.
+    pub off: bool,
     /// How many permission decisions wait for the user's approval.
     pub awaiting_approval: usize,
     /// The permission approvals the person declined at the Resource's current digests, in path
@@ -553,6 +625,25 @@ pub enum TakenCopyReason {
     /// delivered to (Claude Code reads Commands and Skills from one plugin folder per name).
     /// Kitling never writes one Resource's version over another's copy.
     NameInUse(OtherResource),
+    /// Kitling's copy was edited here, and these other harnesses' copies were edited
+    /// differently: the user keeps one of them, or Kitling's version.
+    EditedDifferently { others: Vec<HarnessId> },
+    /// Kitling's copy was edited here after the Library's version changed `files` too: the
+    /// user keeps the copy or the newer version. `update` names the source when the newer
+    /// version is an update from it.
+    ChangedOnBothSides {
+        files: Vec<String>,
+        update: Option<String>,
+    },
+    /// Kitling's copy was edited here and can't be read; why, in plain words ("its frontmatter
+    /// isn't valid"). Fixing it in place takes it in.
+    Unreadable(String),
+    /// Kitling's copy was edited in a Project this Mac doesn't trust: trusting the Project
+    /// takes it in.
+    UntrustedProject { project_id: String, project: String },
+    /// Kitling's copy was edited while agents may not change the Library (Settings › Agent
+    /// access), so the user decides: Kitling can't tell a person's edit from an agent's.
+    AgentWritesOff,
 }
 
 /// Another Resource in the Library, as a taken copy names it.
@@ -712,6 +803,7 @@ impl From<&Resource> for ResourceListEntry {
                 crate::insights::activity::ActivityWindow::Lifetime,
             ),
             head: None,
+            off: false,
             origin_summary: resource
                 .sources
                 .iter()
@@ -722,6 +814,8 @@ impl From<&Resource> for ResourceListEntry {
                 .and_then(|source| std::path::Path::new(&source.real_path).parent())
                 .map(|folder| folder.display().to_string())
                 .filter(|folder| !folder.is_empty()),
+            edited_in: None,
+            waiting_edit: None,
         }
     }
 }
@@ -747,6 +841,8 @@ impl ResourcePage {
             sort: request.sort,
             instruction_filter: request.instruction_filter,
             needs_attention: request.needs_attention,
+            only_off: request.only_off,
+            tag: request.tag.clone(),
             offset: request.offset,
             limit: request.limit,
             total_count: 0,
@@ -777,6 +873,8 @@ impl LibraryStatusReadModel {
             recovery_operations: Vec::new(),
             targets: Vec::new(),
             running_operations: Vec::new(),
+            tags: Vec::new(),
+            untagged_count: 0,
         }
     }
 }

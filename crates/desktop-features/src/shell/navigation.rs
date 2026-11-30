@@ -166,6 +166,11 @@ mod tests {
                 "harnesses/opencode.svg",
                 "harnesses/deepseek.svg",
                 "harnesses/pi.svg",
+                "harnesses/gemini.svg",
+                "harnesses/copilot.svg",
+                "harnesses/cline.svg",
+                "harnesses/kiro.svg",
+                "harnesses/amp.svg",
             ]
         );
     }

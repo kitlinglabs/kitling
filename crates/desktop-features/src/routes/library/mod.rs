@@ -32,3 +32,5 @@ pub(crate) mod source_folder;
 pub(crate) mod source_folder_view;
 pub(crate) mod source_presenters;
 pub(crate) mod sources_state;
+pub(crate) mod tag_page_header;
+pub(crate) mod tag_presenters;

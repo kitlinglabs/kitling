@@ -1,25 +1,25 @@
 //! Loads user-defined Harness specs into the process Harness registry at startup.
 //!
-//! A user adds a Harness by dropping a spec file into the Kitling support folder
-//! (`~/Library/Application Support/Kitling/harnesses/<name>.toml` on macOS) whose `id` uses the
-//! `custom:` namespace, for example `id = "custom:my-harness"`. Every valid file becomes a
-//! Harness next to the built-ins; an invalid file is logged, shown as a warning in
-//! Settings > Harnesses, and otherwise ignored, so a bad spec never keeps Kitling from starting.
+//! A user adds a Harness in Settings › Harnesses › Add a harness, or by dropping a spec file
+//! into the Kitling support folder (`~/Library/Application Support/Kitling/harnesses/<name>.toml`
+//! on macOS, [`runtime::custom_harness::spec_directory`]) whose `id` uses the `custom:`
+//! namespace, for example `id = "custom:my-harness"`. Every valid file becomes a Harness next to
+//! the built-ins; an invalid file is logged, shown as a warning in Settings > Harnesses, and
+//! otherwise ignored, so a bad spec never keeps Kitling from starting. The folder is read once,
+//! here, so a spec added or removed later takes effect when Kitling restarts.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use harnesses::spec::registry::HarnessRegistry;
-
-/// Folder, below the Kitling support directory, that holds user Harness specs.
-const HARNESS_SPEC_DIRECTORY: &str = "harnesses";
 
 /// Builds the registry from the built-ins plus the user spec folder and installs it.
 ///
 /// Call once, before any Harness environment is resolved.
 pub(crate) fn install_harness_registry() -> &'static HarnessRegistry {
-    let registry = user_spec_directory().map_or_else(HarnessRegistry::built_in_only, |directory| {
-        load_logged(&directory)
-    });
+    let registry = runtime::custom_harness::spec_directory()
+        .map_or_else(HarnessRegistry::built_in_only, |directory| {
+            load_logged(&directory)
+        });
     registry.install()
 }
 
@@ -34,11 +34,6 @@ fn load_logged(directory: &Path) -> HarnessRegistry {
         .count();
     tracing::info!(custom, "Harness registry loaded");
     registry
-}
-
-fn user_spec_directory() -> Option<PathBuf> {
-    runtime::preferences::support_directory()
-        .map(|directory| directory.join(HARNESS_SPEC_DIRECTORY))
 }
 
 #[cfg(test)]

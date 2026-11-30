@@ -805,3 +805,100 @@ fn stale_resource_removal_is_not_bounded_by_sqlite_variable_limits()
     assert_eq!(remaining, 2);
     Ok(())
 }
+
+/// Tags (docs/library-control-plan.md, Phase 3): each tag counts the Resources carrying it,
+/// lists the Skills, Agents and Commands a tag page's Turn off acts on, and filters the list.
+#[test]
+fn tags_count_their_resources_and_filter_the_list() -> Result<(), Box<dyn std::error::Error>> {
+    use engine::queries::ResourceTagFilter;
+    let root = tempdir()?;
+    let authoring = ResourceAuthoring::default();
+    let tagged = |name: &str, kind: ResourceKind, tags: &[&str]| CreateResourceInput {
+        kind,
+        tags: tags.iter().map(|tag| (*tag).to_owned()).collect(),
+        ..skill_input(name, &format!("# {name}"))
+    };
+    authoring.create_resource(
+        root.path(),
+        tagged("Code Review", ResourceKind::Skill, &["review", "code"]),
+    )?;
+    let sql = authoring.create_resource(
+        root.path(),
+        tagged("SQL Review", ResourceKind::Agent, &["review"]),
+    )?;
+    authoring.create_resource(
+        root.path(),
+        tagged("Conventions", ResourceKind::Instruction, &["review"]),
+    )?;
+    authoring.create_resource(root.path(), tagged("Plain", ResourceKind::Command, &[]))?;
+    let mut store = LibraryStore::open(root.path())?;
+    store.turn_off(&sql.id)?;
+
+    let (tags, untagged) = store.tag_summaries()?;
+    assert_eq!(untagged, 1);
+    assert_eq!(
+        tags.iter()
+            .map(|tag| (tag.name.as_str(), tag.resource_count))
+            .collect::<Vec<_>>(),
+        [("code", 1), ("review", 3)]
+    );
+    assert_eq!(
+        tags[1]
+            .switchable
+            .iter()
+            .map(|member| (member.name.as_str(), member.off))
+            .collect::<Vec<_>>(),
+        [("Code Review", false), ("SQL Review", true)],
+        "an Instruction is never one a tag turns off"
+    );
+    assert_eq!(tags[1].idle_tokens, None, "no listing is known yet");
+    assert_eq!(store.read_model(&AwaitedDelivery::Nothing)?.tags, tags);
+
+    let mut names = |request: ResourcePageRequest| -> Result<(usize, Vec<String>), LibraryError> {
+        let page = store.indexed_resource_page(&request, &AwaitedDelivery::Nothing)?;
+        Ok((
+            page.total_count,
+            page.entries.into_iter().map(|entry| entry.name).collect(),
+        ))
+    };
+    let review = || {
+        ResourcePageRequest::new(0, 25, "", None)
+            .with_tag(Some(ResourceTagFilter::Tag("review".into())))
+    };
+    assert_eq!(
+        names(review())?,
+        (
+            3,
+            vec![
+                "Code Review".to_owned(),
+                "Conventions".to_owned(),
+                "SQL Review".to_owned()
+            ]
+        )
+    );
+    assert_eq!(
+        names(
+            ResourcePageRequest::new(0, 25, "", None).with_tag(Some(ResourceTagFilter::Untagged))
+        )?,
+        (1, vec!["Plain".to_owned()])
+    );
+    // The tag binds after every other filter's parameters, the awaited delivery's included.
+    assert_eq!(
+        names(ResourcePageRequest {
+            query: "sql".into(),
+            ..review()
+        })?,
+        (1, vec!["SQL Review".to_owned()])
+    );
+    assert_eq!(names(review().with_only_off(true))?.0, 1);
+    assert_eq!(names(review().with_needs_attention(true))?.0, 0);
+    assert_eq!(
+        names(
+            ResourcePageRequest::new(0, 25, "", None)
+                .with_tag(Some(ResourceTagFilter::Tag("missing".into())))
+        )?
+        .0,
+        0
+    );
+    Ok(())
+}

@@ -86,6 +86,14 @@ impl PreferenceStore for PreferenceFiles {
         runtime::preferences::save_window_frame(frame).map_err(|error| copy(&error))
     }
 
+    fn load_whats_new_seen(&self) -> Option<String> {
+        runtime::preferences::load_whats_new_seen()
+    }
+
+    fn save_whats_new_seen(&self, version: &str) -> Result<(), String> {
+        runtime::preferences::save_whats_new_seen(version).map_err(|error| copy(&error))
+    }
+
     fn reconcile_launch_at_login(&self, enabled: bool) -> Result<(), String> {
         setup_preference::reconcile_launch_at_login(enabled)
     }

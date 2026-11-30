@@ -34,6 +34,7 @@ pub(super) struct ControllerLane {
     pub(super) execution_class: LibraryExecutionClass,
 }
 
+#[allow(clippy::too_many_lines)]
 pub(super) fn spawn_controller_task(cx: &App, lane: ControllerLane) -> Task<()> {
     App::spawn(cx, async move |cx| {
         let executor = cx.background_executor().clone();
@@ -129,6 +130,26 @@ pub(super) fn spawn_controller_task(cx: &App, lane: ControllerLane) -> Task<()> 
                                 {
                                     runtime::execution::maintenance::requeue_plugin_fallback_retry(
                                         &retry_scheduler,
+                                    );
+                                }
+                            })
+                            .detach();
+                    }
+                    Publication::EditsSettleAfter { superseded, delay } => {
+                        lane.sync_project_source_roots(cx);
+                        // Edits to Kitling's copies wait for their quiet period off the lane,
+                        // then the copies are observed again and taken in.
+                        let timer = executor.timer(delay);
+                        let settle_scheduler = scheduler.clone();
+                        let settle_shutdown = shutdown.clone();
+                        executor
+                            .spawn(async move {
+                                if delay_unless_shutdown(&settle_shutdown, timer).await
+                                    == Delay::Elapsed
+                                {
+                                    runtime::execution::maintenance::requeue_source_observation(
+                                        &settle_scheduler,
+                                        superseded,
                                     );
                                 }
                             })

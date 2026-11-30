@@ -32,7 +32,7 @@ use engine::{
     usage::{ActivityScanRequest, UsageRepositorySnapshot},
 };
 use storage::test_support::{skill_input, source_ref};
-const SUPPORTED_HARNESSES: [domain::harness::HarnessId; 6] = domain::harness::HarnessId::BUILT_IN;
+const SUPPORTED_HARNESSES: [domain::harness::HarnessId; 11] = domain::harness::HarnessId::BUILT_IN;
 use harnesses::inventory::native_source_removal_roots;
 use harnesses::{
     discovery::{discover_native_resources, discover_native_resources_for_harness},

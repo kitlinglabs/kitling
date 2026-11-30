@@ -1086,6 +1086,21 @@ fn the_trim_list_groups_rows_by_what_is_known() {
     assert_eq!(trim_section(&empty, &UsageHistory::Read, NOW), None);
 }
 
+/// A row's actions offer Turn off above Delete for a Skill, Agent or Command, Turn on for one
+/// held back because it is off, and nothing for an Instruction, which is never off.
+#[test]
+fn a_row_offers_turn_off_except_for_an_instruction() {
+    let trim = |row: &UsageRow| trim_row(row, 10, ActivityWindow::Days30, NOW);
+    let skill = row("review", ResourceKind::Skill, 10, None);
+    assert_eq!(trim(&skill).turn_off, Some("Turn off"));
+    let mut off = row("review", ResourceKind::Agent, 10, None);
+    off.verdict = UsageVerdict::HeldBack(HeldBack::Off);
+    let off = trim(&off);
+    assert_eq!((off.turn_off, off.off), (Some("Turn on"), true));
+    let instruction = row("RULES.md", ResourceKind::Instruction, 10, None);
+    assert_eq!(trim(&instruction).turn_off, None);
+}
+
 /// Used rows share the list's scale and lead with the most used, so the group doubles as a
 /// most-used list.
 #[test]

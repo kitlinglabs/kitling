@@ -121,8 +121,10 @@ pub(crate) fn reconciliation_for_mutation(
     outcome: &MutationOutcome,
 ) -> Option<HarnessReconciliationRequest> {
     match outcome {
+        // Turn on: automatic delivery puts the copies Turn off removed back.
         MutationOutcome::Resource { resource_id }
-        | MutationOutcome::ResourceCommitted { resource_id, .. } => {
+        | MutationOutcome::ResourceCommitted { resource_id, .. }
+        | MutationOutcome::TurnedOn { resource_id } => {
             Some(HarnessReconciliationRequest::resource(resource_id.clone()))
         }
         MutationOutcome::Adoption { resource_ids, .. }

@@ -39,6 +39,26 @@ pub struct CapabilityField {
 /// by tool; any other capability field is compared whole.
 pub const TOOL_FIELDS: [&str; 2] = ["allowed-tools", "tools"];
 
+/// Whether `text`'s leading `---` frontmatter, when it has one, can be read.
+///
+/// Its boundary is exact and its YAML is one mapping. A Markdown file that fails this is a copy
+/// Kitling can't take in ("its frontmatter isn't valid").
+#[must_use]
+pub fn frontmatter_reads(text: &str) -> bool {
+    match frontmatter_block(text) {
+        FrontmatterBlock::None => true,
+        FrontmatterBlock::Malformed => false,
+        FrontmatterBlock::Block {
+            yaml_start,
+            yaml_end,
+            ..
+        } => matches!(
+            YamlLoader::load_from_str(&text[yaml_start..yaml_end]).as_deref(),
+            Ok([] | [Yaml::Null | Yaml::Hash(_)])
+        ),
+    }
+}
+
 /// What a file says about capability fields.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Capabilities {

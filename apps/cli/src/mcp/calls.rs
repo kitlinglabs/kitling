@@ -652,6 +652,9 @@ fn save<L: Library>(
         )));
     }
     let target = text(arguments, "slug_or_id")?;
+    if let Some(off) = arguments.get("off") {
+        return turn_off_or_on(calls, arguments, kind, target, off);
+    }
     let if_match = text(arguments, "if_match")?;
     match (target, if_match) {
         (None, Some(_)) => {
@@ -686,6 +689,45 @@ fn save<L: Library>(
         )));
     }
     let (op, fields) = save_request(kind, target, arguments)?;
+    let mut result = object(calls.send(op, fields)?.into_result());
+    result.insert("kind".to_owned(), Value::from(kind));
+    Ok(Value::Object(result))
+}
+
+/// `save` with `off`: turns the skill, agent or command `target` off (`true`) or on (`false`).
+/// It changes nothing else, so it takes no other field and no `if_match`.
+fn turn_off_or_on<L: Library>(
+    calls: &mut Calls<'_, L>,
+    arguments: &Map<String, Value>,
+    kind: &str,
+    target: Option<&str>,
+    off: &Value,
+) -> Result<Value, Failure> {
+    let Value::Bool(off) = off else {
+        return Err(Failure::usage("off is true or false."));
+    };
+    let Some(target) = target else {
+        return Err(Failure::usage(
+            "off turns an existing item off or on: pass its slug_or_id.",
+        ));
+    };
+    if let Some(other) = arguments
+        .keys()
+        .find(|key| !["kind", "slug_or_id", "off"].contains(&key.as_str()))
+    {
+        return Err(Failure::usage(format!(
+            "off changes nothing else: leave {other} out and save other changes separately."
+        )));
+    }
+    let op = if *off {
+        "resource_turn_off"
+    } else {
+        "resource_turn_on"
+    };
+    let fields = Map::from_iter([
+        ("kind".to_owned(), Value::from(kind)),
+        ("selector".to_owned(), Value::from(target)),
+    ]);
     let mut result = object(calls.send(op, fields)?.into_result());
     result.insert("kind".to_owned(), Value::from(kind));
     Ok(Value::Object(result))

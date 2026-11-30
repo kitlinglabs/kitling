@@ -2,7 +2,8 @@
 //!
 //! It stores the device's appearance, the agent write policy, the agent eval settings, Set up
 //! evals, Update automatically, the setup preferences, the folders not to suggest as Projects,
-//! the main window's frame, and the login item. The single ordered writer in
+//! the main window's frame, the version whose What's new was seen, and the login item. The
+//! single ordered writer in
 //! [`crate::preference_writer`] is the only caller.
 
 use runtime::preferences::eval_setup::EvalSetup;
@@ -86,6 +87,11 @@ pub trait PreferenceStore: Send + Sync {
     /// # Errors
     /// The message to log when the frame could not be saved.
     fn save_window_frame(&self, frame: WindowFrame) -> Result<(), String>;
+    /// The Kitling version whose What's new was last seen; `None` when none was recorded.
+    fn load_whats_new_seen(&self) -> Option<String>;
+    /// # Errors
+    /// The message to log when the version could not be saved.
+    fn save_whats_new_seen(&self, version: &str) -> Result<(), String>;
     /// Makes the login item match `enabled`.
     ///
     /// # Errors
@@ -160,6 +166,14 @@ impl PreferenceStore for InertPreferences {
     }
 
     fn save_window_frame(&self, _: WindowFrame) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn load_whats_new_seen(&self) -> Option<String> {
+        None
+    }
+
+    fn save_whats_new_seen(&self, _: &str) -> Result<(), String> {
         Ok(())
     }
 

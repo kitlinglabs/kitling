@@ -34,6 +34,7 @@ mod portable_package;
 mod portable_policy;
 mod resources;
 mod restore;
+mod tags;
 pub mod upstream;
 mod validation;
 mod write_session;
@@ -113,6 +114,15 @@ pub struct AdoptedResourceFile {
     pub content: Vec<u8>,
     pub executable: bool,
     pub media_type: String,
+}
+
+/// Where a copy recorded as a revision (`ResourceAuthoring::record_copy_revision`) came from.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CopyOrigin {
+    /// A copy Kitling adopted from or tracks: "Changed in <harness>".
+    Adopted,
+    /// Kitling's own delivered copy, edited in its harness: "Edited in <harness>".
+    EditedInHarness,
 }
 
 /// The explicit input to the safe native-to-canonical adoption workflow.

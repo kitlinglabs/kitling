@@ -1,4 +1,6 @@
-//! Harness configuration presented as a Settings page.
+//! Harness configuration presented as a Settings page: the six harnesses Kitling knows in full,
+//! the built-ins that get only Skills, and the harnesses the person added
+//! (docs/library-control-plan.md, Phase 6; wireframes L7 and L8).
 
 use crate::features::harness_icons::icon as harness_icon;
 use crate::features::harness_install::install_link;
@@ -8,6 +10,12 @@ use crate::routes::library::harness_plugins::{
 use crate::routes::library::library_session_controller::LibrarySessionController;
 use crate::routes::library::sources_state::SourcesState;
 use crate::routes::paged_query_collection::{LOAD_FAILED_DESCRIPTION, TRY_AGAIN};
+use crate::routes::settings::add_harness_sheet::{AddHarnessEvent, AddHarnessSheet, SHEET_WIDTH};
+use crate::routes::settings::harness_presenters::{
+    self as copy, ADD_A_HARNESS, ADD_A_HARNESS_DETAIL, ADD_HARNESS, CANCEL, EDIT, MORE_HARNESSES,
+    ON_THIS_MAC, REMOVE, REMOVE_DETAIL, REMOVED_WAITS, RESTART_NOW, SKILLS_ONLY_FOUND,
+    SKILLS_ONLY_MISSING, SKILLS_ONLY_SHOWN, TURN_ON, YOUR_OWN,
+};
 use crate::routes::settings::settings_route::SettingsRoute;
 use crate::routes::settings::settings_view::{
     settings_action_button, settings_group, settings_row_with_leading,
@@ -15,18 +23,29 @@ use crate::routes::settings::settings_view::{
 use desktop_app::library_session::LibraryWatchStatus;
 use desktop_app::library_status::library_watch_needs_retry;
 use desktop_app::supervisor::{ApplicationSupervisor, HarnessAvailability};
-use desktop_ui::primitives::button::{ButtonRole, button as app_button};
+use desktop_ui::primitives::button::{ButtonRole, button as app_button, icon_button};
 use desktop_ui::primitives::error_state::ErrorState;
 use desktop_ui::primitives::feedback::loading_panel;
 use domain::harness::HarnessId;
 use engine::harness_catalog::{DeviceHarnessState, HarnessConfigurationReadModel};
-use gpui::{Context, Entity, EventEmitter, Role, Subscription, Window, div, prelude::*};
+use gpui::{
+    AnyElement, Context, Entity, EventEmitter, FocusHandle, Role, SharedString, Subscription, Task,
+    Window, div, prelude::*, px,
+};
 use gpui_base::TestSupportExt as _;
 use gpui_component::{
-    ActiveTheme as _, Disableable as _, Sizable as _, WindowExt as _, alert::Alert,
-    button::ButtonVariants as _, h_flex, notification::Notification, separator::Separator,
-    switch::Switch, v_flex,
+    ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, WindowExt as _,
+    alert::Alert,
+    button::ButtonVariants as _,
+    group_box::GroupBox,
+    h_flex,
+    menu::{DropdownMenu as _, PopupMenuItem},
+    notification::Notification,
+    separator::Separator,
+    switch::Switch,
+    v_flex,
 };
+use runtime::custom_harness::{self, CustomHarness};
 
 /// A harness row's status while the harness is not found on this Mac, though another is: its
 /// row offers the maker's install page instead of a switch.
@@ -100,6 +119,19 @@ pub(crate) struct HarnessesView {
     /// Every known Harness and the skipped spec files, read once by the shell and shared with
     /// Setup rather than read on every render.
     catalog: std::sync::Arc<engine::harness_catalog::HarnessCatalog>,
+    /// Every skills-only harness is listed, not only the first [`SKILLS_ONLY_SHOWN`].
+    show_every_skills_only: bool,
+    /// The harnesses the person added in Kitling (`harnesses/<slug>.toml`), read off the
+    /// foreground.
+    custom: Vec<CustomHarness>,
+    custom_load: Option<Task<()>>,
+    /// The person's harnesses changed, and those removed, in this session: the registry reads
+    /// spec files at launch, so each change waits for a restart.
+    changed: Vec<HarnessId>,
+    removed: Vec<HarnessId>,
+    /// The open Add a harness sheet, and the dialog that holds it.
+    sheet: Option<(Entity<AddHarnessSheet>, Subscription)>,
+    sheet_dialog: Option<FocusHandle>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -130,7 +162,7 @@ impl HarnessesView {
         }
         subscriptions.push(cx.observe(&plugins, |_, _, cx| cx.notify()));
         subscriptions.push(cx.observe(&sources, |_, _, cx| cx.notify()));
-        Self {
+        let mut view = Self {
             status: Self::status_load(library, cx),
             library: library.clone(),
             harness_availability,
@@ -138,8 +170,169 @@ impl HarnessesView {
             plugins,
             sources,
             catalog,
+            show_every_skills_only: false,
+            custom: Vec::new(),
+            custom_load: None,
+            changed: Vec::new(),
+            removed: Vec::new(),
+            sheet: None,
+            sheet_dialog: None,
             _subscriptions: subscriptions,
+        };
+        view.load_custom(cx);
+        view
+    }
+
+    /// Reads the harnesses the person added from the folder Add a harness saves to.
+    fn load_custom(&mut self, cx: &Context<Self>) {
+        let Some(directory) = desktop_app::host::Host::get(cx).harness_specs else {
+            return;
+        };
+        self.custom_load = Some(cx.spawn(async move |view, cx| {
+            let custom = cx
+                .background_spawn(async move { custom_harness::list(&directory) })
+                .await;
+            let _ = view.update(cx, |view, cx| {
+                view.custom = custom;
+                cx.notify();
+            });
+        }));
+    }
+
+    /// Opens the Add a harness sheet, or (`editing`) the same sheet on a harness the person
+    /// added.
+    fn open_sheet(
+        &mut self,
+        editing: Option<CustomHarness>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.sheet.is_some() {
+            return;
         }
+        let home = cx
+            .try_global::<ApplicationSupervisor>()
+            .and_then(|supervisor| supervisor.handle().harness_home());
+        let directory = desktop_app::host::Host::get(cx).harness_specs;
+        let editing_id = editing.as_ref().map(|editing| editing.harness);
+        let others = self
+            .custom
+            .iter()
+            .filter(|other| Some(other.harness) != editing_id)
+            .cloned()
+            .collect();
+        let sheet = cx.new(|cx| AddHarnessSheet::new(editing, others, home, directory, window, cx));
+        let title = SharedString::from(sheet.read(cx).title());
+        let subscription =
+            cx.subscribe_in(&sheet, window, |view, _, event, window, cx| match event {
+                AddHarnessEvent::Saved { harness, added } => {
+                    view.sheet_saved(harness.clone(), *added, window, cx);
+                }
+            });
+        let view = cx.weak_entity();
+        let body = sheet.clone();
+        window.open_dialog(cx, move |dialog, _, cx| {
+            let view = view.clone();
+            dialog
+                .title(title.clone())
+                .accessibility_label(title.clone())
+                .w(px(SHEET_WIDTH))
+                .px(px(28.))
+                .py(px(28.))
+                .close_button(false)
+                .overlay_closable(false)
+                .child(body.clone())
+                .footer(AddHarnessSheet::footer(&body, cx))
+                // Return in a field never saves: Add harness takes a click.
+                .on_ok(|_, _, _| false)
+                .on_cancel(move |_, _, cx| {
+                    let _ = view.update(cx, |view, cx| {
+                        view.sheet = None;
+                        view.sheet_dialog = None;
+                        cx.notify();
+                    });
+                    true
+                })
+        });
+        self.sheet_dialog = window.focused(cx);
+        self.sheet = Some((sheet, subscription));
+        cx.notify();
+    }
+
+    /// The sheet saved a harness: it closes, and the row shows it waiting for a restart.
+    fn sheet_saved(
+        &mut self,
+        harness: CustomHarness,
+        added: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(dialog) = self.sheet_dialog.take() {
+            window.close_dialog_by_focus(&dialog, cx);
+        }
+        self.sheet = None;
+        if !added && !self.changed.contains(&harness.harness) {
+            self.changed.push(harness.harness);
+        }
+        window.push_notification(
+            Notification::success(copy::saved_notice(&harness.draft.name, added)),
+            cx,
+        );
+        if let Some(saved) = self
+            .custom
+            .iter_mut()
+            .find(|saved| saved.harness == harness.harness)
+        {
+            *saved = harness;
+        } else {
+            self.custom.push(harness);
+            self.custom
+                .sort_by(|left, right| left.file.cmp(&right.file));
+        }
+        cx.notify();
+    }
+
+    /// Remove, once confirmed: deletes the spec file. The registry keeps the harness until
+    /// Kitling restarts, and what Kitling sent to its folder stays there.
+    fn remove_custom(harness: CustomHarness, window: &mut Window, cx: &mut Context<Self>) {
+        let name = harness.draft.name.clone();
+        let confirmation = window.prompt(
+            gpui::PromptLevel::Warning,
+            &copy::remove_prompt(&name),
+            Some(REMOVE_DETAIL),
+            &[
+                gpui::PromptButton::cancel(CANCEL),
+                gpui::PromptButton::ok(REMOVE),
+            ],
+            cx,
+        );
+        cx.spawn_in(window, async move |view, cx| {
+            if !matches!(confirmation.await, Ok(1)) {
+                return;
+            }
+            let file = harness.clone();
+            let removed = cx
+                .background_spawn(async move { custom_harness::remove(&file) })
+                .await;
+            let _ = view.update_in(cx, |view, window, cx| match removed {
+                Ok(()) => {
+                    view.custom.retain(|saved| saved.harness != harness.harness);
+                    if view.catalog.ids().any(|loaded| loaded == harness.harness)
+                        && !view.removed.contains(&harness.harness)
+                    {
+                        view.removed.push(harness.harness);
+                    }
+                    window
+                        .push_notification(Notification::success(copy::removed_notice(&name)), cx);
+                    cx.notify();
+                }
+                Err(error) => window.push_notification(
+                    Notification::error(format!("Couldn’t remove {name}: {error}")),
+                    cx,
+                ),
+            });
+        })
+        .detach();
     }
 
     fn observe_status(&mut self, cx: &mut Context<Self>) {
@@ -362,14 +555,7 @@ impl HarnessesView {
             gpui::SharedString::from(format!("harness-settings-row-{}", harness.wire_value())),
             harness_name,
             (!none_found).then(|| status.into()),
-            div()
-                .size_8()
-                .rounded_lg()
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(cx.theme().secondary)
-                .child(harness_icon(harness, cx.theme().mode.is_dark())),
+            Self::mark(harness, cx),
             // A harness not on this Mac has nothing to switch on and no instructions file yet:
             // its row offers only the way to get it.
             h_flex()
@@ -379,20 +565,7 @@ impl HarnessesView {
                 .children(install_url.map(|url| install_link("settings", harness, url))),
             cx,
         );
-        // Where Kitling delivers for it and where that came from, then (for a turned-off
-        // harness that still reads another's folder) that it still gets skills: muted lines
-        // under its name, lined up with the row's text (past the 32 px mark and its 12 px gap).
-        let note = |id: String, line: String| {
-            div()
-                .id(gpui::SharedString::from(id))
-                .test_support()
-                .role(Role::Note)
-                .aria_label(line.clone())
-                .pl(gpui::px(44.))
-                .text_sm()
-                .text_color(cx.theme().muted_foreground)
-                .child(line)
-        };
+        let note = |id: String, line: String| Self::note(id, line, cx);
         v_flex()
             .child(row)
             .when_some(folder, |this, line| {
@@ -435,6 +608,242 @@ impl HarnessesView {
                             )
                     }),
             )
+    }
+
+    /// A harness's mark on its tile, leading its row.
+    fn mark(harness: HarnessId, cx: &Context<Self>) -> impl IntoElement {
+        div()
+            .size_8()
+            .rounded_lg()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(cx.theme().secondary)
+            .child(harness_icon(harness, cx.theme().mode.is_dark()))
+    }
+
+    /// A muted line under a harness's name, lined up with the row's text (past the 32 px mark
+    /// and its 12 px gap): where Kitling delivers for it, or that it gets skills through
+    /// another harness's folder.
+    fn note(id: String, line: String, cx: &Context<Self>) -> impl IntoElement + use<> {
+        div()
+            .id(SharedString::from(id))
+            .test_support()
+            .role(Role::Note)
+            .aria_label(line.clone())
+            .pl(px(44.))
+            .text_sm()
+            .text_color(cx.theme().muted_foreground)
+            .child(line)
+    }
+
+    /// A titled group of harness rows: the title is a level 2 heading, with `note` under it.
+    fn group(id: &'static str, title: &'static str, note: Option<AnyElement>) -> GroupBox {
+        settings_group(id).accessibility_label(title).title(
+            v_flex()
+                .gap_0p5()
+                .child(
+                    div()
+                        .id("title")
+                        .test_support()
+                        .role(Role::Heading)
+                        .aria_level(2)
+                        .aria_label(title)
+                        .child(title),
+                )
+                .children(note),
+        )
+    }
+
+    /// A built-in that gets only Skills: on this Mac or not, then Turn on while it is detected
+    /// and off (it is never turned on by itself), its switch once on, or its maker's page.
+    fn render_skills_only_row(
+        harness: HarnessId,
+        detected: bool,
+        enabled: bool,
+        catalog: &engine::harness_catalog::HarnessCatalog,
+        read_model: &HarnessConfigurationReadModel,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let name = runtime::harness_catalog::display_name(harness);
+        let id = harness.wire_value();
+        let trailing = if enabled {
+            Self::harness_switch(harness, detected, enabled, false, cx).into_any_element()
+        } else if detected {
+            settings_action_button(SharedString::from(format!("turn-on-harness-{id}")), TURN_ON)
+                .accessibility_label(copy::turn_on_label(name))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.set_harness_enabled(harness, true, window, cx);
+                }))
+                .into_any_element()
+        } else {
+            div()
+                .children(
+                    catalog
+                        .harnesses
+                        .iter()
+                        .find(|entry| entry.harness == harness)
+                        .and_then(|entry| entry.install_url)
+                        .map(|url| install_link("settings", harness, url)),
+                )
+                .into_any_element()
+        };
+        let status = if detected {
+            SKILLS_ONLY_FOUND
+        } else {
+            SKILLS_ONLY_MISSING
+        };
+        let folder = crate::presenters::harness_folder_line(harness, read_model)
+            .filter(|_| detected && enabled);
+        let still_gets_skills =
+            crate::presenters::still_gets_skills_line(harness, catalog, read_model);
+        v_flex()
+            .child(settings_row_with_leading(
+                SharedString::from(format!("harness-settings-row-{id}")),
+                name,
+                Some(status.into()),
+                Self::mark(harness, cx),
+                trailing,
+                cx,
+            ))
+            .when_some(folder, |this, line| {
+                this.child(Self::note(format!("harness-folder-{id}"), line, cx))
+            })
+            .when_some(still_gets_skills, |this, line| {
+                this.child(Self::note(
+                    format!("harness-still-gets-skills-{id}"),
+                    line,
+                    cx,
+                ))
+            })
+    }
+
+    /// A harness the person added in Kitling: where it reads skills, Restart now while a change
+    /// waits for one, and ⋯ with Edit and Remove.
+    fn render_custom_row(&self, harness: &CustomHarness, cx: &Context<Self>) -> AnyElement {
+        let id = harness.harness.wire_value();
+        let waits = !self.catalog.ids().any(|loaded| loaded == harness.harness)
+            || self.changed.contains(&harness.harness)
+            || self.removed.contains(&harness.harness);
+        let name = harness.draft.name.clone();
+        let edit = harness.clone();
+        let remove = harness.clone();
+        let view = cx.weak_entity();
+        let more = icon_button(
+            SharedString::from(format!("harness-more-{id}")),
+            copy::more_actions_label(&name),
+            Icon::new(IconName::Ellipsis),
+            cx,
+        )
+        .dropdown_menu(move |popup, _: &mut Window, _| {
+            let (edit, remove) = (edit.clone(), remove.clone());
+            let (edit_view, remove_view) = (view.clone(), view.clone());
+            popup
+                .min_w(px(160.))
+                .item(PopupMenuItem::new(EDIT).on_click(move |_, window, cx| {
+                    let _ = edit_view.update(cx, |view, cx| {
+                        view.open_sheet(Some(edit.clone()), window, cx);
+                    });
+                }))
+                .item(PopupMenuItem::new(REMOVE).on_click(move |_, window, cx| {
+                    let _ = remove_view.update(cx, |_, cx| {
+                        Self::remove_custom(remove.clone(), window, cx);
+                    });
+                }))
+        });
+        settings_row_with_leading(
+            SharedString::from(format!("harness-settings-row-{id}")),
+            name,
+            Some(copy::your_own_description(&harness.draft.skills_folder, waits).into()),
+            Self::mark(harness.harness, cx),
+            h_flex()
+                .items_center()
+                .gap_2()
+                .when(waits, |this| this.child(Self::restart_button(id, cx)))
+                .child(more),
+            cx,
+        )
+        .into_any_element()
+    }
+
+    /// A harness the person removed in this session, still read until Kitling restarts.
+    fn render_removed_row(harness: HarnessId, cx: &Context<Self>) -> AnyElement {
+        let id = harness.wire_value();
+        settings_row_with_leading(
+            SharedString::from(format!("harness-settings-row-{id}")),
+            runtime::harness_catalog::display_name(harness),
+            Some(REMOVED_WAITS.into()),
+            Self::mark(harness, cx),
+            Self::restart_button(id, cx),
+            cx,
+        )
+        .into_any_element()
+    }
+
+    /// Restarts Kitling, so the registry reads the person's harnesses again.
+    fn restart_button(id: &str, cx: &Context<Self>) -> impl IntoElement {
+        settings_action_button(
+            SharedString::from(format!("harness-restart-{id}")),
+            RESTART_NOW,
+        )
+        .on_click(cx.listener(|_, _, _, cx| cx.restart()))
+    }
+
+    /// The group of harnesses the person added: theirs from Add a harness, any spec they wrote
+    /// by hand, those removed in this session, then the Add a harness row.
+    fn render_your_own(
+        &self,
+        read_model: &HarnessConfigurationReadModel,
+        broken_links: &[(std::path::PathBuf, usize)],
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let listed = self
+            .custom
+            .iter()
+            .map(|harness| self.render_custom_row(harness, cx));
+        let loaded = self
+            .catalog
+            .ids()
+            .filter(|harness| {
+                !harness.is_built_in() && !self.custom.iter().any(|saved| saved.harness == *harness)
+            })
+            .map(|harness| {
+                if self.removed.contains(&harness) {
+                    Self::render_removed_row(harness, cx)
+                } else {
+                    Self::render_harness_settings_row(
+                        harness,
+                        &self.catalog,
+                        read_model,
+                        false,
+                        broken_links,
+                        cx,
+                    )
+                    .into_any_element()
+                }
+            });
+        let add = settings_row_with_leading(
+            "harness-add-row",
+            ADD_A_HARNESS,
+            Some(ADD_A_HARNESS_DETAIL.into()),
+            div()
+                .size_8()
+                .rounded_lg()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(cx.theme().secondary)
+                .child(Icon::new(IconName::Plus).text_color(cx.theme().muted_foreground)),
+            settings_action_button("harness-add", ADD_HARNESS).on_click(cx.listener(
+                |view, _, window, cx| {
+                    view.open_sheet(None, window, cx);
+                },
+            )),
+            cx,
+        )
+        .into_any_element();
+        let rows = listed.chain(loaded).chain([add]).collect::<Vec<_>>();
+        Self::group("harness-settings-your-own", YOUR_OWN, None).children(separated(rows))
     }
 
     /// The plugins a harness has that the user's others could: one row with the action, and
@@ -523,6 +932,45 @@ impl HarnessesView {
             .into_any_element()
     }
 
+    /// The built-ins that get only Skills: those on this Mac first, the first few until Show N
+    /// more.
+    fn render_more(
+        &self,
+        read_model: &HarnessConfigurationReadModel,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let catalog = &self.catalog;
+        let skills_only = copy::skills_only_rows(catalog, read_model);
+        let hidden = if self.show_every_skills_only {
+            0
+        } else {
+            skills_only.len().saturating_sub(SKILLS_ONLY_SHOWN)
+        };
+        let shown = skills_only.len() - hidden;
+        let rows = skills_only
+            .into_iter()
+            .take(shown)
+            .map(|(harness, detected, enabled)| {
+                Self::render_skills_only_row(harness, detected, enabled, catalog, read_model, cx)
+                    .into_any_element()
+            })
+            .chain((hidden > 0).then(|| {
+                h_flex()
+                    .child(
+                        gpui_component::button::Button::new("harness-show-more")
+                            .link()
+                            .label(copy::show_more(hidden))
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.show_every_skills_only = true;
+                                cx.notify();
+                            })),
+                    )
+                    .into_any_element()
+            }))
+            .collect::<Vec<_>>();
+        Self::group("harness-settings-more", MORE_HARNESSES, None).children(separated(rows))
+    }
+
     fn render_harness_settings(&self, cx: &Context<Self>) -> gpui::AnyElement {
         if let StatusLoad::Failed { retryable } = self.status {
             return ErrorState::new(
@@ -560,44 +1008,41 @@ impl HarnessesView {
         let none_found = read_model.harnesses.iter().all(|state| !state.detected);
         let catalog = &self.catalog;
         let broken_links = self.library.read(cx).broken_link_folders(cx);
-        let rows = catalog
+        let full = catalog
             .ids()
-            .enumerate()
-            .flat_map(|(index, harness)| {
-                (index > 0)
-                    .then(|| Separator::horizontal().into_any_element())
-                    .into_iter()
-                    .chain([Self::render_harness_settings_row(
-                        harness,
-                        catalog,
-                        read_model,
-                        none_found,
-                        &broken_links,
-                        cx,
-                    )
-                    .into_any_element()])
+            .filter(|harness| harness.is_built_in() && !harness.is_skills_only())
+            .map(|harness| {
+                Self::render_harness_settings_row(
+                    harness,
+                    catalog,
+                    read_model,
+                    none_found,
+                    &broken_links,
+                    cx,
+                )
+                .into_any_element()
             })
             .collect::<Vec<_>>();
+        let none_found_note = none_found.then(|| {
+            div()
+                .id("harness-install-note")
+                .test_support()
+                .role(Role::Note)
+                .aria_label(NONE_FOUND_NOTE)
+                .font_weight(gpui::FontWeight::NORMAL)
+                .child(NONE_FOUND_NOTE)
+                .into_any_element()
+        });
         v_flex()
-            .gap_4()
+            .gap_6()
             .children(root_changes)
             .child(
-                settings_group("harness-settings-list")
-                    .accessibility_label("Harnesses")
-                    .when(none_found, |group| {
-                        group.title(
-                            div()
-                                .id("harness-install-note")
-                                .test_support()
-                                .role(Role::Note)
-                                .aria_label(NONE_FOUND_NOTE)
-                                .font_weight(gpui::FontWeight::NORMAL)
-                                .child(NONE_FOUND_NOTE),
-                        )
-                    })
-                    .children(rows),
+                Self::group("harness-settings-list", ON_THIS_MAC, none_found_note)
+                    .children(separated(full)),
             )
             .children(self.render_plugins(cx))
+            .child(self.render_more(read_model, cx))
+            .child(self.render_your_own(read_model, &broken_links, cx))
             .children(
                 catalog
                     .rejected
@@ -625,6 +1070,16 @@ impl HarnessesView {
             )
             .into_any_element()
     }
+}
+
+/// `rows` with a line between each two.
+fn separated(rows: Vec<AnyElement>) -> impl Iterator<Item = AnyElement> {
+    rows.into_iter().enumerate().flat_map(|(index, row)| {
+        (index > 0)
+            .then(|| Separator::horizontal().into_any_element())
+            .into_iter()
+            .chain([row])
+    })
 }
 
 impl gpui::Render for HarnessesView {
@@ -883,6 +1338,116 @@ mod tests {
         cx.update(|window, _| {
             let add = rendered_node(window, "add-plugins-to-harnesses");
             assert!(add.visible(), "{add:?}");
+        });
+    }
+
+    fn present(window: &Window, id: &str) -> bool {
+        gpui_base::test_support::find(window, &[], &SharedString::from(id.to_owned()).into())
+            .is_some()
+    }
+
+    /// Three groups: the six in full, the skills-only ones (those on this Mac first, waiting
+    /// for Turn on, the first three until Show 2 more), and the person's own with Add a harness.
+    #[gpui::test]
+    fn skills_only_harnesses_wait_for_turn_on_behind_show_more(cx: &mut TestAppContext) {
+        let handle = cx.update(|app| {
+            ApplicationSupervisor::install_for_test(app);
+            app.global::<ApplicationSupervisor>().handle()
+        });
+        cx.run_until_parked();
+        handle.set_harness_detector_for_test(move |_| HarnessConfigurationReadModel {
+            confirmed: true,
+            harnesses: [
+                (HarnessId::Codex, true, true),
+                (HarnessId::Gemini, true, false),
+                (HarnessId::Kiro, true, true),
+            ]
+            .map(|(harness, detected, enabled)| DeviceHarnessState {
+                harness,
+                detected,
+                enabled,
+                active: enabled,
+                folder: None,
+                folder_from_env: None,
+            })
+            .to_vec(),
+        });
+        let (_, page, cx) = mount(cx, Route::Settings, 0, |shell, cx| Page::new(&shell, cx));
+        assert!(cx.update(|_, app| handle.configure_harnesses(
+            app,
+            true,
+            [HarnessId::Codex, HarnessId::Kiro]
+        )));
+        settle(cx);
+        cx.update(|window, _| {
+            let turn_on = rendered_node(window, "turn-on-harness-gemini");
+            assert_eq!(turn_on.label(), Some("Turn on Gemini CLI"));
+            assert!(!present(window, "enable-harness-Gemini"), "no switch yet");
+            assert_eq!(
+                rendered_node(window, "enable-harness-Kiro").checked(),
+                Some(true),
+                "one turned on has its switch"
+            );
+            assert!(present(window, "settings-install-copilot"));
+            assert!(
+                !present(window, "settings-install-cline"),
+                "behind Show 2 more"
+            );
+            assert_eq!(
+                rendered_node(window, "harness-show-more").label(),
+                Some("Show 2 more")
+            );
+            assert_eq!(
+                rendered_node(window, "harness-add").label(),
+                Some("Add harness")
+            );
+        });
+        let harnesses = page.read_with(cx, |page, _| page.harnesses.clone());
+        harnesses.update(cx, |view, cx| {
+            view.show_every_skills_only = true;
+            cx.notify();
+        });
+        settle(cx);
+        cx.update(|window, _| {
+            assert!(present(window, "settings-install-cline"));
+            assert!(present(window, "settings-install-amp"));
+            assert!(!present(window, "harness-show-more"));
+        });
+    }
+
+    /// A harness the person added shows under Your own with ⋯, and Restart now while the
+    /// registry, read at launch, doesn't have it yet.
+    #[gpui::test]
+    fn a_harness_the_person_added_waits_for_a_restart(cx: &mut TestAppContext) {
+        let home = tempfile::tempdir().unwrap_or_else(|error| panic!("{error}"));
+        let specs = home.path().join("harnesses");
+        let draft = custom_harness::HarnessDraft {
+            name: "Hermes".to_owned(),
+            skills_folder: "~/.hermes/skills".to_owned(),
+            project_folder: String::new(),
+        };
+        custom_harness::save(&specs, home.path(), &draft, None, &[])
+            .unwrap_or_else(|error| panic!("{error}"));
+        cx.update(|app| {
+            desktop_app::host::Host {
+                harness_specs: Some(specs.clone()),
+                ..desktop_app::host::Host::inert()
+            }
+            .install(app);
+            ApplicationSupervisor::install_for_test(app);
+        });
+        cx.run_until_parked();
+        let (_, _, cx) = mount(cx, Route::Settings, 0, |shell, cx| Page::new(&shell, cx));
+        settle(cx);
+        cx.update(|window, _| {
+            assert_eq!(
+                rendered_node(window, "harness-more-custom:hermes").label(),
+                Some("More actions for Hermes")
+            );
+            assert_eq!(
+                rendered_node(window, "harness-restart-custom:hermes").label(),
+                Some("Restart now")
+            );
         });
     }
 }

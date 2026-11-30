@@ -20,10 +20,11 @@ use crate::routes::resources::resource_inspector::ResourceInspectorView;
 use crate::routes::resources::resource_presenters::{
     InstallationFact, NOT_INSTALLED_ANYWHERE_LABEL, RESOURCE_CONTENT_HORIZONTAL_PADDING_PX,
     TakenFileChoice, delivery_exception, display_home, follow_banner, has_duplicate_leading_title,
-    installation_facts, override_file_lines, plugin_lines, render_resource_edit_status,
-    resource_detail_not_installed_anywhere, take_over_all_copies, taken_copy_holders,
-    taken_copy_lines, taken_copy_mutations, taken_copy_reasons, taken_copy_targets,
-    taken_copy_use_labels, taken_file_lines, taken_file_mutation,
+    installation_facts, off_fact, override_file_lines, plugin_lines, render_resource_edit_status,
+    resource_detail_not_installed_anywhere, take_over_all_copies, taken_copy_asks,
+    taken_copy_holders, taken_copy_lines, taken_copy_mutations, taken_copy_project,
+    taken_copy_reasons, taken_copy_targets, taken_copy_use_labels, taken_file_lines,
+    taken_file_mutation,
 };
 use crate::routes::resources::selection::Selection;
 use crate::routes::resources::version_history::VersionHistory;
@@ -69,9 +70,15 @@ pub(crate) enum ResourceDetailEvent {
     SetUpHarnesses,
     /// The Versions fact.
     ShowVersionHistory,
-    /// The delivery exception's View change: the version history on the version before the
-    /// change, which shows what using it would undo.
+    /// The delivery exception's View change: the version history on the current version,
+    /// which shows what the change did.
     ViewChange,
+    /// See changes on the source line after an update applied: the version history on the
+    /// current version, showing what the update changed.
+    SeeAppliedChanges,
+    /// See changes on a waiting update (the source line's, or the follow banner's): the
+    /// version history with what the update would change.
+    SeeWaitingUpdate,
     /// The follow banner's Resume updates: the Resource takes its source's updates again.
     ResumeUpdates,
     /// The follow banner's Use update: take the source's version the Resource kept out.
@@ -137,6 +144,18 @@ pub(crate) enum ResourceDetailEvent {
     /// A taken copy another Resource holds: Open shows that Resource, by the line's position
     /// among the detail's taken copies.
     OpenTakenCopyHolder(usize),
+    /// An edited copy's Show in Finder, by the line's position among the detail's taken
+    /// copies.
+    ShowTakenCopy(usize),
+    /// An edited copy in an untrusted Project: Review project opens that Project's page, where
+    /// it is trusted, by the line's position among the detail's taken copies.
+    ReviewTakenCopyProject(usize),
+    /// A tag chip: open that tag's page, by the tag's position among the Resource's tags.
+    ShowTag(usize),
+    /// More actions → Turn off: no harness loads the Resource; it stays in the Library.
+    TurnOff,
+    /// More actions → Turn on, or the Off line's Turn on: harnesses load it again.
+    TurnOn,
 }
 
 pub(crate) struct ResourceDetailView {
@@ -203,12 +222,14 @@ impl DetailDerivations {
                     .zip(taken_copy_reasons(detail))
                     .zip(taken_copy_use_labels(detail))
                     .zip(taken_copy_holders(detail))
+                    .zip(taken_copy_asks(detail))
                     .map(
-                        |(((text, reason), use_copy), holder)| facts::TakenCopyLine {
+                        |((((text, reason), use_copy), holder), ask)| facts::TakenCopyLine {
                             text: text.into(),
                             reason: reason.map(SharedString::from),
                             use_copy: use_copy.map(SharedString::from),
                             held_by_other: holder.is_some(),
+                            ask,
                         },
                     )
                     .collect(),
@@ -408,6 +429,7 @@ impl ResourceDetailView {
                         .iter()
                         .any(|file| file.relative_path.starts_with("evals/"))
                 }),
+                off: None,
             },
         }
     }
@@ -445,6 +467,8 @@ impl ResourceDetailView {
         // Show files is offered only when there are files.
         header.actions.files_shown =
             (!derived.facts.is_empty()).then(|| self.inspector.read(cx).locations_expanded());
+        // An Instruction is never off, so it has no switch.
+        header.actions.off = (resource.kind != ResourceKind::Instruction).then_some(detail.off);
         let head_origin = route.head_origin();
         let source_line = self.source_line(resource, head_origin.as_ref(), cx);
         let lines = plugin_lines(&detail, route.plugin_copy_removal());
@@ -471,6 +495,7 @@ impl ResourceDetailView {
             follow_banner,
             check_banner,
             versions: route.versions_fact(),
+            tags: resource.tags.clone().into(),
             publications: self.publication_rows(&resource.id, cx),
             facts: derived.facts,
             source_line,
@@ -480,6 +505,10 @@ impl ResourceDetailView {
                 &resource.name,
             ),
             declined_permissions: !detail.declined_permissions.is_empty(),
+            off_line: off_fact(&detail).map(|line| facts::OffLine {
+                text: line.into(),
+                busy: mutation_pending,
+            }),
             excluded_targets: derived.excluded_targets,
             exception: delivery_exception(&detail, head_origin),
             plugin_lines: lines,
@@ -554,7 +583,8 @@ impl ResourceDetailView {
                     .map(|_| render_unsaved_row(compact, cx)),
             )
             .children(
-                resource_detail_not_installed_anywhere(&detail)
+                // An Off Resource is in no harness on purpose; its Off line says so.
+                (!detail.off && resource_detail_not_installed_anywhere(&detail))
                     .then(|| render_installed_nowhere(compact, mutation_pending, cx)),
             )
             .child(body);
@@ -566,7 +596,8 @@ impl ResourceDetailView {
     }
 
     /// The source line of `resource`: its source's, or "Updates stopped" for one still as a
-    /// source last delivered it but following none.
+    /// source last delivered it but following none. A line whose current version an update
+    /// applied offers See changes.
     fn source_line(
         &self,
         resource: &Resource,
@@ -576,7 +607,22 @@ impl ResourceDetailView {
         let sources = self.sources.read(cx);
         if let Some(status) = sources.for_resource(&resource.id) {
             let now_ms = chrono::Utc::now().timestamp_millis();
-            return Some(detail_source_line(status, sources, resource, now_ms));
+            let (from_source, first_version) = head_origin.map_or((false, true), |origin| {
+                (
+                    matches!(
+                        origin.0,
+                        domain::revision::RevisionOrigin::ReceivedFromUpstream { .. }
+                    ),
+                    origin.1,
+                )
+            });
+            return Some(
+                crate::routes::library::source_presenters::with_applied_update(
+                    detail_source_line(status, sources, resource, now_ms),
+                    from_source,
+                    first_version,
+                ),
+            );
         }
         match head_origin {
             Some((domain::revision::RevisionOrigin::ReceivedFromUpstream { source, .. }, ..))
@@ -984,10 +1030,19 @@ impl super::ResourceRoute {
             ResourceDetailEvent::SetUpHarnesses => {
                 cx.emit(super::ResourceRouteEvent::ManageHarnesses);
             }
-            // View change opens on the version before the change, as the history does by
-            // default: using it undoes the change.
-            ResourceDetailEvent::ShowVersionHistory | ResourceDetailEvent::ViewChange => {
+            ResourceDetailEvent::ShowVersionHistory => {
                 cx.emit(super::ResourceRouteEvent::ShowVersionHistory { select: None });
+            }
+            // View change and See changes after an update open on the current version: what it
+            // changed from the version before.
+            ResourceDetailEvent::ViewChange | ResourceDetailEvent::SeeAppliedChanges => {
+                let select = self
+                    .selected_detail()
+                    .map(|detail| detail.head_revision_id.clone());
+                cx.emit(super::ResourceRouteEvent::ShowVersionHistory { select });
+            }
+            ResourceDetailEvent::SeeWaitingUpdate => {
+                cx.emit(super::ResourceRouteEvent::ShowWaitingUpdate);
             }
             ResourceDetailEvent::ResumeUpdates => {
                 if let Some(detail) = self.selected_detail() {
@@ -1126,6 +1181,22 @@ impl super::ResourceRoute {
                 self.choose_for_taken_copy(index, choice, window, cx);
             }
             ResourceDetailEvent::TakeOverAllCopies => self.take_over_all_copies(window, cx),
+            ResourceDetailEvent::ShowTakenCopy(index) => {
+                if let Some(copy) = self
+                    .selected_detail()
+                    .and_then(|detail| detail.taken_copies.get(index))
+                {
+                    cx.reveal_path(std::path::Path::new(&copy.path));
+                }
+            }
+            ResourceDetailEvent::ReviewTakenCopyProject(index) => {
+                if let Some(project_id) = self
+                    .selected_detail()
+                    .and_then(|detail| taken_copy_project(detail, index))
+                {
+                    cx.emit(super::ResourceRouteEvent::ShowProject(project_id));
+                }
+            }
             ResourceDetailEvent::OpenTakenCopyHolder(index) => {
                 if let Some(holder) = self
                     .selected_detail()
@@ -1133,6 +1204,26 @@ impl super::ResourceRoute {
                     .flatten()
                 {
                     cx.emit(super::ResourceRouteEvent::OpenResource(holder));
+                }
+            }
+            ResourceDetailEvent::ShowTag(index) => {
+                if let Some(tag) = self
+                    .selected_detail()
+                    .and_then(|detail| detail.resource.tags.get(index).cloned())
+                {
+                    cx.emit(super::ResourceRouteEvent::ShowTag(tag));
+                }
+            }
+            ResourceDetailEvent::TurnOff | ResourceDetailEvent::TurnOn => {
+                if let Some(detail) = self.selected_detail() {
+                    let target = super::turn_off::TurnOffTarget {
+                        resource_id: detail.resource.id.clone(),
+                        name: detail.resource.name.clone(),
+                        kind: detail.resource.kind,
+                    };
+                    // The details show what changed: their Off line comes or goes.
+                    let turn_on = event == ResourceDetailEvent::TurnOn;
+                    self.turn_off_resources(vec![target], turn_on, false, window, cx);
                 }
             }
         }

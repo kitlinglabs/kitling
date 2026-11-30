@@ -19,8 +19,10 @@ test-support = [
     "gpui-verify/test-support",
 ]
 dev-fps = ["dep:gpui-fps", "dep:core-graphics"]
-# The scenario registry and mounting the `kitling-desktop verify` runner uses.
-verify = ["dep:gpui-verify", "gpui-verify/test-support", "desktop-app/verify"]
+# The scenario registry and mounting the `kitling-desktop verify` runner uses. It includes the
+# test hooks, so the runner and every test build share one compiled `desktop-features`
+# instead of rebuilding it per feature set after each edit.
+verify = ["test-support", "desktop-app/verify"]
 
 [dependencies]
 anyhow.workspace = true
@@ -54,15 +56,23 @@ png = "0.18"
 tray-icon = "0.24.2"
 
 [dev-dependencies]
+# Builds this crate's own tests with the features the runner and `kitling`'s tests use, so
+# `cargo nextest run -p desktop-features` reuses their build instead of making another. The
+# `gpui_platform`, `storage`, and `tracing-subscriber` features below match `kitling`'s for the
+# same reason: features its dependencies switch on would otherwise give `desktop-features`
+# different inputs.
+desktop-features = { workspace = true, features = ["verify"] }
 desktop-app = { workspace = true, features = ["test-support"] }
 desktop-ui = { workspace = true, features = ["test-support"] }
 gpui = { workspace = true, features = ["test-support"] }
+gpui_platform = { workspace = true, features = ["font-kit", "runtime_shaders"] }
 gpui-component = { workspace = true, features = ["test-support"] }
 gpui-verify = { workspace = true, features = ["test-support"] }
 library-backend.workspace = true
 notify = "8"
-storage.workspace = true
+storage = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true
+tracing-subscriber = { workspace = true, features = ["env-filter", "fmt", "json"] }
 zip.workspace = true
 
 [lints]

@@ -28,8 +28,12 @@ impl HarnessConfigurationSnapshot {
     }
 }
 
+/// Whether `harness` is enabled, given whether it was detected.
+///
 /// Built-in Harnesses follow the confirmed enable selection (every detected one before
-/// confirmation); a custom Harness is enabled by its spec file, so whenever it is detected.
+/// confirmation); a skills-only built-in is on only once turned on, confirmed or not, so one
+/// detected later never starts getting Skills by itself; a custom Harness is enabled by its spec
+/// file, so whenever it is detected.
 #[must_use]
 pub const fn enabled_for_detection(
     harness: HarnessId,
@@ -37,7 +41,7 @@ pub const fn enabled_for_detection(
     confirmed: bool,
     explicitly_enabled: bool,
 ) -> bool {
-    if harness.is_built_in() && confirmed {
+    if harness.is_skills_only() || (harness.is_built_in() && confirmed) {
         explicitly_enabled
     } else {
         detected
@@ -128,15 +132,16 @@ pub struct HarnessConfigurationReadModel {
     pub harnesses: Vec<DeviceHarnessState>,
 }
 
+/// The stored encoding of the enabled built-ins: bit `i` is `HarnessId::BUILT_IN[i]`.
 #[must_use]
-pub fn harnesses_to_mask(harnesses: impl IntoIterator<Item = HarnessId>) -> u8 {
+pub fn harnesses_to_mask(harnesses: impl IntoIterator<Item = HarnessId>) -> u16 {
     harnesses.into_iter().fold(0, |mask, harness| {
         harness_index(harness).map_or(mask, |index| mask | (1 << index))
     })
 }
 
 #[must_use]
-pub fn harnesses_from_mask(mask: u8) -> Vec<HarnessId> {
+pub fn harnesses_from_mask(mask: u16) -> Vec<HarnessId> {
     HarnessId::BUILT_IN
         .into_iter()
         .enumerate()

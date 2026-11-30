@@ -1,14 +1,20 @@
 //! A copy Kitling delivered or adopted that someone edited in its harness. An edit to a copy
-//! that held the head is adopted as the new head on the next observation and reaches every
-//! other Target; any other edit is listed as the user's own copy, for them to choose Use the
-//! copy's version, Use Kitling's version, or Keep theirs.
+//! Kitling delivered is taken in once it has been quiet for the quiet period, as the version
+//! "Edited in <harness>", and reaches every other Target; the cases that ask list the copy as
+//! the user's own with the question. An edit to a tracked copy that held the head is adopted on
+//! the next observation; any other edit is listed as the user's own copy, for them to choose
+//! Use the copy's version, Use Kitling's version, or Keep theirs.
 
 use super::*;
+use crate::edit_flow::{EDIT_QUIET_PERIOD, EditFlow};
 use domain::installation::{InstallationReceipt, InstallationStatus};
 use domain::revision::RevisionOrigin;
-use engine::read_models::{LibraryStatusReadModel, ResourceDetail, TakenCopyReason};
+use engine::read_models::{LibraryStatusReadModel, ResourceDetail, SettlingEdits, TakenCopyReason};
 use std::error::Error;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::Duration;
 use storage::test_support::revision_origins;
 
 const LIBRARY_SKILL: &str =
@@ -20,40 +26,76 @@ const USER_SKILL: &str =
 
 /// A Library `code-review` Skill, created in Kitling (which the model may run, so every harness
 /// receives its files verbatim) or adopted from a person's copy ([`Self::adopted`]), delivered
-/// automatically to every harness the home has.
+/// automatically to every harness the home has. Its clock only moves when a test says so.
 struct Delivered {
     library: tempfile::TempDir,
     home: tempfile::TempDir,
     coordinator: LibraryCoordinator<SqliteLibraryBackend>,
+    /// Seconds on the edit flow's clock.
+    clock: Arc<AtomicU64>,
+    /// Whether agents may change the Library (Settings › Agent access).
+    agent_writes: Arc<AtomicBool>,
+}
+
+/// A backend over `library` for `home`, whose edit flow reads `clock` and `agent_writes`, and
+/// whose Trash is the home's `Trash` folder.
+fn backend(
+    library: &Path,
+    home: &Path,
+    clock: &Arc<AtomicU64>,
+    agent_writes: &Arc<AtomicBool>,
+) -> SqliteLibraryBackend {
+    let (clock, agent_writes) = (Arc::clone(clock), Arc::clone(agent_writes));
+    SqliteLibraryBackend::new(library, HarnessEnvironment::for_home(home))
+        .with_trash_folder(home.join("Trash"))
+        .with_edit_flow(
+            EditFlow::default()
+                .with_clock(move || Duration::from_secs(clock.load(Ordering::SeqCst)))
+                .with_agent_writes(move || agent_writes.load(Ordering::SeqCst)),
+        )
 }
 
 impl Delivered {
     fn new() -> Result<Self, Box<dyn Error>> {
+        Self::with_resource(|library| {
+            ResourceAuthoring::default().create_resource(
+                library,
+                CreateResourceInput {
+                    description: "Library review".to_owned(),
+                    invocation_policy: domain::resource::InvocationPolicy {
+                        allow_model_invocation: true,
+                        ..domain::resource::InvocationPolicy::default()
+                    },
+                    ..skill_input("code-review", LIBRARY_SKILL)
+                },
+            )?;
+            Ok(())
+        })
+    }
+
+    /// A Library made by `create`, delivered to every harness the home has.
+    fn with_resource(
+        create: impl FnOnce(&Path) -> Result<(), Box<dyn Error>>,
+    ) -> Result<Self, Box<dyn Error>> {
         let library = tempdir()?;
         let home = tempdir()?;
         for root in [".claude", ".codex", ".cursor", ".agents"] {
             fs::create_dir_all(home.path().join(root).join("skills"))?;
         }
-        ResourceAuthoring::default().create_resource(
-            library.path(),
-            CreateResourceInput {
-                description: "Library review".to_owned(),
-                invocation_policy: domain::resource::InvocationPolicy {
-                    allow_model_invocation: true,
-                    ..domain::resource::InvocationPolicy::default()
-                },
-                ..skill_input("code-review", LIBRARY_SKILL)
-            },
-        )?;
+        create(library.path())?;
+        let clock = Arc::new(AtomicU64::new(0));
+        let agent_writes = Arc::new(AtomicBool::new(true));
         let coordinator = LibraryCoordinator::new(
             LibraryId::from_u128(1),
-            SqliteLibraryBackend::new(library.path(), HarnessEnvironment::for_home(home.path())),
+            backend(library.path(), home.path(), &clock, &agent_writes),
             CoordinatorConfig::default(),
         );
         let fixture = Self {
             library,
             home,
             coordinator,
+            clock,
+            agent_writes,
         };
         fixture.observe()?;
         assert!(fixture.deliver()? > 1, "delivered to several harnesses");
@@ -77,15 +119,19 @@ impl Delivered {
         let copy = home.path().join(copy);
         fs::create_dir_all(&copy)?;
         fs::write(copy.join("SKILL.md"), content)?;
+        let clock = Arc::new(AtomicU64::new(0));
+        let agent_writes = Arc::new(AtomicBool::new(true));
         let coordinator = LibraryCoordinator::new(
             LibraryId::from_u128(1),
-            SqliteLibraryBackend::new(library.path(), HarnessEnvironment::for_home(home.path())),
+            backend(library.path(), home.path(), &clock, &agent_writes),
             CoordinatorConfig::default(),
         );
         let fixture = Self {
             library,
             home,
             coordinator,
+            clock,
+            agent_writes,
         };
         let CommandResult::SourceRefresh { result, .. } =
             fixture
@@ -113,15 +159,36 @@ impl Delivered {
 
     /// Observes every harness, as the desktop's full refresh does.
     fn observe(&self) -> Result<LibraryStatusReadModel, Box<dyn Error>> {
-        let CommandResult::SourceRefresh { read_model, .. } =
-            self.coordinator.execute(LibraryCommand::ObserveSources {
-                generation: self.coordinator.current_generation()?,
-                request: SourceRefreshRequest::full_scan(),
-            })?
+        Ok(self.observation()?.0)
+    }
+
+    /// Observes every harness; the status and the edits still settling.
+    fn observation(
+        &self,
+    ) -> Result<(LibraryStatusReadModel, Option<SettlingEdits>), Box<dyn Error>> {
+        let CommandResult::SourceRefresh {
+            read_model, result, ..
+        } = self.coordinator.execute(LibraryCommand::ObserveSources {
+            generation: self.coordinator.current_generation()?,
+            request: SourceRefreshRequest::full_scan(),
+        })?
         else {
             return Err("source observation did not complete".into());
         };
-        Ok(read_model)
+        Ok((read_model, result.settling_edits))
+    }
+
+    /// Moves the edit flow's clock on by `seconds`.
+    fn wait(&self, seconds: u64) {
+        self.clock.fetch_add(seconds, Ordering::SeqCst);
+    }
+
+    /// Observes, lets the quiet period pass with nothing changing, and observes again, as the
+    /// host's follow-up observation does.
+    fn observe_after_quiet(&self) -> Result<LibraryStatusReadModel, Box<dyn Error>> {
+        self.observe()?;
+        self.wait(EDIT_QUIET_PERIOD.as_secs());
+        self.observe()
     }
 
     /// Plans every Target automatic reconciliation would reach (eligible, and no copy there
@@ -231,10 +298,46 @@ impl Delivered {
     }
 
     fn copy_text(&self, harness: HarnessId) -> Result<String, Box<dyn Error>> {
-        let receipt = self.receipt(harness)?.ok_or("no receipt")?;
-        Ok(fs::read_to_string(
-            Path::new(&receipt.artifact_root).join("SKILL.md"),
-        )?)
+        Ok(fs::read_to_string(self.copy(harness)?.join("SKILL.md"))?)
+    }
+
+    /// The folder of `harness`'s user copy, as its receipt names it.
+    fn copy(&self, harness: HarnessId) -> Result<PathBuf, Box<dyn Error>> {
+        Ok(PathBuf::from(
+            self.receipt(harness)?.ok_or("no receipt")?.artifact_root,
+        ))
+    }
+
+    /// Writes `content` as `harness`'s copy of the skill, as a person would.
+    fn edit_copy(&self, harness: HarnessId, content: &str) -> Result<(), Box<dyn Error>> {
+        fs::write(self.copy(harness)?.join("SKILL.md"), content)?;
+        Ok(())
+    }
+
+    /// How many versions the Resource has.
+    fn version_count(&self) -> Result<usize, Box<dyn Error>> {
+        Ok(revision_origins(self.library.path(), self.resource()?.id.as_str())?.len())
+    }
+
+    fn status(&self, harness: HarnessId) -> Result<Option<InstallationStatus>, Box<dyn Error>> {
+        Ok(self.receipt(harness)?.map(|receipt| receipt.status))
+    }
+
+    /// The question `harness`'s copy asks, from the detail the Resource page reads.
+    fn question(&self, harness: HarnessId) -> Result<TakenCopyReason, Box<dyn Error>> {
+        let target = self
+            .receipt(harness)?
+            .ok_or("no receipt")?
+            .target_id
+            .to_string();
+        let detail = self.detail()?;
+        Ok(detail
+            .taken_copies
+            .iter()
+            .find(|copy| copy.target_ids.contains(&target))
+            .ok_or_else(|| format!("no taken copy there: {:?}", detail.taken_copies))?
+            .reason
+            .clone())
     }
 
     /// Saves `content` as the Library's next version, as the editor does.
@@ -254,34 +357,36 @@ impl Delivered {
     }
 
     /// The Library edited first, then Cursor's copy edited with the user's own text before
-    /// delivery reached it; observed, so the copy waits for the user.
+    /// delivery reached it; observed after the quiet period, so the copy waits for the user.
     fn both_edited() -> Result<Self, Box<dyn Error>> {
         let fixture = Self::new()?;
         fixture.edit_library(EDITED_SKILL)?;
         fs::write(fixture.cursor_copy().join("SKILL.md"), USER_SKILL)?;
-        fixture.observe()?;
+        fixture.observe_after_quiet()?;
         assert_eq!(
-            fixture
-                .receipt(HarnessId::Cursor)?
-                .map(|receipt| receipt.status),
+            fixture.status(HarnessId::Cursor)?,
             Some(InstallationStatus::Modified)
         );
         Ok(fixture)
     }
 
-    /// Asserts the edited Cursor copy is listed as the user's own and nothing was adopted.
-    fn assert_waits_for_the_user(&self, library_text: &str) -> Result<(), Box<dyn Error>> {
+    /// Asserts the edited Cursor copy is listed as the user's own with `reason`, and nothing
+    /// was adopted.
+    fn assert_waits_for_the_user(
+        &self,
+        library_text: &str,
+        reason: &TakenCopyReason,
+    ) -> Result<(), Box<dyn Error>> {
         assert_eq!(self.library_text()?, library_text, "nothing was adopted");
         assert_eq!(
-            self.receipt(HarnessId::Cursor)?
-                .map(|receipt| receipt.status),
+            self.status(HarnessId::Cursor)?,
             Some(InstallationStatus::Modified)
         );
         let detail = self.detail()?;
         let [copy] = detail.taken_copies.as_slice() else {
             return Err(format!("one taken copy: {:?}", detail.taken_copies).into());
         };
-        assert_eq!(copy.reason, TakenCopyReason::OwnEdits);
+        assert_eq!(copy.reason, *reason);
         assert!(
             same_path(Path::new(&copy.path), &self.cursor_copy()),
             "{copy:?}"
@@ -341,56 +446,268 @@ fn same_path(left: &Path, right: &Path) -> bool {
     left.canonicalize().ok() == right.canonicalize().ok()
 }
 
-/// An edit to a delivered copy that held the head verbatim becomes the head on the next
-/// observation, adopted from that copy; its receipt reads in sync, and automatic delivery takes
-/// the edit to every other harness, after which nothing needs attention.
+/// An edit to Kitling's copy waits for the quiet period, with nothing written and nothing
+/// waiting for the user; then it becomes the head, "Edited in Claude Code", the copy's receipt
+/// reads in sync, the Library's list says so, and automatic delivery takes the edit to every
+/// other harness, after which nothing needs attention.
 #[test]
-fn an_edit_to_a_copy_holding_the_head_is_adopted_and_delivered() -> Result<(), Box<dyn Error>> {
+fn an_edit_to_kitlings_copy_becomes_a_version_after_a_quiet_period_and_reaches_every_harness()
+-> Result<(), Box<dyn Error>> {
     let fixture = Delivered::new()?;
-    fs::write(fixture.cursor_copy().join("SKILL.md"), EDITED_SKILL)?;
-    fixture.observe()?;
+    fixture.edit_copy(HarnessId::ClaudeCode, EDITED_SKILL)?;
+    let (status, settling) = fixture.observation()?;
+    assert_eq!(fixture.library_text()?, LIBRARY_SKILL, "not taken in yet");
+    assert_eq!(
+        fixture.status(HarnessId::ClaudeCode)?,
+        Some(InstallationStatus::InSync),
+        "nothing waits for the user while it settles"
+    );
+    assert_eq!(status.attention_count, 0);
+    let settling = settling.ok_or("the edit settles")?;
+    assert_eq!(settling.due_in, EDIT_QUIET_PERIOD);
+    assert!(
+        settling.paths.iter().any(|path| same_path(
+            path,
+            &fixture.copy(HarnessId::ClaudeCode).unwrap_or_default()
+        )),
+        "{settling:?}"
+    );
+
+    fixture.wait(EDIT_QUIET_PERIOD.as_secs() - 1);
+    assert_eq!(
+        fixture.observation()?.1.map(|settling| settling.due_in),
+        Some(Duration::from_secs(1))
+    );
+    assert_eq!(fixture.library_text()?, LIBRARY_SKILL);
+    fixture.wait(1);
+    let (_, settling) = fixture.observation()?;
+    assert_eq!(settling, None);
 
     assert_eq!(fixture.library_text()?, EDITED_SKILL);
     let resource = fixture.resource()?;
     let origins = revision_origins(fixture.library.path(), resource.id.as_str())?;
-    assert_eq!(
-        origins.len(),
-        2,
-        "the old head stays in the history: {origins:?}"
+    assert_eq!(origins.len(), 2, "the old head stays: {origins:?}");
+    assert!(
+        matches!(
+            &origins[0],
+            Some(RevisionOrigin::EditedInHarness { harness: HarnessId::ClaudeCode, path })
+                if path.starts_with("~/.claude/") && path.ends_with("code-review")
+        ),
+        "{origins:?}"
     );
     assert_eq!(
-        origins[0],
-        Some(RevisionOrigin::AdoptedFromSource {
-            path: "~/.cursor/skills/code-review".to_owned()
-        })
-    );
-    assert_eq!(
-        fixture
-            .receipt(HarnessId::Cursor)?
-            .map(|receipt| receipt.status),
+        fixture.status(HarnessId::ClaudeCode)?,
         Some(InstallationStatus::InSync)
     );
-    assert!(
-        fixture
-            .receipts()?
-            .iter()
-            .all(|receipt| receipt.status != InstallationStatus::Modified)
-    );
     assert!(fixture.detail()?.taken_copies.is_empty());
+    let CommandResult::Page { page, .. } =
+        fixture
+            .coordinator
+            .execute(LibraryCommand::ReadResourcePage {
+                generation: fixture.coordinator.current_generation()?,
+                request: ResourcePageRequest::new(0, 10, "", None),
+            })?
+    else {
+        return Err("resource page did not complete".into());
+    };
+    assert_eq!(
+        page.entries[0].edited_in.map(|edited| edited.harness),
+        Some(HarnessId::ClaudeCode)
+    );
+    assert_eq!(page.entries[0].waiting_edit, None);
 
     assert!(fixture.deliver()? > 0);
-    assert_eq!(fixture.copy_text(HarnessId::Codex)?, EDITED_SKILL);
-    assert_eq!(fixture.copy_text(HarnessId::Cursor)?, EDITED_SKILL);
+    for harness in [HarnessId::Codex, HarnessId::Cursor, HarnessId::ClaudeCode] {
+        assert_eq!(fixture.copy_text(harness)?, EDITED_SKILL, "{harness:?}");
+    }
     assert_eq!(fixture.observe()?.attention_count, 0);
     Ok(())
 }
 
-/// The Library moved on before the copy was edited: both sides changed, so the copy is listed
-/// as the user's own and nothing is adopted.
+/// Saves made within the quiet period of each other make one version: each change starts the
+/// period again, and only the last save is taken in.
 #[test]
-fn an_edit_to_an_outdated_copy_waits_for_the_user() -> Result<(), Box<dyn Error>> {
+fn a_burst_of_saves_makes_one_version() -> Result<(), Box<dyn Error>> {
+    let fixture = Delivered::new()?;
+    fixture.edit_copy(HarnessId::ClaudeCode, USER_SKILL)?;
+    fixture.observe()?;
+    fixture.wait(20);
+    fixture.edit_copy(HarnessId::ClaudeCode, EDITED_SKILL)?;
+    fixture.observe()?;
+    fixture.wait(20);
+    fixture.observe()?;
+    assert_eq!(
+        fixture.library_text()?,
+        LIBRARY_SKILL,
+        "40 s, but 20 s quiet"
+    );
+    fixture.wait(10);
+    fixture.observe()?;
+
+    assert_eq!(fixture.library_text()?, EDITED_SKILL);
+    assert_eq!(fixture.version_count()?, 2, "one version for the burst");
+    assert!(
+        !LibraryStore::open(fixture.library.path())?.revision_holds_file(
+            &fixture.resource()?.id,
+            &harnesses::fingerprint::sha256(USER_SKILL.as_bytes()),
+        )?,
+        "the first save is never a version"
+    );
+    Ok(())
+}
+
+/// Finder's `.DS_Store`, Python's `__pycache__/` and line endings changed in a copy are no
+/// edit: nothing is taken in, nothing settles, and nothing waits for the user.
+#[test]
+fn leftovers_and_line_endings_are_no_edit() -> Result<(), Box<dyn Error>> {
+    let fixture = Delivered::new()?;
+    let copy = fixture.copy(HarnessId::ClaudeCode)?;
+    fs::write(copy.join(".DS_Store"), b"\0\0\0\x01Bud1")?;
+    fs::create_dir_all(copy.join("scripts/__pycache__"))?;
+    fs::write(
+        copy.join("scripts/__pycache__/run.cpython-312.pyc"),
+        b"\x0d\x0d",
+    )?;
+    fixture.edit_copy(HarnessId::ClaudeCode, &LIBRARY_SKILL.replace('\n', "\r\n"))?;
+
+    let (status, settling) = fixture.observation()?;
+    assert_eq!(settling, None);
+    fixture.wait(EDIT_QUIET_PERIOD.as_secs());
+    fixture.observe()?;
+    assert_eq!(status.attention_count, 0);
+    assert_eq!(fixture.version_count()?, 1);
+    assert_eq!(
+        fixture.status(HarnessId::ClaudeCode)?,
+        Some(InstallationStatus::InSync)
+    );
+    assert!(fixture.detail()?.taken_copies.is_empty());
+    Ok(())
+}
+
+/// Permissions don't spread: a capability field an edit adds is taken in with the edit, but
+/// arrives not allowed, so delivery leaves it out until the user allows it.
+#[test]
+fn an_edit_adding_a_capability_field_arrives_not_allowed() -> Result<(), Box<dyn Error>> {
+    let fixture = Delivered::new()?;
+    let with_tools = "---\nname: code-review\ndescription: Library review\nallowed-tools: Bash\n---\n\n# Library review\n";
+    fixture.edit_copy(HarnessId::ClaudeCode, with_tools)?;
+    fixture.observe_after_quiet()?;
+
+    assert_eq!(fixture.library_text()?, with_tools);
+    let detail = fixture.detail()?;
+    assert_eq!(detail.awaiting_approval, 1, "the field waits for Allow");
+    fixture.deliver()?;
+    assert!(
+        !fixture
+            .copy_text(HarnessId::Codex)?
+            .contains("allowed-tools"),
+        "not delivered before it is allowed"
+    );
+    Ok(())
+}
+
+/// A script an edit adds is a file of the version like any other: scripts are delivered as they
+/// are (no file is approved to run), so it reaches every harness with its mode.
+#[cfg(unix)]
+#[test]
+fn an_edit_adding_a_script_is_taken_in_with_its_mode() -> Result<(), Box<dyn Error>> {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let fixture = Delivered::new()?;
+    let script = fixture
+        .copy(HarnessId::ClaudeCode)?
+        .join("scripts/review.sh");
+    fs::create_dir_all(script.parent().ok_or("no scripts folder")?)?;
+    fs::write(&script, "#!/bin/sh\necho review\n")?;
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755))?;
+    fixture.observe_after_quiet()?;
+
+    let resource = fixture.resource()?;
+    assert!(
+        resource
+            .files
+            .iter()
+            .any(|file| file.relative_path == "scripts/review.sh" && file.executable),
+        "{:?}",
+        resource.files
+    );
+    fixture.deliver()?;
+    let delivered = fixture.copy(HarnessId::Codex)?.join("scripts/review.sh");
+    assert_eq!(fs::metadata(delivered)?.permissions().mode() & 0o111, 0o111);
+    Ok(())
+}
+
+const COMMAND: &str = "Review the pull request.\n";
+
+/// A Codex prompt holds only the command's body. An edit to it is merged: the edited body is
+/// taken, and the description the prompt can't hold is kept.
+#[test]
+fn an_edit_to_a_copy_that_holds_less_keeps_what_it_cannot_hold() -> Result<(), Box<dyn Error>> {
+    let fixture = Delivered::with_resource(|library| {
+        ResourceAuthoring::default().create_resource(
+            library,
+            CreateResourceInput {
+                kind: ResourceKind::Command,
+                description: "Review a pull request".to_owned(),
+                ..skill_input("review-pr", COMMAND)
+            },
+        )?;
+        Ok(())
+    })?;
+    let prompt = fixture.home.path().join(".codex/prompts/review-pr.md");
+    let library = fixture.resource()?.entrypoint_content.clone();
+    let delivered = fs::read_to_string(&prompt)?;
+    assert!(
+        !delivered.contains("description"),
+        "library: {library:?}, codex: {delivered:?}"
+    );
+    fs::write(&prompt, "Review the pull request, then test it.\n")?;
+    fixture.observe_after_quiet()?;
+
+    let resource = fixture.resource()?;
+    assert_eq!(resource.description, "Review a pull request");
+    assert_eq!(
+        resource.entrypoint_content,
+        library.replace(
+            "Review the pull request.",
+            "Review the pull request, then test it."
+        )
+    );
+    assert!(matches!(
+        &revision_origins(fixture.library.path(), resource.id.as_str())?[0],
+        Some(RevisionOrigin::EditedInHarness {
+            harness: HarnessId::Codex,
+            ..
+        })
+    ));
+    assert!(fixture.detail()?.taken_copies.is_empty());
+    Ok(())
+}
+
+/// The Library moved on before the copy was edited, and both changed SKILL.md: the copy asks,
+/// naming the file, and nothing is taken in or written over.
+#[test]
+fn an_edit_and_a_newer_version_changing_one_file_ask() -> Result<(), Box<dyn Error>> {
     let fixture = Delivered::both_edited()?;
-    fixture.assert_waits_for_the_user(EDITED_SKILL)?;
+    fixture.assert_waits_for_the_user(
+        EDITED_SKILL,
+        &TakenCopyReason::ChangedOnBothSides {
+            files: vec!["SKILL.md".to_owned()],
+            update: None,
+        },
+    )?;
+    let CommandResult::Page { page, .. } =
+        fixture
+            .coordinator
+            .execute(LibraryCommand::ReadResourcePage {
+                generation: fixture.coordinator.current_generation()?,
+                request: ResourcePageRequest::new(0, 10, "", None).with_needs_attention(true),
+            })?
+    else {
+        return Err("resource page did not complete".into());
+    };
+    assert_eq!(page.entries.len(), 1, "Needs attention lists it");
+    assert_eq!(page.entries[0].waiting_edit, Some(HarnessId::Cursor));
     fixture.deliver()?;
     assert_eq!(
         fixture.copy_text(HarnessId::Cursor)?,
@@ -401,33 +718,295 @@ fn an_edit_to_an_outdated_copy_waits_for_the_user() -> Result<(), Box<dyn Error>
     Ok(())
 }
 
-/// An edit adding an executable script raises a permission question, so it is never adopted
-/// on its own.
-#[cfg(unix)]
+/// A Skill only the person runs: Cursor's copy holds its invocation key, so it is never the
+/// Library's file byte for byte. An edit to that older copy, while the Library has a newer
+/// version changing SKILL.md, is still read against the version delivered there and asks as
+/// both changed, not as the person's own copy.
 #[test]
-fn an_edit_adding_an_executable_script_waits_for_the_user() -> Result<(), Box<dyn Error>> {
-    use std::os::unix::fs::PermissionsExt as _;
-
-    let fixture = Delivered::new()?;
-    let script = fixture.cursor_copy().join("scripts/review.sh");
-    fs::create_dir_all(script.parent().ok_or("no scripts folder")?)?;
-    fs::write(&script, "#!/bin/sh\necho review\n")?;
-    fs::set_permissions(&script, fs::Permissions::from_mode(0o755))?;
-    fixture.observe()?;
-    fixture.assert_waits_for_the_user(LIBRARY_SKILL)
-}
-
-/// An edit adding a capability field (`allowed-tools`) raises a permission question, so it is
-/// never adopted on its own.
-#[test]
-fn an_edit_adding_a_capability_field_waits_for_the_user() -> Result<(), Box<dyn Error>> {
-    let fixture = Delivered::new()?;
+fn an_edit_to_an_older_render_with_invocation_keys_asks_as_both_changed()
+-> Result<(), Box<dyn Error>> {
+    let fixture = Delivered::with_resource(|library| {
+        ResourceAuthoring::default().create_resource(
+            library,
+            CreateResourceInput {
+                description: "Library review".to_owned(),
+                ..skill_input("code-review", LIBRARY_SKILL)
+            },
+        )?;
+        Ok(())
+    })?;
+    let delivered = fixture.copy_text(HarnessId::Cursor)?;
+    assert_ne!(delivered, LIBRARY_SKILL, "Cursor's render adds its key");
+    fixture.edit_library(EDITED_SKILL)?;
     fs::write(
         fixture.cursor_copy().join("SKILL.md"),
-        "---\nname: code-review\ndescription: Library review\nallowed-tools: Bash\n---\n\n# Library review\n",
+        delivered.replace("# Library review", "# My own review"),
     )?;
+    fixture.observe_after_quiet()?;
+    fixture.assert_waits_for_the_user(
+        EDITED_SKILL,
+        &TakenCopyReason::ChangedOnBothSides {
+            files: vec!["SKILL.md".to_owned()],
+            update: None,
+        },
+    )
+}
+
+/// The Library changed SKILL.md and the copy added a file: the two merge file by file, and
+/// nothing asks.
+#[test]
+fn an_edit_and_a_newer_version_changing_different_files_merge() -> Result<(), Box<dyn Error>> {
+    let fixture = Delivered::new()?;
+    fixture.edit_library(EDITED_SKILL)?;
+    fs::write(fixture.cursor_copy().join("notes.md"), "# Notes\n")?;
+    fixture.observe_after_quiet()?;
+
+    assert_eq!(fixture.library_text()?, EDITED_SKILL);
+    let resource = fixture.resource()?;
+    assert!(
+        resource
+            .files
+            .iter()
+            .any(|file| file.relative_path == "notes.md"),
+        "{:?}",
+        resource.files
+    );
+    assert!(fixture.detail()?.taken_copies.is_empty());
+    fixture.deliver()?;
+    assert_eq!(fixture.copy_text(HarnessId::Cursor)?, EDITED_SKILL);
+    assert!(fixture.copy(HarnessId::Codex)?.join("notes.md").is_file());
+    Ok(())
+}
+
+/// Two harnesses' copies edited differently ask, each naming the other; keeping Claude Code's
+/// makes it the head and writes it over Cursor's, whose edit is kept as a version.
+#[test]
+fn copies_edited_differently_ask_and_keeping_one_writes_it_over_the_other()
+-> Result<(), Box<dyn Error>> {
+    let fixture = Delivered::new()?;
+    fixture.edit_copy(HarnessId::ClaudeCode, EDITED_SKILL)?;
+    fixture.edit_copy(HarnessId::Cursor, USER_SKILL)?;
+    fixture.observe_after_quiet()?;
+
+    assert_eq!(fixture.library_text()?, LIBRARY_SKILL, "nothing taken in");
+    assert_eq!(
+        fixture.question(HarnessId::ClaudeCode)?,
+        TakenCopyReason::EditedDifferently {
+            others: vec![HarnessId::Cursor]
+        }
+    );
+    assert_eq!(
+        fixture.question(HarnessId::Cursor)?,
+        TakenCopyReason::EditedDifferently {
+            others: vec![HarnessId::ClaudeCode]
+        }
+    );
+
+    let claude = fixture
+        .receipt(HarnessId::ClaudeCode)?
+        .ok_or("no receipt")?;
+    fixture.mutate(LibraryMutation::UseCopyVersion {
+        resource_id: fixture.resource()?.id.clone(),
+        target_ids: vec![claude.target_id.to_string()],
+    })?;
+    assert_eq!(fixture.library_text()?, EDITED_SKILL);
+    assert_eq!(fixture.copy_text(HarnessId::Cursor)?, EDITED_SKILL);
+    assert!(
+        LibraryStore::open(fixture.library.path())?.revision_holds_file(
+            &fixture.resource()?.id,
+            &harnesses::fingerprint::sha256(USER_SKILL.as_bytes()),
+        )?,
+        "Cursor's edit is kept as a version"
+    );
+    assert!(fixture.detail()?.taken_copies.is_empty());
+    Ok(())
+}
+
+const BROKEN_SKILL: &str = "---\nname: code-review\ndescription: [Library review\n";
+
+/// A copy edited so it can't be read (its frontmatter never closes) asks; Use Kitling's
+/// version moves it to the Trash and puts the Library's version back.
+#[test]
+fn an_unreadable_copy_asks_and_kitlings_version_moves_it_to_the_trash() -> Result<(), Box<dyn Error>>
+{
+    let fixture = Delivered::new()?;
+    fixture.edit_copy(HarnessId::ClaudeCode, BROKEN_SKILL)?;
+    fixture.observe_after_quiet()?;
+
+    assert_eq!(fixture.library_text()?, LIBRARY_SKILL);
+    assert_eq!(
+        fixture.question(HarnessId::ClaudeCode)?,
+        TakenCopyReason::Unreadable("its frontmatter isn't valid".to_owned())
+    );
+    let claude = fixture
+        .receipt(HarnessId::ClaudeCode)?
+        .ok_or("no receipt")?;
+    fixture.mutate(LibraryMutation::TakeOverCopies {
+        resource_id: fixture.resource()?.id.clone(),
+        target_ids: vec![claude.target_id.to_string()],
+    })?;
+    assert_eq!(fixture.copy_text(HarnessId::ClaudeCode)?, LIBRARY_SKILL);
+    let trashed = fixture.home.path().join("Trash/code-review/SKILL.md");
+    assert_eq!(fs::read_to_string(trashed)?, BROKEN_SKILL);
+    assert_eq!(fixture.version_count()?, 1, "nothing to keep as a version");
+    assert!(fixture.detail()?.taken_copies.is_empty());
+    Ok(())
+}
+
+/// Fixing an unreadable copy in place takes the fix in.
+#[test]
+fn fixing_an_unreadable_copy_takes_it_in() -> Result<(), Box<dyn Error>> {
+    let fixture = Delivered::new()?;
+    fixture.edit_copy(HarnessId::ClaudeCode, BROKEN_SKILL)?;
+    fixture.observe_after_quiet()?;
+    fixture.edit_copy(HarnessId::ClaudeCode, EDITED_SKILL)?;
+    fixture.observe_after_quiet()?;
+    assert_eq!(fixture.library_text()?, EDITED_SKILL);
+    assert!(fixture.detail()?.taken_copies.is_empty());
+    Ok(())
+}
+
+/// Kitling can't tell a person's edit from an agent's: with agent writes off an edit asks, and
+/// turning them on takes it in.
+#[test]
+fn with_agent_writes_off_an_edit_asks() -> Result<(), Box<dyn Error>> {
+    let fixture = Delivered::new()?;
+    fixture.agent_writes.store(false, Ordering::SeqCst);
+    fixture.edit_copy(HarnessId::ClaudeCode, EDITED_SKILL)?;
+    let status = fixture.observe_after_quiet()?;
+
+    assert_eq!(fixture.library_text()?, LIBRARY_SKILL);
+    assert_eq!(status.attention_count, 1);
+    assert_eq!(
+        fixture.question(HarnessId::ClaudeCode)?,
+        TakenCopyReason::AgentWritesOff
+    );
+    fixture.agent_writes.store(true, Ordering::SeqCst);
     fixture.observe()?;
-    fixture.assert_waits_for_the_user(LIBRARY_SKILL)
+    assert_eq!(fixture.library_text()?, EDITED_SKILL);
+    assert!(fixture.detail()?.taken_copies.is_empty());
+    Ok(())
+}
+
+/// Keep this edit with agent writes off takes the copy in as the version.
+#[test]
+fn keeping_an_edit_takes_it_in_with_agent_writes_off() -> Result<(), Box<dyn Error>> {
+    let fixture = Delivered::new()?;
+    fixture.agent_writes.store(false, Ordering::SeqCst);
+    fixture.edit_copy(HarnessId::ClaudeCode, EDITED_SKILL)?;
+    fixture.observe_after_quiet()?;
+    let claude = fixture
+        .receipt(HarnessId::ClaudeCode)?
+        .ok_or("no receipt")?;
+    fixture.mutate(LibraryMutation::UseCopyVersion {
+        resource_id: fixture.resource()?.id.clone(),
+        target_ids: vec![claude.target_id.to_string()],
+    })?;
+    assert_eq!(fixture.library_text()?, EDITED_SKILL);
+    assert!(fixture.detail()?.taken_copies.is_empty());
+    Ok(())
+}
+
+/// Kitling's copy in a Project this Mac doesn't trust: an edit there asks, naming the Project,
+/// and trusting the Project takes it in.
+#[test]
+fn an_edit_in_an_untrusted_project_asks_until_it_is_trusted() -> Result<(), Box<dyn Error>> {
+    let fixture = Delivered::new()?;
+    let project_root = fixture.home.path().join("comfy-app");
+    fs::create_dir_all(project_root.join(".claude/skills"))?;
+    let CommandResult::Mutation {
+        outcome: MutationOutcome::Project { project_id, .. },
+        ..
+    } = fixture.coordinator.execute(LibraryCommand::Mutate {
+        generation: fixture.coordinator.current_generation()?,
+        mutation: LibraryMutation::AddProject {
+            input: domain::inputs::AddProjectInput {
+                name: "comfy-app".into(),
+                path: project_root.display().to_string(),
+            },
+        },
+    })?
+    else {
+        return Err("project add did not complete".into());
+    };
+    // Installed into the Project on purpose, as Add to project does.
+    let resource = fixture.resource()?;
+    let target = fixture
+        .detail()?
+        .targets
+        .into_iter()
+        .find(|target| {
+            target.harness == HarnessId::ClaudeCode
+                && target.project_id.as_ref() == Some(&project_id)
+        })
+        .ok_or("no Claude Code Target in the Project")?;
+    let CommandResult::TargetInstallPlan { plan, .. } =
+        fixture
+            .coordinator
+            .execute(LibraryCommand::PrepareInstallPlan {
+                generation: fixture.coordinator.current_generation()?,
+                resource_id: resource.id.clone(),
+                target_id: target.id.to_string(),
+                expected_target_root: target
+                    .install_root(resource.kind)
+                    .to_string_lossy()
+                    .into_owned(),
+                precondition: current_precondition(&fixture.coordinator, &resource.id)?,
+                targets: None,
+            })?
+    else {
+        return Err("no install plan".into());
+    };
+    fixture.mutate(LibraryMutation::Install {
+        plan: Box::new(plan.into_plan()),
+    })?;
+    let project_copy = fixture
+        .receipts()?
+        .into_iter()
+        .find(|receipt| receipt.harness == HarnessId::ClaudeCode && receipt.scope == Scope::Project)
+        .ok_or("no copy in the Project")?;
+    fs::write(
+        Path::new(&project_copy.artifact_root).join("SKILL.md"),
+        EDITED_SKILL,
+    )?;
+    fixture.observe_after_quiet()?;
+
+    assert_eq!(fixture.library_text()?, LIBRARY_SKILL);
+    let detail = fixture.detail()?;
+    let copy = detail
+        .taken_copies
+        .iter()
+        .find(|copy| {
+            copy.target_ids
+                .contains(&project_copy.target_id.to_string())
+        })
+        .ok_or("the Project's copy is listed")?;
+    assert_eq!(
+        copy.reason,
+        TakenCopyReason::UntrustedProject {
+            project_id: project_id.clone(),
+            project: "comfy-app".to_owned(),
+        }
+    );
+
+    let CommandResult::ProjectTrust { summary, .. } =
+        fixture
+            .coordinator
+            .execute(LibraryCommand::ReadProjectTrust {
+                generation: fixture.coordinator.current_generation()?,
+                project_id: project_id.clone(),
+            })?
+    else {
+        return Err("trust summary did not complete".into());
+    };
+    fixture.mutate(LibraryMutation::TrustProject {
+        project_id,
+        resources: summary.resources,
+        scripts: summary.scripts,
+    })?;
+    fixture.observe()?;
+    assert_eq!(fixture.library_text()?, EDITED_SKILL);
+    Ok(())
 }
 
 /// Use the copy's version: the copy becomes the head, the previous head stays in the history,
@@ -451,7 +1030,8 @@ fn using_the_copys_version_makes_it_the_head() -> Result<(), Box<dyn Error>> {
     );
     assert_eq!(
         revision_origins(fixture.library.path(), resource_id.as_str())?[0],
-        Some(RevisionOrigin::AdoptedFromSource {
+        Some(RevisionOrigin::EditedInHarness {
+            harness: HarnessId::Cursor,
             path: "~/.cursor/skills/code-review".to_owned()
         })
     );
@@ -713,7 +1293,7 @@ fn a_tracked_and_a_delivered_copy_edited_differently_adopt_neither() -> Result<(
         fixture.home_copy(AGENTS_COPY).join("SKILL.md"),
         EDITED_SKILL,
     )?;
-    fixture.observe()?;
+    fixture.observe_after_quiet()?;
 
     assert_eq!(fixture.library_text()?, LIBRARY_SKILL, "nothing adopted");
     assert_eq!(

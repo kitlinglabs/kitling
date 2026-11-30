@@ -193,6 +193,7 @@ table.info tr:last-child td { border-bottom: 0; }
 .ib.on { background: var(--muted-bg); color: var(--fg); }
 .tagchip { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 999px; background: var(--muted-bg); font-size: 12px; }
 .tip { background: var(--popover); border: 1px solid var(--window-border); border-radius: 7px; padding: 2px 8px; font-size: 12px; box-shadow: var(--shadow); white-space: nowrap; }
+.st .row > .warn + span { flex: 1; min-width: 0; }
 
 /* choice tiles (RadioGroup) */
 .choices { display: flex; flex-direction: column; gap: 6px; }
@@ -271,7 +272,7 @@ table.info tr:last-child td { border-bottom: 0; }
 
 <div class="topbar"><div class="in">
   <div class="brand"><span class="fox" style="width:20px;height:20px"></span>Where things go</div>
-  <nav><a href="#where">Turn off</a><a href="#tags">Tags</a><a href="#changes">Changes</a><a href="#harnesses">Harnesses</a><a href="#help">Help</a><a href="#links">Add from a link</a><a href="#open">Open questions</a></nav>
+  <nav><a href="#where">Turn off</a><a href="#tags">Tags</a><a href="#changes">Changes</a><a href="#harnesses">Harnesses</a><a href="#help">Help</a><a href="#links">Short links</a><a href="#open">Decisions</a></nav>
   <div class="seg" role="radiogroup" aria-label="Appearance" id="themeSeg">
     <span data-t="auto" class="on" role="radio" tabindex="0">Auto</span><span data-t="light" role="radio" tabindex="-1">Light</span><span data-t="dark" role="radio" tabindex="-1">Dark</span>
   </div>
@@ -285,25 +286,25 @@ table.info tr:last-child td { border-bottom: 0; }
 </div>
 
 <div class="principles">
-  <div class="pr"><b>Everywhere stays the default</b><span>Every Resource already goes to every AI harness on its own. That stays unsaid; only an exception is shown, in words (DESIGN.md, Harness marks).</span></div>
-  <div class="pr"><b>Off is not delete</b><span>Turning something off keeps it, its versions and its evals in your Library. Usage stops offering Delete as the only way to cut idle cost.</span></div>
+  <div class="pr"><b>Everywhere, unsaid</b><span>Every Resource goes to every AI harness on its own, and Kitling doesn't restate it: no harness lists, marks or counts on a Resource. The one state it shows is Off.</span></div>
+  <div class="pr"><b>Off is not delete</b><span>Turning something off keeps it, its versions and its evals in your Library, and your other Macs follow. Usage stops offering Delete as the only way to cut idle cost.</span></div>
   <div class="pr"><b>Tags are labels</b><span>A tag never moves files on its own. Acting on a tag acts once, on what's tagged now.</span></div>
   <div class="pr"><b>See it before and after</b><span>What an update changed and what someone changed in a harness folder are both readable, and neither is overwritten silently.</span></div>
   <div class="pr"><b>Buttons, not links</b><span>In the details, an action is a button: an icon button when the icon says it all, a small labelled button when it's a decision. Nothing is underlined.</span></div>
 </div>
 
 <div class="flows">
-  <div class="flow"><span class="fl">Turn off</span><a class="chip" href="#l1"><i>L1</i>Turn off</a><span class="arrow">→</span><a class="chip" href="#l3"><i>L3</i>The list says so</a><span class="arrow">·</span><a class="chip alt" href="#l2"><i>L2</i>Choose AI harnesses</a></div>
-  <div class="flow"><span class="fl">Tags</span><a class="chip" href="#l4"><i>L4</i>Tag several</a><span class="arrow">→</span><a class="chip" href="#l5"><i>L5</i>A tag's page</a></div>
-  <div class="flow"><span class="fl">Changes</span><a class="chip" href="#l6"><i>L6</i>What an update changed</a><span class="arrow">·</span><a class="chip" href="#l7"><i>L7</i>Changed in a harness</a></div>
-  <div class="flow"><span class="fl">Harnesses</span><a class="chip" href="#l8"><i>L8</i>Settings › Harnesses</a><span class="arrow">→</span><a class="chip" href="#l9"><i>L9</i>Add a harness</a></div>
-  <div class="flow"><span class="fl">Help</span><a class="chip" href="#l10"><i>L10</i>About and help</a><span class="arrow">→</span><a class="chip" href="#l11"><i>L11</i>Report a problem</a><span class="arrow">·</span><a class="chip alt" href="#l12"><i>L12</i>What's new</a></div>
-  <div class="flow"><span class="fl">Add from a link</span><a class="chip" href="#l13"><i>L13</i>More kinds of link</a></div>
+  <div class="flow"><span class="fl">Turn off</span><a class="chip" href="#l1"><i>L1</i>Turn off</a><span class="arrow">→</span><a class="chip" href="#l3"><i>L2</i>The list says Off</a></div>
+  <div class="flow"><span class="fl">Tags</span><a class="chip" href="#l4"><i>L3</i>Tag several</a><span class="arrow">→</span><a class="chip" href="#l5"><i>L4</i>A tag's page</a></div>
+  <div class="flow"><span class="fl">Changes</span><a class="chip" href="#l6"><i>L5</i>What an update changed</a><span class="arrow">·</span><a class="chip" href="#l7"><i>L6</i>Edited in a harness</a></div>
+  <div class="flow"><span class="fl">Harnesses</span><a class="chip" href="#l8"><i>L7</i>Settings › Harnesses</a><span class="arrow">→</span><a class="chip" href="#l9"><i>L8</i>Add a harness</a></div>
+  <div class="flow"><span class="fl">Help</span><a class="chip" href="#l10"><i>L9</i>About and help</a><span class="arrow">→</span><a class="chip" href="#l11"><i>L10</i>Report a problem</a><span class="arrow">·</span><a class="chip alt" href="#l12"><i>L11</i>What's new</a></div>
+  <div class="flow"><span class="fl">Short links</span><a class="chip" href="#l13"><i>L12</i>owner/repo@skill</a></div>
 </div>
 
 <!-- =============================================================== WHERE IT GOES -->
 <h2 class="sec" id="where">Turning a resource off</h2>
-<p class="sec-lede">Every Resource already reaches every AI harness on its own, and that doesn't change. What's missing is a way to stop without deleting: <b>Turn off</b> keeps a Resource in your Library and loads it nowhere. For the rare Resource that only works in some harnesses, <b>Choose AI harnesses</b> leaves the others out. Both live in the ⋯ menu, next to Delete.</p>
+<p class="sec-lede">Every Resource already reaches every AI harness on its own, and that doesn't change. What's missing is a way to stop without deleting: <b>Turn off</b>, in the ⋯ menu next to Delete, keeps a Skill, Agent or Command in your Library and loads it nowhere. Instructions can't be turned off. There is no per-harness choice and no list of where a Resource is.</p>
 
 <div class="frame" id="l1">
   <h3><span class="id">L1</span>Turn off</h3>
@@ -317,7 +318,7 @@ table.info tr:last-child td { border-bottom: 0; }
           <div class="facts">
             <span class="k">Source</span><span class="v">acme/skills · up to date</span>
             <span class="k">Versions</span><span class="v">3 versions · updated Nov 27<span class="ib" title="Version history"><span data-i="history" data-size="14"></span></span></span>
-            <span class="k">Tags</span><span class="v" style="gap:6px"><span class="tagchip">review</span><span class="tagchip">code</span><span class="pin" style="left:-22px;top:1px">3</span></span>
+            <span class="k">Tags</span><span class="v" style="gap:6px"><span class="tagchip">review</span><span class="tagchip">code</span><span class="pin" style="left:-22px;top:1px">2</span></span>
           </div>
           <div class="sect"><span class="h">When agents use this</span><span>Review a change for correctness, clarity, and missing tests.</span></div>
           <div class="sect"><span class="h">Instructions</span><span>Review the change in front of you as a careful senior engineer.</span>
@@ -333,7 +334,6 @@ table.info tr:last-child td { border-bottom: 0; }
           <div class="mi">Share</div>
           <div class="rule"></div>
           <div class="mi on" style="position:relative">Turn off<span class="pin" style="right:-20px;top:3px">1</span></div>
-          <div class="mi" style="position:relative">Choose AI harnesses<span class="pin" style="right:-20px;top:3px">2</span></div>
           <div class="rule"></div>
           <div class="mi">Delete</div>
         </div>
@@ -342,65 +342,20 @@ table.info tr:last-child td { border-bottom: 0; }
   </div>
   <div class="ann">
     <ol class="notes">
-      <li><span class="co">1</span><b>Turn off</b> sits just above Delete, the gentler choice beside the final one. It removes the copies Kitling wrote from every AI harness and keeps the Resource, its versions and its evals. It applies at once with no confirmation, because Turn on undoes it.</li>
-      <li><span class="co">2</span><b>Choose AI harnesses</b> is for the rare Resource that only works in some, such as a skill that needs Claude Code's subagents. It opens L2. Most people never need it.</li>
-      <li><span class="co">3</span>The details say nothing about where a Resource goes while it goes everywhere, as today. <b>Tags</b> move from the editor's optional field into the facts as chips; each opens its page (L5). Without tags the row is hidden. Versions keeps its text and gains a Version history icon button in place of today's underlined link.</li>
+      <li><span class="co">1</span><b>Turn off</b> sits just above Delete, the gentler choice beside the final one. It removes the copies Kitling wrote from every AI harness and keeps the Resource, its versions and its evals. It applies at once with no confirmation, because Turn on undoes it. Skills, Agents and Commands only: an Instruction's menu has no Turn off, because turning one off would empty a harness's global <code>CLAUDE.md</code> or <code>AGENTS.md</code>.</li>
+      <li><span class="co">2</span>The details say nothing about where a Resource goes, as today. <b>Tags</b> move from the editor's optional field into the facts as chips; each opens its page (L4). Without tags the row is hidden. Versions keeps its text and gains a Version history icon button in place of today's underlined link.</li>
     </ol>
     <div class="states-h">States</div>
     <div class="states">
-      <div class="st"><span class="lbl">After Turn off</span><div class="row"><span data-i="power" data-size="13"></span><span>Off · in your Library only</span><span class="btn xs">Turn on</span></div><span class="m">The first line of the facts. The menu item reads Turn on, and the list row reads “Off” (L3).</span></div>
-      <div class="st"><span class="lbl">Left out of a harness</span><div class="row"><span>Not sent to Cursor</span><span class="btn xs">Send</span></div><span class="m">Today's line and button, unchanged. Several read “Not sent to Cursor or Pi”.</span></div>
-      <div class="st"><span class="lbl">In Usage</span><span class="m">A row's ⋯ menu offers Turn off above Delete, so an unused Resource can stop costing tokens without being lost.</span></div>
-    </div>
-  </div>
-</div>
-
-<div class="frame" id="l2">
-  <h3><span class="id">L2</span>Choose AI harnesses</h3>
-  <div class="win">
-    <div class="side" data-side="library"></div>
-    <div class="main">
-      <div class="ll" data-list="l2"></div>
-      <div class="dt">
-        <div class="dth"><span class="ktile"><span data-i="skill"></span></span><span class="nm">Code Review</span><span>Edit</span><span data-i="dots"></span><span data-i="x"></span></div>
-        <div class="dtb" style="opacity:.55">
-          <div class="facts">
-            <span class="k">Source</span><span class="v">acme/skills · up to date</span>
-            <span class="k">Versions</span><span class="v">3 versions · updated Nov 27<span class="ib"><span data-i="history" data-size="14"></span></span></span>
-            <span class="k" style="grid-column:1/-1;color:var(--fg);display:flex;gap:10px;align-items:center">Not sent to Cursor<span class="btn xs">Send</span></span>
-          </div>
-        </div>
-        <div class="pop" style="right:40px;top:44px;width:280px" role="dialog" aria-label="Send Code Review to">
-          <div class="h">Send Code Review to</div>
-          <div style="display:flex;flex-direction:column;gap:8px;position:relative">
-            <span class="hopt"><span class="cb on"><span data-i="check" data-size="11"></span></span><span data-h="claude"></span>Claude Code</span>
-            <span class="hopt"><span class="cb on"><span data-i="check" data-size="11"></span></span><span data-h="codex"></span>Codex</span>
-            <span class="hopt" style="align-items:flex-start;position:relative"><span class="cb" style="margin-top:3px"></span><span data-h="cursor"></span><span>Cursor<span class="n">Still sees it in Codex's folder</span></span><span class="pin" style="right:0;top:2px">2</span></span>
-            <span class="hopt"><span class="cb on"><span data-i="check" data-size="11"></span></span><span data-h="opencode"></span>OpenCode</span>
-            <span class="hopt"><span class="cb on"><span data-i="check" data-size="11"></span></span><span data-h="deepseek"></span>DeepSeek</span>
-            <span class="hopt"><span class="cb on"><span data-i="check" data-size="11"></span></span><span data-h="pi"></span>Pi</span>
-            <span class="pin" style="left:-30px;top:0">1</span>
-          </div>
-        </div>
-      </div>
-    </div>
-  </div>
-  <div class="ann">
-    <ol class="notes">
-      <li><span class="co">1</span>A plain checklist, ticked for every harness that gets it. Each tick applies at once; Escape or a click outside closes it. A harness you turn on later still gets it, as today. Unticking every harness is the same as Turn off.</li>
-      <li><span class="co">2</span>Cursor, DeepSeek and Pi read Codex's <code>~/.agents/skills</code>. Unticking one of them while Codex is ticked says so, in the words Settings › Harnesses already uses, instead of pretending it's gone. To keep it from Cursor, untick Codex too.</li>
-      <li><span class="co">3</span>Afterwards the details show only the exception, with today's “Not sent to Cursor · Send” line. This stays on this Mac, like that line does today: never part of a version, an export or a package.</li>
-    </ol>
-    <div class="states-h">States</div>
-    <div class="states">
-      <div class="st"><span class="lbl">A copy was changed in a harness</span><span class="warn" style="display:flex;gap:6px;align-items:center"><span data-i="alert" data-size="13"></span>Claude Code's copy was changed, so Kitling leaves it there.</span><span class="m">Unticking Claude Code removes nothing until that is answered (L7).</span></div>
-      <div class="st"><span class="lbl">An Instruction</span><span class="m">Lists only the harnesses that take Instructions.</span></div>
+      <div class="st"><span class="lbl">After Turn off</span><div class="row"><span data-i="power" data-size="13"></span><span>Off · in your Library only</span><span class="btn xs">Turn on</span></div><span class="m">The first line of the facts. The menu item reads Turn on, and the list row reads “Off” (L2).</span></div>
+      <div class="st"><span class="lbl">Off, with your own copy still in a harness</span><div class="row"><span data-i="power" data-size="13"></span><span>Off · Claude Code still has your own copy</span><span class="btn xs">Turn on</span></div><span class="m">Off removes only copies Kitling wrote. A copy you wrote yourself, or one changed in the harness (L6), stays where it is.</span></div>
+      <div class="st"><span class="lbl">In Usage</span><span class="m">A row's ⋯ menu offers Turn off above Delete, so an unused Skill, Agent or Command can stop costing tokens without being lost. Instruction rows keep only Delete.</span></div>
     </div>
   </div>
 </div>
 
 <div class="frame" id="l3">
-  <h3><span class="id">L3</span>The list says so, and filters by it</h3>
+  <h3><span class="id">L2</span>The list says Off, and filters by it</h3>
   <div class="win">
     <div class="side" data-side="library-tags"></div>
     <div class="main">
@@ -409,9 +364,8 @@ table.info tr:last-child td { border-bottom: 0; }
   </div>
   <div class="ann">
     <ol class="notes">
-      <li><span class="co">1</span>A row states its exception before the description, as “Update waits: checking” does today. “Only in …” when fewer than half the active harnesses get it, “Not in …” otherwise, so the text stays short.</li>
-      <li><span class="co">2</span><b>Off</b> rows keep their place and their name; only the kind icon dims, and the word carries the meaning. Nothing is hidden by default.</li>
-      <li><span class="co">3</span>Filters gains <b>Tag</b> (with <b>Untagged</b>, for tidying up) and <b>Off</b>. Choosing one adds a chip beside Filters, as Harness does. Off rows also count for the Harness filter: “Harness is Cursor” leaves out what Cursor doesn't get.</li>
+      <li><span class="co">1</span>An <b>Off</b> row keeps its place and its name; only the kind icon dims, and “Off” before the description carries the meaning, as “Update waits: checking” does today. Nothing is hidden by default. Rows that go everywhere say nothing about harnesses.</li>
+      <li><span class="co">2</span>Filters gains <b>Tag</b> (with <b>Untagged</b>, for tidying up) and <b>Off</b>. Choosing one adds a chip beside Filters, as Harness does.</li>
     </ol>
     <div class="states-h">States</div>
     <div class="states">
@@ -443,7 +397,7 @@ table.info tr:last-child td { border-bottom: 0; }
 <p class="sec-lede">Skills Manager has tags and presets and spent eight months settling what a preset does. Kitling keeps one idea: a tag. Tag several at once, open a tag to see what it holds and costs, and turn it all off in one step.</p>
 
 <div class="frame" id="l4">
-  <h3><span class="id">L4</span>Tag several</h3>
+  <h3><span class="id">L3</span>Tag several</h3>
   <div class="win">
     <div class="side" data-side="library"></div>
     <div class="main">
@@ -464,17 +418,18 @@ table.info tr:last-child td { border-bottom: 0; }
     <ol class="notes">
       <li><span class="co">1</span>Selecting several, as built in Phase 5, gains <b>Tag</b> and <b>Turn off</b> beside Delete. The count stays in Delete's label, as it is today. When everything selected is already off, Turn off reads Turn on.</li>
       <li><span class="co">2</span>A tag some of them have shows a dash and “2 of 3”. Clicking it gives it to all three; clicking again takes it from all three. Each click applies at once.</li>
-      <li><span class="co">3</span>Tags are part of a Resource's content, so each tagged Resource gets a new version, which Version history can undo. Turn off stays on this Mac and makes no version.</li>
+      <li><span class="co">3</span>Tags are part of a Resource's content, so each tagged Resource gets a new version, which Version history can undo. Turn off makes no version; it syncs to your other Macs and travels in Export Library.</li>
     </ol>
     <div class="states-h">States</div>
     <div class="states">
       <div class="st"><span class="lbl">New tag</span><span class="m">Lowercase words and hyphens; “Code Review” becomes “code-review” as you type. An existing name ticks that tag instead of making a second.</span></div>
+      <div class="st"><span class="lbl">Selection includes an Instruction</span><div class="row"><span class="btn">Turn off 2</span></div><span class="m">Turn off counts and acts on the Skills, Agents and Commands only; the Instruction stays as it is. With only Instructions selected, Turn off isn't shown.</span></div>
     </div>
   </div>
 </div>
 
 <div class="frame" id="l5">
-  <h3><span class="id">L5</span>A tag's page</h3>
+  <h3><span class="id">L4</span>A tag's page</h3>
   <div class="win">
     <div class="side" data-side="tag"></div>
     <div class="main">
@@ -485,7 +440,7 @@ table.info tr:last-child td { border-bottom: 0; }
     <ol class="notes">
       <li><span class="co">1</span>Tags appear in the sidebar under Projects once one exists, by name, with counts. A tag's page is the Library filtered by that tag, with a header built like a Project's.</li>
       <li><span class="co">2</span>The tag's idle cost: its members' names and descriptions, in the harness where that is largest. This is where Usage's numbers become something you can act on.</li>
-      <li><span class="co">3</span><b>Turn off these 4</b> acts once, on what is tagged now: a Resource tagged later isn't turned off, and nothing follows the tag around. ⋯ has Rename tag and Remove tag (removes the tag from the 4, never deletes them).</li>
+      <li><span class="co">3</span><b>Turn off these 4</b> acts once, on what is tagged now: a Resource tagged later isn't turned off, and nothing follows the tag around. Tagged Instructions are left out of the count and stay on. ⋯ has Rename tag and Remove tag (removes the tag from the 4, never deletes them).</li>
     </ol>
     <div class="states-h">States</div>
     <div class="states">
@@ -498,10 +453,10 @@ table.info tr:last-child td { border-bottom: 0; }
 
 <!-- =============================================================== CHANGES -->
 <h2 class="sec" id="changes">Seeing what changed</h2>
-<p class="sec-lede">Updates apply on their own and the review pane stays removed. What's missing is a way to read what an update changed afterwards, and to see that someone edited a copy in a harness folder.</p>
+<p class="sec-lede">Updates apply on their own and the review pane stays removed. What's missing is a way to read what an update changed afterwards, and for an edit made in a harness folder to reach every other harness instead of being stranded there.</p>
 
 <div class="frame" id="l6">
-  <h3><span class="id">L6</span>What an update changed</h3>
+  <h3><span class="id">L5</span>What an update changed</h3>
   <div class="win tall">
     <div class="side" data-side="library"></div>
     <div class="main">
@@ -555,63 +510,62 @@ table.info tr:last-child td { border-bottom: 0; }
 </div>
 
 <div class="frame" id="l7">
-  <h3><span class="id">L7</span>Changed in a harness folder</h3>
+  <h3><span class="id">L6</span>Edited in a harness folder</h3>
   <div class="win">
     <div class="side" data-side="library"></div>
     <div class="main">
       <div class="ll" data-list="l7"></div>
       <div class="dt">
-        <div class="dth"><span class="ktile"><span data-i="skill"></span></span><span class="nm">Code Review</span><span>Edit</span><span data-i="dots"></span><span data-i="x"></span></div>
+        <div class="dth"><span data-i="arrowL"></span><span class="nm">Code Review</span><span data-i="x"></span></div>
         <div class="dtb">
-          <div class="facts">
-            <span class="k">Versions</span><span class="v">3 versions · updated Nov 27<span class="ib"><span data-i="history" data-size="14"></span></span></span>
-          </div>
-          <div class="card">
-            <div class="row"><span class="warn" data-i="alert" data-size="14"></span><span style="flex:1">Claude Code's copy was changed</span><span class="ib on" title="See changes"><span data-i="diff" data-size="14"></span></span><span class="ib" title="Show in Finder"><span data-i="folder" data-size="14"></span></span><span class="pin" style="right:-9px;top:-9px">1</span></div>
-            <div class="diff">
-              <div class="fh">SKILL.md</div>
-              <div class="dl"><span class="g"></span>3. Check that tests cover the new behaviour.</div>
-              <div class="dl add"><span class="g">+</span>4. In this team, flag any change without a ticket number.</div>
-              <div class="dl"><span class="g"></span>5. Point out naming that will confuse the next reader.</div>
+          <span class="m">Version history</span>
+          <div>
+            <div class="ver">
+              <div class="l" style="position:relative"><div class="t"><span>Edited in Claude Code</span><span class="d">Just now</span></div><span class="pill">Current</span><span class="pin" style="right:72px;top:2px">2</span></div>
+              <div class="files"><span class="f"><span data-i="file" data-size="13"></span>SKILL.md<span class="add-n">+1</span></span></div>
+              <div class="diff">
+                <div class="fh">SKILL.md</div>
+                <div class="dl"><span class="g"></span>3. Check that tests cover the new behaviour.</div>
+                <div class="dl add"><span class="g">+</span>4. In this team, flag any change without a ticket number.</div>
+                <div class="dl"><span class="g"></span>5. Point out naming that will confuse the next reader.</div>
+              </div>
             </div>
-            <div class="row" style="position:relative"><span class="btn xs"><span data-i="check" data-size="13"></span>Keep this edit</span><span class="btn xs"><span data-i="undo" data-size="13"></span>Use Kitling's version</span><span class="pin" style="right:-9px;top:2px">2</span></div>
+            <div class="ver"><div class="l" style="position:relative"><div class="t"><span>Update from acme/skills</span><span class="d">Today, 09:12</span></div><span class="btn sm">Go back to this</span><span class="pin" style="right:-9px;top:-6px">3</span></div></div>
+            <div class="ver"><div class="l"><div class="t"><span>Edited in Kitling</span><span class="d">Nov 20</span></div></div></div>
           </div>
-          <div class="sect"><span class="h">When agents use this</span><span>Review a change for correctness, clarity, and missing tests.</span></div>
         </div>
       </div>
     </div>
   </div>
   <div class="ann">
     <ol class="notes">
-      <li><span class="co">1</span>Kitling notices when a copy it wrote no longer matches its receipt (installation status “modified”), as soon as it observes the folder, instead of only when you try to delete it. Noticing changes nothing: delivery already leaves a changed copy alone. Two icon buttons sit on the line: <b>See changes</b> (pressed while the diff is open) and <b>Show in Finder</b>. As every <code>icon_button</code>, each one's tooltip is also its accessible name.</li>
-      <li><span class="co">2</span>The decision stays in words, as two small buttons: an icon can't tell “keep this edit” from “use Kitling's version”. <b>Keep this edit</b> saves the copy as a new version (“Edited in Claude Code”) and sends it everywhere else. <b>Use Kitling's version</b> moves the edited copy to the Trash and writes the Library's back.</li>
-      <li><span class="co">3</span>The row says “Changed in Claude Code” in the warning colour with its icon, and Filters › Needs attention includes it.</li>
-      <li><span class="co">4</span>This brings back what was retired on 2026-11-16 (source drift), as a question you answer instead of something adopted on its own. It needs your decision.</li>
+      <li><span class="co">1</span>An edit made to Kitling's copy in a harness folder is taken in on its own. Kitling waits for about 30 seconds of quiet, so a burst of saves makes one version, then sends it to every other AI harness. The row says so plainly, “Edited in Claude Code · just now”, with no warning colour, and nothing pops up.</li>
+      <li><span class="co">2</span>The edit is an ordinary version, named for where it was made, with what it changed (L5).</li>
+      <li><span class="co">3</span><b>Go back to this</b> on the version before is the undo, as for any version. Going back sends the earlier version everywhere, Claude Code included.</li>
+      <li><span class="co">4</span>Only copies Kitling wrote count, compared with the digest its receipt recorded. <code>.DS_Store</code>, <code>__pycache__</code> and line-ending-only changes are ignored. A script or tool permission the edit added arrives not allowed, as file approvals already work, so an edit can't spread permissions. A copy that holds less than the Library (Codex's prompt has no description) is merged: the edited parts are taken, and what the copy can't hold is kept.</li>
     </ol>
-    <div class="states-h">States</div>
+    <div class="states-h">When Kitling asks instead (row reads “Needs you” and Needs attention lists it)</div>
     <div class="states">
-      <div class="st"><span class="lbl">Tooltip on an icon button</span><div class="row"><span class="ib on"><span data-i="diff" data-size="14"></span></span><span class="tip">See changes</span><span class="ib"><span data-i="folder" data-size="14"></span></span><span class="tip">Show in Finder</span></div></div>
-      <div class="st"><span class="lbl">Changed in two harnesses, differently</span><span>Claude Code's and Cursor's copies were changed.</span><div class="row"><span class="btn xs">Keep Claude Code's</span><span class="btn xs">Keep Cursor's</span><span class="btn xs">Use Kitling's version</span></div></div>
-      <div class="st"><span class="lbl">An agent edited it in place</span><span class="m">Same line. The Kitling skill tells agents to save through <code>kitling mcp</code> instead, so this stays rare.</span></div>
+      <div class="st"><span class="lbl">Two harnesses edited it differently</span><div class="row"><span class="warn" data-i="alert" data-size="13"></span><span>Claude Code's and Cursor's copies were changed differently.</span></div><div class="row"><span class="ib" title="See changes"><span data-i="diff" data-size="14"></span></span><span class="btn xs">Keep Claude Code's</span><span class="btn xs">Keep Cursor's</span><span class="btn xs">Use Kitling's version</span></div></div>
+      <div class="st"><span class="lbl">An update changed the same file</span><div class="row"><span class="warn" data-i="alert" data-size="13"></span><span>Claude Code's copy and an update from acme/skills both changed SKILL.md.</span></div><div class="row"><span class="ib" title="See changes"><span data-i="diff" data-size="14"></span></span><span class="btn xs">Keep Claude Code's</span><span class="btn xs">Use update</span></div><span class="m">When they changed different files, Kitling merges them and asks nothing.</span></div>
+      <div class="st"><span class="lbl">The copy can't be read</span><div class="row"><span class="warn" data-i="alert" data-size="13"></span><span>Codex's copy was changed and can't be read: its frontmatter isn't valid.</span></div><div class="row"><span class="ib" title="Show in Finder"><span data-i="folder" data-size="14"></span></span><span class="btn xs">Use Kitling's version</span></div><span class="m">Fixing the file in place is taken in once it reads again.</span></div>
+      <div class="st"><span class="lbl">The copy is in an untrusted Project</span><div class="row"><span class="warn" data-i="alert" data-size="13"></span><span>comfy-app's copy was changed. Trust comfy-app to take it in.</span></div><div class="row"><span class="btn xs">Review project</span></div></div>
+      <div class="st"><span class="lbl">Agent writes are off</span><div class="row"><span class="warn" data-i="alert" data-size="13"></span><span>Claude Code's copy was changed. Agents can't change your Library, so Kitling asks first.</span></div><div class="row"><span class="ib" title="See changes"><span data-i="diff" data-size="14"></span></span><span class="btn xs">Keep this edit</span><span class="btn xs">Use Kitling's version</span></div><span class="m">Kitling can't tell a person's edit from an agent's, so with agent writes off nothing is taken in on its own.</span></div>
     </div>
   </div>
 </div>
 
-<!-- =============================================================== HARNESSES -->
-<h2 class="sec" id="harnesses">More AI harnesses</h2>
-<p class="sec-lede">Six built-ins get the full treatment. Many more apps read nothing but skill folders; those can come as skills-only harnesses, and anyone can add one without writing TOML.</p>
-
 <div class="frame" id="l8">
-  <h3><span class="id">L8</span>Settings › Harnesses</h3>
+  <h3><span class="id">L7</span>Settings › Harnesses</h3>
   <div class="win tall">
     <div class="side" data-side="settings-harnesses"></div>
     <div class="main"><div class="page" style="padding-top:32px"><div class="col">
       <div class="ptitle">Harnesses</div>
       <div class="grp"><div class="gt">On this Mac</div>
         <div class="gb">
-          <div class="r"><span data-h="claude" data-lg="1"></span><div class="t"><span>Claude Code</span><span class="d">Gets 11 resources</span></div><span class="sw on"></span></div>
-          <div class="r"><span data-h="codex" data-lg="1"></span><div class="t"><span>Codex</span><span class="d">Gets 10 resources</span></div><span class="sw on"></span></div>
-          <div class="r"><span data-h="cursor" data-lg="1"></span><div class="t"><span>Cursor</span><span class="d">Gets 9 resources</span></div><span class="sw on"></span></div>
+          <div class="r"><span data-h="claude" data-lg="1"></span><div class="t"><span>Claude Code</span></div><span class="sw on"></span></div>
+          <div class="r"><span data-h="codex" data-lg="1"></span><div class="t"><span>Codex</span></div><span class="sw on"></span></div>
+          <div class="r"><span data-h="cursor" data-lg="1"></span><div class="t"><span>Cursor</span></div><span class="sw on"></span></div>
         </div>
       </div>
       <div class="grp"><div class="gt">More AI harnesses · skills only</div>
@@ -632,7 +586,7 @@ table.info tr:last-child td { border-bottom: 0; }
     <ol class="notes">
       <li><span class="co">1</span>The long tail ships as built-in specs that bring only Skills: one TOML each, a skills folder, and nothing for agents, commands or instructions. The group title says “skills only” once, instead of a Fit line on every row.</li>
       <li><span class="co">2</span>A skills-only harness detected on the Mac waits for <b>Turn on</b>; it is never turned on silently. Each spec's folders are checked against the app itself, as the six built-ins are: wrong folders are Skills Manager's most-reported bug, and Codex's folder moved twice there.</li>
-      <li><span class="co">3</span><b>Add harness</b> opens L9. People who want more than skills still drop a spec in <code>~/Library/Application Support/Kitling/harnesses/</code>.</li>
+      <li><span class="co">3</span><b>Add harness</b> opens L8. People who want more than skills still drop a spec in <code>~/Library/Application Support/Kitling/harnesses/</code>.</li>
     </ol>
     <div class="states-h">States</div>
     <div class="states">
@@ -643,7 +597,7 @@ table.info tr:last-child td { border-bottom: 0; }
 </div>
 
 <div class="frame" id="l9">
-  <h3><span class="id">L9</span>Add a harness</h3>
+  <h3><span class="id">L8</span>Add a harness</h3>
   <div class="win">
     <div class="side" data-side="settings-harnesses"></div>
     <div class="main"><div class="page"><div class="col"><div class="ptitle">Harnesses</div><div class="skel" style="width:60%"></div></div></div>
@@ -682,7 +636,7 @@ table.info tr:last-child td { border-bottom: 0; }
 <p class="sec-lede">The Help icon in the sidebar already opens About. About gains what a person needs to tell us something broke, and to see what changed after an update. Nothing is sent by Kitling: you read it first and send it yourself.</p>
 
 <div class="frame" id="l10">
-  <h3><span class="id">L10</span>About and help</h3>
+  <h3><span class="id">L9</span>About and help</h3>
   <div class="win tall">
     <div class="side" data-side="settings-about"></div>
     <div class="main"><div class="page" style="padding-top:32px"><div class="col">
@@ -705,8 +659,8 @@ table.info tr:last-child td { border-bottom: 0; }
   </div>
   <div class="ann">
     <ol class="notes">
-      <li><span class="co">1</span><b>What's new</b> opens L12 for this version. The native Help menu gains What's New in Kitling and Report a Problem beside Check for Updates (Title Case there only).</li>
-      <li><span class="co">2</span><b>Report</b> opens L11.</li>
+      <li><span class="co">1</span><b>What's new</b> opens L11 for this version. The native Help menu gains What's New in Kitling and Report a Problem beside Check for Updates (Title Case there only).</li>
+      <li><span class="co">2</span><b>Report</b> opens L10.</li>
       <li><span class="co">3</span><b>Save logs</b> writes <code>Kitling-logs-2026-11-29.zip</code> to Downloads and shows it in Finder. Logs are local today (docs/observability.md); this changes nothing about what is logged, only how to hand it over.</li>
     </ol>
     <div class="states-h">States</div>
@@ -718,7 +672,7 @@ table.info tr:last-child td { border-bottom: 0; }
 </div>
 
 <div class="frame" id="l11">
-  <h3><span class="id">L11</span>Report a problem</h3>
+  <h3><span class="id">L10</span>Report a problem</h3>
   <div class="win">
     <div class="side" data-side="settings-about"></div>
     <div class="main"><div class="page"><div class="col"><div class="ptitle">About</div><div class="skel" style="width:70%"></div><div class="skel" style="width:50%"></div></div></div>
@@ -731,7 +685,8 @@ table.info tr:last-child td { border-bottom: 0; }
 Library schema 31 · 11 resources · 2 projects
 AI harnesses: Claude Code 2.1.330, Codex 0.98, Cursor 2.3
 Last error: Couldn't read Codex's folder (~/.codex)</div>
-          <span class="hopt"><span class="cb on"><span data-i="check" data-size="11"></span></span>Include the last 200 log lines<span class="lnk" style="margin-left:6px">Show</span></span>
+          <span class="hopt"><span class="cb on"><span data-i="check" data-size="11"></span></span>Include the last 200 log lines<span class="btn xs" style="margin-left:6px">Show</span></span>
+          <span class="m" style="font-size:12px;display:flex;gap:6px;align-items:center"><span data-i="info" data-size="13"></span>GitHub issues are public. Your skills' names and contents are never included.</span>
           <span class="pin" style="right:-30px;top:24px">2</span>
         </div>
         <div class="f"><span class="btn">Copy</span><span class="sp"></span><span class="btn">Cancel</span><span class="btn primary" style="position:relative">Open GitHub issue<span class="pin" style="right:-30px;top:4px">3</span></span></div>
@@ -742,7 +697,7 @@ Last error: Couldn't read Codex's folder (~/.codex)</div>
     <ol class="notes">
       <li><span class="co">1</span>One field, optional: an issue with no words still carries the diagnostics.</li>
       <li><span class="co">2</span>Everything that goes with it is on screen, with paths shortened to ~ and tokens removed. Resource names and contents never go; counts do.</li>
-      <li><span class="co">3</span>Opens a new issue in the browser with this filled in. When it's too long for a link, the text goes to the clipboard and the issue says “Paste here”. Copy is for people who'd rather email it.</li>
+      <li><span class="co">3</span>Opens a new issue on <code>kitling/releases</code> in the browser with this filled in. When it's too long for a link, the text goes to the clipboard and the issue says “Paste here”. Copy is the private way: paste it into an email instead.</li>
     </ol>
     <div class="states-h">States</div>
     <div class="states">
@@ -752,7 +707,7 @@ Last error: Couldn't read Codex's folder (~/.codex)</div>
 </div>
 
 <div class="frame" id="l12">
-  <h3><span class="id">L12</span>What's new</h3>
+  <h3><span class="id">L11</span>What's new</h3>
   <div class="win">
     <div class="side" data-side="library"></div>
     <div class="main">
@@ -779,19 +734,19 @@ Last error: Couldn't read Codex's folder (~/.codex)</div>
 </div>
 
 <!-- =============================================================== LINKS -->
-<h2 class="sec" id="links">Add from a link</h2>
-<p class="sec-lede">The links people paste from skills.sh and from websites that publish skills, read by the Add from Git sheet that exists today.</p>
+<h2 class="sec" id="links">Short links from skills.sh</h2>
+<p class="sec-lede">The short form people copy from skills.sh, read by the Add from Git sheet that exists today. Skills published on a company's own website wait for later.</p>
 
 <div class="frame" id="l13">
-  <h3><span class="id">L13</span>More kinds of link</h3>
+  <h3><span class="id">L12</span>owner/repo@skill</h3>
   <div class="win">
     <div class="side" data-side="library"></div>
     <div class="main">
       <div class="ll wide" data-list="plain"></div>
-      <div class="scrim"><div class="sheet" role="dialog" aria-label="Add from a link">
-        <div class="h" style="position:relative">Add from a link<span class="pin" style="left:120px;top:2px">2</span></div>
+      <div class="scrim"><div class="sheet" role="dialog" aria-label="Add from Git">
+        <div class="h" style="position:relative">Add from Git<span class="pin" style="left:104px;top:2px">2</span></div>
         <div class="input val mono" style="position:relative">acme/skills@code-review<span class="pin" style="right:-30px;top:4px">1</span></div>
-        <span class="m" style="font-size:12px;margin-top:-6px">A git repository, owner/repo, owner/repo@skill, or a website that publishes skills.</span>
+        <span class="m" style="font-size:12px;margin-top:-6px">A git repository, owner/repo, or owner/repo@skill.</span>
         <div class="card" style="background:var(--group)">
           <div class="row"><span data-i="skill" data-size="14"></span><b style="font-weight:600">code-review</b><span class="m">github.com/acme/skills · skills/code-review</span></div>
           <span class="m">Review a change for correctness, clarity, and missing tests.</span>
@@ -803,36 +758,37 @@ Last error: Couldn't read Codex's folder (~/.codex)</div>
   <div class="ann">
     <ol class="notes">
       <li><span class="co">1</span>One field takes every form. <code>owner/repo</code> and <code>owner/repo@skill</code> (skills.sh's form) become a GitHub URL and path, then go through the same URL rules and preview as a pasted URL. Adding is still one click and leaves scripts and permissions waiting on the Resource.</li>
-      <li><span class="co">2</span>The sheet's title becomes “Add from a link” because a website is not git; the toolbar item that opens it follows.</li>
+      <li><span class="co">2</span>The sheet keeps today's name, Add from Git: every form it takes is a git repository. Nothing about how sources are stored changes.</li>
     </ol>
     <div class="states-h">States</div>
     <div class="states">
-      <div class="st"><span class="lbl">A website</span><div class="row"><span class="mono">https://acme.dev</span></div><span>acme.dev publishes 3 skills.</span><span class="m">Read from <code>/.well-known/agent-skills/index.json</code> over HTTPS, each skill checked against the digest the index gives. Then the multi-skill preview, as for a repository.</span></div>
       <div class="st"><span class="lbl">Several skills match</span><span class="m">owner/repo with no @skill lists the repository's skills, as a pasted repository does today.</span></div>
-      <div class="st"><span class="lbl">Not a form Kitling reads</span><span class="err-t"><span data-i="alert" data-size="13"></span>Kitling can't add from this link. Paste a git repository, owner/repo, or a website.</span></div>
+      <div class="st"><span class="lbl">Not a form Kitling reads</span><span class="err-t"><span data-i="alert" data-size="13"></span>Kitling can't add from this link. Paste a git repository, owner/repo, or owner/repo@skill.</span></div>
     </div>
   </div>
 </div>
 
 <!-- =============================================================== OPEN -->
-<h2 class="sec" id="open">What it builds on, and open questions</h2>
+<h2 class="sec" id="open">What it builds on, and decisions</h2>
 <table class="info">
   <tr><th>Frame</th><th>Builds on</th><th>New</th></tr>
-  <tr><td>L1–L3 Turn off</td><td>Delivery exclusions (“Not sent to … · Send”), the spec's <code>user_readers</code>, the details ⋯ menu, the Harness filter</td><td>Exclusions on every user Target (Off), Turn off and Choose AI harnesses in the menu, the Off line and filter</td></tr>
-  <tr><td>L4–L5 Tags</td><td>Tags in each version, Phase 5 selection, the Project page header, Usage's listing tokens</td><td>Tag and Turn off in the selection bar, the Tag filter, Tags in the sidebar, tag pages</td></tr>
-  <tr><td>L6 What changed</td><td>Version history, pinned revision bytes, file approvals</td><td>A read-only diff between a version and the one before</td></tr>
-  <tr><td>L7 Changed in a harness</td><td>Receipts' digests, status “modified”, “has its own copy” actions, the Trash on delete</td><td>Noticing on observation, Keep this edit</td></tr>
-  <tr><td>L8–L9 Harnesses</td><td>Harness specs, <code>custom:</code> specs, Setup's adoption</td><td>Skills-only built-in specs, the Add a harness form</td></tr>
-  <tr><td>L10–L12 Help</td><td>About, local logs, the updater</td><td>Report a problem, Save logs, What's new, the crash line</td></tr>
-  <tr><td>L13 Links</td><td>Add from Git, URL rules, the multi-skill preview</td><td>owner/repo@skill, a website's skill index as a source</td></tr>
+  <tr><td>L1–L2 Turn off</td><td>Delivery eligibility (<code>automatic_target_is_eligible</code>), Remove copy's receipt-checked removal, the details ⋯ menu, Filters</td><td>A <code>resource_off</code> row per Resource (Skills, Agents, Commands), Turn off and Turn on, the Off line and filter</td></tr>
+  <tr><td>L3–L4 Tags</td><td>Tags in each version, Phase 5 selection, the Project page header, Usage's listing tokens</td><td>Tag and Turn off in the selection bar, the Tag filter, Tags in the sidebar, tag pages</td></tr>
+  <tr><td>L5 What changed</td><td>Version history, pinned revision bytes, file approvals</td><td>A read-only diff between a version and the one before</td></tr>
+  <tr><td>L6 Edited in a harness</td><td>Receipts' digests, status “modified”, <code>UseCopyVersion</code>, <code>domain::three_way</code>, the watcher's quiet window, file approvals</td><td>Taking an edit in on its own, the five cases that ask, “Edited in Claude Code” versions</td></tr>
+  <tr><td>L7–L8 Harnesses</td><td>Harness specs, <code>custom:</code> specs, Setup's adoption</td><td>Skills-only built-in specs, the Add a harness form</td></tr>
+  <tr><td>L9–L11 Help</td><td>About, local logs, the updater</td><td>Report a problem, Save logs, What's new, the crash line</td></tr>
+  <tr><td>L12 Links</td><td>Add from Git, URL rules, the multi-skill preview</td><td><code>owner/repo</code> and <code>owner/repo@skill</code> read as GitHub links</td></tr>
 </table>
-<ol class="qs" style="margin-top:20px">
-  <li><b>L7 reverses a decision.</b> Noticing harness edits was retired on 2026-11-16. This brings it back as a question, never an automatic adoption. Yes or no?</li>
-  <li><b>Should Off sync?</b> It stays on this Mac, like delivery exclusions. Skills Manager backs up per-agent choices. Once personal sync exists, should Off and left-out harnesses travel with the follow list?</li>
-  <li><b>Tags per Project.</b> “This tag only in comfy-app” needs project-scoped Targets for user Resources. Left out here; say if it should come next.</li>
-  <li><b>Where reports go.</b> The code repository is private. Issues on public <code>kitling/releases</code>, or an email address?</li>
-  <li><b>Website sources have no commit.</b> A Pin is <code>{ commit, upstream_digest }</code>. A website skill would be pinned by digest alone; the domain type needs that case.</li>
-  <li><b>Links in the shipped details.</b> Today the details use underlined links (“1 version · added Jan 1”, “Use Kitling's version · Keep theirs”, “Take over these copies”). These frames turn them into buttons too, so the panel has one style. That is a change to <code>resource_detail_facts.rs</code> beyond these features.</li>
+<h3 style="margin:24px 0 8px;font-size:14px">Decided</h3>
+<ol class="qs">
+  <li><b>Off syncs (2026-11-29).</b> Off is your intent, not a fact about one Mac's folders, so it syncs between your Macs and travels in Export Library. It is never part of a version. <code>resource_off</code> is classified portable when it lands, before the schema freeze. “Not sent to …” exclusions stay on one Mac, because they name that Mac's folders.</li>
+  <li><b>No Off for Instructions (2026-11-29).</b> Turning one off would empty a harness's global <code>CLAUDE.md</code> or <code>AGENTS.md</code>.</li>
+  <li><b>Buttons in the shipped details (2026-11-29).</b> The underlined links in today's details (“1 version · added Jan 1”, “Use Kitling's version · Keep theirs”, “Take over these copies”) become buttons, in a change of their own to <code>resource_detail_facts.rs</code> before the feature work, with its screenshot baselines re-recorded.</li>
+  <li><b>Edits in harness folders flow back (2026-11-29).</b> An edit to Kitling's copy in a harness folder becomes a version on its own and reaches every harness, undone with Go back to this. Kitling asks only when two edits collide, an update changed the same file, the copy can't be read, the Project is untrusted, or agent writes are off. This replaces the noticing that was retired on 2026-11-16 (source drift), which tracked every adopted folder; this tracks only copies Kitling wrote.</li>
+  <li><b>Reports go to GitHub issues (2026-11-29).</b> Report a problem opens a filled-in issue on public <code>kitling/releases</code>, with Issues turned on and a bug template that asks for the diagnostics block. The sheet says issues are public; Copy is the private fallback. No Kitling server receives reports.</li>
+  <li><b>Website skills postponed (2026-11-29).</b> Skills a company publishes at <code>/.well-known/agent-skills/index.json</code> wait: few sites publish them, and a source pinned without a commit needs a change to the Pin. Because content is already identified by digest, they can be added later without redoing anything. Only <code>owner/repo@skill</code> ships now.</li>
+  <li><b>Tags stay Library-wide (2026-11-29).</b> Tags work as drawn in L3 and L4: labels across the whole Library, with a filter, a page each, and Turn off for what's tagged. A tag that applies only in one Project (“only in comfy-app”) is not part of this plan.</li>
 </ol>
 </div>
 
@@ -944,12 +900,11 @@ Last error: Couldn't read Codex's folder (~/.codex)</div>
   };
   var LISTS = {
     l1: { tb: 'narrow', rows: [{ r: 'api' }, { r: 'code', cur: 1 }, { r: 'commit' }, { r: 'docs' }, { r: 'lint' }, { r: 'conv' }, { r: 'rel' }, { r: 'sec' }, { r: 'sql' }] },
-    l2: { tb: 'narrow', rows: [{ r: 'api' }, { r: 'code', cur: 1, ex: 'Not in Cursor' }, { r: 'commit' }, { r: 'docs' }, { r: 'lint' }, { r: 'conv' }, { r: 'rel' }, { r: 'sec' }, { r: 'sql' }] },
-    l3: { tb: 'wide', count: '11 resources', filtersPin: 3, rows: [{ r: 'api' }, { r: 'code', ex: 'Only in Claude Code, Codex and OpenCode', pin: [1, 'left:-9px;top:14px'] }, { r: 'commit' }, { r: 'docs', off: 1, ex: 'Off', pin: [2, 'left:-9px;top:14px'] }, { r: 'lint' }, { r: 'conv' }, { r: 'rel', ex: 'Not in Pi' }, { r: 'sec' }, { r: 'sql' }, { r: 'diff' }] },
+    l3: { tb: 'wide', count: '11 resources', filtersPin: 2, rows: [{ r: 'api' }, { r: 'code' }, { r: 'commit' }, { r: 'docs', off: 1, ex: 'Off', pin: [1, 'left:-9px;top:14px'] }, { r: 'lint' }, { r: 'conv' }, { r: 'rel' }, { r: 'sec' }, { r: 'sql' }, { r: 'diff' }] },
     l4: { tb: 'select', sel: 3, rows: [{ r: 'api', chk: 1 }, { r: 'code', chk: 1 }, { r: 'commit' }, { r: 'docs' }, { r: 'lint' }, { r: 'conv' }, { r: 'rel' }, { r: 'sec', chk: 1 }, { r: 'sql' }, { r: 'diff' }] },
     l5: { tb: 'wide', count: '4 resources', head: '<div class="ph"><div class="t"><span data-i="tag"></span>review<span class="sp"></span><span data-i="dots"></span></div><span class="m"><span style="position:relative">4 resources · about 520 tokens at the start of every session<span class="pin" style="right:-26px;top:1px">2</span></span></span><div class="c" style="position:relative"><span class="btn">Turn off these 4</span><span class="pin" style="left:128px;top:4px">3</span></div></div>', rows: [{ r: 'api' }, { r: 'code' }, { r: 'sec' }, { r: 'sql' }] },
     l6: { tb: 'narrow', rows: [{ r: 'api' }, { r: 'code', cur: 1, ex: 'Updated today' }, { r: 'commit' }, { r: 'docs' }, { r: 'lint' }, { r: 'conv' }, { r: 'rel' }, { r: 'sec' }, { r: 'sql' }, { r: 'diff' }, { r: 'test' }] },
-    l7: { tb: 'narrow', rows: [{ r: 'api' }, { r: 'code', cur: 1, ex: 'Changed in Claude Code', warn: 1, pin: [3, 'left:-9px;top:14px'] }, { r: 'commit' }, { r: 'docs' }, { r: 'lint' }, { r: 'conv' }, { r: 'rel' }, { r: 'sec' }, { r: 'sql' }] },
+    l7: { tb: 'narrow', rows: [{ r: 'api' }, { r: 'code', cur: 1, ex: 'Edited in Claude Code · just now', pin: [1, 'left:-9px;top:14px'] }, { r: 'commit' }, { r: 'docs' }, { r: 'lint' }, { r: 'conv' }, { r: 'rel' }, { r: 'sec' }, { r: 'sql' }] },
     plain: { tb: 'wide', count: '11 resources', rows: [{ r: 'api' }, { r: 'code' }, { r: 'commit' }, { r: 'docs' }, { r: 'lint' }, { r: 'conv' }, { r: 'rel' }, { r: 'sec' }, { r: 'sql' }] }
   };
   document.querySelectorAll('[data-list]').forEach(function (el) {

@@ -175,6 +175,12 @@ pub(crate) fn without_machine_paths(
                     path: paths.source_path(&path, Scope::User, None),
                 }
             }
+            RevisionOrigin::EditedInHarness { harness, path } if Path::new(&path).is_absolute() => {
+                RevisionOrigin::EditedInHarness {
+                    harness,
+                    path: paths.source_path(&path, Scope::User, None),
+                }
+            }
             RevisionOrigin::Restored { from_revision_id } => RevisionOrigin::Restored {
                 from_revision_id: renamed
                     .get(&from_revision_id)

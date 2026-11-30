@@ -172,8 +172,8 @@ pub enum Seed {
     TakenCopies,
     /// The fixture Library on a Mac with Cursor installed and chosen, where Kitling delivered
     /// Code Review to Cursor, the Library then moved on to a newer version, and the person
-    /// edited Cursor's copy before it was updated: both sides changed, so the edit waits on
-    /// Code Review's details with Use Cursor's version, Use Kitling's version, and Keep theirs.
+    /// edited Cursor's copy before it was updated: both changed SKILL.md, so the edit waits on
+    /// Code Review's details with Keep Cursor's and Use Kitling's version.
     EditedCopy,
     /// The fixture Library on a Mac with Claude Code installed and chosen, and a Skill also
     /// named Fix Lint, delivered into Kitling's plugin for Claude Code, where Claude Code would
@@ -188,9 +188,17 @@ pub enum Seed {
     /// Codex's own `impact` skill, all three the same bytes and adopted as one Skill: the
     /// one-time review "Copies Kitling made by mistake" shows once the Library opens.
     NumberedCopies,
-    /// The fixture Library on a Mac with every built-in AI harness installed and all chosen, so
-    /// the Library is delivered to each: the state the landing page's hero recording shows.
+    /// The fixture Library on a Mac with the six AI harnesses Kitling knows in full installed
+    /// and all chosen, so the Library is delivered to each: the state the landing page's hero
+    /// recording shows.
     EveryHarness,
+    /// The fixture Library on a Mac with Gemini CLI and GitHub Copilot installed, which get only
+    /// skills and wait for Turn on, and `~/.hermes/skills` holding four skills of an app
+    /// Kitling doesn't know (L7, L8).
+    MoreHarnesses,
+    /// [`Seed::MoreHarnesses`] where the person already added that app as Hermes in Settings ›
+    /// Harnesses › Add a harness (`harnesses/hermes.toml`).
+    CustomHarness,
     /// The fixture Library with Claude Code installed and chosen, and one plugin it installed
     /// (`release-tools` from the `acme` marketplace at `github.com/acme/plugins`, enabled). The
     /// sandbox has no git, so moving it into Kitling fails: a move that ends with a failure.
@@ -239,6 +247,77 @@ pub enum Seed {
     /// The fixture Library with marketplace clones in the sandbox's home, for Share and a
     /// Skill's Marketplace row (docs/marketplace-publishing-plan.md).
     Marketplace(MarketplaceSeed),
+    /// The fixture Library with Release notes installed from Kitling's catalog and an update
+    /// from it, applied or waiting as [`SourceUpdateSeed`] says (L5, What an update changed).
+    SourceUpdate(SourceUpdateSeed),
+    /// The fixture Library on a Mac where Kitling delivered a Skill to harness folders and the
+    /// person then edited a copy there, as [`HarnessEditSeed`] says (L6, Edited in a harness).
+    HarnessEdit(HarnessEditSeed),
+    /// The fixture Library with what Help reads (L9–L11), as [`HelpSeed`] says.
+    Help(HelpSeed),
+}
+
+/// What [`Seed::Help`] leaves for Help to read.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HelpSeed {
+    /// A few log lines in `~/Library/Logs/Kitling`, one a warning naming a folder under home
+    /// and a token: Report a problem and Save logs have something to show and save.
+    Logs,
+    /// [`HelpSeed::Logs`] where the session before this one didn't quit cleanly: the Library
+    /// offers to report it.
+    CrashedLastTime,
+    /// The What's new version seen is an earlier one: this launch is the first since an
+    /// update, so What's new shows.
+    UpdatedFromEarlier,
+}
+
+/// What [`Seed::HarnessEdit`]'s edit to a delivered copy left behind.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HarnessEditSeed {
+    /// Cursor's copy of Code Review was edited and taken in: the current version is "Edited
+    /// in Cursor".
+    TakenIn,
+    /// Cursor's and Pi's copies of Code Review were each changed, differently.
+    EditedDifferently,
+    /// Cursor's copy of Release notes was edited, then an update from its source changed the
+    /// same file.
+    UpdateChangedSameFile,
+    /// Cursor's copy of Code Review was changed into a file whose frontmatter isn't valid.
+    Unreadable,
+    /// Cursor's copy of Code Review was changed while agent writes are off.
+    AgentWritesOff,
+}
+
+impl HarnessEditSeed {
+    /// The harnesses the seed delivers to, chosen in the frame.
+    #[must_use]
+    pub const fn harnesses(self) -> &'static [domain::harness::HarnessId] {
+        match self {
+            Self::EditedDifferently => &[
+                domain::harness::HarnessId::Cursor,
+                domain::harness::HarnessId::Pi,
+            ],
+            _ => &[domain::harness::HarnessId::Cursor],
+        }
+    }
+}
+
+/// What [`Seed::SourceUpdate`]'s update brought to Release notes.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SourceUpdateSeed {
+    /// Applied: two lines added to SKILL.md, one rewritten, and its image's bytes changed.
+    Applied,
+    /// Applied: a new executable `scripts/check.sh`, and SKILL.md asking for a tool, whose
+    /// permission was declined, so it is not allowed yet.
+    Script,
+    /// Applied: 260 new lines in SKILL.md, more than the first 200 shown.
+    Long,
+    /// Not applied: the person paused Release notes' updates, so the update waits for Use
+    /// update.
+    Waiting,
 }
 
 /// What [`Seed::Marketplace`] sets up. Clones are git repositories in the sandbox's home,

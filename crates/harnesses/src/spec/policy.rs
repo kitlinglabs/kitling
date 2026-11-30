@@ -100,10 +100,10 @@ fn expand_fields<'a>(fields: &'a [FieldTemplate], resource: &Resource) -> Vec<Fi
         .collect()
 }
 
-const fn scope_path(paths: &ScopePaths, scope: Scope) -> &String {
+fn scope_path(paths: &ScopePaths, scope: Scope) -> &str {
     match scope {
         Scope::User => &paths.user,
-        Scope::Project => &paths.project,
+        Scope::Project => paths.project.as_deref().unwrap_or_default(),
     }
 }
 
@@ -413,15 +413,34 @@ impl HarnessSpec {
             .any(|directory| root.join(directory).is_dir())
     }
 
+    /// Where a Project Target installs each kind: the Project folder, for every supported kind
+    /// that declares a Project path (a skills-only harness with no Project folder of its own
+    /// gets none).
     #[must_use]
     pub(crate) fn project_install_roots(&self, root: &Path) -> ResourceInstallRoots {
         let root = root.to_string_lossy().into_owned();
-        let for_kind = |kind| self.supports_kind(kind).then(|| root.clone());
+        let declares =
+            |paths: Option<&ScopePaths>| paths.is_some_and(|paths| paths.project.is_some());
+        let for_kind =
+            |kind, declared: bool| (self.supports_kind(kind) && declared).then(|| root.clone());
         ResourceInstallRoots {
-            skill: for_kind(ResourceKind::Skill),
-            agent: for_kind(ResourceKind::Agent),
-            command: for_kind(ResourceKind::Command),
-            instruction: for_kind(ResourceKind::Instruction),
+            skill: for_kind(
+                ResourceKind::Skill,
+                declares(self.skill.as_ref().map(|skill| &skill.paths)),
+            ),
+            agent: for_kind(
+                ResourceKind::Agent,
+                declares(self.agent.as_ref().map(|agent| &agent.paths)),
+            ),
+            command: for_kind(ResourceKind::Command, true),
+            instruction: for_kind(
+                ResourceKind::Instruction,
+                declares(
+                    self.instruction
+                        .as_ref()
+                        .map(|instruction| &instruction.paths),
+                ),
+            ),
         }
     }
 
@@ -449,6 +468,34 @@ impl HarnessSpec {
             (Scope::User, Some(skill)) => skill.user_readers.clone(),
             _ => Vec::new(),
         }
+    }
+
+    /// Every user skills folder the harness reads or writes in `environment`, whether or not it
+    /// is on this Mac: each discovery root's skills folders and the folder each user Target
+    /// installs Skills into.
+    #[must_use]
+    pub(crate) fn user_skill_folders(&self, environment: &HarnessEnvironment) -> Vec<PathBuf> {
+        let mut folders = Vec::new();
+        if !self.supports_kind(ResourceKind::Skill) {
+            return folders;
+        }
+        for reference in &self.user.discover {
+            let Some(root) = self.root(environment, &reference.root) else {
+                continue;
+            };
+            let layout = self.user_layout(environment, root);
+            folders.push(layout.skill_root);
+            folders.extend(layout.additional_skill_roots);
+        }
+        for target in self.user_targets(environment) {
+            if let Some(root) = target.install_roots.skill {
+                let skill = Path::new(&root).join(self.skill_path(Scope::User, "{slug}"));
+                folders.extend(skill.parent().map(Path::to_path_buf));
+            }
+        }
+        folders.sort();
+        folders.dedup();
+        folders
     }
 
     #[must_use]

@@ -72,6 +72,17 @@ the floor for wall time.
   `Watching::Inert`.
 - **One integration-test binary per crate** (`tests/integration/main.rs` with modules). Each
   extra `tests/*.rs` file is another crate to compile and link.
+- **No debug info in workspace crates** (`[profile.dev]` in `Cargo.toml`). With it, macOS runs
+  `dsymutil` on every test-binary link: 60 s of a 100 s `desktop-features` test build. Without
+  it, an edit to one `desktop-features` file rebuilds that test binary in about 12 s.
+- **One build of `desktop-features` for every build that runs code.** Its `verify` feature
+  includes `test-support`; its own tests and `kitling`'s turn `verify` on; and its
+  dev-dependencies switch on the `gpui_platform`, `storage`, and `tracing-subscriber` features
+  `kitling` does, so no dependency differs either. An agent's filtered test run, the verify
+  runner, and the gate's tests then reuse one library and one test binary: one route edit across
+  those three builds went from 43.5 s to 8.9 s of `desktop-features` compiling (measured
+  2026-11-30). Only the gate's plain-build clippy still compiles it without features, to catch
+  test-only code leaking in. `cargo tree -e normal,dev -f '{p}|{f}'` shows a feature drift.
 - `.config/nextest.toml` flags a test as slow after 30 s and fails tests that leak child
   processes.
 

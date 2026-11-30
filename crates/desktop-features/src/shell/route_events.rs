@@ -30,6 +30,7 @@ impl KitlingDesktop {
             PrimarySidebarEvent::ShowProject(project_id) => {
                 self.show_project(project_id.clone(), window, cx);
             }
+            PrimarySidebarEvent::ShowTag(tag) => self.show_tag(tag.clone(), window, cx),
             PrimarySidebarEvent::OpenAccount => {
                 self.open_settings_page(SettingsPage::Account, window, cx);
             }
@@ -131,13 +132,20 @@ impl KitlingDesktop {
             ResourceCollectionEvent::OpenSelected
             | ResourceCollectionEvent::RemoveHarnessFilter
             | ResourceCollectionEvent::AttentionFilter(_)
+            | ResourceCollectionEvent::OffFilter(_)
             | ResourceCollectionEvent::ClearFilters
             | ResourceCollectionEvent::PageRequested
             | ResourceCollectionEvent::LoadMore
             | ResourceCollectionEvent::RetryResourcePage
             | ResourceCollectionEvent::Reload
             | ResourceCollectionEvent::SelectingStarted
-            | ResourceCollectionEvent::DeleteSelected => {}
+            | ResourceCollectionEvent::DeleteSelected
+            | ResourceCollectionEvent::TurnOffSelected
+            | ResourceCollectionEvent::TagFilter(_)
+            | ResourceCollectionEvent::TagSelected { .. }
+            | ResourceCollectionEvent::SwitchTag { .. }
+            | ResourceCollectionEvent::RenameTag
+            | ResourceCollectionEvent::RemoveTag => {}
         }
     }
 

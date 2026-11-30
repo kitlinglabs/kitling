@@ -19,7 +19,8 @@ use tracing_subscriber::{
 
 const DEFAULT_FILTER: &str = "kitling=info,engine=info,runtime=info,storage=info,harnesses=info";
 const FILE_BYTES: u64 = 8 * 1024 * 1024;
-const FILE_COUNT: usize = 4;
+/// The current file and its rotated copies (`kitling.log`, `.1` to `.3`).
+pub(crate) const FILE_COUNT: usize = 4;
 const RECORD_BYTES: usize = 64 * 1024;
 /// Records one callsite writes with the same fields within [`REPEAT_WINDOW`] before the rest
 /// are counted instead of written.
@@ -96,7 +97,18 @@ impl Drop for LoggingGuard {
     }
 }
 
-pub(crate) fn initialize() -> LoggingGuard {
+/// Where the log files are: `KITLING_LOG_DIR`, else `~/Library/Logs/Kitling`.
+pub(crate) fn log_directory() -> Option<PathBuf> {
+    std::env::var_os("KITLING_LOG_DIR")
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Library/Logs/Kitling"))
+        })
+}
+
+/// Starts capture; the first record names `session_id`, which the session marker
+/// (`session_marker`) also holds, so a session that didn't quit cleanly can find its lines.
+pub(crate) fn initialize(session_id: &str) -> LoggingGuard {
     let (filter, from_env) = match EnvFilter::try_from_default_env() {
         Ok(filter) => (filter, true),
         Err(error) => {
@@ -107,11 +119,7 @@ pub(crate) fn initialize() -> LoggingGuard {
         }
     };
     let span_list = full_span_context(from_env, filter.max_level_hint());
-    let directory = std::env::var_os("KITLING_LOG_DIR")
-        .map(PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Library/Logs/Kitling"))
-        });
+    let directory = log_directory();
     let sink = directory.as_deref().map_or_else(
         || {
             Err(io::Error::new(
@@ -183,8 +191,9 @@ pub(crate) fn initialize() -> LoggingGuard {
         );
         previous_panic_hook(panic);
     }));
+    // `desktop_app::help::SESSION_START_MESSAGE` finds a session's lines by this message.
     tracing::info!(
-        session_id = %uuid::Uuid::new_v4(),
+        session_id,
         process_id = std::process::id(),
         version = env!("CARGO_PKG_VERSION"),
         debug_build = cfg!(debug_assertions),
@@ -457,11 +466,7 @@ impl RotatingLog {
     }
 
     fn path(&self, index: usize) -> PathBuf {
-        self.directory.join(if index == 0 {
-            "kitling.log".to_owned()
-        } else {
-            format!("kitling.log.{index}")
-        })
+        self.directory.join(log_file_name(index))
     }
 
     /// Appends one record. `CaptureWriter`, the only production writer, already bounded it.
@@ -473,6 +478,16 @@ impl RotatingLog {
         self.file.write_all(record)?;
         self.bytes = self.bytes.saturating_add(length);
         Ok(())
+    }
+}
+
+/// The name of log file `index`: `kitling.log`, then its rotated copies `kitling.log.1` (the
+/// newest) to `kitling.log.3`.
+pub(crate) fn log_file_name(index: usize) -> String {
+    if index == 0 {
+        "kitling.log".to_owned()
+    } else {
+        format!("kitling.log.{index}")
     }
 }
 

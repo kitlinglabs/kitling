@@ -333,6 +333,40 @@ fn access(fixture: &Fixture) -> UpdateAccess<'_> {
     }
 }
 
+/// The lines See changes lists for the update waiting for `resource_id`, as `+`/`−` text, or
+/// `None` when no update waits.
+fn waiting_lines(
+    fixture: &Fixture,
+    source_id: &UpstreamSourceId,
+    resource_id: &ResourceId,
+) -> Result<Option<Vec<String>>, Box<dyn std::error::Error>> {
+    use engine::revision_changes::{ChangedLine, ContentChanges};
+    let head = head_revision(fixture.runtime(), resource_id).ok_or("no head")?;
+    let changes = crate::revision_changes::waiting_update_changes(
+        fixture.runtime(),
+        access(fixture),
+        &status(fixture, source_id)?,
+        resource_id,
+        &head,
+        Caller::app(&no_cancel()),
+    )?;
+    Ok(changes.map(|changes| {
+        changes
+            .files
+            .iter()
+            .flat_map(|file| match &file.content {
+                ContentChanges::Text(text) => text.lines.clone(),
+                _ => Vec::new(),
+            })
+            .filter_map(|line| match line {
+                ChangedLine::Added(text) => Some(format!("+{text}")),
+                ChangedLine::Removed(text) => Some(format!("-{text}")),
+                _ => None,
+            })
+            .collect()
+    }))
+}
+
 fn check(
     fixture: &Fixture,
     source_id: &UpstreamSourceId,
@@ -1880,6 +1914,11 @@ fn an_update_is_offered_then_skipped_or_taken() -> TestResult {
         NOTES
     );
 
+    // See changes shows the waiting update against the current version before it applies.
+    assert_eq!(
+        waiting_lines(&fixture, &source_id, &resource_ids[0])?,
+        Some(vec!["-# Notes".to_owned(), "+# Notes, better".to_owned()])
+    );
     assert_eq!(check(&fixture, &source_id, 4)?, Ok(Some(offered)));
 
     // The source changes again: offered again, and taken.
@@ -4199,6 +4238,53 @@ fn an_imported_source_offers_only_skills_added_after_its_pin() -> TestResult {
         source_status(imported, &source_id)?.new_members(),
         [Some(UpstreamPath::parse("triage")?)],
         "only the skill added after the imported pin"
+    );
+    Ok(())
+}
+
+/// `owner/repo@skill` narrows the repository to one skill: the folder named like it (any case,
+/// the shallowest when several are, within the source's folder when it has one), or else the
+/// folder whose `SKILL.md` declares the name; no skill of that name refuses.
+#[test]
+fn a_short_form_skill_resolves_to_its_folder() -> TestResult {
+    let Some(fixture) = Fixture::new("a_short_form_skill_resolves_to_its_folder")? else {
+        return Ok(());
+    };
+    fixture.write("skills/code-review/SKILL.md", REVIEW, false)?;
+    fixture.write(".claude/skills/code-review/SKILL.md", REVIEW, false)?;
+    fixture.write("other/notes-folder/SKILL.md", NOTES, false)?;
+    fixture.commit("skills")?;
+    let cancel = no_cancel();
+    let resolve = |path: Option<&str>, skill: &str| {
+        skill_source(
+            &fixture.sources,
+            &source(path).map_err(|error| SourceError::Library(error.to_string()))?,
+            skill,
+            Caller::app(&cancel),
+        )
+        .map(|resolved| resolved.path.map(|path| path.to_string()))
+    };
+    let folder = |path: &str| Ok(Some(path.to_owned()));
+    assert_eq!(resolve(None, "code-review"), folder("skills/code-review"));
+    assert_eq!(resolve(None, "Code-Review"), folder("skills/code-review"));
+    assert_eq!(
+        resolve(Some(".claude"), "code-review"),
+        folder(".claude/skills/code-review"),
+        "the source's folder narrows the search"
+    );
+    assert_eq!(
+        resolve(None, "release-notes"),
+        folder("other/notes-folder"),
+        "a skill declaring the name in its SKILL.md"
+    );
+    assert_eq!(
+        resolve(None, "triage"),
+        Err(SourceError::SkillNotFound("triage".to_owned()))
+    );
+    assert_eq!(
+        resolve(Some("skills"), "release-notes"),
+        Err(SourceError::SkillNotFound("release-notes".to_owned())),
+        "outside the source's folder"
     );
     Ok(())
 }

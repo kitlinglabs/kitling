@@ -21,7 +21,7 @@ use domain::{
 use engine::insights::activity::{
     ActivityCoverage, ActivityCoverageStatus, ActivityWindow, ResourceInsightSummary,
 };
-use engine::queries::ResourceInstructionFilter;
+use engine::queries::{ResourceInstructionFilter, ResourceTagFilter};
 use engine::read_models::{ListedHead, ResourceListEntry};
 use rusqlite::{Connection, Row, ToSql, params};
 use serde_json::from_str;
@@ -43,6 +43,14 @@ const ORIGIN_PATH_SQL: &str = "(SELECT origin.real_path FROM native_sources AS o
       WHERE origin.resource_id = resource.id
       ORDER BY origin.status = 'missing', origin.real_path
       LIMIT 1)";
+/// The harness whose edit to Kitling's copy the current version took in, if it did.
+const EDITED_IN_SQL: &str = "CASE WHEN json_extract(listed_revision.origin_json, '$.kind')
+          = 'edited-in-harness'
+      THEN json_extract(listed_revision.origin_json, '$.harness') END";
+/// A harness whose copy of Kitling's was changed and waits for the user, the first by name.
+const WAITING_EDIT_SQL: &str =
+    "(SELECT MIN(installation.harness) FROM installations AS installation
+      WHERE installation.resource_id = resource.id AND installation.status = 'modified')";
 
 /// In-process page state remembered for one read-model generation.
 ///
@@ -79,6 +87,8 @@ struct FilterKey {
     /// The Needs attention filter, with the awaited delivery it leaves out: its totals change
     /// with that delivery as well as with the data.
     needs_attention: Option<AwaitedDelivery>,
+    only_off: bool,
+    tag: Option<ResourceTagFilter>,
     project_id: Option<String>,
     project_lens: ProjectLens,
 }
@@ -119,6 +129,8 @@ struct ResourcePageQuery<'a> {
     /// filter is on, the value binding it (see [`awaited_delivery_value`]).
     awaited: &'a AwaitedDelivery,
     awaited_value: Option<String>,
+    /// The tag the Tag filter binds, when it names one (not Untagged).
+    tag_value: Option<String>,
 }
 
 impl<'a> ResourcePageQuery<'a> {
@@ -144,6 +156,10 @@ impl<'a> ResourcePageQuery<'a> {
             } else {
                 None
             },
+            tag_value: match &request.tag {
+                Some(ResourceTagFilter::Tag(tag)) => Some(tag.clone()),
+                Some(ResourceTagFilter::Untagged) | None => None,
+            },
         })
     }
 
@@ -156,6 +172,8 @@ impl<'a> ResourcePageQuery<'a> {
             harness_operator: self.request.harness_operator,
             exclude_global_instructions: self.exclude_global_instructions,
             needs_attention: self.request.needs_attention.then(|| self.awaited.clone()),
+            only_off: self.request.only_off,
+            tag: self.request.tag.clone(),
             project_id: self.project_id.map(str::to_owned),
             project_lens: self.project_lens,
         }
@@ -167,6 +185,23 @@ impl<'a> ResourcePageQuery<'a> {
         self.request
             .needs_attention
             .then(|| format!("?{}", bound + 1))
+    }
+
+    /// The parameter binding the Tag filter's tag in a query that binds `bound` others and then
+    /// the awaited delivery's, when the filter names a tag.
+    fn tag_parameter(&self, bound: usize) -> Option<String> {
+        self.tag_value
+            .as_ref()
+            .map(|_| format!("?{}", bound + usize::from(self.request.needs_attention) + 1))
+    }
+
+    /// The Tag filter for a query whose tag parameter is `parameter`.
+    fn tag_filter<'p>(&self, parameter: Option<&'p str>) -> Option<TagFilterSql<'p>> {
+        match self.request.tag {
+            Some(ResourceTagFilter::Untagged) => Some(TagFilterSql::Untagged),
+            Some(ResourceTagFilter::Tag(_)) => parameter.map(TagFilterSql::Tag),
+            None => None,
+        }
     }
 
     fn execute(&self, store: &mut LibraryStore) -> Result<LibraryResourcePage, LibraryError> {
@@ -297,6 +332,8 @@ impl<'a> ResourcePageQuery<'a> {
                 project_lens: self.project_lens,
                 global_instruction_sql: GLOBAL_INSTRUCTION_SQL_RESOURCES,
                 needs_attention: None,
+                only_off: false,
+                tag: None,
             })
         );
         let harnesses = serde_json::to_string(
@@ -334,6 +371,7 @@ impl<'a> ResourcePageQuery<'a> {
 
     fn total_count(&self, store: &LibraryStore) -> Result<i64, LibraryError> {
         let attention_parameter = self.attention_parameter(6);
+        let tag_parameter = self.tag_parameter(6);
         let sql = format!(
             "SELECT COUNT(*) FROM resources AS resource WHERE {}",
             resource_filters(ResourceFilterSql {
@@ -349,6 +387,8 @@ impl<'a> ResourcePageQuery<'a> {
                 project_lens: self.project_lens,
                 global_instruction_sql: GLOBAL_INSTRUCTION_SQL_RESOURCES,
                 needs_attention: attention_parameter.as_deref(),
+                only_off: self.request.only_off,
+                tag: self.tag_filter(tag_parameter.as_deref()),
             })
         );
         let mut statement = store
@@ -367,6 +407,9 @@ impl<'a> ResourcePageQuery<'a> {
         if attention_parameter.is_some() {
             values.push(&self.awaited_value);
         }
+        if tag_parameter.is_some() {
+            values.push(&self.tag_value);
+        }
         statement
             .query_row(values.as_slice(), |row| row.get::<_, i64>(0))
             .map_err(|source| sqlite_error("count indexed resource page", source))
@@ -374,6 +417,7 @@ impl<'a> ResourcePageQuery<'a> {
 
     fn kind_counts(&self, store: &LibraryStore) -> Result<[usize; 4], LibraryError> {
         let attention_parameter = self.attention_parameter(4);
+        let tag_parameter = self.tag_parameter(4);
         let sql = format!(
             "SELECT resource.kind, COUNT(*) FROM resources AS resource WHERE {} GROUP BY resource.kind",
             resource_filters(ResourceFilterSql {
@@ -389,6 +433,8 @@ impl<'a> ResourcePageQuery<'a> {
                 project_lens: self.project_lens,
                 global_instruction_sql: GLOBAL_INSTRUCTION_SQL_RESOURCES,
                 needs_attention: attention_parameter.as_deref(),
+                only_off: self.request.only_off,
+                tag: self.tag_filter(tag_parameter.as_deref()),
             })
         );
         let mut statement = store
@@ -403,6 +449,9 @@ impl<'a> ResourcePageQuery<'a> {
         ];
         if attention_parameter.is_some() {
             values.push(&self.awaited_value);
+        }
+        if tag_parameter.is_some() {
+            values.push(&self.tag_value);
         }
         let counts = statement
             .query_map(values.as_slice(), |row| {
@@ -460,6 +509,9 @@ impl<'a> ResourcePageQuery<'a> {
         if self.request.needs_attention {
             values.push(&self.awaited_value);
         }
+        if self.tag_value.is_some() {
+            values.push(&self.tag_value);
+        }
         let rows = statement
             .query_map(values.as_slice(), |row| {
                 resource_list_entry_from_row(row, self.request.activity_window)
@@ -483,6 +535,7 @@ impl<'a> ResourcePageQuery<'a> {
 
     fn entries_sql(&self) -> String {
         let attention_parameter = self.attention_parameter(self.entries_parameter_count());
+        let tag_parameter = self.tag_parameter(self.entries_parameter_count());
         let filter = resource_filters(ResourceFilterSql {
             resource_alias: "resource",
             kind_all_parameter: "?4 = 1",
@@ -496,6 +549,8 @@ impl<'a> ResourcePageQuery<'a> {
             project_lens: self.project_lens,
             global_instruction_sql: GLOBAL_INSTRUCTION_SQL_RESOURCES,
             needs_attention: attention_parameter.as_deref(),
+            only_off: self.request.only_off,
+            tag: self.tag_filter(tag_parameter.as_deref()),
         });
         let (filtered, selected, order_by) = self.page_ctes(&filter);
         let selected_join = if self.request.sort == ResourceSort::Name {
@@ -557,7 +612,9 @@ impl<'a> ResourcePageQuery<'a> {
                     activity.confirmed_loads, activity.inferred_loads,
                     activity.observed_harnesses,
                     current_footprint.current_instruction_tokens,
-                    listed_head.revision_id, listed_revision.bundle_digest, {ORIGIN_PATH_SQL}
+                    listed_head.revision_id, listed_revision.bundle_digest, {ORIGIN_PATH_SQL},
+                    EXISTS(SELECT 1 FROM resource_off AS off WHERE off.resource_id = resource.id),
+                    {EDITED_IN_SQL}, listed_revision.created_at_ms, {WAITING_EDIT_SQL}
              FROM resources AS resource
              {selected_join}
              LEFT JOIN activity ON activity.resource_id = resource.id
@@ -648,6 +705,17 @@ struct ResourceFilterSql<'a> {
     /// Only Resources needing attention ([`needing_attention`]), with the parameter binding the
     /// awaited delivery it leaves out.
     needs_attention: Option<&'a str>,
+    /// Only Resources that are off (Turn off).
+    only_off: bool,
+    /// Only one tag's Resources, or the untagged ones.
+    tag: Option<TagFilterSql<'a>>,
+}
+
+/// The Tag filter as SQL: the parameter binding the tag, or Untagged.
+#[derive(Clone, Copy)]
+enum TagFilterSql<'a> {
+    Tag(&'a str),
+    Untagged,
 }
 
 fn resource_filters(filter: ResourceFilterSql<'_>) -> String {
@@ -664,9 +732,26 @@ fn resource_filters(filter: ResourceFilterSql<'_>) -> String {
         project_lens,
         global_instruction_sql,
         needs_attention,
+        only_off,
+        tag,
     } = filter;
     let global_instruction_sql =
         global_instruction_sql.replace("resources.", &format!("{resource_alias}."));
+    let off_filter = if only_off {
+        format!("{resource_alias}.id IN (SELECT resource_id FROM resource_off)")
+    } else {
+        "1 = 1".to_owned()
+    };
+    let tag_filter = match tag {
+        Some(TagFilterSql::Tag(parameter)) => format!(
+            "EXISTS (SELECT 1 FROM json_each({resource_alias}.tags_json) AS tag
+                     WHERE tag.value = {parameter})"
+        ),
+        Some(TagFilterSql::Untagged) => {
+            format!("json_array_length({resource_alias}.tags_json) = 0")
+        }
+        None => "1 = 1".to_owned(),
+    };
     let kind_comparison = if kind_operator == engine::queries::ResourceFilterOperator::Is {
         "="
     } else {
@@ -699,6 +784,8 @@ fn resource_filters(filter: ResourceFilterSql<'_>) -> String {
          )))
          AND {project_scope_filter}
          AND {attention_filter}
+         AND {off_filter}
+         AND {tag_filter}
          AND ({exclude_global_parameter} = 0
               OR {resource_alias}.kind != 'instruction'
               OR NOT {global_instruction_sql})",
@@ -760,6 +847,7 @@ fn resource_kind_index_wire(kind: &str) -> Option<usize> {
 /// Availability and harness-lens statuses are attached afterwards for the page's ids. The
 /// activity coverage status is left at its default: only the backend, which knows the usage
 /// observers, can decide it.
+#[allow(clippy::too_many_lines)]
 fn resource_list_entry_from_row(
     row: &Row<'_>,
     window: ActivityWindow,
@@ -829,6 +917,15 @@ fn resource_list_entry_from_row(
             .map(|folder| folder.display().to_string())
             .filter(|folder| !folder.is_empty())
     });
+    let harness_at = |index: usize| -> rusqlite::Result<Option<HarnessId>> {
+        Ok(row
+            .get::<_, Option<String>>(index)?
+            .and_then(|wire| HarnessId::parse(&wire).ok()))
+    };
+    let edited_in = match (harness_at(20)?, row.get::<_, Option<i64>>(21)?) {
+        (Some(harness), Some(at_ms)) => Some(engine::read_models::EditedIn { harness, at_ms }),
+        _ => None,
+    };
     Ok(ResourceListEntry {
         id,
         name: row.get(1)?,
@@ -859,7 +956,10 @@ fn resource_list_entry_from_row(
             },
         },
         head,
+        off: row.get(19)?,
         origin_summary,
+        edited_in,
+        waiting_edit: harness_at(22)?,
     })
 }
 

@@ -8,9 +8,31 @@
 
 use crate::routes::resources::resource_route::delete::DeletionTarget;
 use domain::identifiers::ResourceId;
+use domain::resource::ResourceKind;
 use gpui::Context;
 use indexmap::IndexSet;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+
+/// A selected Resource as its row last showed it: what a Delete acts on, whether it is off,
+/// which decides whether the selection bar turns it off or on, and its tags, which the Tag
+/// popover ticks.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct SelectedResource {
+    pub(crate) target: DeletionTarget,
+    pub(crate) off: bool,
+    pub(crate) tags: Vec<String>,
+}
+
+impl SelectedResource {
+    /// A listed row as the selection remembers it; none for a row the list read did not produce.
+    pub(crate) fn from_entry(entry: &engine::read_models::ResourceListEntry) -> Option<Self> {
+        Some(Self {
+            target: DeletionTarget::from_entry(entry)?,
+            off: entry.off,
+            tags: entry.tags.clone(),
+        })
+    }
+}
 
 /// Several selected Resources. Positions come from the rows shown when a step is taken, never
 /// from the selection itself, so the anchor stays on its Resource when a filter moves or hides
@@ -129,11 +151,14 @@ pub(crate) struct Selection {
     inspector_pending: bool,
     /// Several Resources are selected; no single one is.
     many: Option<ManySelection>,
-    /// What a Delete acts on for each Resource selected while selecting, as its row last
-    /// showed it: a row a filter hides keeps its target.
-    targets: HashMap<ResourceId, DeletionTarget>,
-    /// The kinds of `targets`, in selection order (see [`Self::many_kinds`]).
-    kinds: Vec<domain::resource::ResourceKind>,
+    /// What a Delete acts on, and whether it is off, for each Resource selected while
+    /// selecting, as its row last showed it: a row a filter hides keeps its target.
+    targets: HashMap<ResourceId, SelectedResource>,
+    /// The kinds of `targets` and whether each is off, in selection order (see
+    /// [`Self::many_members`]).
+    members: Vec<(ResourceKind, bool)>,
+    /// How many of `targets` carry each tag (see [`Self::many_tag_counts`]).
+    tag_counts: BTreeMap<String, usize>,
 }
 
 impl Selection {
@@ -156,11 +181,11 @@ impl Selection {
         self.many.as_ref()
     }
 
-    /// Starts selecting several with `many`, remembering the shown rows' Delete targets.
+    /// Starts selecting several with `many`, remembering the shown rows.
     pub(crate) fn begin_many(
         &mut self,
         many: ManySelection,
-        shown: impl IntoIterator<Item = DeletionTarget>,
+        shown: impl IntoIterator<Item = SelectedResource>,
         cx: &mut Context<Self>,
     ) {
         self.many = Some(many);
@@ -169,10 +194,10 @@ impl Selection {
         cx.notify();
     }
 
-    /// Changes the selection of several, then remembers the shown rows' Delete targets.
+    /// Changes the selection of several, then remembers the shown rows.
     pub(crate) fn update_many(
         &mut self,
-        shown: impl IntoIterator<Item = DeletionTarget>,
+        shown: impl IntoIterator<Item = SelectedResource>,
         cx: &mut Context<Self>,
         change: impl FnOnce(&mut ManySelection),
     ) {
@@ -184,24 +209,55 @@ impl Selection {
         cx.notify();
     }
 
-    fn remember(&mut self, shown: impl IntoIterator<Item = DeletionTarget>) {
+    /// Remembers the rows of a page read again while selecting (a Turn off changed them, say);
+    /// notifies only when what the selection bar shows changed.
+    pub(crate) fn remember_shown(
+        &mut self,
+        shown: impl IntoIterator<Item = SelectedResource>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.many.is_none() {
+            return;
+        }
+        let before = (
+            std::mem::take(&mut self.members),
+            std::mem::take(&mut self.tag_counts),
+        );
+        self.remember(shown);
+        if (&self.members, &self.tag_counts) != (&before.0, &before.1) {
+            cx.notify();
+        }
+    }
+
+    fn remember(&mut self, shown: impl IntoIterator<Item = SelectedResource>) {
         let Some(many) = &self.many else {
             return;
         };
-        for target in shown {
-            if many.contains(target.resource_id.as_str()) {
-                self.targets.insert(target.resource_id.clone(), target);
+        for selected in shown {
+            if many.contains(selected.target.resource_id.as_str()) {
+                self.targets
+                    .insert(selected.target.resource_id.clone(), selected);
             }
         }
         self.targets.retain(|id, _| many.contains(id.as_str()));
-        self.kinds = many
+        self.members = many
             .ids()
-            .filter_map(|id| self.targets.get(id).map(|target| target.kind))
+            .filter_map(|id| {
+                self.targets
+                    .get(id)
+                    .map(|selected| (selected.target.kind, selected.off))
+            })
             .collect();
+        self.tag_counts = BTreeMap::new();
+        for selected in many.ids().filter_map(|id| self.targets.get(id)) {
+            for tag in &selected.tags {
+                *self.tag_counts.entry(tag.clone()).or_default() += 1;
+            }
+        }
     }
 
-    /// The selected Resources' Delete targets, in the order they were selected.
-    pub(crate) fn many_targets(&self) -> Vec<DeletionTarget> {
+    /// The selected Resources with a Delete target, in the order they were selected.
+    pub(crate) fn many_resources(&self) -> Vec<SelectedResource> {
         self.many.as_ref().map_or_else(Vec::new, |many| {
             many.ids()
                 .filter_map(|id| self.targets.get(id).cloned())
@@ -209,17 +265,32 @@ impl Selection {
         })
     }
 
-    /// The kinds of the selected Resources with a Delete target, in selection order; worked out
-    /// when the selection changes, not on every render.
-    pub(crate) fn many_kinds(&self) -> &[domain::resource::ResourceKind] {
-        &self.kinds
+    /// The selected Resources' Delete targets, in the order they were selected.
+    pub(crate) fn many_targets(&self) -> Vec<DeletionTarget> {
+        self.many_resources()
+            .into_iter()
+            .map(|selected| selected.target)
+            .collect()
+    }
+
+    /// The kinds of the selected Resources with a Delete target and whether each is off, in
+    /// selection order; worked out when the selection or its rows change, not on every render.
+    pub(crate) fn many_members(&self) -> &[(ResourceKind, bool)] {
+        &self.members
+    }
+
+    /// How many of the selected Resources carry each tag, by tag; worked out with
+    /// [`Self::many_members`].
+    pub(crate) const fn many_tag_counts(&self) -> &BTreeMap<String, usize> {
+        &self.tag_counts
     }
 
     /// Ends selecting several; returns the anchor, which the details reopen on.
     pub(crate) fn end_many(&mut self, cx: &mut Context<Self>) -> Option<ResourceId> {
         let many = self.many.take()?;
         self.targets.clear();
-        self.kinds.clear();
+        self.members.clear();
+        self.tag_counts.clear();
         cx.notify();
         many.anchor
     }

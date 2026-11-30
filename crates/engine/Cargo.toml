@@ -14,6 +14,7 @@ ignore.workspace = true
 regex.workspace = true
 # The try viewer's steps are stored as JSON (`TryStep`).
 serde.workspace = true
+similar.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 uuid.workspace = true

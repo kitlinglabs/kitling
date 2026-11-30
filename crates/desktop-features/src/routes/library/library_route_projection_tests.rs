@@ -31,7 +31,7 @@ fn navigation_uses_published_order_and_handles_empty_indexed_pages() {
     let page = std::sync::Arc::new(page);
     let view = crate::routes::library::library_projection::derive_resource_page_list_view(
         &page,
-        crate::routes::library::library_presenters::resource_row_labels(&page, None),
+        crate::routes::library::library_presenters::resource_row_labels(&page, None, 0),
     );
     assert_eq!(view.visible_count(), 3);
     assert_eq!(
@@ -95,7 +95,10 @@ fn indexed_route_projection_uses_the_page(cx: &mut gpui::TestAppContext) {
             harness_installation_status: None,
             insights: ResourceInsightSummary::empty(ActivityWindow::Days30),
             head: None,
+            off: false,
             origin_summary: None,
+            edited_in: None,
+            waiting_edit: None,
         });
         assert_eq!(
             route.accept_library_page(std::sync::Arc::new(page)),

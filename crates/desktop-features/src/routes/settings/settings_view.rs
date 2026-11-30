@@ -26,6 +26,7 @@ use crate::routes::settings::account_view::AccountView;
 use crate::routes::settings::agent_setup_view::AgentSetupView;
 use crate::routes::settings::agents_settings;
 use crate::routes::settings::harnesses_view::{HarnessesEvent, HarnessesView};
+use crate::routes::settings::help_presenters as help;
 use crate::routes::settings::settings_route::SettingsRoute;
 use crate::routes::setup::setup_route::SetupRoute;
 use crate::shell::app_window::sidebar_surface_policy::SidebarSurfaceMode;
@@ -410,6 +411,18 @@ const fn watch_error(status: &LibraryWatchStatus) -> Option<&'static str> {
     }
 }
 
+/// About's Save logs, as its row shows it.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+enum LogsSave {
+    #[default]
+    Idle,
+    Saving,
+    /// Saved here, and shown in Finder.
+    Saved(std::path::PathBuf),
+    /// Nothing saved, and why.
+    Failed(String),
+}
+
 pub(crate) struct SettingsView {
     settings_route: Entity<SettingsRoute>,
     library: Entity<LibrarySessionController>,
@@ -441,6 +454,9 @@ pub(crate) struct SettingsView {
     /// when another page shows, so each visit starts from the saved setup.
     evals: Option<Entity<super::evals_settings_view::EvalsSettingsView>>,
     sidebar: Entity<SettingsSidebarView>,
+    /// About's Save logs.
+    logs: LogsSave,
+    logs_task: Option<Task<()>>,
     subscriptions: Vec<Subscription>,
 }
 
@@ -450,6 +466,7 @@ impl SettingsView {
     /// Builds the view with its Account, Harnesses, instruction editor, and sidebar children.
     /// The Library and Setup routes and the mutation state are the ones `library` reads;
     /// `catalog` is the shell's shared harness catalog.
+    #[allow(clippy::too_many_lines)] // Each child view and its subscription, in order.
     pub(crate) fn new(
         settings_route: Entity<SettingsRoute>,
         library: Entity<LibrarySessionController>,
@@ -505,8 +522,13 @@ impl SettingsView {
             // The route forwards the updater's notifications, so observing it covers update
             // status.
             cx.observe(&settings_route, |view, route, cx| {
-                if route.read(cx).page() != SettingsPage::Evals {
+                let page = route.read(cx).page();
+                if page != SettingsPage::Evals {
                     view.evals = None;
+                }
+                // A finished Save logs says so until About is left.
+                if page != SettingsPage::About && view.logs != LogsSave::Saving {
+                    view.logs = LogsSave::Idle;
                 }
                 cx.notify();
             }),
@@ -557,8 +579,51 @@ impl SettingsView {
             kitling_skill,
             evals: None,
             sidebar,
+            logs: LogsSave::Idle,
+            logs_task: None,
             subscriptions,
         }
+    }
+
+    /// Save logs: the last days of logs as a zip in Downloads, off the foreground, then shown in
+    /// Finder.
+    fn save_logs(&mut self, cx: &mut Context<Self>) {
+        if self.logs == LogsSave::Saving {
+            return;
+        }
+        self.logs = LogsSave::Saving;
+        cx.notify();
+        let help = desktop_app::host::Host::get(cx).help;
+        let today = chrono::Local::now().date_naive();
+        self.logs_task = Some(cx.spawn(async move |view, cx| {
+            let saved = cx
+                .background_spawn(async move {
+                    let saved = help.save_logs(today);
+                    if let Ok(path) = &saved {
+                        help.show_in_finder(path);
+                    }
+                    saved
+                })
+                .await;
+            let _ = view.update(cx, |view, cx| {
+                view.logs = match saved {
+                    Ok(path) => LogsSave::Saved(path),
+                    Err(error) => LogsSave::Failed(error),
+                };
+                cx.notify();
+            });
+        }));
+    }
+
+    /// Report: the Report a problem sheet over this window.
+    fn report_problem(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let status = self
+            .library_route
+            .read(cx)
+            .model()
+            .library_status_read_model
+            .clone();
+        super::report_problem_sheet::open(status.as_deref(), None, window, cx);
     }
 
     /// Takes the Resource editor the shell built on first use, and the inline instruction editor
@@ -1187,6 +1252,17 @@ impl SettingsView {
                             ),
                     ),
             );
+        let whats_new = super::whats_new::notes_for(super::whats_new::VERSION).map(|notes| {
+            let released = help::released_on(notes.released);
+            SettingRow::new("about-whats-new", help::whats_new_row_title(notes.version))
+                .description(released.clone())
+                .accessibility_description(released)
+                .field(
+                    settings_action_button("about-whats-new-show", help::SHOW)
+                        .accessibility_label(help::whats_new_title(notes.version))
+                        .on_click(|_, window, cx| super::whats_new::show_current(window, cx)),
+                )
+        });
         v_flex()
             .gap_6()
             .child(
@@ -1194,9 +1270,81 @@ impl SettingsView {
                     .accessibility_label("Kitling")
                     .child(identity)
                     .child(settings_divider())
-                    .child(update_row),
+                    .child(update_row)
+                    .when_some(whats_new, |group, row| {
+                        group.child(settings_divider()).child(row)
+                    }),
             )
+            .child(self.render_help_settings(cx))
             .child(Self::render_troubleshooting_settings(cx))
+    }
+
+    /// About's Help group: Report a problem, and Save logs with what it did.
+    fn render_help_settings(&self, cx: &Context<Self>) -> GroupBox {
+        let report = settings_row(
+            "about-report-row",
+            help::REPORT_A_PROBLEM,
+            help::REPORT_A_PROBLEM_DESCRIPTION,
+            settings_action_button("about-report", help::REPORT)
+                .accessibility_label(help::REPORT_A_PROBLEM)
+                .on_click(cx.listener(|this, _, window, cx| this.report_problem(window, cx))),
+        );
+        let save = |label: &'static str, saving: bool| {
+            settings_action_button("about-save-logs", label)
+                .loading(saving)
+                .disabled(saving)
+                .on_click(cx.listener(|this, _, _, cx| this.save_logs(cx)))
+        };
+        let (status, field) = match &self.logs {
+            LogsSave::Idle => (None, save(help::SAVE_LOGS, false).into_any_element()),
+            LogsSave::Saving => (None, save(help::SAVING, true).into_any_element()),
+            LogsSave::Saved(path) => {
+                let path = path.clone();
+                (
+                    Some(
+                        status_line(
+                            "about-logs-status",
+                            help::SAVED_TO_DOWNLOADS,
+                            StatusTone::Success,
+                            StatusTone::Success.icon(),
+                            cx,
+                        )
+                        .into_any_element(),
+                    ),
+                    settings_action_button("about-logs-show", help::SHOW_IN_FINDER)
+                        .on_click(move |_, _, cx| {
+                            desktop_app::host::Host::get(cx).help.show_in_finder(&path);
+                        })
+                        .into_any_element(),
+                )
+            }
+            LogsSave::Failed(error) => (
+                Some(
+                    status_line(
+                        "about-logs-status",
+                        error.clone(),
+                        StatusTone::Error,
+                        IconName::TriangleAlert,
+                        cx,
+                    )
+                    .into_any_element(),
+                ),
+                save(help::SAVE_LOGS, false).into_any_element(),
+            ),
+        };
+        let logs = SettingRow::new("about-logs-row", help::LOGS)
+            .description(
+                v_flex()
+                    .gap_1()
+                    .child(help::LOGS_DESCRIPTION)
+                    .children(status),
+            )
+            .accessibility_description(help::LOGS_DESCRIPTION)
+            .field(field);
+        settings_panel(help::HELP, None)
+            .child(report)
+            .child(settings_divider())
+            .child(logs)
     }
 }
 

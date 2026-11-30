@@ -175,6 +175,8 @@ fn resource_mutation_populates_current_footprint_without_activity_samples()
             sort: ResourceSort::CurrentFootprintDescending,
             instruction_filter: engine::queries::ResourceInstructionFilter::All,
             needs_attention: false,
+            only_off: false,
+            tag: None,
         },
     })?;
     let CommandResult::Page { page, .. } = page else {
@@ -236,6 +238,8 @@ fn activity_observation_backfills_a_missing_current_footprint() -> Result<(), Bo
         sort: ResourceSort::Name,
         instruction_filter: engine::queries::ResourceInstructionFilter::All,
         needs_attention: false,
+        only_off: false,
+        tag: None,
     };
     let first_page = coordinator.execute(LibraryCommand::ReadResourcePage {
         generation: coordinator.current_generation()?,

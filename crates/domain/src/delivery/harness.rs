@@ -68,19 +68,35 @@ pub enum HarnessId {
     OpenCode,
     DeepSeek,
     Pi,
+    /// Gemini CLI: skills only.
+    Gemini,
+    /// GitHub Copilot (CLI and the VS Code agent): skills only.
+    Copilot,
+    /// Cline: skills only.
+    Cline,
+    /// Kiro: skills only.
+    Kiro,
+    /// Amp: skills only.
+    Amp,
     /// A Harness this build does not ship: a user-defined spec or a newer client's built-in.
     Custom(HarnessKey),
 }
 
 impl HarnessId {
-    /// Every built-in Harness in stable presentation order.
-    pub const BUILT_IN: [Self; 6] = [
+    /// Every built-in Harness in stable presentation order: the full ones, then the
+    /// skills-only ones ([`Self::is_skills_only`]).
+    pub const BUILT_IN: [Self; 11] = [
         Self::ClaudeCode,
         Self::Codex,
         Self::Cursor,
         Self::OpenCode,
         Self::DeepSeek,
         Self::Pi,
+        Self::Gemini,
+        Self::Copilot,
+        Self::Cline,
+        Self::Kiro,
+        Self::Amp,
     ];
 
     /// Returns the stable wire value.
@@ -93,6 +109,11 @@ impl HarnessId {
             Self::OpenCode => "opencode",
             Self::DeepSeek => "deepseek",
             Self::Pi => "pi",
+            Self::Gemini => "gemini",
+            Self::Copilot => "copilot",
+            Self::Cline => "cline",
+            Self::Kiro => "kiro",
+            Self::Amp => "amp",
             Self::Custom(key) => key.as_str(),
         }
     }
@@ -133,6 +154,17 @@ impl HarnessId {
     #[must_use]
     pub const fn is_built_in(self) -> bool {
         !matches!(self, Self::Custom(_))
+    }
+
+    /// Returns whether this is a built-in that gets only Skills (its spec says
+    /// `skills_only = true`). One detected on this Mac is never turned on by itself: it waits
+    /// for the person to turn it on.
+    #[must_use]
+    pub const fn is_skills_only(self) -> bool {
+        matches!(
+            self,
+            Self::Gemini | Self::Copilot | Self::Cline | Self::Kiro | Self::Amp
+        )
     }
 }
 
@@ -298,12 +330,25 @@ mod tests {
         Ok(())
     }
 
+    /// The skills-only built-ins come last, and only they wait for Turn on.
     #[test]
-    fn pi_is_the_last_built_in_with_wire_value_pi() -> Result<(), ValidationError> {
+    fn skills_only_built_ins_follow_the_full_ones() -> Result<(), ValidationError> {
         assert_eq!(HarnessId::parse("pi")?, HarnessId::Pi);
-        assert_eq!(HarnessId::Pi.wire_value(), "pi");
-        assert!(HarnessId::Pi.is_built_in());
-        assert_eq!(HarnessId::BUILT_IN.last(), Some(&HarnessId::Pi));
+        assert_eq!(HarnessId::parse("gemini")?, HarnessId::Gemini);
+        assert_eq!(HarnessId::parse("amp")?, HarnessId::Amp);
+        let full = HarnessId::BUILT_IN
+            .iter()
+            .take_while(|harness| !harness.is_skills_only())
+            .copied()
+            .collect::<Vec<_>>();
+        assert_eq!(full.last(), Some(&HarnessId::Pi));
+        assert_eq!(full.len(), 6);
+        assert!(
+            HarnessId::BUILT_IN[full.len()..]
+                .iter()
+                .all(|harness| harness.is_skills_only())
+        );
+        assert!(!HarnessId::user_defined("custom:a")?.is_skills_only());
         Ok(())
     }
 

@@ -118,13 +118,15 @@ impl ResourceEditorController {
                 }
                 ResourceRouteEvent::CloseDetails
                 | ResourceRouteEvent::ShowVersionHistory { .. }
+                | ResourceRouteEvent::ShowWaitingUpdate
                 | ResourceRouteEvent::LeaveVersionHistory
                 | ResourceRouteEvent::DeletionsEnded
                 | ResourceRouteEvent::ManageHarnesses
                 | ResourceRouteEvent::ShowProject(_)
                 | ResourceRouteEvent::OpenEvalSheet(_)
                 | ResourceRouteEvent::SeeEvalCases(_)
-                | ResourceRouteEvent::OpenResource(_) => {}
+                | ResourceRouteEvent::OpenResource(_)
+                | ResourceRouteEvent::ShowTag(_) => {}
             },
         )];
         subscriptions.push(cx.subscribe_in(
@@ -132,6 +134,8 @@ impl ResourceEditorController {
             window,
             |this, _, event, window, cx| match event {
                 VersionHistoryEvent::UseVersion => this.use_instruction_version(window, cx),
+                // An instruction has no permissions to allow.
+                VersionHistoryEvent::AllowPermissions => {}
             },
         ));
         // The sheet's title and the Settings page header show Version history once earlier

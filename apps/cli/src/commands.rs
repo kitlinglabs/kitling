@@ -409,6 +409,10 @@ fn resource(
                 dry_run,
             })
         }
+        ResourceAction::Off { selector } => {
+            session.send(Request::ResourceTurnOff { kind, selector })
+        }
+        ResourceAction::On { selector } => session.send(Request::ResourceTurnOn { kind, selector }),
         ResourceAction::Propose {
             selector,
             fields,

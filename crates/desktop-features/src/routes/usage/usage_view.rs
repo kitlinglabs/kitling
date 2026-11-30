@@ -9,6 +9,7 @@ use crate::routes::library::library_session_controller::{
 };
 use crate::routes::resource_editor::controller::submit_resource_mutation;
 use crate::routes::resources::resource_route::delete::DeletionTarget;
+use crate::routes::resources::resource_route::turn_off::TurnOffTarget;
 use crate::routes::usage::usage_presenters::{
     DEFAULT_PERIOD, TrimGroupKind, UsageHistory, UsagePage, read_failure, usage_page,
 };
@@ -45,6 +46,11 @@ pub(crate) enum UsageViewEvent {
     DeleteResources {
         targets: Vec<DeletionTarget>,
         unreported: Vec<HarnessId>,
+    },
+    /// Turn these Resources off, or on again when `turn_on`, as the Library's Turn off does.
+    TurnOffResources {
+        targets: Vec<TurnOffTarget>,
+        turn_on: bool,
     },
     /// The period changed from this one: a step for Back to return to.
     PeriodChanged(ActivityWindow),
@@ -536,6 +542,23 @@ impl UsageView {
             targets: rows.iter().map(DeletionTarget::from).collect(),
             unreported,
         });
+    }
+
+    /// Turn off (or Turn on, when `turn_on`) of one row, handed to the Library's Turn off. The
+    /// row says "Off" once the overview is read again.
+    pub(super) fn turn_off(&self, resource_id: &ResourceId, turn_on: bool, cx: &mut Context<Self>) {
+        let rows = self.listed_among(&BTreeSet::from([resource_id.clone()]));
+        let targets = rows
+            .iter()
+            .map(|row| TurnOffTarget {
+                resource_id: row.resource_id.clone(),
+                name: row.name.clone(),
+                kind: row.kind,
+            })
+            .collect::<Vec<_>>();
+        if !targets.is_empty() {
+            cx.emit(UsageViewEvent::TurnOffResources { targets, turn_on });
+        }
     }
 
     /// Keep: Usage stops suggesting `ids` for deletion until their content changes. It applies

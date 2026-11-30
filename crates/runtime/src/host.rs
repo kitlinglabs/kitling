@@ -366,6 +366,7 @@ fn source_error(
         Kind::RepositoryNotFound
         | Kind::ReferenceNotFound
         | Kind::FolderNotFound
+        | Kind::SkillNotFound
         | Kind::SignIn
         | Kind::NotInCatalog
         | Kind::PluginUnavailable
@@ -1192,7 +1193,9 @@ impl Host {
     ) -> Handled<Option<Box<ResourceDetail>>> {
         let (engine::mutations::MutationOutcome::Resource { resource_id }
         | engine::mutations::MutationOutcome::ResourceCommitted { resource_id, .. }
-        | engine::mutations::MutationOutcome::AttemptSaved { resource_id, .. }) = outcome
+        | engine::mutations::MutationOutcome::AttemptSaved { resource_id, .. }
+        | engine::mutations::MutationOutcome::TurnedOff { resource_id, .. }
+        | engine::mutations::MutationOutcome::TurnedOn { resource_id }) = outcome
         else {
             return Ok(None);
         };

@@ -1,0 +1,7 @@
+{
+  "schema": "kitling.cli/1",
+  "actor": "agent:codex",
+  "op": "resource_turn_off",
+  "kind": "skill",
+  "selector": "code-review"
+}

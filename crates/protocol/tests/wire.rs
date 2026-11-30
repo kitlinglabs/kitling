@@ -166,10 +166,80 @@ fn golden_resource_get_response() -> TestResult {
             source: Some("acme/skills".to_owned()),
             commit: Some("0123456789abcdef".to_owned()),
         },
+        off: true,
     };
     let response = Response::success(to_data(&dto)?, Some(format!("authored:{DIGEST}")));
     assert_eq!(response.exit_code(), 0);
     assert_golden("response_resource_get.json", &response)
+}
+
+/// Turn off and Turn on name the Resource like any change and become one mutation each on the
+/// resolved Resource; Turn off's reply counts what it removed and lists what stayed.
+#[test]
+fn golden_turn_off_request_and_reply() -> TestResult {
+    let request = Request::ResourceTurnOff {
+        kind: ResourceKind::Skill,
+        selector: "code-review".to_owned(),
+    };
+    assert_golden(
+        "request_resource_turn_off.json",
+        &RequestEnvelope {
+            schema: SCHEMA.to_owned(),
+            actor: Some("agent:codex".to_owned()),
+            request: request.clone(),
+        },
+    )?;
+    let resource_id = ResourceId::try_new("res-0001")?;
+    for (request, expected) in [
+        (
+            request,
+            LibraryMutation::TurnOff {
+                resource_id: resource_id.clone(),
+            },
+        ),
+        (
+            Request::ResourceTurnOn {
+                kind: ResourceKind::Skill,
+                selector: "code-review".to_owned(),
+            },
+            LibraryMutation::TurnOn {
+                resource_id: resource_id.clone(),
+            },
+        ),
+    ] {
+        let EngineRequest::Resolve { then, .. } =
+            request.into_engine(&context()).map_err(|e| e.message)?
+        else {
+            return Err("turning off or on must resolve first".into());
+        };
+        let (command, follow_up) = then
+            .into_command(&resolved()?, Generation::default())
+            .map_err(|e| e.message)?;
+        assert!(
+            matches!(&command, LibraryCommand::Mutate { mutation, .. } if *mutation == expected),
+            "{command:?}"
+        );
+        assert_eq!(follow_up, FollowUp::Report);
+    }
+    let outcome = engine::mutations::MutationOutcome::TurnedOff {
+        resource_id,
+        removed: 2,
+        left: vec![
+            engine::mutations::CopyLeft {
+                harness: domain::harness::HarnessId::ClaudeCode,
+                reason: engine::mutations::CopyLeftReason::Own,
+            },
+            engine::mutations::CopyLeft {
+                harness: domain::harness::HarnessId::Cursor,
+                reason: engine::mutations::CopyLeftReason::Changed,
+            },
+        ],
+    };
+    let response = Response::success(
+        to_data(&protocol::response::MutationDto::from(&outcome))?,
+        None,
+    );
+    assert_golden("response_resource_turn_off.json", &response)
 }
 
 /// Every revision origin reads as one provenance: its kind, a plain label, and the agent,
@@ -224,6 +294,20 @@ fn provenance_names_where_the_current_content_came_from() -> TestResult {
                 "Imported from review.md",
                 None,
                 Some("review.md"),
+                None,
+            ),
+        ),
+        (
+            Some(RevisionOrigin::EditedInHarness {
+                harness: domain::harness::HarnessId::ClaudeCode,
+                path: "~/.claude/skills/kitling/skills/review".to_owned(),
+            }),
+            ResourceOrigin::Created,
+            provenance(
+                ProvenanceKind::Adopted,
+                "Edited in claude-code at ~/.claude/skills/kitling/skills/review",
+                None,
+                Some("~/.claude/skills/kitling/skills/review"),
                 None,
             ),
         ),

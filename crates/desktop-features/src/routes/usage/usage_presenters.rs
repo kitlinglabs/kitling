@@ -2,7 +2,7 @@
 //! overview into copy, so the renderer only lays it out.
 
 use crate::features::relative_time::{AgoStyle, ago};
-use crate::routes::resources::resource_presenters::resource_kind_label;
+use crate::routes::resources::resource_presenters::{resource_kind_label, turn_off_label};
 use domain::harness::HarnessId;
 use domain::identifiers::ResourceId;
 use domain::resource::ResourceKind;
@@ -901,6 +901,7 @@ pub(crate) const fn held_back_label(held: HeldBack) -> &'static str {
         HeldBack::ShortHistory => "History doesn’t cover this period",
         HeldBack::ProjectScope => "Project resource, not judged yet",
         HeldBack::Kept => "Kept",
+        HeldBack::Off => "Off",
     }
 }
 
@@ -1199,6 +1200,11 @@ pub(crate) struct TrimRow {
     /// The menu's edit item: "Edit description" for what a harness picks by its description,
     /// "Edit" for an Instruction.
     pub(crate) edit: &'static str,
+    /// The menu's item above Delete: "Turn off", or "Turn on" for a row held back because it
+    /// is off; `None` for an Instruction, which is never off.
+    pub(crate) turn_off: Option<&'static str>,
+    /// Whether the row's Resource is off.
+    pub(crate) off: bool,
 }
 
 /// "in the last 30 days", or "so far" for all time.
@@ -1217,6 +1223,7 @@ pub(crate) fn trim_row(
     now_ms: i64,
 ) -> TrimRow {
     let kind = resource_kind_label(row.kind);
+    let off = matches!(row.verdict, UsageVerdict::HeldBack(HeldBack::Off));
     let note = trim_note(row);
     let detail = trim_detail(row, now_ms);
     let (trend, trend_label) = match row.verdict {
@@ -1291,6 +1298,8 @@ pub(crate) fn trim_row(
         } else {
             EDIT_DESCRIPTION
         },
+        turn_off: (row.kind != ResourceKind::Instruction).then_some(turn_off_label(off)),
+        off,
     }
 }
 

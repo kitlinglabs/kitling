@@ -10,12 +10,18 @@ use crate::report::Failure;
 use crate::scenario::{Act, Expectation};
 use gpui::{
     App, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, PlatformInput, Window,
+    MouseUpEvent, PlatformInput, ScrollDelta, ScrollWheelEvent, TouchPhase, Window, point, px,
 };
 use std::fmt;
 
 /// The most Tab presses an `activate` act makes looking for its target.
 const MAX_TABS: usize = 64;
+
+/// The most wheel steps a `scroll_to` act turns looking for its target.
+const MAX_SCROLL_STEPS: usize = 40;
+
+/// How far one wheel step scrolls, in pixels.
+const SCROLL_STEP: f32 = 120.;
 
 /// How many matches an ambiguity error lists.
 const LISTED_MATCHES: usize = 5;
@@ -137,7 +143,66 @@ pub fn apply(
             Ok(())
         } // No input: the driver lets the time pass (`driver::check`).
         Act::WaitMs(_) => Ok(()),
+        Act::ScrollTo(query) => scroll_to(query, &mut step),
     }
+}
+
+/// Turns the wheel over the largest painted scroll area (the page, not a sidebar) until the one
+/// control `query` matches is painted wholly inside the viewport.
+fn scroll_to(
+    query: &Query,
+    step: &mut impl FnMut(&mut Input<'_>) -> Result<(), ActError>,
+) -> Result<(), ActError> {
+    for _ in 0..MAX_SCROLL_STEPS {
+        let mut reached = false;
+        step(&mut |window, cx| {
+            let nodes = frame_nodes(window);
+            let viewport = gpui::Bounds::new(point(px(0.), px(0.)), window.viewport_size());
+            if let [node] = query.find(&nodes).as_slice()
+                && node.visible
+                && node.bounds.top() >= viewport.top()
+                && node.bounds.bottom() <= viewport.bottom()
+            {
+                reached = true;
+                return Ok(());
+            }
+            // The part of each scroll area inside the window: an area may run past its bottom.
+            let Some(area) = nodes
+                .iter()
+                .filter(|node| node.is_scroll_area())
+                .map(|node| node.bounds.intersect(&viewport))
+                .max_by(|a, b| {
+                    let size = |area: &gpui::Bounds<gpui::Pixels>| {
+                        f32::from(area.size.width) * f32::from(area.size.height)
+                    };
+                    size(a).total_cmp(&size(b))
+                })
+            else {
+                return Err(ActError::NotFound {
+                    nearest: query.nearest(&nodes),
+                });
+            };
+            window.dispatch_event(
+                PlatformInput::ScrollWheel(ScrollWheelEvent {
+                    position: area.center(),
+                    delta: ScrollDelta::Pixels(point(px(0.), px(-SCROLL_STEP))),
+                    modifiers: Modifiers::default(),
+                    touch_phase: TouchPhase::Moved,
+                }),
+                cx,
+            );
+            Ok(())
+        })?;
+        if reached {
+            return Ok(());
+        }
+    }
+    let mut nearest = Vec::new();
+    step(&mut |window, _| {
+        nearest = query.nearest(&frame_nodes(window));
+        Ok(())
+    })?;
+    Err(ActError::NotFound { nearest })
 }
 
 /// Moves the mouse to the center of the one control `query` matches, then presses and releases
@@ -631,6 +696,56 @@ mod tests {
             );
             assert_eq!(activated, Ok(()));
             assert_eq!(clicks.get(), 1);
+        }
+
+        /// Scroll to turns the wheel over the page's scroll area until a button below the fold
+        /// is painted inside the window.
+        #[gpui::test]
+        fn scroll_to_brings_a_control_below_the_fold_into_view(cx: &mut TestAppContext) {
+            use crate::query::{Query, RoleName};
+            use crate::scenario::Act;
+            use gpui_base::TestSupportExt as _;
+            struct Page;
+            impl Render for Page {
+                fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                    div().size_full().child(
+                        div()
+                            .id("page")
+                            .test_support()
+                            .role(gpui::Role::ScrollView)
+                            .size_full()
+                            .overflow_y_scroll()
+                            .child(div().h(gpui::px(3000.)))
+                            .child(
+                                gpui_base::Button::new("below")
+                                    .accessibility_label("Below")
+                                    .child("Below"),
+                            ),
+                    )
+                }
+            }
+            let (_, cx) = cx.add_window_view(|_, _| Page);
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let below = Query::role(RoleName::Button).named("Below");
+            let scrolled = super::super::apply(&Act::ScrollTo(below.clone()), |input| {
+                cx.update(|window, cx| {
+                    input(window, cx)?;
+                    window.draw(cx).clear(cx);
+                    Ok(())
+                })
+            });
+            assert_eq!(scrolled, Ok(()));
+            cx.update(|window, _| {
+                let nodes = super::super::frame_nodes(window);
+                let found = below.find(&nodes);
+                let [node] = found.as_slice() else {
+                    panic!("one Below: {found:?}");
+                };
+                assert!(
+                    node.bounds.bottom() <= window.viewport_size().height,
+                    "{node:?}"
+                );
+            });
         }
     }
 }

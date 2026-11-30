@@ -29,6 +29,10 @@ pub enum LibraryStatusUpdate {
 
 /// Lightweight resource-list updates published by the process-owned coordinator.
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "a page is the usual update; boxing it would allocate for every page"
+)]
 pub enum LibraryPageUpdate {
     /// A bounded resource page completed.
     Updated(ResourcePage),

@@ -60,6 +60,12 @@ pub(super) enum Publication {
         superseded: SupersededSources,
         delay: Duration,
     },
+    /// Delivered, but edits to Kitling's copies are still settling; observe those copies again
+    /// after `delay` without holding the lane, so each becomes one version once quiet.
+    EditsSettleAfter {
+        superseded: SupersededSources,
+        delay: Duration,
+    },
 }
 
 impl Publication {
@@ -286,11 +292,15 @@ impl Publisher<'_> {
                 if source.is_some() {
                     runtime::execution::maintenance::source_observation_completed(self.scheduler);
                 }
+                let settling =
+                    runtime::execution::maintenance::settling_edits_observation(source.as_ref());
                 if !self.deliver_reconciled(read_model, source) {
                     return Publication::RegistryGone;
                 }
                 if !plugin_failed {
-                    return Publication::Delivered;
+                    return settling.map_or(Publication::Delivered, |(superseded, delay)| {
+                        Publication::EditsSettleAfter { superseded, delay }
+                    });
                 }
                 if let Some(delay) = runtime::execution::maintenance::plugin_retry(self.scheduler) {
                     return Publication::PluginRetryAfter { delay };

@@ -10,6 +10,11 @@ use crate::routes::settings::agents_settings::{
     KITLING_SKILL_LABEL, TOKENS_PER_DAY, TOKENS_PER_RUN, TOKENS_PROBLEM,
 };
 use crate::routes::settings::evals_settings;
+use crate::routes::settings::harness_presenters::{
+    ADD_A_HARNESS, ADD_HARNESS, CHOOSE_PROMPT, EDIT, IN_EACH_PROJECT, MORE_HARNESSES, NAME,
+    ON_THIS_MAC, PROJECT_HINT, REMOVE, RESTART_NOW, SKILLS_FOLDER, YOUR_OWN, more_actions_label,
+    show_more, turn_on_label,
+};
 use crate::routes::settings::harnesses_view::NONE_FOUND_NOTE;
 use crate::verify::scenario::{LIBRARY_FIXTURE, LibraryFileSeed, Scenario, ScenarioRoute, Seed};
 use desktop_app::verify_faults::{FaultAnswer, ReadFault};
@@ -68,7 +73,7 @@ fn library_file(
 /// The Settings route's scenarios.
 #[expect(clippy::too_many_lines, reason = "one flat list of scenarios")]
 pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
-    Ok(vec![
+    let mut scenarios = vec![
         // Moving the Library: Export and Import, with nothing said until one runs.
         Scenario::new(ScenarioRoute::Settings, "library-file", fixture())?
             .expect(Expectation::Present(button("Export Library")))
@@ -208,18 +213,13 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
             Query::role(RoleName::Link)
                 .named("Show in Finder: 1 broken link in ~/.pi/agent/skills"),
         )),
-        // Every supported harness has a switch and its instructions, and the plugin name can
-        // be changed.
+        // Every supported harness is listed. Nothing is installed in the sandbox, so no row
+        // offers a switch or instructions it could not act on: each offers its maker's install
+        // page, and that none is on this Mac is said once, above the list.
         page("harnesses", "Harnesses")?
-            .expect(Expectation::Present(
-                Query::role(RoleName::Textbox).named("Plugin name"),
-            ))
             .expect(Expectation::Present(heading("Harnesses")))
-            .expect(Expectation::Present(heading("Claude Code plugin")))
+            .expect(Expectation::Present(heading(ON_THIS_MAC)))
             .expect(Expectation::Selected(button("Harnesses")))
-            // Nothing is installed in the sandbox, so no row offers a switch or instructions it
-            // could not act on: each offers its maker's install page, and that none is on this
-            // Mac is said once, above the list.
             .expect(Expectation::Absent(
                 Query::role(RoleName::Switch).named("Use Claude Code"),
             ))
@@ -230,8 +230,13 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
             .expect(Expectation::Count {
                 query: Query::role(RoleName::Native(gpui::Role::Note)).named(NONE_FOUND_NOTE),
                 count: 1,
-            })
-            // Save acts only once the name changes; until then it says it cannot.
+            }),
+        // The plugin name, below the harnesses, can be changed; Save acts only once it changes.
+        page("harnesses-plugin-name", "Harnesses")?
+            .act(Act::ScrollTo(
+                Query::role(RoleName::Textbox).named("Plugin name"),
+            ))
+            .expect(Expectation::Present(heading("Claude Code plugin")))
             .expect(Expectation::Disabled(button("Save"))),
         // Agent access: the write policy and how to connect each harness.
         page("agents", "Agent access")?
@@ -434,6 +439,220 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         // About offers an update check and the CLI socket path to copy.
         page("about", "About")?
             .expect(Expectation::Present(button("Check now")))
+            // Troubleshooting is below Help, past the fold of a compact window.
+            .act(Act::ScrollTo(button("Copy path")))
             .expect(Expectation::Present(button("Copy path"))),
+    ];
+    scenarios.extend(help()?);
+    scenarios.extend(more_harnesses()?);
+    Ok(scenarios)
+}
+
+/// About's Help (L9) and the Report a problem sheet (L10), with a few log lines in the home.
+fn help() -> Result<Vec<Scenario>, InvalidScenarioId> {
+    use crate::routes::settings::help_presenters::{
+        HIDE_LOG_LINES, OPEN_GITHUB_ISSUE, PUBLIC_NOTE, REPORT_A_PROBLEM, SAVE_LOGS,
+        SAVED_TO_DOWNLOADS, SHOW_IN_FINDER, SHOW_LOG_LINES, whats_new_title,
+    };
+    use crate::routes::settings::whats_new::VERSION;
+    use crate::verify::scenario::HelpSeed;
+    let about = |state: &str| -> Result<Scenario, InvalidScenarioId> {
+        Ok(
+            Scenario::new(ScenarioRoute::Settings, state, Seed::Help(HelpSeed::Logs))?
+                .act(Act::Click(button("About"))),
+        )
+    };
+    let sheet = || Query::role(RoleName::Native(gpui::Role::Dialog)).named(REPORT_A_PROBLEM);
+    Ok(vec![
+        // What's new, Report a problem and Save logs, above Troubleshooting.
+        about("about-help")?
+            .expect(Expectation::Present(button(&whats_new_title(VERSION))))
+            .expect(Expectation::Present(button(REPORT_A_PROBLEM)))
+            .expect(Expectation::Present(button(SAVE_LOGS)))
+            .expect(Expectation::Present(heading("Help"))),
+        // Everything that goes with the report is on screen before it is sent.
+        about("report-problem")?
+            .act(Act::Click(button(REPORT_A_PROBLEM)))
+            .expect(Expectation::Present(sheet()))
+            .expect(Expectation::Present(button(OPEN_GITHUB_ISSUE)))
+            .expect(Expectation::Present(button(SHOW_LOG_LINES)))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Native(gpui::Role::Note)).named(PUBLIC_NOTE),
+            )),
+        // Show expands the log lines, redacted.
+        about("report-problem-logs-shown")?
+            .act(Act::Click(button(REPORT_A_PROBLEM)))
+            .act(Act::Click(button(SHOW_LOG_LINES)))
+            .expect(Expectation::Present(button(HIDE_LOG_LINES)))
+            .expect(Expectation::Present(Query {
+                id: Some("report-log-lines".to_owned()),
+                ..Query::role(RoleName::Native(gpui::Role::Group))
+            })),
+        // Save logs writes the zip to the sandbox's Downloads and says so.
+        about("logs-saved")?
+            .act(Act::Click(button(SAVE_LOGS)))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Native(gpui::Role::Status)).named(SAVED_TO_DOWNLOADS),
+            ))
+            .expect(Expectation::Present(button(SHOW_IN_FINDER))),
+    ])
+}
+
+/// The Harnesses page on a Mac with Gemini CLI and GitHub Copilot installed.
+fn harnesses_page(state: &str, seed: Seed) -> Result<Scenario, InvalidScenarioId> {
+    Ok(Scenario::new(ScenarioRoute::Settings, state, seed)?.act(Act::Click(button("Harnesses"))))
+}
+
+/// A field of the Add a harness sheet, by its label.
+fn field(name: &str) -> Query {
+    Query::role(RoleName::Textbox).named(name)
+}
+
+/// The line under the sheet's skills folder, by what it says.
+fn folder_status(text: &str) -> Query {
+    Query {
+        id: Some("add-harness-folder-status".to_owned()),
+        ..Query::role(RoleName::Native(gpui::Role::Status)).named(text)
+    }
+}
+
+/// The Add a harness sheet, by its title.
+fn sheet() -> Query {
+    Query::role(RoleName::Native(gpui::Role::Dialog)).named(ADD_A_HARNESS)
+}
+
+/// The sheet's Add harness, by its id: the page's row has a button of the same name.
+fn save_harness() -> Act {
+    Act::Click(Query {
+        id: Some("add-harness-save".to_owned()),
+        ..Query::role(RoleName::Button)
+    })
+}
+
+/// The Add a harness sheet opened from the page, with `name` and `folder` typed and the folder
+/// read once typing paused.
+fn add_harness(
+    state: &str,
+    seed: Seed,
+    name: &str,
+    folder: &str,
+) -> Result<Scenario, InvalidScenarioId> {
+    Ok(harnesses_page(state, seed)?
+        .act(Act::ScrollTo(button(ADD_HARNESS)))
+        .act(Act::Click(button(ADD_HARNESS)))
+        .act(Act::Type {
+            target: field(NAME),
+            text: name.to_owned(),
+        })
+        .act(Act::Type {
+            target: field(SKILLS_FOLDER),
+            text: folder.to_owned(),
+        })
+        .act(Act::WaitMs(500)))
+}
+
+/// More AI harnesses and Add a harness (docs/library-control-plan.md, Phase 6; L7, L8).
+fn more_harnesses() -> Result<Vec<Scenario>, InvalidScenarioId> {
+    let turn_on_gemini = turn_on_label("Gemini CLI");
+    let use_gemini = Query::role(RoleName::Switch).named("Use Gemini CLI");
+    let get = |harness: &str| {
+        Query::role(RoleName::Link).named(format!("Get {harness}, opens in your browser"))
+    };
+    let show_two_more = Query::role(RoleName::Link).named(show_more(2));
+    Ok(vec![
+        // Three groups. The skills-only harnesses on this Mac come first and wait for Turn on;
+        // one that isn't offers its maker's page, and the rest wait behind Show 2 more. The six
+        // Kitling knows in full come first (`harnesses`), so the page scrolls to the others.
+        harnesses_page("harnesses-more", Seed::MoreHarnesses)?
+            .act(Act::ScrollTo(button(ADD_HARNESS)))
+            .expect(Expectation::Present(heading(MORE_HARNESSES)))
+            .expect(Expectation::Present(heading(YOUR_OWN)))
+            .expect(Expectation::Present(button(&turn_on_gemini)))
+            .expect(Expectation::Present(button(&turn_on_label(
+                "GitHub Copilot",
+            ))))
+            .expect(Expectation::Absent(use_gemini.clone()))
+            .expect(Expectation::Present(get("Cline")))
+            .expect(Expectation::Present(show_two_more.clone()))
+            .expect(Expectation::Absent(get("Amp"))),
+        // Turn on is the only way a skills-only harness starts getting skills: its row then has
+        // the switch.
+        harnesses_page("harnesses-turned-on", Seed::MoreHarnesses)?
+            .act(Act::ScrollTo(button(ADD_HARNESS)))
+            .act(Act::Click(button(&turn_on_gemini)))
+            .expect(Expectation::Present(use_gemini))
+            .expect(Expectation::Absent(button(&turn_on_gemini)))
+            .expect(Expectation::Present(button(&turn_on_label(
+                "GitHub Copilot",
+            )))),
+        harnesses_page("harnesses-show-more", Seed::MoreHarnesses)?
+            .act(Act::ScrollTo(show_two_more.clone()))
+            .act(Act::Click(show_two_more.clone()))
+            .act(Act::ScrollTo(button(ADD_HARNESS)))
+            .expect(Expectation::Present(get("Kiro")))
+            .expect(Expectation::Present(get("Amp")))
+            .expect(Expectation::Absent(show_two_more)),
+        // The sheet: three fields, Choose, and where it saves once the name makes a file name.
+        harnesses_page("add-harness", Seed::MoreHarnesses)?
+            .act(Act::ScrollTo(button(ADD_HARNESS)))
+            .act(Act::Click(button(ADD_HARNESS)))
+            .act(Act::Type {
+                target: field(NAME),
+                text: "Hermes".to_owned(),
+            })
+            .expect(Expectation::Present(sheet()))
+            .expect(Expectation::Present(field(SKILLS_FOLDER)))
+            .expect(Expectation::Present(field(IN_EACH_PROJECT)))
+            .expect(Expectation::Present(button(CHOOSE_PROMPT)))
+            .expect(Expectation::Present(Query::name(PROJECT_HINT)))
+            .expect(Expectation::Present(Query::name(
+                "Saved as harnesses/hermes.toml",
+            ))),
+        // The folder is read once typing pauses, and what it holds is said under it.
+        add_harness(
+            "add-harness-found",
+            Seed::MoreHarnesses,
+            "Hermes",
+            "~/.hermes/skills",
+        )?
+        .expect(Expectation::Present(folder_status(
+            "Found 4 skills there. Kitling adds them to your Library, then sends your skills \
+             there.",
+        ))),
+        // Another harness's folder: that app already gets the skills through it. Add harness
+        // stays pressable and the sheet stays open with the problem under the folder.
+        add_harness(
+            "add-harness-taken-folder",
+            Seed::MoreHarnesses,
+            "Hermes",
+            "~/.agents/skills",
+        )?
+        .act(save_harness())
+        .expect(Expectation::Present(folder_status(
+            "Codex already uses ~/.agents/skills, so this app gets your skills through Codex.",
+        )))
+        .expect(Expectation::Present(sheet())),
+        // Add harness saves the spec; the new row waits for a restart.
+        add_harness(
+            "harnesses-added",
+            Seed::MoreHarnesses,
+            "Hermes",
+            "~/.hermes/skills",
+        )?
+        .act(save_harness())
+        .expect(Expectation::Absent(sheet()))
+        .act(Act::ScrollTo(button(RESTART_NOW)))
+        .expect(Expectation::Present(button(&more_actions_label("Hermes"))))
+        .expect(Expectation::Present(button(RESTART_NOW))),
+        // One the person added: where it reads skills, and ⋯ with Edit and Remove.
+        harnesses_page("harnesses-custom", Seed::CustomHarness)?
+            .act(Act::ScrollTo(button(&more_actions_label("Hermes"))))
+            .act(Act::Click(button(&more_actions_label("Hermes"))))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Menuitem).named(EDIT),
+            ))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Menuitem).named(REMOVE),
+            )),
     ])
 }

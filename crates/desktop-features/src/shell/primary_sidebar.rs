@@ -4,6 +4,7 @@
 //! pane did. The Library route notifies on every query and page change, and the shell state on
 //! every history step, so the sidebar re-renders only when a fact it shows changed.
 
+use crate::features::resource_components::tag_icon;
 use crate::features::sidebar::{
     EVALS_ICON_PATH, PROMPTS_ICON_PATH, USAGE_ICON_PATH, sidebar_divided_section, sidebar_frame,
     sidebar_labeled_section, sidebar_section,
@@ -13,6 +14,7 @@ use crate::routes::library::library_route::LibraryRoute;
 use crate::routes::library::library_session_controller::{
     LibrarySessionController, LibrarySessionEvent,
 };
+use crate::routes::library::tag_presenters::{TAGS, sidebar_tag_label, sidebar_tags};
 use crate::routes::settings::account_view::account_needs_attention;
 use crate::shell::project_menu::{project_attention, workspace_path_label};
 use crate::shell::shell_state::ShellState;
@@ -45,6 +47,8 @@ use std::path::PathBuf;
 pub(crate) enum PrimarySidebarEvent {
     /// A Project's page: what the repository adds to the Library.
     ShowProject(String),
+    /// A tag's page: the Library filtered by the tag.
+    ShowTag(String),
     /// Settings on its Account page, for the Settings item while the account needs attention.
     OpenAccount,
     /// Add a suggested repository as a Project, which then opens its page.
@@ -80,6 +84,12 @@ pub(crate) struct PrimarySidebarView {
     workspace: WorkspaceSelection,
     projects: Vec<SidebarProject>,
     suggestions: Vec<SidebarSuggestion>,
+    /// The tags the Library's Resources carry, by name, with how many carry each.
+    tags: Vec<engine::read_models::TagSummary>,
+    /// The tag whose page the Library shows.
+    tag_page: Option<String>,
+    /// Show N more: the Tags group lists every tag, not only the most used.
+    tags_expanded: bool,
     /// The open Library's eval runs, for the Evals item's spinner and time left (E8).
     eval_runs: Option<(Entity<EvalRuns>, Subscription)>,
     _subscriptions: Vec<Subscription>,
@@ -138,6 +148,9 @@ impl PrimarySidebarView {
             workspace: WorkspaceSelection::default(),
             projects: Vec::new(),
             suggestions: Vec::new(),
+            tags: Vec::new(),
+            tag_page: None,
+            tags_expanded: false,
             eval_runs: None,
             _subscriptions: subscriptions,
         };
@@ -180,16 +193,77 @@ impl PrimarySidebarView {
                 name: suggestion.name.clone(),
             })
             .collect::<Vec<_>>();
+        let tags = status.map(|status| status.tags.clone()).unwrap_or_default();
+        let tag_page = route.tag_page().map(str::to_owned);
         if self.workspace == model.workspace_selection
             && self.projects == projects
             && self.suggestions == suggestions
+            && self.tags == tags
+            && self.tag_page == tag_page
         {
             return false;
         }
         self.workspace = model.workspace_selection.clone();
         self.projects = projects;
         self.suggestions = suggestions;
+        self.tags = tags;
+        self.tag_page = tag_page;
         true
+    }
+
+    /// The Tags group: the most used tags, each with its count, opening the tag's page, then
+    /// Show N more (or Show fewer), which opens or folds the group in place.
+    fn render_tags(&self, on_library: bool, cx: &Context<Self>) -> Vec<SidebarMenuItem> {
+        let listed = sidebar_tags(&self.tags, self.tags_expanded, self.tag_page.as_deref());
+        let mut items = listed
+            .shown
+            .into_iter()
+            .enumerate()
+            .map(|(index, tag)| {
+                let sidebar = cx.weak_entity();
+                let name = tag.name.clone();
+                let count = SharedString::from(tag.resource_count.to_string());
+                SidebarMenuItem::new(tag.name.clone())
+                    .id(("primary-nav-tag", index))
+                    .icon(tag_icon())
+                    .accessibility_label(sidebar_tag_label(tag))
+                    .active(on_library && self.tag_page.as_deref() == Some(tag.name.as_str()))
+                    .suffix(move |_, cx| {
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(count.clone())
+                    })
+                    .on_click(move |_, _, cx| {
+                        let _ = sidebar.update(cx, |_, cx| {
+                            cx.emit(PrimarySidebarEvent::ShowTag(name.clone()));
+                        });
+                    })
+            })
+            .collect::<Vec<_>>();
+        if let Some(toggle) = listed.toggle {
+            let sidebar = cx.weak_entity();
+            let icon = if self.tags_expanded {
+                IconName::ChevronUp
+            } else {
+                IconName::ChevronDown
+            };
+            items.push(
+                SidebarMenuItem::new(toggle)
+                    .id("primary-nav-tags-toggle")
+                    .icon(Icon::new(icon).text_color(cx.theme().muted_foreground))
+                    .label_style(
+                        gpui::StyleRefinement::default().text_color(cx.theme().muted_foreground),
+                    )
+                    .on_click(move |_, _, cx| {
+                        let _ = sidebar.update(cx, |sidebar, cx| {
+                            sidebar.tags_expanded = !sidebar.tags_expanded;
+                            cx.notify();
+                        });
+                    }),
+            );
+        }
+        items
     }
 
     /// The Projects section: one item per Project, opening its page, then Add project.
@@ -503,9 +577,12 @@ impl Render for PrimarySidebarView {
         let on_library = route == Route::Resources;
         let projects = self.render_projects(on_library, &root_focus, cx);
         let suggestions = self.render_suggestions(cx);
-        // "All resources" is the whole Library; a Project's own page is its sidebar item.
+        let tags = self.render_tags(on_library, cx);
+        // "All resources" is the whole Library; a Project's or a tag's page is its own item.
         let resource_item = Self::render_route_item(
-            on_library && self.workspace == WorkspaceSelection::GlobalVault,
+            on_library
+                && self.workspace == WorkspaceSelection::GlobalVault
+                && self.tag_page.is_none(),
             "All resources",
             "primary-nav-resources",
             Icon::new(IconName::LayoutDashboard),
@@ -575,6 +652,10 @@ impl Render for PrimarySidebarView {
             // Suggestions follow the Projects and Add project, which stay together.
             .when(!suggestions.is_empty(), |sidebar| {
                 sidebar.child(sidebar_labeled_section(SUGGESTED_LABEL, suggestions))
+            })
+            // Tags show once a Resource carries one.
+            .when(!tags.is_empty(), |sidebar| {
+                sidebar.child(sidebar_labeled_section(TAGS, tags))
             })
             .child(sidebar_divided_section(
                 "Insights",

@@ -233,9 +233,12 @@ impl SetupView {
             plugin_name: DEFAULT_PLUGIN_NAME.to_owned(),
             plugin_name_read: None,
             last_plain_name: None,
+            // The skills-only harnesses wait in Settings › Harnesses: Setup offers the ones
+            // Kitling knows in full.
             installable: catalog
                 .harnesses
                 .iter()
+                .filter(|entry| !entry.harness.is_skills_only())
                 .map(|entry| (entry.harness, entry.install_url))
                 .collect(),
             found_none: None,

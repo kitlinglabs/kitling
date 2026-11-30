@@ -13,6 +13,7 @@ pub mod eval_harnesses;
 pub mod eval_runs;
 pub mod github_connection;
 pub mod github_session;
+pub mod help;
 pub mod host;
 pub mod library_queries;
 pub mod library_session;
@@ -31,7 +32,6 @@ pub mod resource_inspector_session;
 pub mod resource_mutations;
 #[cfg(any(test, feature = "test-support"))]
 pub mod resource_test_support;
-pub mod revision_diff;
 pub mod save_admission;
 pub mod setup;
 pub mod supervisor;

@@ -128,9 +128,12 @@ impl LibraryRoute {
     ) -> Option<(Arc<ResourcePage>, Rc<[ResourceRowLabels]>)> {
         let base = self.model.library_resource_page.as_ref()?;
         let lens = self.row_harness_lens();
-        let recency_minute = SystemTime::now()
+        let now_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .map_or(0, |elapsed| elapsed.as_secs() / 60);
+            .map_or(0, |elapsed| {
+                i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX)
+            });
+        let recency_minute = now_ms / 60_000;
         let mut cache = self.projected_page.borrow_mut();
         let projected = match cache.as_ref() {
             Some(cache) if Arc::ptr_eq(&cache.base, base) => {
@@ -146,7 +149,7 @@ impl LibraryRoute {
                 Cow::Owned(page) => Arc::new(page),
             },
         };
-        let rows = resource_row_labels(&projected, lens);
+        let rows = resource_row_labels(&projected, lens, now_ms);
         *cache = Some(ProjectedPageCache {
             base: Arc::clone(base),
             projected: Arc::clone(&projected),

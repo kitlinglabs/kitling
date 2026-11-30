@@ -52,6 +52,7 @@ pub fn test_resource_detail(id: &str, revision: &str, content: &str) -> Resource
         installation_receipts: Vec::new(),
         withheld_by_project: false,
         excluded_target_ids: Vec::new(),
+        off: false,
         awaiting_approval: 0,
         declined_permissions: Vec::new(),
         plugin_provided: Vec::new(),

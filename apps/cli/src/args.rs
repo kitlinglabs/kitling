@@ -363,6 +363,18 @@ pub enum ResourceAction {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Turn a Skill, Agent or Command off: it stays in the Library and no harness loads it.
+    /// Copies Kitling wrote are removed; a changed copy and your own copy stay. Instructions
+    /// can't be turned off.
+    Off {
+        /// Id, slug, or display name.
+        selector: String,
+    },
+    /// Turn an Off Resource on again: Kitling puts its copies back in every harness.
+    On {
+        /// Id, slug, or display name.
+        selector: String,
+    },
     /// Apply a change to the Resource, like `update`, as a new version the user can undo.
     /// Kept for agents that still propose; changes no longer wait for review.
     Propose {

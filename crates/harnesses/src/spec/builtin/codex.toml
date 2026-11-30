@@ -63,14 +63,15 @@ agent_format = "codex-agent-toml"
 command_format = "codex-prompt-markdown"
 agent_extension = "toml"
 
-# Cursor, DeepSeek and Pi also read ~/.agents/skills. A user Skill written there carries their
+# Cursor, DeepSeek and Pi also read ~/.agents/skills, and so do the skills-only Gemini CLI,
+# GitHub Copilot and Amp. A user Skill written there carries their
 # invocation fields in SKILL.md (`disable-model-invocation`) as well as Codex's own in
 # agents/openai.yaml; Codex ignores SKILL.md keys it does not know. While Codex is set up it is
 # the one Target writing that folder (DeepSeek's Shared Agents Target steps aside).
 [skill]
 paths = { user = ".agents/skills/{slug}", project = ".agents/skills/{slug}" }
 description_limit = 1024
-user_readers = ["cursor", "deepseek", "pi"]
+user_readers = ["cursor", "deepseek", "pi", "gemini", "copilot", "amp"]
 capability_files = [{ path = "agents/openai.yaml", keys = ["dependencies"] }]
 
 [[skill.supplemental]]

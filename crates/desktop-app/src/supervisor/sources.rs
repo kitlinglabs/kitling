@@ -531,12 +531,18 @@ impl FetchControls {
 
 impl SupervisorHandle {
     /// Fetches `source` under `controls` and reads what installing it into `project_id` (user
-    /// scope when `None`) would do.
+    /// scope when `None`) would do. With `skill` (`owner/repo@skill`), `source` is first
+    /// narrowed to that skill's folder (`runtime::sources::skill_source`).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the Library, its git, the source with its skill, the scope, and the fetch's controls"
+    )]
     pub fn preview_git(
         &self,
         library: &LibraryId,
         git: Arc<GitSources>,
         source: ProposedSource,
+        skill: Option<String>,
         project_id: Option<String>,
         controls: FetchControls,
         cx: &App,
@@ -547,6 +553,12 @@ impl SupervisorHandle {
             )));
         };
         cx.background_spawn(async move {
+            let source = match skill {
+                Some(skill) => {
+                    runtime::sources::skill_source(&git, &source, &skill, controls.caller())?
+                }
+                None => source,
+            };
             runtime::sources::preview_git(
                 &runtime,
                 &git,
@@ -747,6 +759,44 @@ impl SupervisorHandle {
             access
                 .with(|update| {
                     runtime::sources::prepare_update(&runtime, update, &status, Caller::app(cancel))
+                })
+                .map_err(|error| {
+                    SupervisorRequestError::Failed(runtime::sources::failure_text(
+                        &error,
+                        &status.source.kind,
+                    ))
+                })
+        })
+    }
+
+    /// See changes on a waiting update: what the update `source_id` holds or offers for
+    /// `resource_id` would change in its current version `head`. `None` when no update waits.
+    pub fn read_waiting_update_changes(
+        &self,
+        library: &LibraryId,
+        access: SourceAccess,
+        source_id: UpstreamSourceId,
+        resource_id: domain::identifiers::ResourceId,
+        head: domain::identifiers::RevisionId,
+        cx: &App,
+    ) -> Task<Result<Option<engine::revision_changes::RevisionChanges>, SupervisorRequestError>>
+    {
+        let Some(runtime) = self.registered_runtime(library) else {
+            return SupervisorRequestError::not_open();
+        };
+        until_shutdown(&Arc::clone(&runtime), cx, move |cancel| {
+            let status = runtime::sources::source_status(&runtime, &source_id)
+                .map_err(SupervisorRequestError::Command)?;
+            access
+                .with(|update| {
+                    runtime::revision_changes::waiting_update_changes(
+                        &runtime,
+                        update,
+                        &status,
+                        &resource_id,
+                        &head,
+                        Caller::app(cancel),
+                    )
                 })
                 .map_err(|error| {
                     SupervisorRequestError::Failed(runtime::sources::failure_text(

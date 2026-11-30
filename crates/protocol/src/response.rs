@@ -360,6 +360,9 @@ pub struct ResourceSummaryDto {
     /// Filled by the host, which resolves each entry; empty (and left out) otherwise.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub slug: String,
+    /// Whether it is off: no harness loads it (`resource_turn_off`).
+    #[serde(default)]
+    pub off: bool,
 }
 
 impl From<&ResourcePage> for PageDto<ResourceSummaryDto> {
@@ -383,6 +386,7 @@ impl From<&ResourcePage> for PageDto<ResourceSummaryDto> {
                         .iter()
                         .map(ToString::to_string)
                         .collect(),
+                    off: entry.off,
                 })
                 .collect(),
         }
@@ -407,6 +411,9 @@ pub struct ResourceDto {
     pub updated_at: String,
     /// Where the current content came from: the head revision's origin.
     pub provenance: ProvenanceDto,
+    /// Whether it is off: no harness loads it (`resource_turn_off`).
+    #[serde(default)]
+    pub off: bool,
 }
 
 /// Where a Resource's current content came from, from its head revision's origin, so a caller
@@ -502,6 +509,13 @@ impl ProvenanceDto {
                     ..plain(kind, &format!("{verb} from {path}"))
                 }
             }
+            Some(RevisionOrigin::EditedInHarness { harness, path }) => Self {
+                source: Some(path.clone()),
+                ..plain(
+                    ProvenanceKind::Adopted,
+                    &format!("Edited in {} at {path}", harness.wire_value()),
+                )
+            },
             Some(RevisionOrigin::Merged) => plain(
                 ProvenanceKind::Merged,
                 "Merged from Kitling and a file outside it",
@@ -569,6 +583,7 @@ impl From<&ResourceDetail> for ResourceDto {
             bundle_digest: resource.bundle_digest.as_str().to_owned(),
             updated_at: resource.updated_at.clone(),
             provenance: ProvenanceDto::new(detail.head_origin.as_ref(), resource.origin),
+            off: detail.off,
         }
     }
 }
@@ -772,6 +787,9 @@ pub enum MutationOutcomeName {
     UpdatesStopped,
     SourceRemoved,
     Completed,
+    TurnedOff,
+    TurnedOn,
+    Retagged,
 }
 
 /// What became of a newly created Resource's delivery to the Harnesses, keyed by `status`.
@@ -872,6 +890,41 @@ pub struct MutationDto {
     /// What an agent's change left for the user to decide; filled by the host.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub waiting_for_you: Vec<WaitingDto>,
+    /// How many copies Kitling wrote a Turn off removed from the harness folders.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub removed_copies: Option<usize>,
+    /// The copies a Turn off left in the harness folders, and why.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub copies_left: Vec<CopyLeftDto>,
+}
+
+/// A copy a Turn off left where it is: Kitling removes only copies exactly as it wrote them.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct CopyLeftDto {
+    pub harness: HarnessId,
+    /// `changed`: a copy Kitling wrote that was changed in the harness since. `own`: the
+    /// user's own copy.
+    pub reason: CopyLeftReasonDto,
+}
+
+/// Why a [`CopyLeftDto`] stayed.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CopyLeftReasonDto {
+    Changed,
+    Own,
+}
+
+impl From<&engine::mutations::CopyLeft> for CopyLeftDto {
+    fn from(copy: &engine::mutations::CopyLeft) -> Self {
+        Self {
+            harness: copy.harness,
+            reason: match copy.reason {
+                engine::mutations::CopyLeftReason::Changed => CopyLeftReasonDto::Changed,
+                engine::mutations::CopyLeftReason::Own => CopyLeftReasonDto::Own,
+            },
+        }
+    }
 }
 
 impl MutationDto {
@@ -891,6 +944,8 @@ impl MutationDto {
             slug: String::new(),
             delivery: None,
             waiting_for_you: Vec::new(),
+            removed_copies: None,
+            copies_left: Vec::new(),
         }
     }
 
@@ -910,6 +965,7 @@ impl MutationDto {
 }
 
 impl From<&MutationOutcome> for MutationDto {
+    #[allow(clippy::too_many_lines)]
     fn from(outcome: &MutationOutcome) -> Self {
         use MutationOutcomeName as Name;
         let resource = |name: Name, id: &domain::identifiers::ResourceId| Self {
@@ -1000,6 +1056,20 @@ impl From<&MutationOutcome> for MutationDto {
                 ..Self::named(Name::SourceRemoved)
             },
             MutationOutcome::Completed => Self::named(Name::Completed),
+            MutationOutcome::TurnedOff {
+                resource_id,
+                removed,
+                left,
+            } => Self {
+                removed_copies: Some(*removed),
+                copies_left: left.iter().map(CopyLeftDto::from).collect(),
+                ..resource(Name::TurnedOff, resource_id)
+            },
+            MutationOutcome::TurnedOn { resource_id } => resource(Name::TurnedOn, resource_id),
+            MutationOutcome::Retagged { resource_ids } => Self {
+                resource_ids: resource_ids.iter().map(ToString::to_string).collect(),
+                ..Self::named(Name::Retagged)
+            },
         }
     }
 }

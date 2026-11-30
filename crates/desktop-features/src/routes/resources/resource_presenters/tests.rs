@@ -1408,8 +1408,107 @@ fn a_failed_delivery_choice_says_what_and_why() {
     );
 }
 
+/// An Off Resource's details lead with Off: in the Library only, or which harnesses still hold
+/// a copy Turn off left (a changed copy Kitling wrote, or the user's own). On says nothing.
+#[test]
+fn the_off_fact_says_where_a_copy_was_left() {
+    use domain::{harness::HarnessId, resource::Scope};
+    let mut detail = desktop_app::resource_test_support::test_resource_detail(
+        "resource-1",
+        "revision",
+        "Read me",
+    );
+    assert_eq!(
+        off_fact(&detail),
+        None,
+        "a Resource that is on has no Off line"
+    );
+    detail.off = true;
+    assert_eq!(
+        off_fact(&detail).as_deref(),
+        Some("Off · in your Library only")
+    );
+
+    let changed = domain::installation::InstallationReceipt {
+        id: desktop_app::test_id("installation-1"),
+        resource_id: detail.resource.id.clone(),
+        target_id: desktop_app::test_id("cursor:user:user"),
+        harness: HarnessId::Cursor,
+        scope: Scope::User,
+        target_label: "User".into(),
+        absolute_path: "/native/.cursor/skills/review/SKILL.md".into(),
+        artifact_root: "/native/.cursor/skills/review".into(),
+        digest: "digest".into(),
+        files: Vec::new(),
+        installed_at: String::new(),
+        status: InstallationStatus::Modified,
+        shared_skill_harnesses: Vec::new(),
+        linked_alias: None,
+    };
+    detail.installation_receipts = vec![changed.clone()];
+    assert_eq!(
+        off_fact(&detail).as_deref(),
+        Some("Off · Cursor still has your own copy")
+    );
+    detail.installation_receipts = vec![
+        changed.clone(),
+        domain::installation::InstallationReceipt {
+            harness: HarnessId::ClaudeCode,
+            ..changed
+        },
+    ];
+    assert_eq!(
+        off_fact(&detail).as_deref(),
+        Some("Off · Cursor and Claude Code still have your own copies")
+    );
+}
+
+/// More actions offers the switch the Resource's state allows.
+#[test]
+fn the_switch_reads_turn_on_once_off() {
+    assert_eq!(turn_off_label(false), "Turn off");
+    assert_eq!(turn_off_label(true), "Turn on");
+}
+
+/// A Turn off or Turn on that changed nothing names the Resource and the Library's reason.
+#[test]
+fn a_failed_turn_off_says_what_and_why() {
+    assert_eq!(
+        turn_off_failed(false, "Code Review", "the Library is read-only."),
+        "Couldn’t turn off Code Review: the Library is read-only."
+    );
+    assert_eq!(
+        turn_off_failed(true, "Code Review", " "),
+        "Couldn’t turn on Code Review. Try again."
+    );
+}
+
+/// Turn off from the selection or Usage names what it did: one or two by name, more by count.
+#[test]
+fn turning_off_several_names_them_or_counts_them() {
+    let names = |names: &[&str]| {
+        names
+            .iter()
+            .map(|name| (*name).to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        turned_off_notice(false, &names(&["Code Review"])),
+        "Turned off Code Review"
+    );
+    assert_eq!(
+        turned_off_notice(true, &names(&["Code Review", "SQL Review"])),
+        "Turned on Code Review and SQL Review"
+    );
+    assert_eq!(
+        turned_off_notice(false, &names(&["A", "B", "C"])),
+        "Turned off 3 resources"
+    );
+}
+
 /// One banner per paused or waiting state, in words, with the actions that state offers; a
-/// skill that follows its source as usual shows none.
+/// skill that follows its source as usual shows none. A waiting update ("You edited it · Use
+/// update") also offers See changes.
 #[test]
 fn follow_banners_say_why_updates_wait_and_offer_the_way_on() {
     use engine::upstream::{FollowState, PauseReason, WaitingBecause};
@@ -1423,6 +1522,7 @@ fn follow_banners_say_why_updates_wait_and_offer_the_way_on() {
             .to_owned(),
             use_update: false,
             resume: true,
+            see_changes: false,
         })
     );
     assert_eq!(
@@ -1432,6 +1532,7 @@ fn follow_banners_say_why_updates_wait_and_offer_the_way_on() {
             body: "You paused updates from grepika.".to_owned(),
             use_update: false,
             resume: true,
+            see_changes: false,
         })
     );
     assert_eq!(
@@ -1445,6 +1546,7 @@ fn follow_banners_say_why_updates_wait_and_offer_the_way_on() {
                 .to_owned(),
             use_update: true,
             resume: false,
+            see_changes: true,
         })
     );
     assert_eq!(
@@ -1457,6 +1559,7 @@ fn follow_banners_say_why_updates_wait_and_offer_the_way_on() {
             body: "Updates are paused for this skill.".to_owned(),
             use_update: true,
             resume: true,
+            see_changes: true,
         })
     );
     assert_eq!(
@@ -1470,6 +1573,7 @@ fn follow_banners_say_why_updates_wait_and_offer_the_way_on() {
                 .to_owned(),
             use_update: true,
             resume: false,
+            see_changes: true,
         })
     );
     assert_eq!(
@@ -1480,6 +1584,7 @@ fn follow_banners_say_why_updates_wait_and_offer_the_way_on() {
                 .to_owned(),
             use_update: false,
             resume: true,
+            see_changes: false,
         })
     );
 }
@@ -1521,4 +1626,138 @@ fn only_an_opening_title_that_repeats_the_name_is_left_out() {
         "# Code Review\n"
     );
     assert_eq!(without_repeated_title("# \nBody", ""), "# \nBody");
+}
+
+/// An edit made in a harness folder that Kitling asks about (L6 states): each case's warning
+/// line and buttons, in order. Copies edited differently ask once, offering each harness's
+/// edit and Kitling's version, which goes over every one of them; an update that changed the
+/// same file offers Use update; an untrusted Project's copy offers only Review project.
+#[test]
+#[allow(clippy::too_many_lines)] // One case after another, read top to bottom.
+fn edits_kitling_asks_about_say_why_and_offer_each_cases_choices() {
+    use engine::read_models::{TakenCopy, TakenCopyReason};
+    let mut detail = taken_copies_detail();
+    let resource_id = desktop_app::test_id::<domain::identifiers::ResourceId>("resource-1");
+    let copy = |target: &str, path: &str, reason| TakenCopy {
+        target_ids: vec![target.into()],
+        path: path.into(),
+        reason,
+    };
+    detail.taken_copies = vec![
+        copy(
+            "claude-code:user:user",
+            "/home/.claude/skills/review",
+            TakenCopyReason::EditedDifferently {
+                others: vec![domain::harness::HarnessId::Cursor],
+            },
+        ),
+        copy(
+            "cursor:user:user",
+            "/home/.cursor/skills/review",
+            TakenCopyReason::EditedDifferently {
+                others: vec![domain::harness::HarnessId::ClaudeCode],
+            },
+        ),
+    ];
+    assert_eq!(
+        taken_copy_lines(&detail)[0],
+        "Claude Code's and Cursor's copies were changed differently."
+    );
+    let asks = taken_copy_asks(&detail);
+    assert_eq!(
+        asks[0],
+        Some(CopyAsk {
+            show_in_finder: true,
+            actions: vec![
+                ("Keep Claude Code's".to_owned(), CopyAskAction::UseCopy(0)),
+                ("Keep Cursor's".to_owned(), CopyAskAction::UseCopy(1)),
+                ("Use Kitling's version".to_owned(), CopyAskAction::Replace),
+            ],
+            hidden: false,
+        })
+    );
+    assert!(asks[1].as_ref().is_some_and(|ask| ask.hidden), "one card");
+    assert_eq!(
+        taken_copy_mutations(&detail, 0, TakenFileChoice::Replace),
+        [engine::mutations::LibraryMutation::TakeOverCopies {
+            resource_id,
+            target_ids: vec!["claude-code:user:user".into(), "cursor:user:user".into()],
+        }]
+    );
+    assert_eq!(take_over_all_copies(&detail), None, "the card asks instead");
+
+    let ask = |reason| {
+        let mut detail = taken_copies_detail();
+        detail.taken_copies = vec![copy(
+            "claude-code:user:user",
+            "/home/.claude/skills/review",
+            reason,
+        )];
+        (
+            taken_copy_lines(&detail).remove(0),
+            taken_copy_asks(&detail).remove(0).map(|ask| {
+                (
+                    ask.show_in_finder,
+                    ask.actions
+                        .into_iter()
+                        .map(|(label, _)| label)
+                        .collect::<Vec<_>>(),
+                )
+            }),
+        )
+    };
+    assert_eq!(
+        ask(TakenCopyReason::ChangedOnBothSides {
+            files: vec!["SKILL.md".into()],
+            update: Some("acme/skills".into()),
+        }),
+        (
+            "Claude Code's copy and an update from acme/skills both changed SKILL.md.".to_owned(),
+            Some((
+                true,
+                vec!["Keep Claude Code's".to_owned(), "Use update".to_owned()]
+            ))
+        )
+    );
+    assert_eq!(
+        ask(TakenCopyReason::Unreadable(
+            "its frontmatter isn't valid".into()
+        )),
+        (
+            "Claude Code's copy was changed and can't be read: its frontmatter isn't valid."
+                .to_owned(),
+            Some((true, vec!["Use Kitling's version".to_owned()]))
+        )
+    );
+    assert_eq!(
+        ask(TakenCopyReason::UntrustedProject {
+            project_id: "project-1".into(),
+            project: "comfy-app".into(),
+        }),
+        (
+            "comfy-app's copy was changed. Trust comfy-app to take it in.".to_owned(),
+            Some((false, vec!["Review project".to_owned()]))
+        )
+    );
+    assert_eq!(
+        ask(TakenCopyReason::AgentWritesOff),
+        (
+            "Claude Code's copy was changed. Agents can't change your Library, so Kitling asks \
+             first."
+                .to_owned(),
+            Some((
+                true,
+                vec![
+                    "Keep this edit".to_owned(),
+                    "Use Kitling's version".to_owned()
+                ]
+            ))
+        )
+    );
+    assert_eq!(
+        ask(TakenCopyReason::OwnEdits).1,
+        None,
+        "own copy choices stay"
+    );
+    assert_eq!(SHOW_COPY_IN_FINDER, "Show in Finder");
 }

@@ -10,8 +10,8 @@ use super::validation::{
 };
 use super::write_session::{hydrate_for_write, load_for_write};
 use super::{
-    AdoptedResourceInput, AuthoringError, BundleContent, Clock, IdGenerator, LibraryWriteSession,
-    PreparedNativeAdoption, ResourceAuthoring,
+    AdoptedResourceInput, AuthoringError, BundleContent, Clock, CopyOrigin, IdGenerator,
+    LibraryWriteSession, PreparedNativeAdoption, ResourceAuthoring,
 };
 use crate::library_store::RevisionOrigins;
 use domain::{
@@ -155,9 +155,9 @@ where
     }
 
     /// Records the files of `source`'s copy, read from its harness folder, as the newest
-    /// revision of `resource_id`, adopted from that copy. A copy the person edited in their
-    /// harness then holds a version the Library can give back, so replacing the Resource loses
-    /// nothing of it. Refused when the Resource changed since `expected_bundle_digest` was read.
+    /// revision of `resource_id`, with `origin`. A copy the person edited in their harness then
+    /// holds a version the Library can give back, so replacing the Resource loses nothing of
+    /// it. Refused when the Resource changed since `expected_bundle_digest` was read.
     ///
     /// # Errors
     ///
@@ -169,7 +169,7 @@ where
         data_root: &Path,
         resource_id: &str,
         expected_bundle_digest: &str,
-        source: &NativeSourceRef,
+        (source, origin): (&NativeSourceRef, CopyOrigin),
         files: Vec<super::AdoptedResourceFile>,
     ) -> Result<Resource, AuthoringError> {
         let mut session = LibraryWriteSession::acquire(data_root)?;
@@ -202,7 +202,10 @@ where
         )?;
         apply_resource_transition(&mut snapshot, index, transition)?;
         let mut origins = RevisionOrigins::default();
-        origins.insert_adopted(resource_id, source);
+        match origin {
+            CopyOrigin::Adopted => origins.insert_adopted(resource_id, source),
+            CopyOrigin::EditedInHarness => origins.insert_edited_in_harness(resource_id, source),
+        }
         commit(
             &mut session,
             &snapshot,

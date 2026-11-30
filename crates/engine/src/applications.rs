@@ -512,6 +512,20 @@ pub trait LibraryBackend: Send {
         operation: &OperationContext,
     ) -> Result<OperationResult<crate::read_models::RevisionFiles>, Self::Error>;
 
+    /// Reads what one revision of one Resource changed from the revision before it.
+    ///
+    /// # Errors
+    ///
+    /// Returns the Adapter error when the revision is unknown, belongs to another Resource, or
+    /// either side's pinned bytes cannot be read and verified.
+    fn read_revision_changes(
+        &mut self,
+        library: &LibraryId,
+        resource_id: &ResourceId,
+        revision_id: &domain::identifiers::RevisionId,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<crate::revision_changes::RevisionChanges>, Self::Error>;
+
     /// Resolves a kind plus id, slug, or name to one Resource and its head.
     ///
     /// Ambiguous candidates are bounded by [`crate::queries::MAX_RESOLUTION_CANDIDATES`].

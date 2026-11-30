@@ -13,6 +13,7 @@ use crate::routes::resources::resource_presenters::{
     RESOURCE_CONTENT_PARAGRAPH_GAP_REM, RESOURCE_CONTENT_VERTICAL_PADDING_PX,
     RESOURCE_DETAIL_READER_MAX_WIDTH, resource_markdown, resource_text_style,
 };
+use desktop_ui::primitives::button::{ButtonRole, button as app_button};
 use desktop_ui::primitives::document_accessibility::document_accessibility;
 use domain::identifiers::ResourceId;
 use gpui::{
@@ -21,9 +22,7 @@ use gpui::{
 };
 use gpui_base::TestSupportExt as _;
 use gpui_component::{
-    ActiveTheme as _, Sizable as _,
-    button::{Button, ButtonVariants as _},
-    h_flex,
+    ActiveTheme as _, Sizable as _, h_flex,
     input::{Textarea, TextareaState},
     scroll::ScrollableElement as _,
     text::{TextViewState, TextViewStyle},
@@ -44,6 +43,8 @@ pub(super) struct DetailSummary {
     pub(super) check_banner: Option<crate::routes::evals::waiting_update::UpdateCheckBanner>,
     /// "3 versions · changed 2m ago", once read.
     pub(super) versions: Option<String>,
+    /// The Resource's tags, as chips that open each tag's page; no row without one.
+    pub(super) tags: Arc<[String]>,
     /// The marketplaces the Skill was added to, one row each, under Versions.
     pub(super) publications: Vec<super::facts::PublicationRow>,
     pub(super) facts: Arc<[InstallationFact]>,
@@ -51,6 +52,8 @@ pub(super) struct DetailSummary {
     pub(super) source_line: Option<crate::routes::library::source_presenters::SourceLine>,
     /// It was installed without the tool permissions it asks for, so Allow is offered.
     pub(super) declined_permissions: bool,
+    /// The Resource is off: the facts lead with the Off line and its Turn on.
+    pub(super) off_line: Option<super::facts::OffLine>,
     /// Labels of the Targets deselected at install, in the detail's order.
     pub(super) excluded_targets: Arc<[String]>,
     /// Targets an enabled harness plugin provides (S4b).
@@ -83,10 +86,12 @@ impl DetailSummary {
             .chain([
                 FactsStrip {
                     versions: self.versions,
+                    tags: self.tags,
                     publications: self.publications,
                     facts: self.facts,
                     source_line: self.source_line,
                     declined_permissions: self.declined_permissions,
+                    off_line: self.off_line,
                     excluded_targets: self.excluded_targets,
                     plugin_lines: self.plugin_lines,
                     taken_files: self.taken_files,
@@ -360,13 +365,13 @@ impl PreviewItems {
                 .test_support()
                 .role(Role::Group)
                 .aria_label("Title appears twice")
-                .gap_1()
+                .items_center()
+                .gap_2()
                 .text_xs()
                 .text_color(cx.theme().muted_foreground)
-                .child("Title appears twice ·")
+                .child("Title appears twice")
                 .child(
-                    Button::new("resource-remove-duplicate-title")
-                        .link()
+                    app_button("resource-remove-duplicate-title", ButtonRole::Neutral)
                         .label("Remove one")
                         .xsmall()
                         .on_click(emit_on_click(

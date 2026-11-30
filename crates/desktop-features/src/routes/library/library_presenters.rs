@@ -1,7 +1,7 @@
 use crate::routes::library::library_route::LibraryCollectionView;
 use crate::routes::resources::resource_presenters::{
-    NOT_INSTALLED_ANYWHERE_PHRASE, harness_resource_status_label, resource_description_summary,
-    resource_kind_label,
+    NOT_INSTALLED_ANYWHERE_PHRASE, OFF, harness_resource_status_label,
+    resource_description_summary, resource_kind_label, turn_off_label,
 };
 use desktop_ui::tokens::RESOURCE_GRID_COLUMNS;
 use domain::harness::HarnessId;
@@ -310,6 +310,47 @@ pub struct ResourceRowLabels {
     pub usage: SharedString,
     /// Whether the row shows the "Not installed anywhere" badge.
     pub installed_nowhere: bool,
+    /// The Resource is off: its description leads with "Off" and its kind icon dims.
+    pub off: bool,
+    /// What became of an edit made in a harness folder, shown before the description.
+    pub edit_lead: Option<EditLead>,
+}
+
+/// A row's word on an edit made in a harness folder (docs/library-control-plan.md, Phase 5).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EditLead {
+    /// "Edited in Claude Code · just now", or "Needs you · Claude Code's copy was changed".
+    pub text: SharedString,
+    /// The edit waits for the user: the lead reads in the warning colour beside a warning icon.
+    pub needs_you: bool,
+}
+
+/// The row's lead for an edit `row` took in from a harness, or one that waits for the user;
+/// `None` for neither. `now_ms` is the clock the time reads against.
+pub(crate) fn edit_lead(row: &ResourceListEntry, now_ms: i64) -> Option<EditLead> {
+    if let Some(harness) = row.waiting_edit {
+        return Some(EditLead {
+            text: format!(
+                "Needs you · {}'s copy was changed",
+                runtime::harness_catalog::display_name(harness)
+            )
+            .into(),
+            needs_you: true,
+        });
+    }
+    row.edited_in.as_ref().map(|edited| EditLead {
+        text: format!(
+            "Edited in {} · {}",
+            runtime::harness_catalog::display_name(edited.harness),
+            crate::features::relative_time::ago(
+                edited.at_ms,
+                now_ms,
+                crate::features::relative_time::AgoStyle::Words
+            )
+        )
+        .into(),
+        needs_you: false,
+    })
 }
 
 /// A row's description with where it came from first, so truncation keeps the source.
@@ -342,10 +383,12 @@ fn resource_row_origin(row: &ResourceListEntry) -> String {
     )
 }
 
-/// Derives every page row's labels for the harness `lens` (`Some` only for an "is" filter).
+/// Derives every page row's labels for the harness `lens` (`Some` only for an "is" filter),
+/// with relative times read against `now_ms`.
 pub(crate) fn resource_row_labels(
     page: &ResourcePage,
     lens: Option<HarnessId>,
+    now_ms: i64,
 ) -> Rc<[ResourceRowLabels]> {
     let mut name_counts = std::collections::HashMap::<String, usize>::new();
     for row in &page.entries {
@@ -354,7 +397,9 @@ pub(crate) fn resource_row_labels(
     page.entries
         .iter()
         .map(|row| {
-            let installed_nowhere = resource_row_not_installed_anywhere(row, &page.scope);
+            // An Off row is in no harness on purpose, and says Off instead.
+            let installed_nowhere =
+                !row.off && resource_row_not_installed_anywhere(row, &page.scope);
             let mut accessible_label =
                 resource_row_accessible_label(lens, row, resource_kind_label(row.kind));
             let origin = (name_counts
@@ -371,6 +416,15 @@ pub(crate) fn resource_row_labels(
                 accessible_label.push_str(", ");
                 accessible_label.push_str(NOT_INSTALLED_ANYWHERE_PHRASE);
             }
+            if row.off {
+                accessible_label.push_str(", ");
+                accessible_label.push_str(OFF);
+            }
+            let edit_lead = edit_lead(row, now_ms);
+            if let Some(lead) = &edit_lead {
+                accessible_label.push_str(", ");
+                accessible_label.push_str(&lead.text.replace(" · ", ", "));
+            }
             let summary = resource_description_summary(&row.description);
             let (description, full_description) = match &origin {
                 Some(origin) => (
@@ -378,6 +432,20 @@ pub(crate) fn resource_row_labels(
                     row_description(&row.description, origin),
                 ),
                 None => (summary, row.description.clone()),
+            };
+            // "Off" leads, as a plugin's name does, so truncation keeps it.
+            let (description, full_description) = if row.off {
+                (
+                    row_description(&description, OFF),
+                    row_description(&full_description, OFF),
+                )
+            } else {
+                (description, full_description)
+            };
+            // The tooltip leads with the edit too; the row draws it as its own coloured part.
+            let full_description = match &edit_lead {
+                Some(lead) => row_description(&full_description, &lead.text),
+                None => full_description,
             };
             ResourceRowLabels {
                 name: SharedString::from(row.name.clone()),
@@ -388,6 +456,8 @@ pub(crate) fn resource_row_labels(
                 metadata: resource_row_metadata_label(row).map(SharedString::from),
                 usage: SharedString::from(resource_usage_label(&row.insights)),
                 installed_nowhere,
+                off: row.off,
+                edit_lead,
             }
         })
         .collect()
@@ -417,18 +487,35 @@ pub(crate) struct SelectionBarLabels {
     pub(crate) summary: String,
     /// "Select all 11", while a shown row is not selected.
     pub(crate) select_all: Option<String>,
+    /// "Turn off", or "Turn on" when every selected Skill, Agent and Command is off; counted
+    /// ("Turn off 2") when the selection holds an Instruction, which it leaves as it is. `None`
+    /// while no Skill, Agent or Command is selected.
+    pub(crate) turn_off: Option<String>,
     /// "Delete 3 skills" (the kind's noun; "resources" when kinds mix), or "Delete" with none.
     pub(crate) delete: String,
 }
 
-/// The selection bar's labels: `selected` Resources, of which `kinds` can be deleted, over
-/// `shown` rows.
+/// The selection bar's labels: `selected` Resources, of which `members` (each kind, and
+/// whether it is off) can be deleted, over `shown` rows.
 pub(crate) fn selection_bar_labels(
     selected: usize,
-    kinds: &[domain::resource::ResourceKind],
+    members: &[(domain::resource::ResourceKind, bool)],
     shown: usize,
     all_shown_selected: bool,
 ) -> SelectionBarLabels {
+    let kinds = members.iter().map(|(kind, _)| *kind).collect::<Vec<_>>();
+    let switchable = members
+        .iter()
+        .filter(|(kind, _)| *kind != domain::resource::ResourceKind::Instruction)
+        .collect::<Vec<_>>();
+    let turn_off = (!switchable.is_empty()).then(|| {
+        let label = turn_off_label(switchable.iter().all(|(_, off)| *off));
+        if switchable.len() < members.len() {
+            format!("{label} {}", switchable.len())
+        } else {
+            label.to_owned()
+        }
+    });
     SelectionBarLabels {
         summary: if selected == 0 {
             "Select resources".to_owned()
@@ -436,10 +523,11 @@ pub(crate) fn selection_bar_labels(
             format!("{selected} selected")
         },
         select_all: (shown > 0 && !all_shown_selected).then(|| format!("Select all {shown}")),
+        turn_off,
         delete: if kinds.is_empty() {
             "Delete".to_owned()
         } else {
-            crate::routes::resources::delete_sheet_presenters::delete_count_label(kinds)
+            crate::routes::resources::delete_sheet_presenters::delete_count_label(&kinds)
         },
     }
 }

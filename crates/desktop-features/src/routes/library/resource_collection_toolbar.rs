@@ -2,8 +2,9 @@
 
 use super::{CollectionEmitter, ResourceCollectionEvent, ResourceCollectionView};
 use crate::features::{
-    collection_route::search_field, harness_icons::icon as harness_icon,
-    resource_components::resource_kind_icon,
+    collection_route::search_field,
+    harness_icons::icon as harness_icon,
+    resource_components::{power_icon, resource_kind_icon, tag_icon},
 };
 use crate::routes::library::library_presenters::selection_bar_labels;
 use crate::routes::library::library_presenters::{
@@ -12,13 +13,17 @@ use crate::routes::library::library_presenters::{
 };
 use crate::routes::library::library_projection::{KindFilter, ResourceListView};
 use crate::routes::library::library_route::{LibraryCollectionView, LibraryRoute};
+use crate::routes::library::tag_presenters::{
+    REMOVE_TAG_FILTER, TAG, UNTAGGED, sidebar_tag_label, tag_filter_label,
+};
+use crate::routes::resources::resource_presenters::OFF;
 use crate::routes::resources::selection::ManySelection;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
 use desktop_ui::primitives::button::{icon_button, toolbar_button};
 use domain::harness::HarnessId;
 use engine::{
     insights::{activity::ActivityWindow, resource_ordering::ResourceSort},
-    queries::ResourceFilterOperator,
+    queries::{ResourceFilterOperator, ResourceTagFilter},
 };
 use gpui::{
     App, Context, Entity, Focusable as _, IntoElement, Role, WeakEntity, Window, div, prelude::*,
@@ -223,6 +228,54 @@ fn resource_kind_menu(
     })
 }
 
+/// Filters › Tag: each tag with how many carry it, then Untagged.
+fn resource_tag_menu(
+    menu: PopupMenu,
+    tags: &[engine::read_models::TagSummary],
+    untagged: usize,
+    selected: Option<&ResourceTagFilter>,
+    emit: &CollectionEmitter,
+) -> PopupMenu {
+    let item = |filter: ResourceTagFilter, name: String, count: usize, label: String| {
+        let emit = emit.clone();
+        let checked = selected == Some(&filter);
+        let shown = name;
+        PopupMenuItem::element(move |_, cx| {
+            h_flex()
+                .w_full()
+                .gap_4()
+                .justify_between()
+                .child(shown.clone())
+                .child(
+                    div()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(count.to_string()),
+                )
+        })
+        .accessibility_label(label)
+        .checked(checked)
+        .on_click(move |_, _, cx| {
+            emit.emit(ResourceCollectionEvent::TagFilter(Some(filter.clone())), cx);
+        })
+    };
+    tags.iter()
+        .fold(menu, |menu, tag| {
+            menu.item(item(
+                ResourceTagFilter::Tag(tag.name.clone()),
+                tag.name.clone(),
+                tag.resource_count,
+                sidebar_tag_label(tag),
+            ))
+        })
+        .item(PopupMenuItem::separator())
+        .item(item(
+            ResourceTagFilter::Untagged,
+            UNTAGGED.to_owned(),
+            untagged,
+            format!("{UNTAGGED}, {}", resource_count_label(untagged)),
+        ))
+}
+
 fn resource_property_menu(
     menu: PopupMenu,
     replacing: Option<ResourceFilterProperty>,
@@ -235,6 +288,17 @@ fn resource_property_menu(
     let kind = route.model().kind_filter;
     let harness = route.model().harness_filter;
     let needs_attention = route.model().needs_attention;
+    let only_off = route.model().only_off;
+    let tags = route
+        .model()
+        .library_status_read_model
+        .as_deref()
+        .map(|status| (status.tags.clone(), status.untagged_count))
+        .filter(|(tags, _)| !tags.is_empty());
+    // On a tag's page the page names its tag; Filters › Tag then leaves the page.
+    let tag_filter = (!route.model().tag_page)
+        .then(|| route.model().tag_filter.clone())
+        .flatten();
     let kind_emit = emit.clone();
     let harness_emit = emit.clone();
     let menu = menu
@@ -262,23 +326,40 @@ fn resource_property_menu(
                     )
                 })
         });
-    // Filters (not a chip's property menu) also offers the attention filter, which has no
-    // property or operator of its own.
+    // Filters (not a chip's property menu) also offers the Tag, Off and attention filters,
+    // which have no property or operator of their own.
     if replacing.is_some() {
         return menu;
     }
+    let tag_emit = emit.clone();
+    let menu = match tags {
+        Some((tags, untagged)) => menu.submenu(TAG, window, cx, move |menu, _, _| {
+            resource_tag_menu(menu, &tags, untagged, tag_filter.as_ref(), &tag_emit)
+        }),
+        None => menu,
+    };
+    let off_emit = emit.clone();
     let attention_emit = emit.clone();
-    menu.item(PopupMenuItem::separator()).item(
-        PopupMenuItem::new(NEEDS_ATTENTION_LABEL)
-            .icon(IconName::TriangleAlert)
-            .checked(needs_attention)
-            .on_click(move |_, _, cx| {
-                attention_emit.emit(
-                    ResourceCollectionEvent::AttentionFilter(!needs_attention),
-                    cx,
-                );
-            }),
-    )
+    menu.item(PopupMenuItem::separator())
+        .item(
+            PopupMenuItem::new(OFF)
+                .icon(power_icon())
+                .checked(only_off)
+                .on_click(move |_, _, cx| {
+                    off_emit.emit(ResourceCollectionEvent::OffFilter(!only_off), cx);
+                }),
+        )
+        .item(
+            PopupMenuItem::new(NEEDS_ATTENTION_LABEL)
+                .icon(IconName::TriangleAlert)
+                .checked(needs_attention)
+                .on_click(move |_, _, cx| {
+                    attention_emit.emit(
+                        ResourceCollectionEvent::AttentionFilter(!needs_attention),
+                        cx,
+                    );
+                }),
+        )
 }
 
 impl ResourceCollectionView {
@@ -290,7 +371,7 @@ impl ResourceCollectionView {
         resource_filter_button("add-resource-filter", "Filters", cx)
             .icon(IconName::Plus)
             .disabled(disabled)
-            .tooltip("Add a Resource, Harness or Needs attention filter")
+            .tooltip("Add a Resource, Harness, Tag, Off or Needs attention filter")
             .dropdown_menu(move |menu, window, cx| {
                 resource_property_menu(menu, None, &route, &emit, window, cx)
             })
@@ -380,13 +461,15 @@ impl ResourceCollectionView {
         .into_any_element()
     }
 
-    /// The attention filter's chip: its name and a remove button.
-    fn render_attention_filter(cx: &Context<Self>) -> gpui::AnyElement {
+    /// The Tag filter's chip, "Tag is review" or "Untagged", and a remove button.
+    fn render_tag_filter(filter: &ResourceTagFilter, cx: &Context<Self>) -> gpui::AnyElement {
         let emit = CollectionEmitter::new(cx);
+        let label = tag_filter_label(filter);
         h_flex()
-            .id("resource-attention-filter-chip")
+            .id("resource-tag-filter-chip")
+            .test_support()
             .role(Role::Group)
-            .aria_label("Needs attention filter")
+            .aria_label(format!("{label} filter"))
             .flex_shrink_0()
             .items_center()
             .gap_2()
@@ -394,18 +477,77 @@ impl ResourceCollectionView {
             .rounded(px(6.))
             .bg(cx.theme().muted.opacity(0.55))
             .text_sm()
-            .child(Icon::new(IconName::TriangleAlert).small())
-            .child(NEEDS_ATTENTION_LABEL)
+            .child(tag_icon().small())
+            .child(label)
+            .child(
+                icon_button("remove-tag-filter", REMOVE_TAG_FILTER, IconName::Close, cx)
+                    .text_color(cx.theme().muted_foreground)
+                    .on_click(move |_, _, cx| {
+                        emit.emit(ResourceCollectionEvent::TagFilter(None), cx);
+                    }),
+            )
+            .into_any_element()
+    }
+
+    /// The attention filter's chip: its name and a remove button.
+    fn render_attention_filter(cx: &Context<Self>) -> gpui::AnyElement {
+        Self::render_flag_filter(
+            "resource-attention-filter-chip",
+            NEEDS_ATTENTION_LABEL,
+            Icon::new(IconName::TriangleAlert),
+            "remove-attention-filter",
+            ResourceCollectionEvent::AttentionFilter(false),
+            cx,
+        )
+    }
+
+    /// The Off filter's chip: its name and a remove button.
+    fn render_off_filter(cx: &Context<Self>) -> gpui::AnyElement {
+        Self::render_flag_filter(
+            "resource-off-filter-chip",
+            OFF,
+            power_icon(),
+            "remove-off-filter",
+            ResourceCollectionEvent::OffFilter(false),
+            cx,
+        )
+    }
+
+    /// A filter that is on or off, with no property or operator: its icon and name, then a
+    /// remove button that sends `remove`.
+    fn render_flag_filter(
+        id: &'static str,
+        label: &'static str,
+        icon: Icon,
+        remove_id: &'static str,
+        remove: ResourceCollectionEvent,
+        cx: &Context<Self>,
+    ) -> gpui::AnyElement {
+        let emit = CollectionEmitter::new(cx);
+        h_flex()
+            .id(id)
+            .test_support()
+            .role(Role::Group)
+            .aria_label(format!("{label} filter"))
+            .flex_shrink_0()
+            .items_center()
+            .gap_2()
+            .pl_2()
+            .rounded(px(6.))
+            .bg(cx.theme().muted.opacity(0.55))
+            .text_sm()
+            .child(icon.small())
+            .child(label)
             .child(
                 icon_button(
-                    "remove-attention-filter",
-                    "Remove Needs attention filter",
+                    remove_id,
+                    format!("Remove {label} filter"),
                     IconName::Close,
                     cx,
                 )
                 .text_color(cx.theme().muted_foreground)
                 .on_click(move |_, _, cx| {
-                    emit.emit(ResourceCollectionEvent::AttentionFilter(false), cx);
+                    emit.emit(remove.clone(), cx);
                 }),
             )
             .into_any_element()
@@ -765,6 +907,11 @@ impl ResourceCollectionView {
         let (selected_kind, kind_operator) = (model.kind_filter, model.kind_operator);
         let (harness, harness_operator) = (model.harness_filter, model.harness_operator);
         let needs_attention = model.needs_attention;
+        let only_off = model.only_off;
+        // A tag's page names its tag in its header, not in a chip.
+        let tag_filter = (!model.tag_page)
+            .then(|| model.tag_filter.clone())
+            .flatten();
         h_flex()
             .id("resource-filter-chips")
             .role(Role::Group)
@@ -777,6 +924,10 @@ impl ResourceCollectionView {
             .when_some(harness, |bar, selected| {
                 bar.child(self.render_resource_harness_filter(selected, harness_operator, cx))
             })
+            .when_some(tag_filter, |bar, filter| {
+                bar.child(Self::render_tag_filter(&filter, cx))
+            })
+            .when(only_off, |bar| bar.child(Self::render_off_filter(cx)))
             .when(needs_attention, |bar| {
                 bar.child(Self::render_attention_filter(cx))
             })
@@ -805,7 +956,7 @@ impl ResourceCollectionView {
     }
 
     /// The bar that replaces the toolbar while several Resources are selected: the count and
-    /// Select all on the left, Delete and Done on the right.
+    /// Select all on the left, Turn off, Delete and Done on the right.
     pub(super) fn render_selection_bar(
         &self,
         many: &ManySelection,
@@ -813,12 +964,19 @@ impl ResourceCollectionView {
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
         let entries = view.page.as_ref().map_or(&[][..], |page| &page.entries[..]);
+        let members = self.selection.read(cx).many_members();
         let labels = selection_bar_labels(
             many.len(),
-            self.selection.read(cx).many_kinds(),
+            members,
             entries.len(),
             many.all_selected(entries.iter().map(|entry| &entry.id)),
         );
+        let nothing_to_delete = members.is_empty();
+        // A selected Resource's own change in flight holds the switch until it ends.
+        let turning_off = {
+            let route = self.library_route.read(cx);
+            many.ids().any(|id| route.resource_mutation_pending(id))
+        };
         h_flex()
             .id("resource-selection-bar")
             .role(Role::Toolbar)
@@ -865,10 +1023,22 @@ impl ResourceCollectionView {
                         )
                     }),
             )
+            .child(self.render_tag_button(nothing_to_delete, cx))
+            .when_some(labels.turn_off, |bar, turn_off| {
+                bar.child(
+                    app_button("resource-selection-turn-off", ButtonRole::Neutral)
+                        .icon(power_icon())
+                        .label(turn_off)
+                        .disabled(turning_off)
+                        .on_click(cx.listener(|_, _, _, cx| {
+                            cx.emit(ResourceCollectionEvent::TurnOffSelected);
+                        })),
+                )
+            })
             .child(
                 app_button("resource-selection-delete", ButtonRole::Destructive)
                     .label(labels.delete)
-                    .disabled(self.selection.read(cx).many_kinds().is_empty())
+                    .disabled(nothing_to_delete)
                     .on_click(cx.listener(|_, _, _, cx| {
                         cx.emit(ResourceCollectionEvent::DeleteSelected);
                     })),

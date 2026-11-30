@@ -274,6 +274,18 @@ pub enum Request {
         #[serde(default)]
         dry_run: bool,
     },
+    /// Turns a Skill, Agent or Command off: it stays in the Library and no harness loads it.
+    /// Copies Kitling wrote leave the harness folders; a changed copy and the user's own copy
+    /// stay and are listed. An Instruction is refused. `resource_turn_on` undoes it.
+    ResourceTurnOff {
+        kind: ResourceKind,
+        selector: String,
+    },
+    /// Turns an Off Resource on again: automatic delivery puts its copies back.
+    ResourceTurnOn {
+        kind: ResourceKind,
+        selector: String,
+    },
     /// Applies a change to a Resource, like `ResourceUpdate`, while `if_match` (when given)
     /// still names its head. Kept for callers that still propose: changes no longer wait for
     /// review, and `proposal_id` is ignored.
@@ -906,6 +918,10 @@ pub enum ResolvedAction {
         precondition: Option<Precondition>,
         then: FollowUp,
     },
+    /// Turn it off.
+    TurnOff,
+    /// Turn it on.
+    TurnOn,
     /// List its proposals.
     ListProposals { limit: usize },
     /// Plan an install into `target` (resolved by the host when it is a query), then continue
@@ -1164,6 +1180,12 @@ impl Request {
                     },
                 },
             )?,
+            Self::ResourceTurnOff { kind, selector } => {
+                resolve(kind, selector, ResolvedAction::TurnOff)?
+            }
+            Self::ResourceTurnOn { kind, selector } => {
+                resolve(kind, selector, ResolvedAction::TurnOn)?
+            }
             Self::ResourcePropose {
                 kind,
                 selector,
@@ -1805,6 +1827,20 @@ impl ResolvedAction {
                     precondition: precondition.unwrap_or_else(|| resolved.precondition()),
                 },
                 then,
+            ),
+            Self::TurnOff => (
+                LibraryCommand::Mutate {
+                    generation,
+                    mutation: LibraryMutation::TurnOff { resource_id },
+                },
+                FollowUp::Report,
+            ),
+            Self::TurnOn => (
+                LibraryCommand::Mutate {
+                    generation,
+                    mutation: LibraryMutation::TurnOn { resource_id },
+                },
+                FollowUp::Report,
             ),
             Self::ListProposals { limit } => (
                 LibraryCommand::ReadResourceDrafts {

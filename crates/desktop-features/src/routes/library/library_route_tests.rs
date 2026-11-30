@@ -23,7 +23,10 @@ fn entry(id: &str, window: ActivityWindow) -> ResourceListEntry {
         harness_installation_status: None,
         insights: ResourceInsightSummary::empty(window),
         head: None,
+        off: false,
         origin_summary: None,
+        edited_in: None,
+        waiting_edit: None,
     }
 }
 

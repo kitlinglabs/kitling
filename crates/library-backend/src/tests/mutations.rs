@@ -391,3 +391,150 @@ fn detail_read_hydrates_only_the_requested_resource() -> Result<(), Box<dyn Erro
     assert!(detail.installation_receipts.is_empty());
     Ok(())
 }
+
+/// A change to the Library's tags is one ledger operation; each Resource it changes gets one
+/// new version, and one it leaves as it was gets none. Removing a tag deletes no Resource.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn a_tag_change_is_one_operation_with_a_version_for_each_resource_it_changes()
+-> Result<(), Box<dyn Error>> {
+    use engine::mutations::TagChange;
+    let root = tempdir()?;
+    let authoring = ResourceAuthoring::default();
+    let first = authoring.create_resource(root.path(), skill_input("First", "# First"))?;
+    let second = authoring.create_resource(
+        root.path(),
+        CreateResourceInput {
+            tags: vec!["code-review".into()],
+            ..skill_input("Second", "# Second")
+        },
+    )?;
+    let third = authoring.create_resource(root.path(), skill_input("Third", "# Third"))?;
+    let coordinator = LibraryCoordinator::new(
+        LibraryId::from_u128(1),
+        SqliteLibraryBackend::new(
+            root.path().to_path_buf(),
+            HarnessEnvironment::for_home(root.path().join("home")),
+        ),
+        CoordinatorConfig::default(),
+    );
+    let change = |change: TagChange| -> Result<_, Box<dyn Error>> {
+        let result = coordinator.execute(LibraryCommand::Mutate {
+            generation: coordinator.current_generation()?,
+            mutation: LibraryMutation::ChangeTags { change },
+        })?;
+        let CommandResult::Mutation {
+            read_model,
+            outcome: MutationOutcome::Retagged { resource_ids },
+            ..
+        } = result
+        else {
+            return Err("the tag change did not complete".into());
+        };
+        let tags = read_model
+            .tags
+            .iter()
+            .map(|tag| (tag.name.clone(), tag.resource_count))
+            .collect::<Vec<_>>();
+        Ok((resource_ids.to_vec(), tags, read_model.untagged_count))
+    };
+    let versions = |resource: &domain::resource::Resource| -> Result<usize, Box<dyn Error>> {
+        Ok(LibraryStore::open(root.path())?
+            .resource_revisions(resource.id.as_str(), 64)?
+            .len())
+    };
+    let tags_of = |resource: &domain::resource::Resource| -> Result<Vec<String>, Box<dyn Error>> {
+        Ok(load_test_snapshot(root.path())?
+            .resources
+            .into_iter()
+            .find(|candidate| candidate.id == resource.id)
+            .ok_or("the Resource is gone")?
+            .tags
+            .clone())
+    };
+    let operations_before = LibraryStore::open(root.path())?.operations(None)?.len();
+
+    // As typed: "Code Review" is the tag the second already carries.
+    let (changed, tags, untagged) = change(TagChange::Add {
+        tag: "Code Review".into(),
+        resource_ids: vec![first.id.clone(), second.id.clone()],
+    })?;
+    assert_eq!(changed, std::slice::from_ref(&first.id));
+    assert_eq!(tags, [("code-review".to_owned(), 2)]);
+    assert_eq!(untagged, 1);
+    assert_eq!(
+        (versions(&first)?, versions(&second)?, versions(&third)?),
+        (2, 1, 1)
+    );
+
+    let (changed, tags, _) = change(TagChange::Rename {
+        tag: "code-review".into(),
+        to: "Review".into(),
+    })?;
+    assert_eq!(
+        changed.iter().collect::<std::collections::BTreeSet<_>>(),
+        [&first.id, &second.id].into_iter().collect()
+    );
+    assert_eq!(tags, [("review".to_owned(), 2)]);
+    assert_eq!(tags_of(&second)?, ["review"]);
+
+    let (changed, tags, untagged) = change(TagChange::Remove {
+        tag: "review".into(),
+        resource_ids: vec![first.id.clone(), third.id.clone()],
+    })?;
+    assert_eq!(changed, std::slice::from_ref(&first.id));
+    assert_eq!(tags, [("review".to_owned(), 1)]);
+    assert_eq!(untagged, 2);
+
+    let (changed, tags, untagged) = change(TagChange::Delete {
+        tag: "review".into(),
+    })?;
+    assert_eq!(changed, std::slice::from_ref(&second.id));
+    assert!(
+        tags.is_empty(),
+        "no Resource carries the tag, so it is gone"
+    );
+    assert_eq!(untagged, 3);
+    assert_eq!(
+        (versions(&first)?, versions(&second)?, versions(&third)?),
+        (4, 3, 1)
+    );
+    assert!(tags_of(&first)?.is_empty() && tags_of(&second)?.is_empty());
+
+    let operations = LibraryStore::open(root.path())?.operations(None)?;
+    assert_eq!(operations.len() - operations_before, 4);
+    assert!(
+        operations
+            .iter()
+            .filter(|operation| operation.kind == "tag-resources")
+            .all(|operation| operation.state == OperationLedgerState::Complete)
+    );
+    assert_eq!(
+        operations
+            .iter()
+            .filter(|operation| operation.kind == "tag-resources")
+            .count(),
+        4
+    );
+
+    let refused = coordinator.execute(LibraryCommand::Mutate {
+        generation: coordinator.current_generation()?,
+        mutation: LibraryMutation::ChangeTags {
+            change: TagChange::Add {
+                tag: " - ".into(),
+                resource_ids: vec![first.id.clone()],
+            },
+        },
+    });
+    assert!(
+        matches!(
+            refused,
+            Err(CoordinatorError::Backend {
+                source: SqliteLibraryBackendError::Authoring(AuthoringError::Validation(_)),
+                ..
+            })
+        ),
+        "{refused:?}"
+    );
+    Ok(())
+}

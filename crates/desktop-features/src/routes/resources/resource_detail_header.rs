@@ -11,7 +11,9 @@ use crate::routes::library::source_presenters::{
     CHANGE_SOURCE_FOLDER, CHECK_FOR_UPDATES, SHOW_SOURCE,
 };
 use crate::routes::paged_query_collection::{REFRESH_FAILED, TRY_AGAIN};
-use crate::routes::resources::resource_presenters::RESOURCE_CONTENT_HORIZONTAL_PADDING_PX;
+use crate::routes::resources::resource_presenters::{
+    RESOURCE_CONTENT_HORIZONTAL_PADDING_PX, turn_off_label,
+};
 use desktop_ui::primitives::button::{
     ButtonRole, binding_keystroke, button as app_button, icon_button, toolbar_button,
 };
@@ -63,6 +65,9 @@ pub(super) struct DetailActions {
     /// A Skill, offered Edit eval when it has one (`true`) and Add eval when not; `None`
     /// leaves the item out.
     pub(super) eval: Option<bool>,
+    /// Whether the Resource is off, for Turn off or Turn on above Delete; `None` leaves the
+    /// item out, because an Instruction is never off.
+    pub(super) off: Option<bool>,
 }
 
 /// What kind of source a Resource follows: either offers Check for updates; only a git source
@@ -454,6 +459,7 @@ fn actions_menu(
         shareable,
         update_in: behind,
         eval,
+        off,
     } = actions;
     let view = view.clone();
     let menu_focus = focus.clone();
@@ -578,6 +584,26 @@ fn actions_menu(
                     .item(PopupMenuItem::separator())
             } else if eval.is_some() {
                 menu.item(PopupMenuItem::separator())
+            } else {
+                menu
+            };
+            // Turn off sits just above Delete: the gentler choice beside the final one.
+            let menu = if let Some(off) = off {
+                let switch_view = view.clone();
+                menu.item(
+                    PopupMenuItem::new(turn_off_label(off))
+                        .disabled(mutation_pending)
+                        .on_click(move |_, _, cx| {
+                            let _ = switch_view.update(cx, |_, cx| {
+                                cx.emit(if off {
+                                    ResourceDetailEvent::TurnOn
+                                } else {
+                                    ResourceDetailEvent::TurnOff
+                                });
+                            });
+                        }),
+                )
+                .item(PopupMenuItem::separator())
             } else {
                 menu
             };

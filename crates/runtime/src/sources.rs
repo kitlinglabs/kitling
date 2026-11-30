@@ -6,6 +6,7 @@
 //! - **Add.** [`preview_git`] fetches the reference, resolves it to a commit, and returns the
 //!   ordinary install preview of every member folder; [`install_from_upstream`] is the
 //!   `InstallFromUpstream` bound to exactly that commit and digest, never the moving reference.
+//!   [`skill_source`] first narrows a repository to one skill, for `owner/repo@skill`.
 //!   A repository holding a marketplace catalog or a plugin is [`SourceError::Marketplace`]:
 //!   the app reads its catalog ([`read_marketplace`]) and browses it in Discover, and each
 //!   plugin is previewed on its own ([`preview_plugin`]) as one source whose skills, agents,
@@ -105,6 +106,10 @@ pub enum SourceError {
     /// No skill folder (`SKILL.md`) at the source path.
     #[error("nothing to add here")]
     NothingToAdd,
+    /// No skill of that name in the repository (`owner/repo@skill`). The name is remote text,
+    /// as the user typed it.
+    #[error("no skill named {0} here")]
+    SkillNotFound(String),
     /// The pick left the catalog, or the catalog no longer names the reviewed pin.
     #[error("the Kitling catalog no longer offers this update")]
     NotInCatalog,
@@ -143,6 +148,8 @@ pub enum SourceErrorKind {
     /// The catalog moved the plugin to another repository or host.
     Moved,
     NothingToAdd,
+    /// No skill of the name `owner/repo@skill` asked for.
+    SkillNotFound,
     NotInCatalog,
     Unsupported,
     /// The files read at a pinned commit do not reproduce the pin's digest.
@@ -173,6 +180,7 @@ impl SourceErrorKind {
             Self::PluginUnavailable => "the plugin is unavailable",
             Self::Moved => "the plugin moved to another repository",
             Self::NothingToAdd => "nothing to add here",
+            Self::SkillNotFound => "no skill of that name is in the source",
             Self::NotInCatalog => "the Kitling catalog no longer offers this update",
             Self::Unsupported => "this source cannot be checked yet",
             Self::DigestMismatch => "the files differ from the pinned ones",
@@ -218,6 +226,7 @@ impl SourceError {
             Self::PluginUnavailable(_) => SourceErrorKind::PluginUnavailable,
             Self::Moved(_) => SourceErrorKind::Moved,
             Self::NothingToAdd => SourceErrorKind::NothingToAdd,
+            Self::SkillNotFound(_) => SourceErrorKind::SkillNotFound,
             Self::NotInCatalog => SourceErrorKind::NotInCatalog,
             Self::Unsupported => SourceErrorKind::Unsupported,
             _ => SourceErrorKind::Other,
@@ -336,6 +345,115 @@ pub fn preview_git(
         not_imported: Vec::new(),
         lossy: Vec::new(),
     })
+}
+
+/// `source` narrowed to one skill of its repository, for GitHub's short form `owner/repo@skill`.
+///
+/// Within `source`'s folder: the skill folder named `skill` (any case; the shallowest, then the
+/// first by name, when several are), the root when the repository is one skill named like it,
+/// or else the member folder whose `SKILL.md` declares that name. Folder names come from the
+/// tree alone, so a repository over the bundle limits still resolves by folder name.
+///
+/// # Errors
+///
+/// Returns [`SourceError::SkillNotFound`] when no skill has that name, or why the repository
+/// could not be read.
+pub fn skill_source(
+    git: &GitSources,
+    source: &ProposedSource,
+    skill: &str,
+    caller: Caller<'_>,
+) -> Result<ProposedSource, SourceError> {
+    let not_found = || SourceError::SkillNotFound(remote_text(skill));
+    let within = source.path.as_ref().map(UpstreamPath::as_str);
+    let repository = source.url.short_name();
+    let repository = repository.rsplit('/').next().unwrap_or_default();
+    let folder_name = |folder: &str| -> String {
+        if folder.is_empty() {
+            repository.to_owned()
+        } else {
+            folder.rsplit('/').next().unwrap_or_default().to_owned()
+        }
+    };
+    let under = |folder: &str| {
+        source.path.as_ref().is_none_or(|within| {
+            UpstreamPath::parse(folder).is_ok_and(|folder| within.contains(&folder))
+        })
+    };
+    let depth = |folder: &str| {
+        if folder.is_empty() {
+            0
+        } else {
+            folder.matches('/').count() + 1
+        }
+    };
+    let narrowed = |folder: &str| -> Result<ProposedSource, SourceError> {
+        Ok(ProposedSource {
+            path: (!folder.is_empty())
+                .then(|| UpstreamPath::parse(folder))
+                .transpose()
+                .map_err(|_| not_found())?,
+            ..source.clone()
+        })
+    };
+    let folders = git.list_skill_folders(source, caller)?;
+    if let Some(folder) = folders
+        .iter()
+        .filter(|folder| under(folder) && folder_name(folder).eq_ignore_ascii_case(skill))
+        .min_by_key(|folder| (depth(folder), folder.as_str()))
+    {
+        return narrowed(folder);
+    }
+    // No folder has the name: the skill may declare it in its `SKILL.md`.
+    let fetched = match git.fetch(source, caller) {
+        Ok(fetched) => fetched,
+        Err(GitError::LimitExceeded(_)) => return Err(not_found()),
+        Err(error) => return Err(error.into()),
+    };
+    let declares = |folder: &Option<UpstreamPath>| {
+        let entrypoint = |path: &str| {
+            folder
+                .as_ref()
+                .map_or(Some(path), |folder| {
+                    path.strip_prefix(folder.as_str())
+                        .and_then(|rest| rest.strip_prefix('/'))
+                })
+                .is_some_and(|name| name.eq_ignore_ascii_case("SKILL.md"))
+        };
+        fetched.snapshot.files.iter().any(|file| {
+            entrypoint(&file.path)
+                && std::str::from_utf8(&file.content)
+                    .ok()
+                    .and_then(declared_name)
+                    .is_some_and(|name| name.eq_ignore_ascii_case(skill))
+        })
+    };
+    let member = fetched
+        .snapshot
+        .member_folders()
+        .into_iter()
+        .find(declares)
+        .ok_or_else(not_found)?;
+    let folder = match (within, member) {
+        (Some(within), Some(member)) => format!("{within}/{member}"),
+        (Some(within), None) => within.to_owned(),
+        (None, Some(member)) => member.as_str().to_owned(),
+        (None, None) => String::new(),
+    };
+    narrowed(&folder)
+}
+
+/// The `name` a `SKILL.md`'s frontmatter declares, if any.
+fn declared_name(content: &str) -> Option<String> {
+    let (header, _) = domain::skill_frontmatter::split_skill_frontmatter(content)?;
+    let mut lines = header.iter().map(String::as_str).peekable();
+    while let Some(line) = lines.next() {
+        if let Some(value) = line.strip_prefix("name:") {
+            let name = domain::skill_frontmatter::frontmatter_value(value, &mut lines);
+            return (!name.is_empty()).then_some(name);
+        }
+    }
+    None
 }
 
 /// A marketplace read for browsing: the repository it was read from (its path the marketplace

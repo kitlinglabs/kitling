@@ -1,0 +1,270 @@
+//! Tags (docs/library-control-plan.md, Phase 3): Filters › Tag, a tag's page with its Turn off,
+//! Rename tag and Remove tag, and tagging the selection. A tag change is one mutation, so one
+//! ledger operation, whatever it changes; each Resource it changes gets a new version.
+
+use super::ResourceRoute;
+use super::turn_off::TurnOffTarget;
+use crate::presenters::submission_error_message;
+use crate::routes::library::library_route::LibraryRoute;
+use crate::routes::library::tag_presenters::{
+    CANCEL, REMOVE_TAG, RENAME, RENAME_TAG, TAG_NAME, remove_tag_prompt, tag_change_failed,
+};
+use crate::routes::resource_editor::controller::submit_resource_mutation;
+use desktop_ui::primitives::button::{ButtonRole, button as app_button};
+use engine::mutations::{LibraryMutation, TagChange};
+use engine::queries::ResourceTagFilter;
+use engine::read_models::TagSummary;
+use gpui::{Context, PromptButton, PromptLevel, Role, Window, div, prelude::*, px};
+use gpui_component::{
+    WindowExt as _,
+    input::{Input, InputState},
+    notification::Notification,
+};
+use runtime::outcomes::LibraryMutationUpdate;
+
+impl ResourceRoute {
+    /// Filters by `filter` (Filters › Tag), or shows its tag as a page when `page`; the page
+    /// starts over when it changed.
+    pub(crate) fn set_tag_filter(
+        &mut self,
+        filter: Option<ResourceTagFilter>,
+        page: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let model = self.library_route.read(cx).model();
+        if model.tag_filter == filter && model.tag_page == (page && filter.is_some()) {
+            return;
+        }
+        LibraryRoute::mutate(&self.library_route, cx, |route| {
+            route.set_tag_filter(filter, page);
+        });
+        self.reset_query(cx);
+    }
+
+    /// Shows `tag`'s page, or leaves a tag's page for the whole Library.
+    pub(crate) fn show_tag_page(&mut self, tag: Option<String>, cx: &mut Context<Self>) {
+        match tag {
+            Some(tag) => self.set_tag_filter(Some(ResourceTagFilter::Tag(tag)), true, cx),
+            None if self.library_route.read(cx).tag_page().is_some() => {
+                self.set_tag_filter(None, false, cx);
+            }
+            None => {}
+        }
+    }
+
+    /// There is no empty tag: once nothing carries the page's tag, the page goes back to All
+    /// resources.
+    pub(crate) fn leave_vanished_tag_page(&mut self, cx: &mut Context<Self>) {
+        let vanished = {
+            let route = self.library_route.read(cx);
+            match (
+                route.tag_page(),
+                route.model().library_status_read_model.as_deref(),
+            ) {
+                (Some(tag), Some(status)) => !status.tags.iter().any(|summary| summary.name == tag),
+                _ => false,
+            }
+        };
+        if vanished {
+            self.set_tag_filter(None, false, cx);
+        }
+    }
+
+    /// The page's tag as the status reads it.
+    fn page_tag(&self, cx: &Context<Self>) -> Option<TagSummary> {
+        let route = self.library_route.read(cx);
+        let tag = route.tag_page()?;
+        route
+            .model()
+            .library_status_read_model
+            .as_deref()?
+            .tags
+            .iter()
+            .find(|summary| summary.name == tag)
+            .cloned()
+    }
+
+    /// The tag page's Turn off these N, Turn off the other N, or Turn on these N: acts once, on
+    /// the tag's Skills, Agents and Commands now, never on an Instruction.
+    pub(crate) fn switch_tag(&self, turn_on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tag) = self.page_tag(cx) else {
+            return;
+        };
+        let targets = tag
+            .switchable
+            .into_iter()
+            .filter(|member| member.off == turn_on)
+            .map(|member| TurnOffTarget {
+                resource_id: member.resource_id,
+                name: member.name,
+                kind: member.kind,
+            })
+            .collect();
+        self.turn_off_resources(targets, turn_on, false, window, cx);
+    }
+
+    /// The Tag popover's click: gives `tag` to every selected Resource, or takes it from them.
+    pub(crate) fn tag_selected(
+        &self,
+        tag: &str,
+        add: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let resource_ids = self
+            .selection
+            .read(cx)
+            .many_resources()
+            .into_iter()
+            .map(|selected| selected.target.resource_id)
+            .collect::<Vec<_>>();
+        if resource_ids.is_empty() {
+            return;
+        }
+        let tag = tag.to_owned();
+        let change = if add {
+            TagChange::Add { tag, resource_ids }
+        } else {
+            TagChange::Remove { tag, resource_ids }
+        };
+        self.submit_tag_change(change, window, cx);
+    }
+
+    /// More → Rename tag: asks for the new name, then renames the tag on every Resource
+    /// carrying it; the page follows the new name.
+    pub(crate) fn rename_tag(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tag) = self.page_tag(cx) else {
+            return;
+        };
+        let input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .default_value(tag.name.clone())
+                .placeholder(TAG_NAME)
+        });
+        let route = cx.entity();
+        let focused = input.clone();
+        window.open_dialog(cx, move |dialog, _, _| {
+            let input = input.clone();
+            let route = route.clone();
+            let from = tag.name.clone();
+            dialog
+                .title(RENAME_TAG)
+                .accessibility_label(RENAME_TAG)
+                .w(px(360.))
+                .close_button(false)
+                .child(
+                    div()
+                        .id("rename-tag-dialog")
+                        .role(Role::Group)
+                        .aria_label(RENAME_TAG)
+                        .py_1()
+                        .child(Input::new(&input).aria_label(TAG_NAME)),
+                )
+                .footer(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .gap_2()
+                        .child(
+                            app_button("cancel-rename-tag", ButtonRole::Neutral)
+                                .label(CANCEL)
+                                .on_click(|_, window, cx| {
+                                    window.dispatch_action(
+                                        Box::new(gpui_component::dialog::Cancel),
+                                        cx,
+                                    );
+                                }),
+                        )
+                        .child(
+                            app_button("confirm-rename-tag", ButtonRole::Primary)
+                                .label(RENAME)
+                                .on_click(|_, window, cx| {
+                                    window.dispatch_action(
+                                        Box::new(gpui_component::dialog::Confirm {
+                                            secondary: false,
+                                        }),
+                                        cx,
+                                    );
+                                }),
+                        ),
+                )
+                .on_ok(move |_, window, cx| {
+                    let Some(to) = domain::identifiers::tag_name(&input.read(cx).value()) else {
+                        input.update(cx, |input, cx| input.focus(window, cx));
+                        return false;
+                    };
+                    let from = from.clone();
+                    route.update(cx, |route, cx| {
+                        if to != from {
+                            route.submit_tag_change(
+                                TagChange::Rename {
+                                    tag: from,
+                                    to: to.clone(),
+                                },
+                                window,
+                                cx,
+                            );
+                            route.set_tag_filter(Some(ResourceTagFilter::Tag(to)), true, cx);
+                        }
+                    });
+                    true
+                })
+        });
+        focused.update(cx, |input, cx| input.focus(window, cx));
+    }
+
+    /// More → Remove tag: asks, then takes the tag from every Resource carrying it. No
+    /// Resource is deleted; the page goes back to All resources once the tag is gone.
+    pub(crate) fn remove_tag(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tag) = self.page_tag(cx) else {
+            return;
+        };
+        let (title, detail) = remove_tag_prompt(&tag.name, tag.resource_count);
+        let prompt = window.prompt(
+            PromptLevel::Warning,
+            &title,
+            Some(&detail),
+            &[PromptButton::cancel(CANCEL), PromptButton::ok(REMOVE_TAG)],
+            cx,
+        );
+        cx.spawn_in(window, async move |route, cx| {
+            if !matches!(prompt.await, Ok(1)) {
+                return;
+            }
+            let _ = route.update_in(cx, |route, window, cx| {
+                route.submit_tag_change(TagChange::Delete { tag: tag.name }, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Submits `change`; a refusal says so.
+    fn submit_tag_change(&self, change: TagChange, window: &mut Window, cx: &mut Context<Self>) {
+        let receiver = match submit_resource_mutation(
+            &self.library,
+            LibraryMutation::ChangeTags { change },
+            cx,
+        ) {
+            Ok((_, receiver)) => receiver,
+            Err(error) => {
+                window.push_notification(Notification::error(submission_error_message(error)), cx);
+                return;
+            }
+        };
+        cx.spawn_in(window, async move |_, cx| {
+            let reason = match receiver.recv().await {
+                Ok(LibraryMutationUpdate::Completed { .. }) => return,
+                Ok(LibraryMutationUpdate::Error(error)) => error.to_string(),
+                Err(_) => String::new(),
+            };
+            let _ = cx.update(|window, cx| {
+                window.push_notification(Notification::error(tag_change_failed(&reason)), cx);
+            });
+        })
+        .detach();
+    }
+}
+
+#[cfg(test)]
+#[path = "resource_tags_tests.rs"]
+mod tests;

@@ -56,6 +56,19 @@ pub struct ResourcePageRequest {
     pub instruction_filter: ResourceInstructionFilter,
     /// Only resources needing attention: a source gone missing or an installation out of sync.
     pub needs_attention: bool,
+    /// Only Resources that are off (Turn off).
+    pub only_off: bool,
+    /// Only Resources carrying one tag, or only those with none.
+    pub tag: Option<ResourceTagFilter>,
+}
+
+/// The Tag filter: one tag's Resources, or the untagged ones.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub enum ResourceTagFilter {
+    /// Resources carrying this tag, exactly as stored.
+    Tag(String),
+    /// Resources with no tag.
+    Untagged,
 }
 
 /// The project lens applied to one indexed Resource query.
@@ -163,6 +176,8 @@ impl ResourcePageRequest {
             sort: crate::insights::resource_ordering::ResourceSort::Name,
             instruction_filter: ResourceInstructionFilter::All,
             needs_attention: false,
+            only_off: false,
+            tag: None,
         }
     }
 
@@ -240,6 +255,22 @@ impl ResourcePageRequest {
         self.needs_attention = needs_attention;
         self
     }
+
+    /// Restricts this request to Resources that are off (Filters › Off), or lifts that
+    /// restriction.
+    #[must_use]
+    pub const fn with_only_off(mut self, only_off: bool) -> Self {
+        self.only_off = only_off;
+        self
+    }
+
+    /// Restricts this request to one tag's Resources or the untagged ones (Filters › Tag, a
+    /// tag's page), or lifts that restriction.
+    #[must_use]
+    pub fn with_tag(mut self, tag: Option<ResourceTagFilter>) -> Self {
+        self.tag = tag;
+        self
+    }
 }
 
 #[cfg(test)]
@@ -289,6 +320,8 @@ mod tests {
                     .with_harness_operator(crate::queries::ResourceFilterOperator::IsNot)
             )
         );
-        assert!(!page.matches_request(&request.with_needs_attention(true)));
+        assert!(!page.matches_request(&request.clone().with_needs_attention(true)));
+        assert!(!page.matches_request(&request.clone().with_only_off(true)));
+        assert!(!page.matches_request(&request.with_tag(Some(ResourceTagFilter::Untagged))));
     }
 }

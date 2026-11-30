@@ -278,6 +278,13 @@ library_commands! {
             resource_id: ResourceId,
             revision_id: RevisionId,
         } => InteractiveRead, RevisionFiles;
+        /// Reads what one revision changed from the revision before it (its first parent), as
+        /// a bounded line diff per file (`revision_changes`). A first revision compares with
+        /// nothing, so every file is new.
+        ReadRevisionChanges {
+            resource_id: ResourceId,
+            revision_id: RevisionId,
+        } => InteractiveRead, RevisionChanges;
         /// Reads a bounded activity summary and timeline for one Resource.
         ReadResourceActivity { request: ResourceActivityRequest } => InteractiveRead, ResourceActivity;
         /// Reads the Usage page for one window: idle context per harness and every Resource's
@@ -458,6 +465,9 @@ library_commands! {
         Revisions { resource_id: ResourceId, revisions: Vec<ResourceRevision> };
         /// A bounded revision content read completed for the current generation.
         RevisionFiles { files: RevisionFiles };
+        /// What one revision changed from the one before it, completed for the current
+        /// generation.
+        RevisionChanges { changes: Box<crate::revision_changes::RevisionChanges> };
         /// A detailed activity query completed for the current generation.
         ResourceActivity { activity: ResourceActivityReadModel };
         /// A Usage overview completed for the current generation.
@@ -736,6 +746,23 @@ fn execute_application<B: LibraryBackend>(
                     return Err(ExecutionError::Unexpected);
                 }
                 Ok(ExecutionResult::RevisionFiles { files })
+            },
+        ),
+        LibraryCommand::ReadRevisionChanges {
+            resource_id,
+            revision_id,
+            ..
+        } => checked(
+            backend.read_revision_changes(library, &resource_id, &revision_id, operation),
+            |changes| {
+                if changes.resource_id != resource_id
+                    || changes.revision_id.as_ref() != Some(&revision_id)
+                {
+                    return Err(ExecutionError::Unexpected);
+                }
+                Ok(ExecutionResult::RevisionChanges {
+                    changes: Box::new(changes),
+                })
             },
         ),
         LibraryCommand::ReadResourceActivity { request, .. } => {

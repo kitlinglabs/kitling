@@ -18,6 +18,18 @@ Two speeds:
   cached. `cargo xtask verify --full` (whole workspace, every scenario) is for CI and before
   merging.
 
+While iterating, keep each round trip short:
+
+- Finish every edit a route needs, then run its scenarios once. One edit per verify run costs a
+  build and a render each time.
+- `cargo check -p <crate>` before tests: it catches type errors in seconds, before a test build.
+- Run long commands in the background and wait for their completion notice. Never poll with
+  `sleep`/`until` loops.
+- Never retry `cargo xtask verify` in a loop. If it fails because the tree changed during the
+  run (another session is editing), stop and report instead.
+- Mid-task, read only the regressed, missing, and new shots a run reports. Sweep every scenario
+  (`--scenario '*'`, 7–11 minutes) once, at the end of the task.
+
 Never give parallel agents their own compiling worktrees: each new worktree path is a cold
 ~30 GB build. Run code-changing agents one after another in this tree, and run the full gate
 once at the end.
@@ -44,4 +56,4 @@ not change; only verify changes your own session made.
 
 ## Library database
 
-Until the first release, change `crates/storage/src/library_store/schema.sql` in place and bump nothing. From the first release on, every change edits `schema.sql`, bumps `DATABASE_SCHEMA_VERSION`, and adds one step to `MIGRATIONS` in `crates/storage/src/library_store/migrations.rs` (its module docs list the rules). Shipped steps and the Libraries in `crates/storage/tests/fixtures/libraries/` are never edited.
+The schema is frozen at version 31 (2026-11-30, ahead of the first release): never change `crates/storage/src/library_store/schema.sql` in place. Every change edits `schema.sql`, bumps `DATABASE_SCHEMA_VERSION`, and adds one step to `MIGRATIONS` in `crates/storage/src/library_store/migrations.rs` (its module docs list the rules). A step starts from the previous version as it was frozen: version 31 is `crates/storage/tests/fixtures/schemas/v31.sql`, not an older build's `schema.sql`. Steps a Library has already run, `v31.sql`, and the Libraries in `crates/storage/tests/fixtures/libraries/` are never edited.

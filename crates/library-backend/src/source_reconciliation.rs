@@ -552,7 +552,19 @@ fn review_delivered_copies(
                 .resources
                 .iter()
                 .find(|resource| resource.id == receipt.resource_id)?;
-            let observed = gateway.inspect(resource, target, Some(receipt)).ok()?;
+            let observed = match gateway.inspect(resource, target, Some(receipt)).ok()? {
+                // Finder's `.DS_Store`, Python's `__pycache__/` and line endings are no edit.
+                InstallationStatus::Modified
+                    if receipt.linked_alias.is_none()
+                        && crate::edit_review::only_noise_changed(
+                            Path::new(&receipt.artifact_root),
+                            receipt,
+                        ) =>
+                {
+                    InstallationStatus::InSync
+                }
+                observed => observed,
+            };
             let status = match (receipt.status, observed) {
                 (InstallationStatus::Modified, InstallationStatus::Modified) => return None,
                 (_, InstallationStatus::Modified)
@@ -779,6 +791,7 @@ pub(crate) fn refresh_snapshot_resources(
         candidates,
         missing_sources,
         watch_roots,
+        settling_edits: None,
     })
 }
 

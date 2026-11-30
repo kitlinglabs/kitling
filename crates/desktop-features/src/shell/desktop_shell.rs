@@ -604,6 +604,7 @@ impl KitlingDesktop {
             ResourceRouteEvent::ShowVersionHistory { select } => {
                 self.show_version_history(select.clone(), window, cx);
             }
+            ResourceRouteEvent::ShowWaitingUpdate => self.show_waiting_update(window, cx),
             ResourceRouteEvent::LeaveVersionHistory => {
                 self.leave_version_history(window, cx);
             }
@@ -637,6 +638,7 @@ impl KitlingDesktop {
                 let target = GlobalSearchTarget::LibraryResource(resource_id.clone());
                 self.open_global_search_target(target, window, cx);
             }
+            ResourceRouteEvent::ShowTag(tag) => self.show_tag(tag.clone(), window, cx),
             ResourceRouteEvent::DetailLoaded => self.edit_if_waiting(window, cx),
             ResourceRouteEvent::DetailFailed { resource_id } => {
                 if self.edit_when_loaded.as_ref() == Some(resource_id) {
@@ -966,6 +968,11 @@ impl KitlingDesktop {
                 } => {
                     this.resource_route.update(cx, |route, cx| {
                         route.request_targets_deletion(targets.clone(), unreported, window, cx);
+                    });
+                }
+                UsageViewEvent::TurnOffResources { targets, turn_on } => {
+                    this.resource_route.update(cx, |route, cx| {
+                        route.turn_off_resources(targets.clone(), *turn_on, true, window, cx);
                     });
                 }
                 UsageViewEvent::PeriodChanged(previous) => {

@@ -2,7 +2,9 @@
 
 Kitling is a local-first native macOS app, written in Rust with GPUI, for managing reusable AI
 skills, agents, commands, prompts, and context across Claude Code, Codex, Cursor, OpenCode,
-DeepSeek, Pi, and user-defined Harnesses. Agents and scripts use the `kitling` CLI or `kitling mcp`.
+DeepSeek, and Pi; skills also reach Gemini CLI, GitHub Copilot, Cline, Kiro, Amp, and any app
+added in Settings › Harnesses › Add a harness (or as a user-defined Harness spec). Agents and
+scripts use the `kitling` CLI or `kitling mcp`.
 The local Library is a `workspace.db` using `database-schema-v22`. Portable packages use the
 schema-v5 contract. [architecture.md](./architecture.md) describes both.
 

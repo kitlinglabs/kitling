@@ -60,6 +60,10 @@ pub(crate) mod delete;
 pub(crate) mod detail_view;
 #[path = "resource_edit_controller.rs"]
 mod edit_controller;
+#[path = "resource_tags.rs"]
+mod tags;
+#[path = "resource_turn_off.rs"]
+pub(crate) mod turn_off;
 #[path = "resource_version_restore.rs"]
 mod version_restore;
 
@@ -428,9 +432,12 @@ pub(crate) enum ResourceRouteEvent {
     DetailFailed { resource_id: ResourceId },
     /// The detail pane asked to close the details.
     CloseDetails,
-    /// Version history opens in place of the details, with `select` selected (the newest
-    /// earlier version when `None`). The shell records it in navigation history.
+    /// Version history opens in place of the details, with `select` expanded (the current
+    /// version when `None`). The shell records it in navigation history.
     ShowVersionHistory { select: Option<RevisionId> },
+    /// See changes on a waiting update: the version history opens with the update above the
+    /// current version, expanded to what it would change.
+    ShowWaitingUpdate,
     /// The version history asked to return to the details.
     LeaveVersionHistory,
     /// A Delete submitted to the Library ended, deleted or not (one, or a run of several).
@@ -446,6 +453,8 @@ pub(crate) enum ResourceRouteEvent {
     /// The details asked to show another Resource (the one whose copy already uses this one's
     /// name).
     OpenResource(ResourceId),
+    /// The details asked for a tag's page.
+    ShowTag(String),
 }
 
 /// Window-local Resources route entity: owns the inspector workflow, its detail delivery, the
@@ -544,6 +553,9 @@ impl ResourceRoute {
                 window,
                 |this, _, event, window, cx| match event {
                     VersionHistoryEvent::UseVersion => this.use_selected_version(window, cx),
+                    VersionHistoryEvent::AllowPermissions => {
+                        this.allow_permissions_from_history(window, cx);
+                    }
                 },
             ),
         ];
@@ -595,7 +607,8 @@ impl ResourceRoute {
                     cx.emit(ResourceRouteEvent::ShowProject(project_id.to_owned()));
                 }
             }
-            LibrarySessionEvent::Query(_) | LibrarySessionEvent::StatusUpdated => {}
+            LibrarySessionEvent::StatusUpdated => self.leave_vanished_tag_page(cx),
+            LibrarySessionEvent::Query(_) => {}
         }
     }
 
@@ -623,6 +636,10 @@ impl ResourceRoute {
                 self.set_needs_attention(*needs_attention, cx);
                 self.focus_collection(window, cx);
             }
+            ResourceCollectionEvent::OffFilter(only_off) => {
+                self.set_only_off(*only_off, cx);
+                self.focus_collection(window, cx);
+            }
             ResourceCollectionEvent::ClearFilters => self.clear_filters(window, cx),
             ResourceCollectionEvent::PageRequested => {
                 self.library
@@ -646,6 +663,33 @@ impl ResourceRoute {
                 let targets = self.selection.read(cx).many_targets();
                 self.request_targets_deletion(targets, &[], window, cx);
             }
+            ResourceCollectionEvent::TurnOffSelected => {
+                let selected = self.selection.read(cx).many_resources();
+                let switchable = selected.iter().filter(|selected| {
+                    selected.target.kind != domain::resource::ResourceKind::Instruction
+                });
+                // Turn on only once every one it acts on is off, as its label says.
+                let turn_on = switchable.clone().all(|selected| selected.off);
+                let targets = switchable
+                    .filter(|selected| selected.off == turn_on)
+                    .map(|selected| turn_off::TurnOffTarget {
+                        resource_id: selected.target.resource_id.clone(),
+                        name: selected.target.name.clone(),
+                        kind: selected.target.kind,
+                    })
+                    .collect();
+                self.turn_off_resources(targets, turn_on, true, window, cx);
+            }
+            ResourceCollectionEvent::TagFilter(filter) => {
+                self.set_tag_filter(filter.clone(), false, cx);
+                self.focus_collection(window, cx);
+            }
+            ResourceCollectionEvent::TagSelected { tag, add } => {
+                self.tag_selected(tag, *add, window, cx);
+            }
+            ResourceCollectionEvent::SwitchTag { turn_on } => self.switch_tag(*turn_on, window, cx),
+            ResourceCollectionEvent::RenameTag => self.rename_tag(window, cx),
+            ResourceCollectionEvent::RemoveTag => self.remove_tag(window, cx),
             ResourceCollectionEvent::Select { .. }
             | ResourceCollectionEvent::Navigate { .. }
             | ResourceCollectionEvent::KindFilter { .. }
@@ -727,19 +771,30 @@ impl ResourceRoute {
         self.reset_query(cx);
     }
 
+    /// Lists only the Resources that are off, or lifts that filter; the page starts over.
+    pub(crate) fn set_only_off(&mut self, value: bool, cx: &mut Context<Self>) {
+        if self.library_route.read(cx).model().only_off == value {
+            return;
+        }
+        LibraryRoute::mutate(&self.library_route, cx, |route| {
+            route.set_only_off(value);
+        });
+        self.reset_query(cx);
+    }
+
     /// Lists exactly the Resources needing attention: the kind and harness filters and the
     /// search are cleared, so none of them hides one, and the details close.
     pub(crate) fn show_needing_attention(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.reset_filters(true, window, cx);
     }
 
-    /// Clears the kind, harness, attention, and search filters and hides the details; the page
-    /// starts over when a filter was set.
+    /// Clears the kind, harness, attention, Off, and search filters and hides the details; the
+    /// page starts over when a filter was set.
     pub(crate) fn clear_filters(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.reset_filters(false, window, cx);
     }
 
-    /// Clears the kind and harness filters and the search, sets the attention filter to
+    /// Clears the kind, harness, and Off filters and the search, sets the attention filter to
     /// `needs_attention` and hides the details; the page starts over when anything changed.
     fn reset_filters(
         &mut self,
@@ -752,6 +807,7 @@ impl ResourceRoute {
             (
                 model.kind_filter == KindFilter::All
                     && model.harness_filter.is_none()
+                    && !model.only_off
                     && model.needs_attention == needs_attention,
                 model.search.clone(),
             )
@@ -762,6 +818,7 @@ impl ResourceRoute {
                 route.set_kind_filter(KindFilter::All);
                 route.set_harness_filter(None);
                 route.set_needs_attention(needs_attention);
+                route.set_only_off(false);
             });
         }
         search.update(cx, |state, cx| {
@@ -815,6 +872,23 @@ impl ResourceRoute {
             self.set_inspector_visible(true, cx);
             self.collection_view
                 .update(cx, |collection, cx| collection.reveal(&resource_id, cx));
+        }
+        // A page read again while selecting (after a Turn off, say) updates what the selection
+        // bar shows of the rows it lists.
+        if self.selection.read(cx).many().is_some() {
+            let shown = project_library_route_resources(self.library_route.read(cx))
+                .page
+                .map(|page| {
+                    page.entries
+                        .iter()
+                        .filter_map(
+                            crate::routes::resources::selection::SelectedResource::from_entry,
+                        )
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            self.selection
+                .update(cx, |selection, cx| selection.remember_shown(shown, cx));
         }
     }
 

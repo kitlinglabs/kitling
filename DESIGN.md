@@ -137,7 +137,7 @@ The website follows `prefers-color-scheme` with its own neutral surfaces, and ke
 | Wordmark masters (outlined Nunito 850, orange and cream) | [kitling-wordmark-light.svg](apps/desktop/brand/kitling-wordmark-light.svg), [kitling-wordmark-dark.svg](apps/desktop/brand/kitling-wordmark-dark.svg) |
 | Favicons, touch icon and social cards (`build-web.mjs`, then `build-favicon.mjs`) | [brand/web](apps/desktop/brand/web) |
 | Runtime avatar and spinner | [assets/brand](apps/desktop/assets/brand) |
-| Harness marks, including Codex and Cursor dark variants | [assets/harnesses](apps/desktop/assets/harnesses) |
+| Harness marks (the six full harnesses, Codex and Cursor dark variants, the skills-only Gemini CLI, GitHub Copilot, Cline, Kiro and Amp, and `custom.svg` for one the person added) | [assets/harnesses](apps/desktop/assets/harnesses) |
 
 ## Accessibility
 

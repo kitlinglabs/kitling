@@ -119,7 +119,7 @@ impl FrameNode {
     }
 
     /// A scroll area (`Role::ScrollView`): what it holds scrolls inside its bounds.
-    fn is_scroll_area(&self) -> bool {
+    pub(crate) fn is_scroll_area(&self) -> bool {
         self.role == Some(gpui::Role::ScrollView)
     }
 

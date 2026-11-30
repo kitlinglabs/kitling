@@ -280,6 +280,10 @@ Every act is real input dispatched to the window (`Window::dispatch_event` /
 - `{"wait_ms": 1000}`: no input; the test clock advances by that many milliseconds in 100 ms
   steps, settling after each, so a chain of timers (a busy read's retries after 250 ms, then
   500 ms) fires in order.
+- `{"scroll_to": <query>}`: turns the mouse wheel over the window's largest painted scroll area
+  (a `scrollview`, such as Settings' `settings-scroll`), one 120 px step at a time (up to
+  40), until the one matching control is painted wholly inside the viewport: how a scenario
+  reaches a control below the fold of a long page. Expectations then see the scrolled frame.
 
 An act's target must match exactly one painted control: none fails with `nearest:` candidates,
 several fails listing them. After each input the executor runs ready tasks and draws until
@@ -518,8 +522,8 @@ run.
   baseline updates.
 - `scripts/verify-gate.sh` and the `verify-gate` binary
   (`crates/gpui-verify-xtask/src/bin/verify-gate.rs`) implement a Claude Code Stop gate that
-  blocks a session until `last-pass` matches its tree. The hooks are not wired into
-  `.claude/settings.json`; add them there to turn the gate back on.
+  blocks a session until `last-pass` matches its tree. `.claude/settings.json` wires them
+  (`PreToolUse`/`PostToolUse` on Bash and edits, and `Stop`).
 
   Records live in `target/verify/sessions/<session>/`. Without a session id (an old hook, or
   `cargo xtask verify-stamp --gate` run by hand) a stop is decided on the tree alone, with the

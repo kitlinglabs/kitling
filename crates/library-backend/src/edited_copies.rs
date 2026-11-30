@@ -1,23 +1,25 @@
 //! Edits made in a harness to copies Kitling delivered or adopted.
 //!
-//! A copy that held exactly the Library's head when it changed is an edit to that version: a
-//! delivered copy whose receipt was in sync, or a tracked source whose bytes were the head when
-//! Kitling last read them ([`NativeSourceRef::observed_digest`]). Observation adopts it as the
-//! Resource's new head on its own (a fast-forward), and automatic delivery then takes it to
-//! every other Target, so nothing waits for the user. Everything else is listed as the user's
-//! own copy (`taken_instruction`), for them to choose Use the copy's version, Use Kitling's
-//! version, or Keep theirs: a copy edited from an older version or joined by name with other
-//! bytes, two copies edited differently, a delivery that was not the head verbatim, a linked
-//! alias, and an edit that adds or changes a script or raises a permission question. A
-//! delivered one stays `Modified`; a tracked one keeps the bytes it was last read with as its
-//! own.
+//! A copy Kitling delivered that someone edited (its files no longer match its receipt) settles
+//! first: it is taken in only once it held the same bytes for the quiet period
+//! (`crate::edit_flow`), so a burst of saves makes one version. Then `crate::edit_review`
+//! decides: the edit becomes the Resource's new head ("Edited in <harness>"), merged with what
+//! the copy can't hold and with what the head changed since, and automatic delivery takes it
+//! to every other Target; or it asks, and the copy is listed as the user's own
+//! (`taken_instruction`) with the question. A tracked copy Kitling adopted from that held
+//! exactly the head when it changed ([`NativeSourceRef::observed_digest`]) is a fast-forward
+//! adopted at once; any other edit to one waits as the user's own copy: one edited from an
+//! older version or joined by name with other bytes, copies edited differently, and an edit
+//! that adds or changes a script or raises a permission question.
 
 use super::{
     SqliteLibraryBackend, SqliteLibraryBackendError,
+    edit_review::{ReviewContext, is_noise},
     source_reconciliation::ObservedSourceCopy,
     taken_instruction::{CopyFiles, read_copy_files, same_path},
 };
 use domain::{
+    identifiers::InstallationId,
     installation::{InstallationReceipt, InstallationStatus},
     library::LibrarySnapshot,
     resource::{NativeSourceRef, Resource, SourceStatus},
@@ -26,8 +28,21 @@ use engine::{
     ids::LibraryId,
     operation::OperationContext,
     ports::{BundleFileRef, DeliveryRules as _},
+    read_models::SettlingEdits,
 };
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+/// What one observation did with the edits it found.
+#[derive(Debug, Default)]
+pub(super) struct EditPass {
+    /// Whether any edit became a Resource's new head.
+    pub(super) adopted: bool,
+    /// Delivered copies newly edited that are still settling: their receipts stay as they
+    /// were, so the edit is found again once it has been quiet.
+    pub(super) settling: Vec<InstallationId>,
+    /// When to look at the settling copies again.
+    pub(super) settling_edits: Option<SettlingEdits>,
+}
 
 /// A copy of a Resource one observation found edited.
 #[derive(Clone, Copy, Debug)]
@@ -60,22 +75,33 @@ struct FastForward<'a> {
 }
 
 impl SqliteLibraryBackend {
-    /// Adopts, as their Resource's new head, the copies this observation found edited (the
-    /// delivered copies it reviewed, and the tracked sources whose copy held the head) that are
-    /// fast-forwards of the head ([`fast_forward`]); every copy holding the same edit is then
-    /// Kitling's again: the new head is installed over each delivered one so its receipt reads
-    /// in sync, and every source at each tracked location takes the new head as its baseline.
-    /// Returns whether any was adopted. A Resource a Project withholds adopts none. A failure is
-    /// logged and leaves the copies as reviewed: delivered ones are persisted `Modified`, tracked
-    /// ones as the user's own.
+    /// Takes in the edits this observation found: the delivered copies it reviewed as newly
+    /// edited, the ones already waiting for the user (reviewed again, since what they wait on
+    /// may have changed: a Project trusted, agent writes turned on, a copy fixed), and the
+    /// tracked sources whose copy held the head.
+    ///
+    /// A delivered copy settles first ([`crate::edit_flow::EditFlow::settle`]); while any copy
+    /// of a Resource settles, nothing of it is taken in and the newly edited ones keep their
+    /// receipts, so the next observation finds them again. Once quiet, the copies are reviewed
+    /// (`crate::edit_review`): the edit becomes the new head, adopted from that copy and
+    /// installed over every copy holding it so their receipts read in sync; the rest ask and are
+    /// persisted `Modified`. A tracked edit is a fast-forward ([`fast_forward`]). A failure is
+    /// logged and leaves the copies as reviewed.
+    #[allow(clippy::too_many_lines)]
     pub(super) fn adopt_edited_copies(
         &mut self,
         library: &LibraryId,
         operation: &OperationContext,
-    ) -> bool {
-        let edited = self
-            .source_inventory
-            .reviewed_copies()
+    ) -> EditPass {
+        let reviewed = self.source_inventory.reviewed_copies().to_vec();
+        // A copy read back in sync or gone settles anew when it changes again.
+        self.edit_flow.forget(
+            reviewed
+                .iter()
+                .filter(|reviewed| reviewed.status != InstallationStatus::Modified)
+                .map(|reviewed| &reviewed.receipt.id),
+        );
+        let newly_edited = reviewed
             .iter()
             .filter(|reviewed| {
                 reviewed.status == InstallationStatus::Modified
@@ -83,24 +109,40 @@ impl SqliteLibraryBackend {
             })
             .map(|reviewed| reviewed.receipt.clone())
             .collect::<Vec<_>>();
-        let observed = self.source_inventory.observed_copies();
-        if !edited
-            .iter()
-            .any(|receipt| receipt.status == InstallationStatus::InSync)
-            && !observed.iter().any(|copy| copy.edited)
-        {
-            return false;
-        }
-        let observed = observed.to_vec();
+        let observed = self.source_inventory.observed_copies().to_vec();
+        let mut pass = EditPass::default();
         let mut snapshot =
             match self.with_index_store(|store| store.authoritative_metadata_snapshot()) {
                 Ok(snapshot) => snapshot,
                 Err(error) => {
                     tracing::warn!(error = %error, "could not review edits made in a harness");
-                    return false;
+                    return pass;
                 }
             };
+        let active = self
+            .harness_configuration
+            .active_harnesses(&self.harness_environment);
+        let waiting = snapshot
+            .installation_receipts
+            .iter()
+            .filter(|receipt| {
+                receipt.status == InstallationStatus::Modified
+                    && active.contains(&receipt.harness)
+                    && !reviewed
+                        .iter()
+                        .any(|reviewed| reviewed.receipt.id == receipt.id)
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        if newly_edited.is_empty() && waiting.is_empty() && !observed.iter().any(|copy| copy.edited)
+        {
+            return pass;
+        }
         self.apply_inventory(&mut snapshot);
+        let trusted = self
+            .with_index_store(|store| store.trusted_project_ids())
+            .unwrap_or_default();
+        let edited = newly_edited.iter().chain(&waiting).collect::<Vec<_>>();
         let mut resource_ids = Vec::new();
         for resource_id in edited
             .iter()
@@ -116,7 +158,6 @@ impl SqliteLibraryBackend {
                 resource_ids.push(resource_id);
             }
         }
-        let mut adopted = false;
         for resource_id in resource_ids {
             let Some(resource) = snapshot
                 .resources
@@ -125,38 +166,163 @@ impl SqliteLibraryBackend {
             else {
                 continue;
             };
-            // A Resource a Project withholds takes no version from a copy on its own: the
-            // Project's files are not trusted on this machine.
-            if !self
-                .with_index_store(|store| store.withholding_projects(resource))
-                .is_ok_and(|projects| projects.is_empty())
-            {
-                continue;
-            }
+            // A copy at a Target a harness plugin provides is the user's to keep: its edit is
+            // never taken in and keeps its receipt modified.
+            let plugins = self.plugins.snapshot();
+            let upstream = self
+                .with_index_store(|store| {
+                    crate::backend::upstream_plugin(store, resource, &plugins)
+                })
+                .ok()
+                .flatten();
+            let plugin_targets = self.plugin_targets_of(
+                &plugins,
+                resource,
+                upstream.as_ref(),
+                &snapshot.targets,
+                &snapshot.projects,
+            );
             let receipts = edited
                 .iter()
-                .filter(|receipt| receipt.resource_id == resource_id)
+                .copied()
+                .filter(|receipt| {
+                    receipt.resource_id == resource_id
+                        && !plugin_targets
+                            .provided
+                            .iter()
+                            .any(|provided| provided.target_id == receipt.target_id)
+                })
                 .collect::<Vec<_>>();
-            let Some(edit) = fast_forward(resource, &receipts, &observed, &snapshot) else {
+            let quiet_in = receipts
+                .iter()
+                .map(|receipt| {
+                    self.edit_flow
+                        .settle(&receipt.id, &copy_digest(&receipt.artifact_root))
+                })
+                .max()
+                .unwrap_or_default();
+            if !quiet_in.is_zero() {
+                pass.settling.extend(
+                    newly_edited
+                        .iter()
+                        .filter(|receipt| receipt.resource_id == resource_id)
+                        .map(|receipt| receipt.id.clone()),
+                );
+                let settling = pass.settling_edits.get_or_insert(SettlingEdits {
+                    due_in: quiet_in,
+                    paths: Vec::new(),
+                });
+                settling.due_in = settling.due_in.min(quiet_in);
+                settling.paths.extend(
+                    receipts
+                        .iter()
+                        .map(|receipt| PathBuf::from(&receipt.artifact_root)),
+                );
                 continue;
+            }
+            let withheld = self
+                .with_index_store(|store| store.withholding_projects(resource))
+                .unwrap_or_default();
+            let outcome = if observed
+                .iter()
+                .any(|copy| copy.resource_id == resource_id && copy.edited)
+            {
+                // A Resource a Project withholds takes no version from a copy on its own: the
+                // Project's files are not trusted on this machine.
+                let newly = receipts
+                    .iter()
+                    .copied()
+                    .filter(|receipt| receipt.status != InstallationStatus::Modified)
+                    .collect::<Vec<_>>();
+                match fast_forward(resource, &newly, &observed, &snapshot) {
+                    Some(edit) if withheld.is_empty() => self
+                        .adopt_edit(library, resource, &newly, edit, &snapshot, operation)
+                        .map(|()| newly),
+                    _ => continue,
+                }
+            } else {
+                let mut review = self.review_edits(
+                    resource,
+                    &receipts,
+                    &ReviewContext {
+                        targets: &snapshot.targets,
+                        projects: &snapshot.projects,
+                        trusted: &trusted,
+                        withheld_by: withheld.first().map(String::as_str),
+                        own_copy: holds_own_copy(resource, &observed),
+                        plugin_provided: &plugin_targets.provided,
+                    },
+                );
+                let Some((source, files)) = review.adopt.take() else {
+                    continue;
+                };
+                let taken = receipts
+                    .iter()
+                    .copied()
+                    .filter(|receipt| review.question(receipt).is_none())
+                    .collect::<Vec<_>>();
+                self.adopt_reviewed_edit(
+                    library, resource, &source, files, &taken, &snapshot, operation,
+                )
+                .map(|()| taken)
             };
-            match self.adopt_edit(library, resource, &receipts, edit, &snapshot, operation) {
-                Ok(()) => {
+            match outcome {
+                Ok(taken) => {
                     tracing::info!(
                         resource_id = %resource.id,
                         slug = %resource.slug,
-                        "adopted an edit made in a harness as the Resource's new version"
+                        "took in an edit made in a harness as the Resource's new version"
                     );
-                    adopted = true;
+                    self.edit_flow
+                        .forget(taken.iter().map(|receipt| &receipt.id));
+                    pass.adopted = true;
                 }
                 Err(error) => tracing::warn!(
                     resource_id = %resource.id,
                     error = %error,
-                    "could not adopt an edit made in a harness"
+                    "could not take in an edit made in a harness"
                 ),
             }
         }
-        adopted
+        pass
+    }
+
+    /// Makes `files`, the reviewed edit of `source`'s copy, the head of `resource` ("Edited in
+    /// <harness>"), then installs it over each copy in `taken` so their receipts read in sync.
+    #[allow(clippy::too_many_arguments)]
+    fn adopt_reviewed_edit(
+        &mut self,
+        library: &LibraryId,
+        resource: &Resource,
+        source: &InstallationReceipt,
+        files: CopyFiles,
+        taken: &[&InstallationReceipt],
+        snapshot: &LibrarySnapshot,
+        operation: &OperationContext,
+    ) -> Result<(), SqliteLibraryBackendError> {
+        let target_of = |receipt: &InstallationReceipt| {
+            snapshot
+                .targets
+                .iter()
+                .find(|target| target.id == receipt.target_id)
+                .ok_or_else(|| {
+                    SqliteLibraryBackendError::Index(storage::LibraryError::Conflict(
+                        "the AI harness is no longer available".to_owned(),
+                    ))
+                })
+        };
+        self.adopt_delivered_copy(
+            library,
+            resource,
+            source,
+            target_of(source)?,
+            files,
+            operation,
+        )?;
+        for receipt in taken.iter().filter(|receipt| receipt.id != source.id) {
+            self.install_current(library, &resource.id, target_of(receipt)?, true, operation)?;
+        }
+        Ok(())
     }
 
     /// Makes `edit`'s copy the head of `resource` (as Use the copy's version does), then makes
@@ -194,7 +360,11 @@ impl SqliteLibraryBackend {
                     operation,
                 )?;
             }
-            EditedCopy::Tracked(source) => self.use_copy_as_head(resource, edit.files, source)?,
+            EditedCopy::Tracked(source) => self.use_copy_as_head(
+                resource,
+                edit.files,
+                (source, storage::authoring::CopyOrigin::Adopted),
+            )?,
         }
         if !edit.tracked.is_empty() {
             let head = self.current_resource(&resource.id)?.bundle_digest.clone();
@@ -232,6 +402,38 @@ impl SqliteLibraryBackend {
         }
         Ok(())
     }
+}
+
+/// Whether a tracked copy of `resource` is the user's own: the bytes last read there (this
+/// observation's, else the recorded ones) are not its baseline.
+pub(super) fn holds_own_copy(resource: &Resource, observed: &[ObservedSourceCopy]) -> bool {
+    resource.sources.iter().any(|source| {
+        source.status != SourceStatus::Missing
+            && observed
+                .iter()
+                .find(|copy| copy.source_id == source.id)
+                .map_or(source.observed_digest.as_deref(), |copy| {
+                    Some(copy.digest.as_str())
+                })
+                .is_some_and(|digest| digest != source.adopted_digest)
+    })
+}
+
+/// What the copy at `path` holds, apart from Finder's and Python's leftovers, as one digest; a
+/// copy that can't be read says so, so fixing it starts its quiet period again.
+fn copy_digest(path: &str) -> String {
+    harnesses::folder_import::read_copy(Path::new(path)).map_or_else(
+        |error| format!("unreadable: {error}"),
+        |files| {
+            harnesses::fingerprint::bundle_fingerprint(
+                &files
+                    .into_iter()
+                    .filter(|file| !is_noise(&file.manifest.relative_path))
+                    .map(|file| file.manifest)
+                    .collect::<Vec<_>>(),
+            )
+        },
+    )
 }
 
 /// The edit among the copies of `resource` this observation found edited (the delivered ones

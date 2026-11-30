@@ -100,12 +100,15 @@ pub fn hook(
         }
         HookEvent::BeforeBash => {
             // Read back by the matching AfterBash only; it needs no durability, and this runs
-            // before every shell command, so no fsync.
+            // before every shell command, so no fsync and only a metadata fingerprint.
             let path = session.join(bash_file(input));
             fs::create_dir_all(&session)
                 .with_context(|| format!("could not create {}", session.display()))?;
-            fs::write(&path, serde_json::to_vec(&stamp::current(root, verified)?)?)
-                .with_context(|| format!("could not write {}", path.display()))?;
+            fs::write(
+                &path,
+                serde_json::to_vec(&stamp::fingerprint(root, verified)?)?,
+            )
+            .with_context(|| format!("could not write {}", path.display()))?;
         }
         HookEvent::AfterBash => {
             let path = session.join(bash_file(input));
@@ -115,7 +118,7 @@ pub fn hook(
                 .and_then(|bytes| serde_json::from_slice::<Stamp>(&bytes).ok());
             remove_file(&path)?;
             if let Some(before) = before
-                && before != stamp::current(root, verified)?
+                && before != stamp::fingerprint(root, verified)?
             {
                 mark_dirty(&session)?;
             }

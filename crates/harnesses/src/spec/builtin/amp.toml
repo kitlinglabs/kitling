@@ -1,0 +1,57 @@
+# Amp, skills only. Folders from https://ampcode.com/docs/customize/skills (checked 2026-11-30):
+# ~/.config/agents/skills/, ~/.agents/skills/, ~/.config/amp/skills/, then a project's
+# .agents/skills/ and .claude/skills/, then ~/.claude/skills/, each searched up to five folders
+# deep.
+id = "amp"
+name = "Amp"
+install_url = "https://ampcode.com/docs"
+skills_only = true
+kinds = ["skill"]
+
+[roots.config]
+default = ["~/.config/amp"]
+
+[roots.config_agents]
+default = ["~/.config/agents"]
+
+[roots.shared_agents]
+default = ["~/.agents"]
+
+[roots.claude_home]
+default = ["~/.claude"]
+# Claude Code's own folder, as its spec declares it.
+managed = ["skills/synced"]
+
+[user]
+discover = [
+    { root = "config_agents", require_dir = true },
+    { root = "shared_agents", require_dir = true },
+    { root = "config" },
+    { root = "claude_home", require_dir = true },
+]
+watch = [
+    { root = "config" },
+    { root = "config_agents", when_primary_dir = true },
+    { root = "shared_agents", when_primary_dir = true },
+    { root = "claude_home", when_primary_dir = true },
+]
+default_layout = "user"
+
+# Its own folder, as Pi's: Amp also reads ~/.agents/skills (Codex's folder) and ~/.claude/skills
+# (where Claude Code's Kitling plugin is), so while either delivers a Skill this Target steps
+# aside (codex.toml and claude-code.toml `user_readers`).
+[[user.targets]]
+identity = "user"
+root = "config"
+
+# Amp's Project folders are .agents/skills and .claude/skills, which Codex and Claude Code write:
+# Amp has no Project Target of its own.
+[project]
+config_dirs = []
+removal_roots = []
+layouts = []
+
+[layouts.user]
+
+[skill]
+paths = { user = "skills/{slug}" }

@@ -507,6 +507,7 @@ fn missing_source_observation(resource_id: &str) -> engine::read_models::SourceR
         },
         candidates: Vec::new(),
         watch_roots: Vec::new(),
+        settling_edits: None,
         missing_sources: vec![engine::read_models::MissingTrackedSource {
             resource_id: resource_id.into(),
             resource_name: "Second".into(),

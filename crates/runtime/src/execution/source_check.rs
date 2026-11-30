@@ -117,6 +117,7 @@ mod tests {
                     candidates: Vec::new(),
                     missing_sources: Vec::new(),
                     watch_roots: Vec::new(),
+                    settling_edits: None,
                 },
             ))),
             plugin_failed: false,

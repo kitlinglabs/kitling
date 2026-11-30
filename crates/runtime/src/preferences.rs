@@ -22,6 +22,7 @@ const DAILY_UPDATE_CHECKS_FILE_NAME: &str = "update-checks";
 const PLUGIN_NAME_FILE_NAME: &str = "plugin-name";
 const DISMISSED_SUGGESTIONS_FILE_NAME: &str = "dismissed-project-suggestions";
 const WINDOW_FRAME_FILE_NAME: &str = "window-frame";
+const WHATS_NEW_SEEN_FILE_NAME: &str = "whats-new-seen";
 
 /// Whether `agent:*` callers may change the Library through the CLI protocol. `app` and `cli:*`
 /// callers are never restricted.
@@ -269,6 +270,33 @@ pub fn load_agent_write_policy() -> AgentWritePolicy {
     })
 }
 
+/// The agent write policy saved in the support directory under `home`.
+///
+/// It is the file [`load_agent_write_policy`] reads when `home` is the process `HOME`. A Library
+/// runtime whose harnesses live under a home of their own (a verify frame's) reads it there, so
+/// it never reads, and its seeds never write, the real user's file.
+#[must_use]
+pub fn load_agent_write_policy_in(home: &Path) -> AgentWritePolicy {
+    load_agent_write_policy_from(
+        &preference_file_path_in(home).with_file_name(AGENT_WRITES_FILE_NAME),
+    )
+}
+
+/// Persists the agent write policy in the support directory under `home`
+/// ([`load_agent_write_policy_in`]).
+///
+/// # Errors
+///
+/// Returns [`PreferenceError::Write`].
+pub fn save_agent_write_policy_in(
+    home: &Path,
+    policy: AgentWritePolicy,
+) -> Result<(), PreferenceError> {
+    let path = preference_file_path_in(home).with_file_name(AGENT_WRITES_FILE_NAME);
+    let written = save_agent_write_policy_to(&path, policy);
+    written_to(path, written)
+}
+
 /// Reads the agent write policy at `path`. A missing file is the default (on); an unreadable or
 /// malformed one fails closed to `off`.
 #[must_use]
@@ -388,6 +416,29 @@ fn load_window_frame_from(path: &Path) -> Option<WindowFrame> {
 pub fn save_window_frame(frame: WindowFrame) -> Result<(), PreferenceError> {
     let path = settings_file(WINDOW_FRAME_FILE_NAME)?;
     let written = write_private_file(&path, frame.to_stored().as_bytes());
+    written_to(path, written)
+}
+
+/// The Kitling version whose What's new was last seen (or skipped, on a first install);
+/// `None` when none was recorded or the file can't be read.
+#[must_use]
+pub fn load_whats_new_seen() -> Option<String> {
+    load_whats_new_seen_from(&preference_file_path()?.with_file_name(WHATS_NEW_SEEN_FILE_NAME))
+}
+
+fn load_whats_new_seen_from(path: &Path) -> Option<String> {
+    let version = fs::read_to_string(path).ok()?.trim().to_owned();
+    (!version.is_empty()).then_some(version)
+}
+
+/// Records `version` as the one whose What's new was seen.
+///
+/// # Errors
+///
+/// Returns [`PreferenceError::NoSettingsFolder`] or [`PreferenceError::Write`].
+pub fn save_whats_new_seen(version: &str) -> Result<(), PreferenceError> {
+    let path = settings_file(WHATS_NEW_SEEN_FILE_NAME)?;
+    let written = write_private_file(&path, version.as_bytes());
     written_to(path, written)
 }
 
@@ -527,7 +578,9 @@ pub struct SetupPreferences {
     pub automatic_source_checks: bool,
     pub launch_at_login: bool,
     pub harness_configuration_confirmed: bool,
-    pub enabled_harnesses_mask: u8,
+    /// Bit `i` is `HarnessId::BUILT_IN[i]`; files written before the skills-only harnesses
+    /// held at most six bits, which still read the same.
+    pub enabled_harnesses_mask: u16,
     dismissed_announcement_id: u32,
 }
 
@@ -605,7 +658,7 @@ impl SetupPreferences {
         )
     }
 
-    pub const fn set_harness_configuration(&mut self, confirmed: bool, enabled_mask: u8) {
+    pub const fn set_harness_configuration(&mut self, confirmed: bool, enabled_mask: u16) {
         self.harness_configuration_confirmed = confirmed;
         self.enabled_harnesses_mask = enabled_mask;
     }
@@ -864,7 +917,7 @@ fn parse(value: &str) -> io::Result<SetupPreferences> {
                 harness_configuration_confirmed = Some(parse_bool(value)?);
             }
             "enabled_harnesses_mask" => {
-                enabled_harnesses_mask = Some(value.parse::<u8>().map_err(|_| {
+                enabled_harnesses_mask = Some(value.parse::<u16>().map_err(|_| {
                     io::Error::new(
                         io::ErrorKind::InvalidData,
                         "the enabled harness mask must be an unsigned integer",
@@ -980,13 +1033,7 @@ const fn refuse_in_unit_tests() {}
 
 #[cfg(target_os = "macos")]
 fn platform_preference_file_path() -> Option<PathBuf> {
-    env::var_os("HOME").map(|home| {
-        PathBuf::from(home)
-            .join("Library")
-            .join("Application Support")
-            .join("Kitling")
-            .join(PREFERENCE_FILE_NAME)
-    })
+    env::var_os("HOME").map(|home| preference_file_path_in(Path::new(&home)))
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -995,6 +1042,24 @@ fn platform_preference_file_path() -> Option<PathBuf> {
         .map(PathBuf::from)
         .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
         .map(|directory| directory.join("kitling").join(PREFERENCE_FILE_NAME))
+}
+
+/// The preference file in the support directory under `home`, as
+/// [`platform_preference_file_path`] resolves it when `home` is the process `HOME`.
+#[cfg(target_os = "macos")]
+fn preference_file_path_in(home: &Path) -> PathBuf {
+    home.join("Library")
+        .join("Application Support")
+        .join("Kitling")
+        .join(PREFERENCE_FILE_NAME)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn preference_file_path_in(home: &Path) -> PathBuf {
+    env::var_os("XDG_CONFIG_HOME")
+        .map_or_else(|| home.join(".config"), PathBuf::from)
+        .join("kitling")
+        .join(PREFERENCE_FILE_NAME)
 }
 
 #[cfg(test)]
@@ -1157,6 +1222,23 @@ mod tests {
         }
         fs::write(&path, "everything\n")?;
         assert_eq!(load_agent_write_policy_from(&path), AgentWritePolicy::Off);
+        Ok(())
+    }
+
+    /// The policy saved under a home of its own reads back there and nowhere else.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn agent_write_policy_in_a_home_stays_in_its_support_folder()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let temporary = tempdir()?;
+        let home = temporary.path();
+        assert_eq!(load_agent_write_policy_in(home), AgentWritePolicy::On);
+        save_agent_write_policy_in(home, AgentWritePolicy::Off)?;
+        assert_eq!(load_agent_write_policy_in(home), AgentWritePolicy::Off);
+        assert!(
+            home.join("Library/Application Support/Kitling/agent-writes")
+                .is_file()
+        );
         Ok(())
     }
 
@@ -1365,6 +1447,20 @@ mod tests {
             write_private_file(&path, garbage.as_bytes())?;
             assert_eq!(load_window_frame_from(&path), None, "{garbage:?}");
         }
+        Ok(())
+    }
+
+    /// Nothing recorded (a first install) and an empty file read as `None`; a recorded version
+    /// reads back trimmed.
+    #[test]
+    fn the_whats_new_version_seen_reads_back() -> io::Result<()> {
+        let temporary = tempdir()?;
+        let path = temporary.path().join(WHATS_NEW_SEEN_FILE_NAME);
+        assert_eq!(load_whats_new_seen_from(&path), None, "nothing recorded");
+        write_private_file(&path, b" \n")?;
+        assert_eq!(load_whats_new_seen_from(&path), None, "empty");
+        write_private_file(&path, b"0.2.0\n")?;
+        assert_eq!(load_whats_new_seen_from(&path).as_deref(), Some("0.2.0"));
         Ok(())
     }
 

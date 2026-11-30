@@ -40,9 +40,9 @@ Rotation size, file count, record cap, and queue depth are constants in [logging
 - Oversized records are replaced with valid JSON containing `truncated=true`, the original byte count, and a bounded preview.
 - The background queue drops records rather than blocking; drop counts and write or flush failures are reported on stderr.
 - A directory lock gives one process exclusive capture; a second writer falls back to stderr. Files are owner-only on Unix. The log directory never participates in Library watching or recovery.
-- Each startup records a session UUID, process ID, package version, and build profile.
-- The desktop drains the logging guard from GPUI's quit callback after supervisor and preference-writer shutdown. Forced termination cannot guarantee capture.
-- There is no automatic upload. Review raw logs before sharing.
+- Each startup records a session UUID, process ID, package version, and build profile. The same UUID is written to the session marker (`session` in Kitling's support folder) at launch and removed at the end of a clean shutdown; a marker left behind means that session didn't quit cleanly, and the next launch offers once, in the Library, to report it with that session's lines (from its `Kitling logging initialized` record to the next one).
+- The desktop drains the logging guard from GPUI's quit callback after supervisor and preference-writer shutdown, removing the session marker just before. Forced termination cannot guarantee capture.
+- There is no automatic upload. About › Help › Save logs writes the files modified in the last 3 days to `~/Downloads/Kitling-logs-<date>.zip`, and Report a problem shows the last 200 lines before the person sends them; both pass every line through `desktop_app::help::redact` (home as `~`, URL userinfo, bearer and GitHub tokens, and `authorization`, `token`, `secret`, `password`, `api_key` values). Redaction is a safety net, not a licence: the rules above still hold, and raw logs are still worth reviewing before sharing.
 
 ## Reproducing an issue
 

@@ -114,6 +114,47 @@ fn an_exported_library_imported_into_an_empty_one_keeps_resources_history_heads_
     Ok(())
 }
 
+/// Off is the user's intent: it travels in the Library file, and turning a Resource off makes
+/// no revision and leaves the authority as it was. An Instruction is refused with its own error.
+#[test]
+fn off_travels_with_the_library_and_makes_no_revision() -> Result<(), Box<dyn std::error::Error>> {
+    let source = tempdir()?;
+    library_with_history_and_a_source(source.path())?;
+    let own = load_authority_snapshot(source.path())?
+        .resources
+        .into_iter()
+        .find(|resource| resource.name == "Own Skill")
+        .ok_or("the own skill")?;
+    let own_id = ResourceId::try_new(own.id.clone())?;
+    let history_before = history(source.path())?;
+    let authority_before = load_authority_snapshot(source.path())?;
+    LibraryStore::open(source.path())?.turn_off(&own_id)?;
+    assert_eq!(history(source.path())?, history_before, "no revision");
+    assert_eq!(load_authority_snapshot(source.path())?, authority_before);
+
+    let package_parent = tempdir()?;
+    let package = package_parent.path().join("package");
+    export_portable_package(source.path(), &package)?;
+    let target = tempdir()?;
+    import_portable_package(target.path(), &package)?;
+    let store = LibraryStore::open(target.path())?;
+    assert_eq!(store.off_resources()?, vec![own_id]);
+
+    let instruction = author(&["instruction", "tx-9"]).create_resource(source.path(), {
+        let mut input = skill_input("House Rules", "# Rules\n");
+        input.kind = domain::resource::ResourceKind::Instruction;
+        input
+    })?;
+    let refused =
+        LibraryStore::open(source.path())?.turn_off(&ResourceId::try_new(instruction.id.clone())?);
+    assert!(
+        matches!(&refused, Err(crate::LibraryError::Validation(error))
+            if error.downcast_ref::<engine::mutations::InstructionStaysOn>().is_some()),
+        "{refused:?}"
+    );
+    Ok(())
+}
+
 #[test]
 fn a_version_5_package_imports_with_a_new_history_and_no_sources()
 -> Result<(), Box<dyn std::error::Error>> {

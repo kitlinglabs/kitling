@@ -68,7 +68,10 @@ mod tests {
                     engine::insights::activity::ActivityWindow::default(),
                 ),
                 head: None,
+                off: false,
                 origin_summary: None,
+                edited_in: None,
+                waiting_edit: None,
             })
             .collect();
         let projected = hide_pending_deletions(Cow::Borrowed(&page), |id| {

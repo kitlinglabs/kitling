@@ -24,10 +24,12 @@ use crate::routes::library::library_status::{
 };
 use crate::routes::library::project_page_header::render_project_page_header;
 use crate::routes::library::share_sheet_view::disclosure;
+use crate::routes::library::tag_page_header::render_tag_page_header;
 use crate::routes::paged_query_collection::{LOAD_FAILED_DESCRIPTION, TRY_AGAIN};
 use crate::routes::resource_editor::state::ResourceEditorState;
-use crate::routes::resources::resource_route::delete::DeletionTarget;
-use crate::routes::resources::selection::{ManySelection, Selection};
+use crate::routes::resources::selection::{ManySelection, SelectedResource, Selection};
+use crate::routes::settings::help_presenters::{QUIT_UNEXPECTEDLY, REPORT_IT};
+use crate::routes::settings::report_problem_sheet;
 use crate::shell::project_menu::{selected_project_menu, selected_project_summary};
 use crate::shell::shell_state::ShellState;
 use crate::{
@@ -48,6 +50,7 @@ use crate::{
     routes::library::library_route::RESOURCE_LIST_CONTEXT,
     routes::resources::resource_route::should_render_resource_inspector,
 };
+use desktop_app::help::{CrashNotice, UncleanExit};
 use desktop_app::library_status::LibraryDataErrorKind;
 use desktop_app::navigation::Route;
 use desktop_app::supervisor::ApplicationSupervisor;
@@ -81,6 +84,8 @@ use runtime::harness_catalog::supports_kind as supports_resource_kind;
 
 #[path = "resource_collection_rows.rs"]
 mod rows;
+#[path = "selection_tag_popover.rs"]
+mod tag_popover;
 #[path = "resource_collection_toolbar.rs"]
 pub(crate) mod toolbar;
 
@@ -127,6 +132,8 @@ pub(crate) enum ResourceCollectionEvent {
     RemoveHarnessFilter,
     /// Lists only the Resources needing attention, or every Resource again.
     AttentionFilter(bool),
+    /// Lists only the Resources that are off, or every Resource again.
+    OffFilter(bool),
     FilterOperator {
         property: ResourceFilterProperty,
         operator: ResourceFilterOperator,
@@ -143,6 +150,25 @@ pub(crate) enum ResourceCollectionEvent {
     SelectingStarted,
     /// Delete on the selection bar: the selected Resources go to the Delete sheet.
     DeleteSelected,
+    /// Turn off (or Turn on) on the selection bar: the selected Skills, Agents and Commands.
+    TurnOffSelected,
+    /// Filters › Tag: lists only one tag's Resources or the untagged ones, or every Resource
+    /// again (its chip's remove).
+    TagFilter(Option<engine::queries::ResourceTagFilter>),
+    /// The Tag popover: gives `tag` (as typed) to every selected Resource, or takes it from
+    /// them all when `add` is false.
+    TagSelected {
+        tag: String,
+        add: bool,
+    },
+    /// A tag page's Turn off these N (or Turn on, or Turn off the other N).
+    SwitchTag {
+        turn_on: bool,
+    },
+    /// A tag page's More → Rename tag.
+    RenameTag,
+    /// A tag page's More → Remove tag.
+    RemoveTag,
 }
 
 /// How the Library route arranges the collection and the detail pane.
@@ -252,14 +278,23 @@ enum NoResultsCriteria {
     Filters,
     /// A search and a kind filter.
     SearchAndFilters(String),
+    /// The Off filter alone: nothing is off.
+    NothingOff,
 }
 
+/// The empty state of the Off filter alone, and what Off is for.
+const NOTHING_OFF_TITLE: &str = "Nothing is off";
+const NOTHING_OFF_DESCRIPTION: &str =
+    "A skill, agent or command you turn off stays here, and no AI harness loads it.";
+
 impl NoResultsCriteria {
-    fn new(query: &str, filtered: bool) -> Self {
+    /// `filtered`: any filter narrows the page; `only_off`: the Off filter alone does.
+    fn new(query: &str, filtered: bool, only_off: bool) -> Self {
         let query = query.trim();
         match (query.is_empty(), filtered) {
             (false, false) => Self::Search(query.to_owned()),
             (false, true) => Self::SearchAndFilters(query.to_owned()),
+            (true, _) if only_off => Self::NothingOff,
             (true, _) => Self::Filters,
         }
     }
@@ -272,6 +307,7 @@ impl NoResultsCriteria {
                 "No resources match these filters.".to_owned(),
                 "Clear filters",
             ),
+            Self::NothingOff => (NOTHING_OFF_DESCRIPTION.to_owned(), "Clear filters"),
             Self::SearchAndFilters(query) => (
                 format!("No resources match “{query}” with these filters."),
                 "Clear search and filters",
@@ -339,6 +375,8 @@ pub(crate) struct ResourceCollectionView {
     /// The line under the results header about AI harnesses: none gets the Library yet, or the
     /// first has just arrived.
     harness_line: HarnessLine,
+    /// The selection bar's Tag popover, while open.
+    tag_popover: Option<tag_popover::TagPopover>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -377,6 +415,9 @@ impl ResourceCollectionView {
                 this.follow_harnesses(cx);
             }));
         }
+        // The crash notice shows in this window until any window's is dismissed or reported.
+        subscriptions
+            .push(cx.observe_global::<desktop_app::help::CrashNotice>(|_, cx| cx.notify()));
         let mut view = Self {
             library_route,
             library,
@@ -390,6 +431,7 @@ impl ResourceCollectionView {
             unreadable_folders_open: false,
             window_drag: WindowDrag::default(),
             harness_line: HarnessLine::Hidden,
+            tag_popover: None,
             _subscriptions: subscriptions,
         };
         view.follow_harnesses(cx);
@@ -417,11 +459,13 @@ impl ResourceCollectionView {
         }
     }
 
-    /// The line about AI harnesses: none gets the Library yet, with the way to set one up; or
-    /// the first arrived, until dismissed.
-    fn render_harness_line(&self, cx: &Context<Self>) -> Option<gpui::AnyElement> {
-        let line = h_flex()
-            .id("library-harness-line")
+    /// The Library's notice slot under the results header, as `id`.
+    fn notice_slot(
+        id: &'static str,
+        cx: &App,
+    ) -> gpui_base::ObservedElement<gpui::Stateful<gpui::Div>> {
+        h_flex()
+            .id(id)
             .test_support()
             .role(Role::Status)
             .flex_wrap()
@@ -434,7 +478,53 @@ impl ResourceCollectionView {
             .border_color(cx.theme().border)
             .bg(cx.theme().colors.list)
             .text_sm()
-            .text_color(cx.theme().muted_foreground);
+            .text_color(cx.theme().muted_foreground)
+    }
+
+    /// "Kitling quit unexpectedly last time" with Report it (the Report a problem sheet with
+    /// that session's log lines) and Dismiss; either ends it in every window.
+    fn render_crash_line(&self, crash: UncleanExit, cx: &Context<Self>) -> gpui::AnyElement {
+        let route = self.library_route.clone();
+        Self::notice_slot("library-crash-line", cx)
+            .aria_label(QUIT_UNEXPECTEDLY)
+            .child(Icon::new(IconName::Info).size_4())
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_color(cx.theme().foreground)
+                    .child(QUIT_UNEXPECTEDLY),
+            )
+            .child(
+                app_button("library-crash-report", ButtonRole::Neutral)
+                    .xsmall()
+                    .label(REPORT_IT)
+                    .on_click(move |_, window, cx| {
+                        let status = route.read(cx).model().library_status_read_model.clone();
+                        report_problem_sheet::open(
+                            status.as_deref(),
+                            Some(crash.clone()),
+                            window,
+                            cx,
+                        );
+                        CrashNotice::dismiss(cx);
+                    }),
+            )
+            .child(
+                icon_button("library-crash-dismiss", "Dismiss", IconName::Close, cx)
+                    .on_click(|_, _, cx| CrashNotice::dismiss(cx)),
+            )
+            .into_any_element()
+    }
+
+    /// The line under the results header: Kitling quit unexpectedly last time, while that
+    /// notice waits; else the line about AI harnesses: none gets the Library yet, with the way
+    /// to set one up, or the first arrived, until dismissed.
+    fn render_harness_line(&self, cx: &Context<Self>) -> Option<gpui::AnyElement> {
+        if let Some(crash) = CrashNotice::pending(cx) {
+            return Some(self.render_crash_line(crash, cx));
+        }
+        let line = Self::notice_slot("library-harness-line", cx);
         match &self.harness_line {
             HarnessLine::Hidden => None,
             HarnessLine::NoneActive => Some(
@@ -443,7 +533,7 @@ impl ResourceCollectionView {
                     .child(NO_HARNESS_YET)
                     .child("·")
                     .child(
-                        // A link, as the details' own is: it leads to Settings' Harnesses page.
+                        // A link: it leads to Settings' Harnesses page.
                         Button::new("library-set-up-harnesses")
                             .link()
                             .small()
@@ -666,15 +756,15 @@ impl ResourceCollectionView {
             })
     }
 
-    /// What a Delete acts on for each shown row.
-    fn shown_targets(&self, cx: &App) -> Vec<DeletionTarget> {
+    /// What a Delete acts on, and whether it is off, for each shown row.
+    fn shown_targets(&self, cx: &App) -> Vec<SelectedResource> {
         self.resource_list_view(cx)
             .page
             .as_ref()
             .map_or_else(Vec::new, |page| {
                 page.entries
                     .iter()
-                    .filter_map(DeletionTarget::from_entry)
+                    .filter_map(SelectedResource::from_entry)
                     .collect()
             })
     }
@@ -1144,6 +1234,9 @@ impl ResourceCollectionView {
                 "Your Library is empty".to_owned(),
                 "Create a skill, agent, command, or import an existing file.".to_owned(),
             ),
+            None if *criteria == NoResultsCriteria::NothingOff => {
+                (NOTHING_OFF_TITLE.to_owned(), description)
+            }
             None => ("No resources found".to_owned(), description),
         };
         let mut actions = h_flex().gap_2();
@@ -1181,17 +1274,25 @@ impl ResourceCollectionView {
         let collection_view = presentation.collection_view(route.model().preferred_collection_view);
         let harness = route.model().harness_filter;
         let needs_attention = route.model().needs_attention;
+        let only_off = route.model().only_off;
+        // Filters › Tag narrows the page; a tag's page is the page itself.
+        let tag_chip = route.model().tag_filter.is_some() && !route.model().tag_page;
         // `total_count` belongs to the active indexed query. Treating a zero-result search or
         // kind filter as an empty Library gives the wrong guidance and hides the recovery action.
         let library_is_empty = library_is_genuinely_empty(
             view,
-            harness.is_some() || needs_attention,
+            harness.is_some() || needs_attention || only_off || route.model().tag_filter.is_some(),
             route.model().kind_filter,
             route.model().search.read(cx).value().as_ref(),
         );
+        let other_filters = route.model().kind_filter != KindFilter::All
+            || harness.is_some()
+            || needs_attention
+            || tag_chip;
         let no_results_criteria = NoResultsCriteria::new(
             route.model().search.read(cx).value().as_ref(),
-            route.model().kind_filter != KindFilter::All || harness.is_some() || needs_attention,
+            other_filters || only_off,
+            only_off && !other_filters,
         );
         let resource_grid_rows = resource_grid_row_count(visible_count);
         let list_label = harness.map_or_else(
@@ -1215,6 +1316,21 @@ impl ResourceCollectionView {
             render_project_page_header(project, menu, cx)
         });
         let on_project_page = project_page.is_some();
+        let tag_page = route.tag_page().and_then(|tag| {
+            let summary = route
+                .model()
+                .library_status_read_model
+                .as_deref()?
+                .tags
+                .iter()
+                .find(|summary| summary.name == tag)?;
+            let busy = summary
+                .switchable
+                .iter()
+                .any(|member| route.resource_mutation_pending(&member.resource_id));
+            Some(render_tag_page_header(summary, busy, cx.weak_entity(), cx))
+        });
+        let page_header = project_page.or(tag_page);
         let library = self.library.read(cx);
         // Items already shown stay through a failed refresh; before the first page there are
         // none to keep.
@@ -1256,8 +1372,8 @@ impl ResourceCollectionView {
             .id("resource-library")
             .role(Role::Main)
             .aria_label("Resources")
-            // A Project's page is headed by the Project's name; the Library by a hidden heading.
-            .when(!on_project_page, |this| {
+            // A Project's or a tag's page is headed by its name; the Library by a hidden heading.
+            .when(page_header.is_none(), |this| {
                 this.child(hidden_page_heading("resources-page-heading", "Resources"))
             })
             .flex()
@@ -1289,7 +1405,7 @@ impl ResourceCollectionView {
                         }
                     })),
             )
-            .when_some(project_page, ParentElement::child)
+            .when_some(page_header, ParentElement::child)
             .children(self.render_harness_line(cx))
             .child(
                 div()
@@ -1443,26 +1559,40 @@ mod tests {
         );
     }
 
-    /// A page that lists nothing names only what narrowed it, and clears only that.
+    /// A page that lists nothing names only what narrowed it, and clears only that. The Off
+    /// filter alone says nothing is off.
     #[test]
     fn no_results_copy_names_only_the_active_criteria() {
         assert_eq!(
-            NoResultsCriteria::new(" zzz ", false).copy(),
+            NoResultsCriteria::new(" zzz ", false, false).copy(),
             ("No resources match “zzz”.".to_owned(), "Clear search")
         );
         assert_eq!(
-            NoResultsCriteria::new("", true).copy(),
+            NoResultsCriteria::new("", true, false).copy(),
             (
                 "No resources match these filters.".to_owned(),
                 "Clear filters"
             )
         );
         assert_eq!(
-            NoResultsCriteria::new("zzz", true).copy(),
+            NoResultsCriteria::new("zzz", true, false).copy(),
             (
                 "No resources match “zzz” with these filters.".to_owned(),
                 "Clear search and filters"
             )
+        );
+        assert_eq!(
+            NoResultsCriteria::new("", true, true).copy(),
+            (
+                "A skill, agent or command you turn off stays here, and no AI harness loads it."
+                    .to_owned(),
+                "Clear filters"
+            )
+        );
+        assert_eq!(
+            NoResultsCriteria::new("zzz", true, true),
+            NoResultsCriteria::SearchAndFilters("zzz".to_owned()),
+            "a search with the Off filter names the search"
         );
     }
 

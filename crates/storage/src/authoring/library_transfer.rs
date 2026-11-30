@@ -44,6 +44,7 @@ pub(super) fn export(
     let (history, heads) = store.exported_history(&snapshot.projects)?;
     let sources = store.upstream_sources(usize::MAX, 0)?;
     let marketplaces = store.followed_marketplaces()?;
+    let off = store.off_resources()?;
 
     let mut package = PortableLibrary::from_resources(snapshot.resources);
     let mut files = PackageFiles::default();
@@ -118,6 +119,7 @@ pub(super) fn export(
             followed_at_ms: followed.followed_at_ms,
         })
         .collect();
+    package.off = off;
     write_portable_package(&data_root, destination, &package, &files)
 }
 
@@ -322,6 +324,17 @@ pub(super) fn import(
         .map(|resource| resource.id.as_str())
         .collect();
     let baselines = package_baselines(package_root, &package)?;
+    // Only a Skill, Agent or Command of the package can be off.
+    for off in &package.off {
+        let resource = package
+            .resources
+            .iter()
+            .find(|resource| resource.id == off.as_str())
+            .ok_or_else(|| damaged("an off Resource is not in the package"))?;
+        if resource.kind == domain::resource::ResourceKind::Instruction {
+            return Err(damaged("an Instruction cannot be off"));
+        }
+    }
     let now = now_ms();
     let added_at = crate::utc_timestamp(chrono::Utc::now());
     let rows = package
@@ -381,6 +394,9 @@ pub(super) fn import(
         }
     }
     let store = session.store()?;
+    for off in &package.off {
+        store.turn_off(off)?;
+    }
     for followed in &package.followed_marketplaces {
         store.record_marketplace_follow(&MarketplaceFollowWrite::Follow {
             catalog: followed.catalog.clone(),

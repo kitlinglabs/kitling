@@ -432,8 +432,8 @@ fn every_harness_observes_only_its_bounded_runtime_descriptor()
 
         let evidence =
             observe_runtime_catalog(harness, &environment, RuntimeProbeLimits::default());
-        // Neither ships a documented, inert version descriptor.
-        if matches!(harness, HarnessId::DeepSeek | HarnessId::Pi) {
+        // None of these ships a documented, inert version descriptor.
+        if matches!(harness, HarnessId::DeepSeek | HarnessId::Pi) || harness.is_skills_only() {
             assert_eq!(evidence, HarnessRuntimeEvidence::NotProbed);
             continue;
         }

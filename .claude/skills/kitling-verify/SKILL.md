@@ -19,6 +19,12 @@ untouched.
      changed: `desktop-features`, `desktop-app`, `desktop-ui`, `kitling`, …) or
      `cargo nextest run -p desktop-features -E 'test(/^routes::usage::/)'`. Never run the
      whole workspace suite while iterating.
+   - Batch: finish every edit a route needs, then run its scenarios once; `cargo check -p
+     <crate>` before a test build. Run long commands in the background and wait for their
+     completion notice instead of `sleep`/`until` polling, and never retry `verify` in a loop
+     (a run that failed because another session changed the tree is reported, not retried).
+     Mid-task, read only the regressed, missing, and new shots; sweep `--scenario '*'` once at
+     the end.
 3. Finish with one `cargo xtask verify --changed`. Its gates are scoped to the change: fmt,
    clippy on every target of the changed packages, clippy on the workspace's plain build, then
    the tests of the changed packages and every package depending on them. A change confined to

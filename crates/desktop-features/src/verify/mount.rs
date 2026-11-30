@@ -251,7 +251,10 @@ pub(crate) fn seed_resource_page_with(
                         request.activity_window,
                     ),
                     head: None,
+                    off: false,
                     origin_summary: None,
+                    edited_in: None,
+                    waiting_edit: None,
                 };
                 edit(&mut entry);
                 Ok(entry)
@@ -341,6 +344,8 @@ pub fn app_root(
         Ok(())
     });
     let frame = cx.new(|cx| AppFrame::new(shell.clone(), cx));
+    // As a window the app opens: the first since an update shows What's new.
+    crate::routes::settings::whats_new::show_after_update(window, cx);
     let root = cx.new(|cx| {
         let background = SidebarSurfaceMode::Solid.background(cx.theme().background);
         Root::new(frame, window, cx).bg(background)

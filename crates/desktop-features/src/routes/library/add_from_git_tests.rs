@@ -13,7 +13,7 @@ fn fetch(
     sheet
         .begin(url, reference, path, cx)
         .unwrap_or_else(|| panic!("a valid source fetches"))
-        .1
+        .token
 }
 
 /// Validation refuses a hostile URL before anything is fetched, with the design's words, and
@@ -25,12 +25,8 @@ fn hostile_fields_are_refused_before_fetching(cx: &mut TestAppContext) {
         sheet.open(None, cx);
         assert_eq!(sheet.take_focus(), Some(FieldFocus::Url));
         for (url, reference, expected) in [
-            (
-                "ssh://-oProxyCommand=x/y",
-                "",
-                "Enter an https, ssh, or git@ URL",
-            ),
-            ("file:///etc", "", "Enter an https, ssh, or git@ URL"),
+            ("ssh://-oProxyCommand=x/y", "", NOT_A_LINK),
+            ("file:///etc", "", NOT_A_LINK),
             (
                 "https://user:token@github.com/acme/skills",
                 "",
@@ -49,7 +45,7 @@ fn hostile_fields_are_refused_before_fetching(cx: &mut TestAppContext) {
                 Some(expected)
             );
         }
-        let (source, token) = sheet
+        let Begun { source, token, .. } = sheet
             .begin("https://github.com/acme/skills", "main", " skills ", cx)
             .unwrap_or_else(|| panic!("a valid source fetches"));
         assert_eq!(
@@ -321,6 +317,7 @@ fn a_moved_plugin_says_where_and_copy_says_couldnt() -> Result<(), Box<dyn std::
         SourceError::Git(GitError::BundleRefused("a link".into())),
         SourceError::PluginUnavailable("npm package: not imported".into()),
         SourceError::NothingToAdd,
+        SourceError::SkillNotFound("code-review".into()),
         SourceError::Library("the library failed".into()),
     ] {
         let (line, _) = source_error_line(&source, &error, false);
@@ -377,4 +374,114 @@ fn a_pasted_github_folder_link_splits_into_the_fields() {
     ] {
         assert_eq!(split(left), None, "{left}");
     }
+}
+
+/// GitHub's short form: `owner/repo` and `owner/repo@skill` name a repository on github.com
+/// (and a skill of it) by GitHub's naming rules; a URL, a local path, or a broken name is not
+/// one and stays as typed.
+#[test]
+fn the_short_form_names_a_github_repository_and_skill() {
+    let read = |text: &str| super::short_form(text).map(|short| (short.url(), short.skill));
+    let repository =
+        |url: &str, skill: Option<&str>| Some((url.to_owned(), skill.map(str::to_owned)));
+    for (text, expected) in [
+        (
+            "acme/skills",
+            repository("https://github.com/acme/skills", None),
+        ),
+        (
+            " acme/skills@code-review ",
+            repository("https://github.com/acme/skills", Some("code-review")),
+        ),
+        (
+            "Acme-Co/skills.git",
+            repository("https://github.com/Acme-Co/skills", None),
+        ),
+        (
+            "acme/.github@release_notes",
+            repository("https://github.com/acme/.github", Some("release_notes")),
+        ),
+        // Full URLs keep the URL rules (and a pasted folder link its split).
+        ("https://github.com/acme/skills", None),
+        ("git@github.com:acme/skills.git", None),
+        ("github.com/acme/skills", None),
+        // Not a GitHub name.
+        ("-acme/skills", None),
+        ("acme/-skills", None),
+        ("acme/sk..ills", None),
+        ("acme/sk ills", None),
+        ("acme/", None),
+        ("/skills", None),
+        ("acme/skills/extra", None),
+        ("acme/skills@", None),
+        ("acme/skills@code/review", None),
+        ("acme/skills@-x", None),
+        ("acme/skills@a@b", None),
+        // Local paths.
+        ("./skills", None),
+        ("../skills", None),
+        ("~/skills", None),
+        ("/Users/me/skills", None),
+        ("acme", None),
+        ("", None),
+    ] {
+        assert_eq!(read(text), expected, "{text}");
+    }
+    let line = |text: &str| super::short_form(text).map(|short| short.line());
+    assert_eq!(
+        line("acme/skills@code-review").as_deref(),
+        Some("Skill code-review in github.com/acme/skills")
+    );
+    assert_eq!(
+        line("acme/skills").as_deref(),
+        Some("Repository github.com/acme/skills")
+    );
+}
+
+/// Continue on the short form fetches the repository's URL through the ordinary URL rules,
+/// with `@skill` the skill to narrow it to; a text that is no form Kitling reads is refused
+/// with every form named, and an unknown skill says so under the URL.
+#[gpui::test]
+fn continue_reads_the_short_form(cx: &mut TestAppContext) {
+    let sheet = cx.new(|_| AddFromGitSheet::default());
+    sheet.update(cx, |sheet, cx| {
+        sheet.open(None, cx);
+        let Begun { source, skill, .. } = sheet
+            .begin("acme/skills@code-review", "", "", cx)
+            .unwrap_or_else(|| panic!("the short form fetches"));
+        assert_eq!(source.url.as_str(), "https://github.com/acme/skills");
+        assert_eq!((source.reference, source.path), (None, None));
+        assert_eq!(skill.as_deref(), Some("code-review"));
+        sheet.close(cx);
+
+        sheet.open(None, cx);
+        let begun = sheet
+            .begin("acme/skills", "main", "", cx)
+            .unwrap_or_else(|| panic!("the short form fetches"));
+        assert_eq!(begun.source.url.as_str(), "https://github.com/acme/skills");
+        assert_eq!(begun.skill, None, "every skill of the repository is listed");
+        assert!(sheet.failed(
+            &begun.token,
+            &SourceError::SkillNotFound("code-reveiw".into()),
+            cx
+        ));
+        let error = sheet.error().cloned();
+        assert_eq!(
+            error.as_ref().map(|error| error.message.as_str()),
+            Some("No skill “code-reveiw” here")
+        );
+        assert_eq!(
+            error.and_then(|error| error.recovery),
+            Some(Recovery::ChangeUrl)
+        );
+
+        for refused in ["acme/skills@", "./skills", "~/skills", "-acme/skills"] {
+            assert!(sheet.begin(refused, "", "", cx).is_none(), "{refused}");
+            assert_eq!(
+                sheet.error().map(|error| error.message.as_str()),
+                Some(NOT_A_LINK),
+                "{refused}"
+            );
+        }
+    });
 }

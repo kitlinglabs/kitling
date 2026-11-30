@@ -5,8 +5,8 @@ use crate::features::{
     resource_components::kind_tile as resource_kind_tile, resource_components::resource_kind_icon,
 };
 use crate::routes::library::library_presenters::{
-    ResourceRowLabels, resource_grid_row_count, resource_sort_shows_usage, resource_usage_caption,
-    resource_usage_level, row_description, rows_show_kind_icon,
+    EditLead, ResourceRowLabels, resource_grid_row_count, resource_sort_shows_usage,
+    resource_usage_caption, resource_usage_level, row_description, rows_show_kind_icon,
 };
 use crate::routes::library::library_projection::ResourceListView;
 use crate::routes::library::library_route::LibraryCollectionView;
@@ -29,7 +29,7 @@ use gpui::{
 };
 use gpui_base::TestSupportExt as _;
 use gpui_component::{
-    ActiveTheme as _, Icon, StyledExt as _, checkbox::Checkbox, h_flex,
+    ActiveTheme as _, Icon, IconName, StyledExt as _, checkbox::Checkbox, h_flex,
     scroll::ScrollableElement as _, tooltip::Tooltip,
 };
 use std::{ops::Range, rc::Rc};
@@ -64,6 +64,8 @@ const DESCRIPTION_TOOLTIP_MAX_WIDTH: f32 = 360.;
 /// The description tooltip's tallest: a preview of the description's lead, not the whole text. A
 /// longer description ends in an ellipsis; the Resource's page shows all of it.
 const DESCRIPTION_TOOLTIP_MAX_LINES: usize = 8;
+/// An Off row's kind icon, dimmed: only the icon dims, and "Off" in words carries the meaning.
+const OFF_KIND_ICON_OPACITY: f32 = 0.4;
 
 /// A row or card's element id, keyed by its Resource rather than its position, so element state
 /// (pressed, hovered, a tooltip) stays with the Resource when the page shifts.
@@ -340,6 +342,41 @@ impl ResourceCollectionView {
         )
     }
 
+    /// A row's lead for an edit made in a harness folder, with a separator before the
+    /// description when one follows.
+    fn render_edit_lead(
+        lead: &EditLead,
+        has_description: bool,
+        labels: &ResourceRowLabels,
+        cx: &App,
+    ) -> gpui::AnyElement {
+        let text: SharedString = if has_description {
+            format!("{} ·", lead.text).into()
+        } else {
+            lead.text.clone()
+        };
+        h_flex()
+            .id(resource_item_id("resource-row-edit", labels))
+            .flex_shrink_0()
+            .gap_1()
+            .text_xs()
+            .when(lead.needs_you, |this| {
+                this.child(
+                    Icon::new(IconName::TriangleAlert)
+                        .size_3()
+                        .flex_none()
+                        .text_color(cx.theme().warning),
+                )
+                .font_medium()
+                .text_color(cx.theme().warning)
+            })
+            .when(!lead.needs_you, |this| {
+                this.text_color(cx.theme().foreground)
+            })
+            .child(text)
+            .into_any_element()
+    }
+
     fn row_label(labels: &ResourceRowLabels, plugin: Option<&str>) -> SharedString {
         plugin.map_or_else(
             || labels.accessible_label.clone(),
@@ -396,7 +433,8 @@ impl ResourceCollectionView {
         // the eye scans names; the tooltip previews more of the description. A row without one
         // draws none, so its name centres on the kind icon instead of an empty line.
         let description_text = Self::description_line(labels, plugin);
-        let description = (!description_text.is_empty()).then(|| {
+        let has_description = !description_text.is_empty();
+        let description = has_description.then(|| {
             let full = Self::with_plugin(&labels.full_description, plugin);
             div()
                 .id(resource_item_id("resource-row-description", labels))
@@ -421,6 +459,19 @@ impl ResourceCollectionView {
                 })
                 .child(description_text)
         });
+        // An edit made in a harness folder leads the line, in its own colour: the foreground for
+        // an edit taken in, the warning colour beside a warning icon for one that needs the user.
+        let description = match &labels.edit_lead {
+            Some(lead) => Some(
+                h_flex()
+                    .min_w_0()
+                    .gap_1()
+                    .child(Self::render_edit_lead(lead, has_description, labels, cx))
+                    .children(description.map(|description| description.flex_1().min_w_0()))
+                    .into_any_element(),
+            ),
+            None => description.map(IntoElement::into_any_element),
+        };
         h_flex()
             .flex_1()
             .min_w_0()
@@ -435,7 +486,8 @@ impl ResourceCollectionView {
                             .gap_3()
                             .child(name.flex_shrink_0().max_w(px(280.)))
                             .children(
-                                description.map(|description| description.flex_1().min_w_0()),
+                                description
+                                    .map(|description| div().flex_1().min_w_0().child(description)),
                             ),
                     )
                 } else {
@@ -526,6 +578,7 @@ impl ResourceCollectionView {
         .into_any_element()
     }
 
+    #[allow(clippy::too_many_lines)] // One card, read top to bottom.
     fn render_grid_card(
         &self,
         row_index: usize,
@@ -596,7 +649,17 @@ impl ResourceCollectionView {
                     // A clamped line that still overflows ends in an ellipsis, not a cut glyph.
                     .line_clamp(2)
                     .text_ellipsis()
-                    .child(Self::description_line(labels, plugin.as_deref())),
+                    // A card words an edit made in a harness ahead of its description.
+                    .child(labels.edit_lead.as_ref().map_or_else(
+                        || Self::description_line(labels, plugin.as_deref()),
+                        |lead| {
+                            row_description(
+                                &Self::description_line(labels, plugin.as_deref()),
+                                &lead.text,
+                            )
+                            .into()
+                        },
+                    )),
             )
             .when(labels.metadata.is_some() || display.show_usage, |this| {
                 this.child(
@@ -662,7 +725,12 @@ impl ResourceCollectionView {
                 ))
             })
             .when(display.show_kind, |this| {
-                this.child(resource_kind_tile(row.kind, selected, cx))
+                this.child(
+                    div()
+                        .flex_none()
+                        .when(labels.off, |tile| tile.opacity(OFF_KIND_ICON_OPACITY))
+                        .child(resource_kind_tile(row.kind, selected, cx)),
+                )
             })
             .child(
                 div()
@@ -682,7 +750,8 @@ impl ResourceCollectionView {
             })
     }
 
-    /// The kind icon at a row's leading edge, tinted to match the row's selection.
+    /// The kind icon at a row's leading edge, tinted to match the row's selection, and dimmed
+    /// on an Off row, whose description says "Off" in words.
     fn render_row_kind_icon(
         kind: ResourceKind,
         labels: &ResourceRowLabels,
@@ -703,6 +772,7 @@ impl ResourceCollectionView {
             } else {
                 cx.theme().muted_foreground
             })
+            .when(labels.off, |this| this.opacity(OFF_KIND_ICON_OPACITY))
             .child(Icon::new(resource_kind_icon(kind)).size_4())
     }
 

@@ -589,11 +589,17 @@ pub fn discover_targets(
     let user_targets = user_targets.into_iter().map(|(target, _)| target);
     let project_targets = projects.iter().flat_map(|project| {
         supported_harnesses().into_iter().filter_map(|harness| {
+            let install_roots = spec(harness).project_install_roots(Path::new(&project.path));
+            // A harness with no Project folder of its own (Amp) has no Project Target: empty
+            // roots would read as legacy data that takes every kind at the Project root.
+            if install_roots.is_empty() {
+                return None;
+            }
             let mut project_target = target(
                 harness,
                 Scope::Project,
                 Path::new(&project.path),
-                spec(harness).project_install_roots(Path::new(&project.path)),
+                install_roots,
                 format!("{} · {}", project.name, crate::spec::display_name(harness)),
                 Some(project.id.clone()),
             )?;
@@ -628,6 +634,27 @@ fn user_artifact_path(target: &HarnessTarget, kind: ResourceKind) -> Option<Path
 #[must_use]
 pub fn skill_folder_readers(harness: HarnessId) -> Vec<HarnessId> {
     spec(harness).skill_folder_readers(Scope::User)
+}
+
+/// The known harness, other than `except`, whose user skills folder `folder` is or lies inside.
+///
+/// Whether or not it is on this Mac, the first in registry order. A harness added in Settings
+/// never takes another's folder, since it already gets the Skills written there.
+#[must_use]
+pub fn skill_folder_owner(
+    environment: &HarnessEnvironment,
+    folder: &Path,
+    except: Option<HarnessId>,
+) -> Option<HarnessId> {
+    HarnessRegistry::current()
+        .harnesses()
+        .filter(|harness| Some(*harness) != except)
+        .find(|harness| {
+            spec(*harness)
+                .user_skill_folders(environment)
+                .iter()
+                .any(|owned| folder.starts_with(owned))
+        })
 }
 
 /// `harness`'s user skills folder when its spec declares other Harnesses that read it

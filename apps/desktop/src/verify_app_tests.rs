@@ -118,6 +118,7 @@ fn run_scenario(
 /// scenario starts from both as they were before the first, as the runner's sandbox does.
 struct Bench {
     _root: tempfile::TempDir,
+    home: PathBuf,
     pristine: Pristine,
 }
 
@@ -133,10 +134,16 @@ fn bench(cx: &TestAppContext) -> Bench {
         .unwrap_or_else(|error| panic!("authoring the fixture Library failed: {error}"));
     let pristine = Pristine::capture(root.path(), &home, &library)
         .unwrap_or_else(|error| panic!("snapshotting the home failed: {error}"));
-    cx.update(|cx| mount::prepare_app(desktop_app::host::Host::inert(), &home, cx))
+    // Help reads and writes under the test's home, as the sandbox's does under its own.
+    let host = desktop_app::host::Host {
+        help: std::sync::Arc::new(crate::infrastructure::help_files::LogFolder::under(&home)),
+        ..desktop_app::host::Host::inert()
+    };
+    cx.update(|cx| mount::prepare_app(host, &home, cx))
         .unwrap_or_else(|error| panic!("preparing the app failed: {error}"));
     Bench {
         _root: root,
+        home,
         pristine,
     }
 }
@@ -354,4 +361,37 @@ fn scenarios_never_see_each_others_home(cx: &TestAppContext) {
             Query::role(RoleName::Heading).named("comfy-app"),
         ));
     assert_passes(&project, &bench.pristine, cx);
+}
+
+/// The registered scenario `id`.
+fn registered(id: &str) -> Scenario {
+    registry::scenarios()
+        .unwrap_or_else(|error| panic!("{error}"))
+        .into_iter()
+        .find(|scenario| scenario.id.as_str() == id)
+        .unwrap_or_else(|| panic!("no scenario {id}"))
+}
+
+/// Agent writes off is seeded in the frame's home, where the frame's Library reads it, and
+/// never in the process's support folder (the real user's under `cargo test`): the edit asks
+/// whatever the real setting is, and the next frame, from the pristine home, takes edits in
+/// as agent writes on would.
+#[gpui::test]
+fn agent_writes_off_stays_in_its_frames_home(cx: &TestAppContext) {
+    let bench = bench(cx);
+    let home = &bench.home;
+    assert!(
+        !crate::verify_app::process_preferences_in(home),
+        "the test's support folder is the process's"
+    );
+    assert_passes(
+        &registered("resources/edit-agent-writes-off"),
+        &bench.pristine,
+        cx,
+    );
+    assert_passes(
+        &registered("resources/edit-conflict-two-harnesses"),
+        &bench.pristine,
+        cx,
+    );
 }

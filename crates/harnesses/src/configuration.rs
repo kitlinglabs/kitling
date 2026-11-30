@@ -6,7 +6,7 @@ use engine::harness_catalog::{
 };
 use std::sync::{
     Arc,
-    atomic::{AtomicBool, AtomicU8, Ordering},
+    atomic::{AtomicBool, AtomicU16, Ordering},
 };
 
 #[derive(Clone, Debug)]
@@ -17,10 +17,10 @@ pub struct HarnessConfiguration {
 #[derive(Debug)]
 struct HarnessConfigurationState {
     confirmed: AtomicBool,
-    enabled_mask: AtomicU8,
+    enabled_mask: AtomicU16,
     /// Harnesses whose folder changed since the last launch: no automatic delivery reaches
     /// them until the person chooses the folder (docs/native-release-test-plan.md, E1).
-    held_mask: AtomicU8,
+    held_mask: AtomicU16,
 }
 
 impl Default for HarnessConfiguration {
@@ -35,8 +35,8 @@ impl HarnessConfiguration {
         Self {
             state: Arc::new(HarnessConfigurationState {
                 confirmed: AtomicBool::new(confirmed),
-                enabled_mask: AtomicU8::new(harnesses_to_mask(enabled_harnesses)),
-                held_mask: AtomicU8::new(0),
+                enabled_mask: AtomicU16::new(harnesses_to_mask(enabled_harnesses)),
+                held_mask: AtomicU16::new(0),
             }),
         }
     }

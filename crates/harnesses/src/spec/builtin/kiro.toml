@@ -1,0 +1,35 @@
+# Kiro (IDE and CLI), skills only. Folders from https://kiro.dev/docs/skills (checked
+# 2026-11-30): global skills in ~/.kiro/skills/, workspace skills in .kiro/skills/. Kiro does
+# not read ~/.agents/skills, so it always gets its own copy.
+id = "kiro"
+name = "Kiro"
+install_url = "https://kiro.dev/downloads/"
+skills_only = true
+kinds = ["skill"]
+
+[roots.config]
+default = ["~/.kiro"]
+
+[user]
+discover = [{ root = "config" }]
+watch = [{ root = "config" }]
+default_layout = "user"
+
+[[user.targets]]
+identity = "user"
+root = "config"
+
+[project]
+config_dirs = [".kiro"]
+removal_roots = [".kiro"]
+layouts = [{ layout = "project", prefix = ".kiro" }]
+
+[layouts.user]
+direct_child_skills = true
+
+[layouts.project]
+direct_child_skills = true
+
+[skill]
+paths = { user = "skills/{slug}", project = ".kiro/skills/{slug}" }
+description_limit = 1024

@@ -576,6 +576,7 @@ mod tests {
                 .collect(),
             missing_sources: Vec::new(),
             watch_roots: Vec::new(),
+            settling_edits: None,
         }
     }
 

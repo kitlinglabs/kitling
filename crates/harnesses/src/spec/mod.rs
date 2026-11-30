@@ -103,6 +103,12 @@ pub struct HarnessSpec {
     /// for a harness not on this Mac and never runs an installer itself. `None`: no link.
     #[serde(default)]
     pub install_url: Option<String>,
+    /// A built-in that gets only Skills (no Agents, Commands or Instructions). Settings lists it
+    /// under "More AI harnesses · skills only", and one detected on this Mac is never turned on
+    /// by itself: it waits for Turn on (`HarnessId::is_skills_only`, which a spec test keeps
+    /// equal to this flag).
+    #[serde(default)]
+    pub skills_only: bool,
     /// Resource kinds this harness supports.
     pub kinds: Vec<ResourceKind>,
     /// Named user roots. `config` is required; `home` is reserved.
@@ -563,7 +569,10 @@ pub struct LayoutSpec {
 #[serde(deny_unknown_fields)]
 pub struct ScopePaths {
     pub user: String,
-    pub project: String,
+    /// `None`: the harness reads no Project folder of its own for this kind, so a Project gets
+    /// no copy for it.
+    #[serde(default)]
+    pub project: Option<String>,
 }
 
 /// Skill delivery.
@@ -1026,7 +1035,7 @@ pub fn load_user_specs(dir: &Path) -> UserSpecs {
     loaded
 }
 
-const BUILTIN_SOURCES: [(HarnessId, &str, &str); 6] = [
+const BUILTIN_SOURCES: [(HarnessId, &str, &str); 11] = [
     (
         HarnessId::ClaudeCode,
         "builtin/claude-code.toml",
@@ -1056,6 +1065,31 @@ const BUILTIN_SOURCES: [(HarnessId, &str, &str); 6] = [
         HarnessId::Pi,
         "builtin/pi.toml",
         include_str!("builtin/pi.toml"),
+    ),
+    (
+        HarnessId::Gemini,
+        "builtin/gemini.toml",
+        include_str!("builtin/gemini.toml"),
+    ),
+    (
+        HarnessId::Copilot,
+        "builtin/copilot.toml",
+        include_str!("builtin/copilot.toml"),
+    ),
+    (
+        HarnessId::Cline,
+        "builtin/cline.toml",
+        include_str!("builtin/cline.toml"),
+    ),
+    (
+        HarnessId::Kiro,
+        "builtin/kiro.toml",
+        include_str!("builtin/kiro.toml"),
+    ),
+    (
+        HarnessId::Amp,
+        "builtin/amp.toml",
+        include_str!("builtin/amp.toml"),
     ),
 ];
 

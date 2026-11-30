@@ -20,15 +20,12 @@ fn fixture() -> Seed {
 /// The row holding Claude's attempts at Code Review in `Seed::AgentEvals`.
 const ATTEMPTS_ROW: &str = "Claude tried 4 versions · best: Better on evals, not published";
 
-/// Code Review's version history in `Seed::AgentEvals`, opened from its versions link.
+/// Code Review's version history in `Seed::AgentEvals`, opened from its Version history button.
 fn versions_with_attempts(state: &str) -> Result<Scenario, InvalidScenarioId> {
     Ok(
         Scenario::new(ScenarioRoute::Resources, state, Seed::AgentEvals)?
             .act(Act::Click(row("Code Review, Skill in the Library")))
-            .act(Act::Click(Query {
-                id: Some("resource-versions-fact".to_owned()),
-                ..Query::role(RoleName::Link)
-            })),
+            .act(Act::Click(button(VERSION_HISTORY))),
     )
 }
 
@@ -50,6 +47,14 @@ const SORT_NAME: &str = "Sort by Name";
 fn set_up_harnesses() -> Query {
     Query::role(RoleName::Link).named(SET_UP_HARNESSES)
 }
+
+/// The details' own Set up harnesses, a button, shown where the Library's line is not.
+fn details_set_up_harnesses() -> Query {
+    button(SET_UP_HARNESSES)
+}
+
+/// The Versions fact's button, which opens the version history.
+const VERSION_HISTORY: &str = "Version history";
 
 fn search_box() -> Query {
     Query::role(RoleName::Textbox).named("Search resources")
@@ -84,15 +89,238 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         share()?,
         open_archive()?,
         select_many()?,
+        turn_off()?,
+        tags()?,
         update_check()?,
+        update_changes()?,
+        harness_edits()?,
+        help()?,
+        add_from_git()?,
     ]
     .concat())
+}
+
+/// Add from Git (File › Add from Git, ⌥⌘I) takes GitHub's short form (L12): `owner/repo@skill`
+/// resolves as it is typed, and a text that is no form Kitling reads is refused with every
+/// form named. Nothing is fetched: the verify app has no `git`.
+fn add_from_git() -> Result<Vec<Scenario>, InvalidScenarioId> {
+    use crate::routes::library::add_from_git::{CONTINUE, NOT_A_LINK, URL_LABEL};
+    let typed = |state: &str, text: &str| -> Result<Scenario, InvalidScenarioId> {
+        Ok(Scenario::new(ScenarioRoute::Resources, state, fixture())?
+            .act(Act::keys("cmd-alt-i"))
+            .act(Act::WaitMs(300))
+            .act(Act::Type {
+                target: Query::role(RoleName::Textbox).named(URL_LABEL),
+                text: text.to_owned(),
+            }))
+    };
+    Ok(vec![
+        typed("add-from-git-short-form", "acme/skills@code-review")?.expect(Expectation::Present(
+            Query {
+                id: Some("add-from-git-short-form".to_owned()),
+                ..Query::name("Skill code-review in github.com/acme/skills")
+            },
+        )),
+        typed("add-from-git-not-a-link", "./skills")?
+            .act(Act::Click(button(CONTINUE)))
+            .expect(Expectation::Present(Query::name(NOT_A_LINK)))
+            .expect(Expectation::Absent(Query {
+                id: Some("add-from-git-short-form".to_owned()),
+                ..Query::default()
+            })),
+    ])
+}
+
+/// After an unclean exit the Library's notice slot offers to report it (L10); the first window
+/// after an update shows What's new (L11).
+fn help() -> Result<Vec<Scenario>, InvalidScenarioId> {
+    use crate::routes::settings::help_presenters::{QUIT_UNEXPECTEDLY, REPORT_IT, whats_new_title};
+    use crate::verify::scenario::HelpSeed;
+    Ok(vec![
+        Scenario::new(
+            ScenarioRoute::Resources,
+            "crash-notice",
+            Seed::Help(HelpSeed::CrashedLastTime),
+        )?
+        .expect(Expectation::Present(
+            Query::role(RoleName::Native(gpui::Role::Status)).named(QUIT_UNEXPECTEDLY),
+        ))
+        .expect(Expectation::Present(button(REPORT_IT)))
+        .expect(Expectation::Present(button("Dismiss"))),
+        Scenario::new(
+            ScenarioRoute::Resources,
+            "whats-new",
+            Seed::Help(HelpSeed::UpdatedFromEarlier),
+        )?
+        .expect(Expectation::Present(
+            Query::role(RoleName::Native(gpui::Role::Dialog))
+                .named(whats_new_title(crate::routes::settings::whats_new::VERSION)),
+        ))
+        .expect(Expectation::Present(button("Done"))),
+    ])
+}
+
+/// Code Review's row while an edit made in a harness folder waits for the person.
+const CODE_REVIEW_NEEDS_YOU: &str =
+    "Code Review, Skill in the Library, Needs you, Cursor's copy was changed";
+
+/// A frame seeded with an edit to a copy Kitling delivered (L6), Code Review's details open.
+fn harness_edit(
+    state: &str,
+    seed: crate::verify::scenario::HarnessEditSeed,
+    row_name: &str,
+) -> Result<Scenario, InvalidScenarioId> {
+    Ok(
+        Scenario::new(ScenarioRoute::Resources, state, Seed::HarnessEdit(seed))?
+            .act(Act::WaitMs(3_000))
+            .act(Act::Click(row(row_name)))
+            .act(Act::WaitMs(500)),
+    )
+}
+
+/// The details' question about an edited copy, by its line.
+fn edit_question(text: &str) -> Query {
+    Query::role(RoleName::Native(gpui::Role::Group)).named(text)
+}
+
+/// Edited in a harness (L6): an edit taken in reads as a plain fact on its row; each case Kitling
+/// asks about reads "Needs you" on the row, and its details say why with the case's buttons.
+fn harness_edits() -> Result<Vec<Scenario>, InvalidScenarioId> {
+    use crate::routes::resources::resource_presenters::{
+        KEEP_THEIRS, KEEP_THIS_EDIT, SHOW_COPY_IN_FINDER, USE_KITLINGS_VERSION, USE_UPDATE,
+    };
+    use crate::verify::scenario::HarnessEditSeed;
+    Ok(vec![
+        // Cursor's edit became the current version: the row says so, with no warning, and
+        // nothing waits on the details.
+        harness_edit(
+            "edited-in-harness",
+            HarnessEditSeed::TakenIn,
+            "Code Review, Skill in the Library, Edited in Cursor, just now",
+        )?
+        .expect(Expectation::Absent(button(USE_KITLINGS_VERSION)))
+        .expect(Expectation::Absent(button(KEEP_THEIRS))),
+        // Cursor's and Pi's copies changed differently: one question, keep either edit or
+        // Kitling's version.
+        harness_edit(
+            "edit-conflict-two-harnesses",
+            HarnessEditSeed::EditedDifferently,
+            CODE_REVIEW_NEEDS_YOU,
+        )?
+        .expect(Expectation::Present(edit_question(
+            "Cursor's and Pi's copies were changed differently.",
+        )))
+        .expect(Expectation::Present(button("Keep Cursor's")))
+        .expect(Expectation::Present(button("Keep Pi's")))
+        .expect(Expectation::Count {
+            query: button(USE_KITLINGS_VERSION),
+            count: 1,
+        })
+        .expect(Expectation::Present(button(SHOW_COPY_IN_FINDER)))
+        .expect(Expectation::Absent(button(KEEP_THEIRS))),
+        // Cursor's copy and an update both changed SKILL.md: keep the edit or use the update.
+        Scenario::new(
+            ScenarioRoute::Resources,
+            "edit-conflict-update",
+            Seed::HarnessEdit(HarnessEditSeed::UpdateChangedSameFile),
+        )?
+        .act(Act::WaitMs(3_000))
+        .act(Act::Type {
+            target: search_box(),
+            text: SEEDED_RELEASE_NOTES.to_owned(),
+        })
+        .act(Act::Click(Query::role(RoleName::Listitem)))
+        .act(Act::WaitMs(500))
+        .expect(Expectation::Present(button("Keep Cursor's")))
+        .expect(Expectation::Present(button(USE_UPDATE)))
+        .expect(Expectation::Present(button(SHOW_COPY_IN_FINDER))),
+        // Cursor's copy no longer reads: Show in Finder to fix it, or Kitling's version.
+        harness_edit(
+            "edit-unreadable",
+            HarnessEditSeed::Unreadable,
+            CODE_REVIEW_NEEDS_YOU,
+        )?
+        .expect(Expectation::Present(button(SHOW_COPY_IN_FINDER)))
+        .expect(Expectation::Present(button(USE_KITLINGS_VERSION)))
+        .expect(Expectation::Absent(button("Keep Cursor's"))),
+        // Agent writes are off, so Kitling asks before taking the edit in.
+        harness_edit(
+            "edit-agent-writes-off",
+            HarnessEditSeed::AgentWritesOff,
+            CODE_REVIEW_NEEDS_YOU,
+        )?
+        .expect(Expectation::Present(edit_question(
+            "Cursor's copy was changed. Agents can't change your Library, so Kitling asks first.",
+        )))
+        .expect(Expectation::Present(button(KEEP_THIS_EDIT)))
+        .expect(Expectation::Present(button(USE_KITLINGS_VERSION)))
+        .expect(Expectation::Present(button(SHOW_COPY_IN_FINDER))),
+    ])
 }
 
 /// A word only the seeded Release notes' description holds, so a search lists it alone, apart
 /// from the fixture's own Release Notes. Rows sharing a name are told apart by their random
 /// id, so the one row the search leaves is clicked by its role.
 const SEEDED_RELEASE_NOTES: &str = "Writes";
+
+/// Release notes, installed from Kitling's catalog, with its update applied or waiting as
+/// `seed` says, its details opened by searching for the word only its description holds, then
+/// its See changes.
+fn release_notes_update(
+    state: &str,
+    seed: crate::verify::scenario::SourceUpdateSeed,
+) -> Result<Scenario, InvalidScenarioId> {
+    Ok(
+        Scenario::new(ScenarioRoute::Resources, state, Seed::SourceUpdate(seed))?
+            .act(Act::Type {
+                target: search_box(),
+                text: SEEDED_RELEASE_NOTES.to_owned(),
+            })
+            .act(Act::Click(Query::role(RoleName::Listitem)))
+            .act(Act::Click(button("See changes")))
+            .act(Act::WaitMs(500)),
+    )
+}
+
+/// What an update changed (L5): See changes on the source line opens Version history on the
+/// version the update made, and on a waiting update, on what it would change.
+fn update_changes() -> Result<Vec<Scenario>, InvalidScenarioId> {
+    use crate::verify::scenario::SourceUpdateSeed;
+    let file = |name: &str| Query::role(RoleName::Listitem).named(name);
+    let heading = |name: &str| Query::role(RoleName::Heading).named(name);
+    Ok(vec![
+        // The applied update: SKILL.md's counts and lines, and its image in words.
+        release_notes_update("version-diff", SourceUpdateSeed::Applied)?
+            .expect(Expectation::Present(heading(
+                "Changed from the version before",
+            )))
+            .expect(Expectation::Present(file("SKILL.md, +3 −1")))
+            .expect(Expectation::Present(file("assets/example.png, changed")))
+            .expect(Expectation::Absent(button("Use this version"))),
+        // A new script says it runs code; SKILL.md's declined tool says it isn't allowed
+        // yet, with Allow beside it.
+        release_notes_update("version-diff-script", SourceUpdateSeed::Script)?
+            .expect(Expectation::Present(file(
+                "scripts/check.sh, new · runs code",
+            )))
+            .expect(Expectation::Present(file(
+                "SKILL.md, +2 −0 · not allowed yet",
+            )))
+            .expect(Expectation::Present(button("Allow"))),
+        // A long update counts its every line; the first 200 show in place (Show all, below
+        // them, is pinned by `long_changes_show_their_first_200_lines_then_show_all`).
+        release_notes_update("version-diff-long", SourceUpdateSeed::Long)?
+            .expect(Expectation::Present(file("SKILL.md, +263 −0"))),
+        // Updates paused: the banner's See changes shows the waiting update above the current
+        // version, before Use update.
+        release_notes_update("update-waiting-see-changes", SourceUpdateSeed::Waiting)?
+            .expect(Expectation::Present(button(
+                "Update waiting · not used yet",
+            )))
+            .expect(Expectation::Present(heading("What the update changes")))
+            .expect(Expectation::Present(file("SKILL.md, +1 −0"))),
+    ])
+}
 
 /// The details' card while a skill's update waits on its eval check (docs/evals-plan.md, E12).
 fn update_check() -> Result<Vec<Scenario>, InvalidScenarioId> {
@@ -174,6 +402,212 @@ fn select_many() -> Result<Vec<Scenario>, InvalidScenarioId> {
             ))
             .expect(Expectation::Focused(button("Cancel"))),
     ])
+}
+
+/// The Off line of the details, named by its words.
+fn off_line(text: &str) -> Query {
+    Query {
+        id: Some("resource-off".to_owned()),
+        ..Query::role(RoleName::Native(gpui::Role::Group)).named(text)
+    }
+}
+
+/// Code Review's More actions → Turn off in a frame seeded with `seed`, once it took.
+fn turned_off(state: &str, seed: Seed) -> Result<Scenario, InvalidScenarioId> {
+    use crate::routes::resources::resource_presenters::TURN_OFF;
+    // An edited copy's row leads with the question it waits on.
+    let code_review = if matches!(seed, Seed::EditedCopy) {
+        CODE_REVIEW_NEEDS_YOU
+    } else {
+        "Code Review, Skill in the Library"
+    };
+    Ok(Scenario::new(ScenarioRoute::Resources, state, seed)?
+        .act(Act::WaitMs(3_000))
+        .act(Act::Click(row(code_review)))
+        .act(Act::Click(button("More actions")))
+        .act(Act::Click(Query::role(RoleName::Menuitem).named(TURN_OFF)))
+        .act(Act::WaitMs(1_500)))
+}
+
+/// Turn off (docs/library-control-plan.md, Phase 2): a Skill, Agent or Command stays in the
+/// Library and no harness loads it.
+fn turn_off() -> Result<Vec<Scenario>, InvalidScenarioId> {
+    use crate::routes::resources::resource_presenters::{TURN_OFF, TURN_ON};
+    Ok(vec![
+        // More actions offers Turn off just above Delete; an Instruction's menu has none.
+        Scenario::new(ScenarioRoute::Resources, "turn-off-menu", fixture())?
+            .act(Act::Click(row("Code Review, Skill in the Library")))
+            .act(Act::Click(button("More actions")))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Menuitem).named(TURN_OFF),
+            ))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Menuitem).named("Delete"),
+            )),
+        // Turned off, the details lead with the Off line and its Turn on, and More actions
+        // reads Turn on.
+        turned_off("off-details", fixture())?
+            .expect(Expectation::Present(off_line("Off · in your Library only")))
+            .expect(Expectation::Present(button(TURN_ON)))
+            .expect(Expectation::Absent(Query::role(RoleName::Menuitem))),
+        // Cursor's copy of Code Review was edited there, so Turn off leaves it and says so.
+        turned_off("off-own-copy", Seed::EditedCopy)?.expect(Expectation::Present(off_line(
+            "Off · Cursor still has your own copy",
+        ))),
+        // An Off row keeps its name and says Off before its description; Filters › Off lists
+        // only Off Resources, with a chip beside Filters.
+        turned_off("off-row-and-filter", fixture())?
+            // Back to the whole list, as a compact window shows the details in its place.
+            .act(Act::keys("escape"))
+            .act(Act::Click(button("Filters")))
+            .act(Act::Click(Query::role(RoleName::Menuitem).named("Off")))
+            .act(Act::WaitMs(1_000))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Native(gpui::Role::Group)).named("Off filter"),
+            ))
+            .expect(Expectation::Present(row(
+                "Code Review, Skill in the Library, Off",
+            )))
+            .expect(Expectation::Count {
+                query: Query::role(RoleName::Listitem),
+                count: 1,
+            }),
+        // With an Instruction among the selection, Turn off counts only the rest.
+        selecting_with_instruction("select-turn-off")?
+            .expect(Expectation::Present(button("Turn off 2")))
+            .expect(Expectation::Present(button("Delete 3 resources"))),
+        // Turn off acts on those two; once they are off it reads Turn on.
+        selecting_with_instruction("select-turned-off")?
+            .act(Act::Click(button("Turn off 2")))
+            .act(Act::WaitMs(1_500))
+            .expect(Expectation::Present(button("Turn on 2")))
+            .expect(Expectation::Present(row(
+                "Code Review, Skill in the Library, Off",
+            )))
+            .expect(Expectation::Present(row(
+                "SQL Review, Skill in the Library, Off",
+            ))),
+    ])
+}
+
+/// The sidebar's item for a tag, by its accessible name ("review, 2 resources").
+fn sidebar_tag(name: &str) -> Query {
+    button(name)
+}
+
+/// The review tag's page, opened from Code Review's details (the compact window hides the
+/// sidebar), in a frame seeded with `seed`.
+fn review_page(state: &str, seed: Seed) -> Result<Scenario, InvalidScenarioId> {
+    Ok(Scenario::new(ScenarioRoute::Resources, state, seed)?
+        .act(Act::Click(row("Code Review, Skill in the Library")))
+        .act(Act::Click(button("Open tag review")))
+        .act(Act::WaitMs(1_000)))
+}
+
+/// Tags (docs/library-control-plan.md, Phase 3): chips in the details, Filters › Tag, tagging
+/// the selection, and a tag's page with its Turn off, Rename tag and Remove tag.
+fn tags() -> Result<Vec<Scenario>, InvalidScenarioId> {
+    use crate::routes::library::tag_presenters::{RENAME, RENAME_TAG, TAG_MORE_ACTIONS};
+    let heading = |name: &str| Query::role(RoleName::Heading).named(name);
+    Ok(vec![
+        // The details' Tags row: one button per tag, each opening the tag's page.
+        Scenario::new(ScenarioRoute::Resources, "tags-details", fixture())?
+            .act(Act::Click(row("Code Review, Skill in the Library")))
+            .expect(Expectation::Present(button("Open tag review")))
+            .expect(Expectation::Present(button("Open tag quality"))),
+        // Filters › Tag lists each tag with its count, then Untagged; choosing one filters by
+        // it with a "Tag is review" chip.
+        Scenario::new(ScenarioRoute::Resources, "filters-tag", fixture())?
+            .act(Act::Click(button("Filters")))
+            .act(Act::Click(Query::role(RoleName::Menuitem).named("Tag")))
+            .act(Act::Click(
+                Query::role(RoleName::Menuitem).named("review, 2 resources"),
+            ))
+            .act(Act::WaitMs(1_000))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Native(gpui::Role::Group)).named("Tag is review filter"),
+            ))
+            .expect(Expectation::Count {
+                query: Query::role(RoleName::Listitem),
+                count: 2,
+            }),
+        // Tag on the selection bar: a tag only some of the three carry shows a dash and
+        // "2 of 3"; the list scrolls past the first eight.
+        selecting_two("select-tag")?
+            .act(Act::Click(
+                Query::role(RoleName::Checkbox).named("Select Fix Lint"),
+            ))
+            .act(Act::Click(button("Tag")))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Checkbox).named("database, 1 of 3"),
+            ))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Checkbox).named("quality, 2 of 3"),
+            ))
+            .expect(Expectation::Focused(
+                Query::role(RoleName::Textbox).named("New tag"),
+            )),
+        // A tag's page: its name, count and cost, and Turn off for its Skills, Agents and
+        // Commands.
+        review_page("tag-page", Seed::ClaudeCodeSessions)?
+            .expect(Expectation::Present(heading("review")))
+            .expect(Expectation::Present(button("Turn off these 2")))
+            .expect(Expectation::Present(button(TAG_MORE_ACTIONS)))
+            .expect(Expectation::Count {
+                query: Query::role(RoleName::Listitem),
+                count: 2,
+            }),
+        // With one of them off already: "1 of 2 is off" and Turn off the other one.
+        turned_off("tag-page-some-off", fixture())?
+            .act(Act::Click(button("Open tag review")))
+            .act(Act::WaitMs(1_000))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Native(gpui::Role::Status)).named("1 of 2 is off"),
+            ))
+            .expect(Expectation::Present(button("Turn off the other one"))),
+        // ⋯ → Rename tag asks for the new name, its field focused.
+        review_page("tag-rename-dialog", fixture())?
+            .act(Act::Click(button(TAG_MORE_ACTIONS)))
+            .act(Act::Click(
+                Query::role(RoleName::Menuitem).named(RENAME_TAG),
+            ))
+            .act(Act::WaitMs(500))
+            .expect(Expectation::Focused(
+                Query::role(RoleName::Textbox).named("Tag name"),
+            ))
+            .expect(Expectation::Present(button(RENAME))),
+        // Renamed, the page follows the new name and the old one leaves the sidebar.
+        review_page("tag-rename", fixture())?
+            .act(Act::Click(button(TAG_MORE_ACTIONS)))
+            .act(Act::Click(
+                Query::role(RoleName::Menuitem).named(RENAME_TAG),
+            ))
+            .act(Act::WaitMs(500))
+            .act(Act::keys("cmd-a backspace"))
+            .act(Act::Type {
+                target: Query::role(RoleName::Textbox).named("Tag name"),
+                text: "code-review".to_owned(),
+            })
+            .act(Act::Click(button(RENAME)))
+            .act(Act::WaitMs(1_500))
+            .expect(Expectation::Present(heading("code-review")))
+            .expect(Expectation::Absent(sidebar_tag("review, 2 resources"))),
+        // The sidebar lists the five most used tags; Show 7 more lists the rest in place.
+        Scenario::new(ScenarioRoute::Resources, "tags-show-more", fixture())?
+            .only_at(gpui_verify::scenario::WidthClass::Regular)
+            .act(Act::Click(button("Show 7 more")))
+            .expect(Expectation::Present(button("Show fewer")))
+            .expect(Expectation::Present(sidebar_tag("testing, 1 resource")))
+            .expect(Expectation::Present(sidebar_tag("writing, 3 resources"))),
+    ])
+}
+
+/// Select on the toolbar, then Code Review's row, and SQL Review's and the Project Conventions
+/// Instruction's checkboxes.
+fn selecting_with_instruction(state: &str) -> Result<Scenario, InvalidScenarioId> {
+    Ok(selecting_two(state)?.act(Act::Click(
+        Query::role(RoleName::Checkbox).named("Select Project Conventions"),
+    )))
 }
 
 /// A Skill's More actions → Share on `row` in a frame seeded with `seed`.
@@ -766,6 +1200,7 @@ fn browsing() -> Result<Vec<Scenario>, InvalidScenarioId> {
                 query: set_up_harnesses(),
                 count: 1,
             })
+            .expect(Expectation::Absent(details_set_up_harnesses()))
             .only_at(gpui_verify::scenario::WidthClass::Regular),
         // Compact, the details take the list's place, so they say it themselves.
         Scenario::new(
@@ -779,7 +1214,7 @@ fn browsing() -> Result<Vec<Scenario>, InvalidScenarioId> {
                 .named("Not installed in any AI harness"),
         ))
         .expect(Expectation::Count {
-            query: set_up_harnesses(),
+            query: details_set_up_harnesses(),
             count: 1,
         })
         .only_at(gpui_verify::scenario::WidthClass::Compact),
@@ -809,6 +1244,7 @@ fn browsing() -> Result<Vec<Scenario>, InvalidScenarioId> {
         ))
         .expect(Expectation::Absent(by_id("resource-installed-in-none")))
         .expect(Expectation::Absent(set_up_harnesses()))
+        .expect(Expectation::Absent(details_set_up_harnesses()))
         .expect(Expectation::Absent(by_id("resource-attention"))),
         // Delivered for real: deleting Code Review there would remove it from the four folders
         // the harnesses read (a harness that already reads another harness's copy gets none).
@@ -986,40 +1422,32 @@ fn details_and_views() -> Result<Vec<Scenario>, InvalidScenarioId> {
         .act(Act::WaitMs(3_000))
         .act(Act::Click(row("Code Review, Skill in the Library")))
         .act(Act::WaitMs(500))
-        .expect(Expectation::Present(
-            Query::role(RoleName::Link).named("Use Cursor's version"),
-        ))
-        .expect(Expectation::Present(
-            Query::role(RoleName::Link).named("Use Pi's version"),
-        ))
+        .expect(Expectation::Present(button("Use Cursor's version")))
+        .expect(Expectation::Present(button("Use Pi's version")))
         .expect(Expectation::Count {
-            query: Query::role(RoleName::Link)
-                .named(crate::routes::resources::resource_presenters::USE_KITLINGS_VERSION),
+            query: button(crate::routes::resources::resource_presenters::USE_KITLINGS_VERSION),
             count: 2,
         })
-        .expect(Expectation::Present(
-            Query::role(RoleName::Link).named("Take over these copies (2)"),
-        )),
-        // Cursor's delivered copy of Code Review, edited after the Library moved on, waits on
-        // the details as one line with all three choices, and nothing offers Review.
+        .expect(Expectation::Present(button("Take over these copies (2)"))),
+        // Cursor's delivered copy of Code Review, edited after the Library moved on, changed
+        // the same file as Kitling's newer version: the details ask, with Keep Cursor's and Use
+        // Kitling's version, and nothing offers Review.
         Scenario::new(
             ScenarioRoute::Resources,
             "detail-edited-copy",
             Seed::EditedCopy,
         )?
         .act(Act::WaitMs(3_000))
-        .act(Act::Click(row("Code Review, Skill in the Library")))
+        .act(Act::Click(row(CODE_REVIEW_NEEDS_YOU)))
         .act(Act::WaitMs(500))
-        .expect(Expectation::Present(
-            Query::role(RoleName::Native(gpui::Role::Group)).named("Cursor has its own copy"),
-        ))
-        .expect(Expectation::Present(
-            Query::role(RoleName::Link).named("Use Cursor's version"),
-        ))
-        .expect(Expectation::Present(Query::role(RoleName::Link).named(
+        .expect(Expectation::Present(edit_question(
+            "Cursor's copy and Kitling's newer version both changed SKILL.md.",
+        )))
+        .expect(Expectation::Present(button("Keep Cursor's")))
+        .expect(Expectation::Present(button(
             crate::routes::resources::resource_presenters::USE_KITLINGS_VERSION,
         )))
-        .expect(Expectation::Present(Query::role(RoleName::Link).named(
+        .expect(Expectation::Absent(button(
             crate::routes::resources::resource_presenters::KEEP_THEIRS,
         )))
         .expect(Expectation::Absent(Query::name("Review"))),
@@ -1038,13 +1466,13 @@ fn details_and_views() -> Result<Vec<Scenario>, InvalidScenarioId> {
             Query::role(RoleName::Native(gpui::Role::Group))
                 .named("Claude Code: the skill “fix-lint” already uses this name"),
         ))
-        .expect(Expectation::Present(Query::role(RoleName::Link).named(
+        .expect(Expectation::Present(button(
             crate::routes::resources::resource_presenters::OPEN_OTHER_RESOURCE,
         )))
-        .expect(Expectation::Present(Query::role(RoleName::Link).named(
+        .expect(Expectation::Present(button(
             crate::routes::resources::resource_presenters::KEEP_THEIRS,
         )))
-        .expect(Expectation::Absent(Query::role(RoleName::Link).named(
+        .expect(Expectation::Absent(button(
             crate::routes::resources::resource_presenters::USE_KITLINGS_VERSION,
         ))),
         // Copies an older Kitling made by mistake are offered once, after the Library opens:
@@ -1106,14 +1534,10 @@ fn details_and_views() -> Result<Vec<Scenario>, InvalidScenarioId> {
                 ..Query::default()
             }))
             .expect(Expectation::Focused(button("Cancel"))),
-        // The versions link (found by its id, since its date follows the executor's clock)
-        // opens the history in the details pane.
+        // The Versions fact's Version history button opens the history in the details pane.
         Scenario::new(ScenarioRoute::Resources, "versions", fixture())?
             .act(Act::Click(row("Code Review, Skill in the Library")))
-            .act(Act::Click(Query {
-                id: Some("resource-versions-fact".to_owned()),
-                ..Query::role(RoleName::Link)
-            }))
+            .act(Act::Click(button(VERSION_HISTORY)))
             .expect(Expectation::Present(
                 Query::role(RoleName::Heading).named("Version history"),
             ))

@@ -1,0 +1,41 @@
+# Gemini CLI, skills only. Folders from https://geminicli.com/docs/cli/using-agent-skills/
+# (checked 2026-11-30): user skills in ~/.gemini/skills/ or the ~/.agents/skills/ alias,
+# workspace skills in .gemini/skills/ or the .agents/skills/ alias.
+id = "gemini"
+name = "Gemini CLI"
+install_url = "https://geminicli.com/docs/get-started/installation/"
+skills_only = true
+kinds = ["skill"]
+
+[roots.config]
+default = ["~/.gemini"]
+
+[roots.shared_agents]
+default = ["~/.agents"]
+
+[user]
+discover = [{ root = "config" }, { root = "shared_agents", require_dir = true }]
+watch = [{ root = "config" }, { root = "shared_agents", when_primary_dir = true }]
+layouts = [{ root = "shared_agents", layout = "user-shared" }]
+default_layout = "user"
+
+# Its own folder, as Pi's: Gemini also reads ~/.agents/skills, Codex's folder, so while Codex
+# delivers a Skill there this Target steps aside and Gemini gets it through Codex (codex.toml
+# `user_readers`); with Codex off, Gemini gets its own copy here.
+[[user.targets]]
+identity = "user"
+root = "config"
+
+[project]
+config_dirs = [".gemini"]
+removal_roots = [".gemini"]
+layouts = [{ layout = "project", prefix = ".gemini" }]
+
+[layouts.user]
+
+[layouts.user-shared]
+
+[layouts.project]
+
+[skill]
+paths = { user = "skills/{slug}", project = ".gemini/skills/{slug}" }

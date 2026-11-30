@@ -552,6 +552,40 @@ impl LibraryStore {
         })
     }
 
+    /// What `revision_id` of `resource_id` changed from the revision before it (its first
+    /// parent): each file added, removed, or changed, with a bounded line diff, and the
+    /// description when it changed. A first revision compares with nothing.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::revision_files`], for the revision or the one before it.
+    pub fn revision_changes(
+        &self,
+        resource_id: &ResourceId,
+        revision_id: &RevisionId,
+    ) -> Result<engine::revision_changes::RevisionChanges, LibraryError> {
+        let after = self.revision_files(resource_id, revision_id)?;
+        let revision = self.resource_revision(revision_id)?;
+        let base = revision.parents.as_slice().first().cloned();
+        let (before, base_description) = match &base {
+            Some(parent) => (
+                self.revision_files(resource_id, parent)?.files,
+                Some(self.resource_revision(parent)?.description.clone()),
+            ),
+            None => (Vec::new(), None),
+        };
+        Ok(engine::revision_changes::compare_revisions(
+            resource_id.clone(),
+            Some(revision_id.clone()),
+            base,
+            &before,
+            &after.files,
+            base_description
+                .as_deref()
+                .map(|before| (before, revision.description.as_str())),
+        ))
+    }
+
     /// Returns the Resource that owns `revision_id`, or `None` when no such revision exists.
     ///
     /// # Errors
@@ -1260,7 +1294,7 @@ fn origin_for_change(
     bundle_digest: &str,
 ) -> Option<RevisionOrigin> {
     match origin {
-        Some(RevisionOrigin::AdoptedFromSource { .. })
+        Some(RevisionOrigin::AdoptedFromSource { .. } | RevisionOrigin::EditedInHarness { .. })
             if parent_digest.is_some_and(|parent| parent.as_str() == bundle_digest) =>
         {
             None

@@ -1275,11 +1275,6 @@ fn version_history_opens_in_the_inspector(cx: &mut gpui::TestAppContext) {
         assert_eq!(section.role(), Some(gpui::Role::Heading));
         assert_eq!(section.label(), Some("Version history"));
         let current = version_row(0, cx);
-        assert_ne!(
-            current.role(),
-            Some(gpui::Role::Button),
-            "the current version has nothing to use, so it is no control"
-        );
         assert!(
             current
                 .label()
@@ -1302,7 +1297,10 @@ fn version_history_opens_in_the_inspector(cx: &mut gpui::TestAppContext) {
             .is_none()),
             "only the current version has the badge"
         );
-        // The newest earlier version is expanded by default, and keyboard focus is on it.
+        // The newest earlier version is expanded by default, and keyboard focus is on it; the
+        // current version expands by click to what it changed.
+        assert_eq!(current.role(), Some(gpui::Role::Button));
+        assert_eq!(current.expanded(), Some(false));
         let earlier = version_row(1, cx);
         assert_eq!(earlier.role(), Some(gpui::Role::Button));
         assert_eq!(earlier.expanded(), Some(true));
@@ -1318,12 +1316,11 @@ fn a_busy_version_comparison_is_asked_again_quietly(cx: &mut gpui::TestAppContex
     use desktop_app::verify_faults::{FaultAnswer, ReadFault, VerifyFaults};
     check((|| {
         let (_library, _resource_id, view, cx) = open_with_two_versions(cx)?;
-        // Both of the first comparison's reads (the current version's files and the
-        // expanded one's) answer busy.
+        // The first comparison's read answers busy.
         cx.update(|_, cx| {
             VerifyFaults::install(
                 cx,
-                &[ReadFault::new(OperationKind::ReadRevisionFiles, FaultAnswer::Busy).times(2)],
+                &[ReadFault::new(OperationKind::ReadRevisionChanges, FaultAnswer::Busy).times(1)],
             );
         });
         open_version_history(&view, cx);
@@ -1335,9 +1332,9 @@ fn a_busy_version_comparison_is_asked_again_quietly(cx: &mut gpui::TestAppContex
             .advance_clock(crate::busy_backoff::BUSY_BACKOFF[0]);
         settle_library(cx);
         assert!(!rendered("version-history-diff-error", cx));
-        assert_eq!(
-            rendered_label(("version-history-diff-file", 1_usize), cx),
-            "SKILL.md, +1 added · −1 removed"
+        assert!(
+            !rendered_label(("version-history-file", 0_usize), cx).is_empty(),
+            "the changes show once the Library has room"
         );
         Ok(())
     })());
@@ -1354,7 +1351,7 @@ fn a_version_comparison_busy_past_every_retry_fails_in_plain_words(cx: &mut gpui
             VerifyFaults::install(
                 cx,
                 &[ReadFault::new(
-                    OperationKind::ReadRevisionFiles,
+                    OperationKind::ReadRevisionChanges,
                     FaultAnswer::Busy,
                 )],
             );
@@ -1383,62 +1380,77 @@ fn a_version_comparison_busy_past_every_retry_fails_in_plain_words(cx: &mut gpui
     })());
 }
 
-/// An expanded version says what using it would change: each file's summary in words, the
-/// first changed lines (lines that come back marked +, lines that go marked −), and Use this
-/// version. Enter collapses and expands it again; the arrow keys move between the earlier
-/// versions.
+/// The labels of the open version's diff lines, in order.
+fn diff_line_labels(cx: &mut VisualTestContext) -> Vec<String> {
+    (0..24_usize)
+        .filter_map(|index| {
+            cx.update(|window, _| {
+                gpui_base::test_support::find(
+                    window,
+                    &[],
+                    &("version-history-diff-line", index).into(),
+                )
+                .and_then(|node| node.label().map(ToOwned::to_owned))
+            })
+        })
+        .collect()
+}
+
+/// The open version says what it changed from the version before it (L5): each file with its
+/// +/− counts in words, then its lines (lines that came marked +, lines that went marked −).
+/// The current version has nothing to use; an earlier one offers Use this version. The newest
+/// earlier version opens first; Enter collapses it and Space expands the current one.
 #[gpui::test]
-fn an_expanded_version_shows_what_using_it_changes(cx: &mut gpui::TestAppContext) {
+fn the_open_version_shows_what_it_changed_from_the_version_before(cx: &mut gpui::TestAppContext) {
     check((|| {
         let (_library, _resource_id, view, cx) = open_with_two_versions(cx)?;
         open_version_history(&view, cx);
+        assert_eq!(version_row(1, cx).expanded(), Some(true));
+        assert_eq!(rendered_label("use-this-version", cx), "Use this version");
+        desktop_ui::press(cx, "enter");
+        settle_library(cx);
+        assert_eq!(version_row(1, cx).expanded(), Some(false));
+        assert!(!rendered("version-history-expanded-heading", cx));
+        cx.simulate_keystrokes("up");
+        settle_library(cx);
+        desktop_ui::press(cx, "space");
+        settle_library(cx);
+        assert_eq!(version_row(0, cx).expanded(), Some(true));
         assert_eq!(
             rendered_label("version-history-expanded-heading", cx),
-            "If you use this version"
+            "Changed from the version before"
         );
         // The description is version metadata, not a file; its change leads the files'.
         assert_eq!(
-            rendered_label(("version-history-diff-file", 0_usize), cx),
-            "description, +1 added"
+            rendered_label(("version-history-file", 0_usize), cx),
+            "Description, +0 −1"
         );
         assert_eq!(
-            rendered_label(("version-history-diff-file", 1_usize), cx),
-            "SKILL.md, +1 added · −1 removed"
+            rendered_label(("version-history-file", 1_usize), cx),
+            "SKILL.md, +1 −1"
         );
-        // From the current version ("# Review twice") to the selected one ("# Review").
-        // Preview lines are numbered across files; the description's comes first.
-        let preview = (1..3_usize)
-            .map(|line| rendered_label(("version-history-preview-line", line), cx))
-            .collect::<Vec<_>>();
-        assert_eq!(
-            preview,
-            [
-                "Removed in SKILL.md: # Review twice",
-                "Added in SKILL.md: # Review"
-            ]
+        // From the version before ("# Review") to the current one ("# Review twice").
+        let lines = diff_line_labels(cx);
+        assert!(
+            lines.contains(&"Removed in SKILL.md: # Review".to_owned())
+                && lines.contains(&"Added in SKILL.md: # Review twice".to_owned()),
+            "{lines:?}"
         );
-        assert_eq!(rendered_label("use-this-version", cx), "Use this version");
+        assert!(
+            !rendered("use-this-version", cx),
+            "the current version is in use"
+        );
         assert!(
             !rendered("version-history-show-all", cx),
             "every changed line already shows"
         );
-
-        desktop_ui::press(cx, "enter");
-        settle_library(cx);
-        assert_eq!(version_row(1, cx).expanded(), Some(false));
-        assert!(!rendered("use-this-version", cx));
-        assert!(!rendered("version-history-expanded-heading", cx));
-        desktop_ui::press(cx, "space");
-        settle_library(cx);
-        assert_eq!(version_row(1, cx).expanded(), Some(true));
-        assert!(rendered("use-this-version", cx));
         Ok(())
     })());
 }
 
-/// The arrow keys move between the versions that can be used; the current one is skipped.
+/// The arrow keys move between the versions, the current one included.
 #[gpui::test]
-fn the_arrow_keys_move_between_earlier_versions(cx: &mut gpui::TestAppContext) {
+fn the_arrow_keys_move_between_versions(cx: &mut gpui::TestAppContext) {
     check((|| {
         let (_library, _resource_id, view, cx) = open_with_three_versions(cx)?;
         open_version_history(&view, cx);
@@ -1454,9 +1466,13 @@ fn the_arrow_keys_move_between_earlier_versions(cx: &mut gpui::TestAppContext) {
             Some(false),
             "one version is expanded at a time"
         );
-        cx.simulate_keystrokes("up");
+        cx.simulate_keystrokes("up up");
         settle_library(cx);
-        assert_eq!(version_row(1, cx).focused(), Some(true));
+        assert_eq!(
+            version_row(0, cx).focused(),
+            Some(true),
+            "the current version too"
+        );
         // A click expands too.
         click_control(("version-history-row", 1_usize), cx);
         assert_eq!(version_row(1, cx).expanded(), Some(true));
@@ -1610,10 +1626,9 @@ fn a_fact_value_sits_next_to_its_label(cx: &mut gpui::TestAppContext) {
     })());
 }
 
-/// View change opens the history on the version before the change, showing what using it
-/// would undo.
+/// View change opens the history on the current version, showing what the change did.
 #[gpui::test]
-fn view_change_opens_the_history_on_the_version_before_the_change(cx: &mut gpui::TestAppContext) {
+fn view_change_opens_the_history_on_what_the_change_did(cx: &mut gpui::TestAppContext) {
     check((|| {
         let (_library, _resource_id, view, cx) = open_with_two_versions(cx)?;
         detail_event(
@@ -1621,8 +1636,15 @@ fn view_change_opens_the_history_on_the_version_before_the_change(cx: &mut gpui:
             crate::routes::resources::resource_route::detail_view::ResourceDetailEvent::ViewChange,
             cx,
         );
-        assert_eq!(version_row(1, cx).expanded(), Some(true));
-        assert!(rendered("use-this-version", cx));
+        assert_eq!(version_row(0, cx).expanded(), Some(true));
+        assert_eq!(
+            rendered_label("version-history-expanded-heading", cx),
+            "Changed from the version before"
+        );
+        assert!(
+            !rendered("use-this-version", cx),
+            "the current version is in use"
+        );
         Ok(())
     })());
 }
@@ -1831,8 +1853,16 @@ fn a_paused_skill_shows_why_in_its_details(cx: &mut gpui::TestAppContext) {
                 "the details have no Used by row"
             );
         });
-        // The Versions fact opens the history.
-        click_control("resource-versions-fact", cx);
+        // The Versions fact is words, not a control; its Version history button opens the
+        // history.
+        cx.update(|window, _| {
+            let fact = desktop_ui::rendered_node(window, "resource-versions-fact");
+            assert_eq!(fact.role(), Some(gpui::Role::Label));
+            let button = desktop_ui::rendered_node(window, "resource-version-history");
+            assert_eq!(button.role(), Some(gpui::Role::Button));
+            assert_eq!(button.label(), Some("Version history"));
+        });
+        click_control("resource-version-history", cx);
         assert!(rendered("version-history", cx));
         Ok(())
     })());

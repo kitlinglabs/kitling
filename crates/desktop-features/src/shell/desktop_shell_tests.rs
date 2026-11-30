@@ -2163,6 +2163,12 @@ fn an_edited_provided_copy_offers_its_choices_and_never_review(cx: &mut gpui::Te
             "Use Claude Code's version · Use Kitling's version · Keep theirs"
         );
         assert!(
+            choices
+                .iter()
+                .all(|choice| choice.role() == Some(gpui::Role::Button)),
+            "each choice is a button, not a link"
+        );
+        assert!(
             gpui_base::test_support::snapshots(window)
                 .iter()
                 .all(|node| node.label() != Some("Review")),
@@ -4031,6 +4037,12 @@ fn a_harness_installed_during_setup_replaces_the_install_list(cx: &mut gpui::Tes
     settle(cx);
     cx.update(|window, _| {
         rendered_node(window, "setup-install-list");
+        // It offers the harnesses Kitling knows in full; the skills-only ones wait in Settings.
+        rendered_node(window, "setup-install-claude-code");
+        assert!(
+            gpui_base::test_support::find(window, &[], &"setup-install-gemini".into()).is_none(),
+            "a skills-only harness is not offered in Setup"
+        );
     });
 
     install_claude_code(&installed, &handle, cx);

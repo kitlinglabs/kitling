@@ -268,6 +268,7 @@ impl LibrarySessionController {
                     &library,
                     git,
                     source.clone(),
+                    None,
                     self.install_project_id(cx),
                     FetchControls::new(DISCOVERED_FETCH).cancelled_by(fetch.flag()),
                     cx,

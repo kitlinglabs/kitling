@@ -18,7 +18,8 @@
       "label": "Received from acme/skills at commit 0123456",
       "source": "acme/skills",
       "commit": "0123456789abcdef"
-    }
+    },
+    "off": true
   },
   "etag": "authored:sha256:0000000000000000000000000000000000000000000000000000000000000000",
   "error": null

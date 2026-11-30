@@ -1,0 +1,15 @@
+{
+  "schema": "kitling.cli/1",
+  "ok": true,
+  "data": {
+    "outcome": "turned_off",
+    "resource_id": "res-0001",
+    "removed_copies": 2,
+    "copies_left": [
+      { "harness": "claude-code", "reason": "own" },
+      { "harness": "cursor", "reason": "changed" }
+    ]
+  },
+  "etag": null,
+  "error": null
+}

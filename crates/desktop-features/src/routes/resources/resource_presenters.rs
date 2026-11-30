@@ -611,6 +611,41 @@ pub(crate) fn taken_copy_lines(detail: &engine::read_models::ResourceDetail) -> 
                     resource_kind_label(other.kind).to_lowercase(),
                     domain::trust::visible_text(&other.name)
                 ),
+                engine::read_models::TakenCopyReason::EditedDifferently { others } => format!(
+                    "{harnesses}'s and {}'s copies were changed differently.",
+                    others
+                        .iter()
+                        .map(|other| runtime::harness_catalog::display_name(*other))
+                        .collect::<Vec<_>>()
+                        .join("'s and ")
+                ),
+                engine::read_models::TakenCopyReason::ChangedOnBothSides { files, update } => {
+                    format!(
+                        "{harnesses}'s copy and {} both changed {}.",
+                        update.as_deref().map_or_else(
+                            || "Kitling's newer version".to_owned(),
+                            |source| format!(
+                                "an update from {}",
+                                domain::trust::visible_text(source)
+                            )
+                        ),
+                        domain::trust::visible_text(&files.join(", "))
+                    )
+                }
+                engine::read_models::TakenCopyReason::Unreadable(why) => {
+                    format!(
+                        "{harnesses}'s copy was changed and can't be read: {}.",
+                        domain::trust::visible_text(why)
+                    )
+                }
+                engine::read_models::TakenCopyReason::UntrustedProject { project, .. } => {
+                    let project = domain::trust::visible_text(project);
+                    format!("{project}'s copy was changed. Trust {project} to take it in.")
+                }
+                engine::read_models::TakenCopyReason::AgentWritesOff => format!(
+                    "{harnesses}'s copy was changed. Agents can't change your Library, so \
+                     Kitling asks first."
+                ),
             }
         })
         .collect()
@@ -625,11 +660,10 @@ pub(crate) fn taken_copy_reasons(
         .taken_copies
         .iter()
         .map(|copy| match &copy.reason {
-            engine::read_models::TakenCopyReason::OwnEdits
-            | engine::read_models::TakenCopyReason::NameInUse(_) => None,
             engine::read_models::TakenCopyReason::CouldntUpdate(reason) => {
                 Some(domain::trust::visible_text(reason))
             }
+            _ => None,
         })
         .collect()
 }
@@ -645,8 +679,7 @@ pub(crate) fn taken_copy_holders(
 fn copy_holder(copy: &engine::read_models::TakenCopy) -> Option<domain::identifiers::ResourceId> {
     match &copy.reason {
         engine::read_models::TakenCopyReason::NameInUse(other) => Some(other.resource_id.clone()),
-        engine::read_models::TakenCopyReason::OwnEdits
-        | engine::read_models::TakenCopyReason::CouldntUpdate(_) => None,
+        _ => None,
     }
 }
 
@@ -665,6 +698,128 @@ pub(crate) fn taken_copy_use_labels(
         .collect()
 }
 
+/// The action that takes in an edit agent writes kept from being taken in on its own.
+pub(crate) const KEEP_THIS_EDIT: &str = "Keep this edit";
+/// The action that opens the untrusted Project whose copy was edited, where it is trusted.
+pub(crate) const REVIEW_PROJECT: &str = "Review project";
+/// The icon button that shows an edited copy in Finder (its tooltip and accessible name).
+pub(crate) const SHOW_COPY_IN_FINDER: &str = "Show in Finder";
+
+/// What one of a copy question's buttons does.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum CopyAskAction {
+    /// Make the edit in the copy of this taken copy line (by its position) the Library's
+    /// version: Keep <Harness>'s, Keep this edit.
+    UseCopy(usize),
+    /// Write the Library's version over the edited copy: Use Kitling's version, Use update.
+    Replace,
+    /// Open the Project whose copy was edited, to trust it.
+    ReviewProject,
+}
+
+/// A question an edit made in a harness folder asks (L6 states): its warning line, and the
+/// buttons after Show in Finder.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct CopyAsk {
+    /// Show in Finder on the edited copy, for every case but an untrusted Project's.
+    pub(crate) show_in_finder: bool,
+    pub(crate) actions: Vec<(String, CopyAskAction)>,
+    /// Another line already asks this question (copies edited differently share one card).
+    pub(crate) hidden: bool,
+}
+
+/// The question each taken copy line asks about an edit made in a harness folder, in
+/// [`taken_copy_lines`]'s order; `None` for a line that is not such an edit (it keeps the own
+/// copy choices). Copies edited differently ask once, on the first of them: Keep each
+/// harness's, or Use Kitling's version.
+pub(crate) fn taken_copy_asks(
+    detail: &engine::read_models::ResourceDetail,
+) -> Vec<Option<CopyAsk>> {
+    use engine::read_models::TakenCopyReason;
+    let edited_differently = detail
+        .taken_copies
+        .iter()
+        .enumerate()
+        .filter(|(_, copy)| matches!(copy.reason, TakenCopyReason::EditedDifferently { .. }))
+        .map(|(index, _)| index)
+        .collect::<Vec<_>>();
+    let harness_of =
+        |copy: &engine::read_models::TakenCopy| match copy_harnesses(detail, copy).as_slice() {
+            [one] => (*one).to_owned(),
+            _ => "their".to_owned(),
+        };
+    let keep = |index: usize| {
+        let copy = &detail.taken_copies[index];
+        (
+            format!("Keep {}'s", harness_of(copy)),
+            CopyAskAction::UseCopy(index),
+        )
+    };
+    let kitlings = || (USE_KITLINGS_VERSION.to_owned(), CopyAskAction::Replace);
+    detail
+        .taken_copies
+        .iter()
+        .enumerate()
+        .map(|(index, copy)| match &copy.reason {
+            TakenCopyReason::EditedDifferently { .. } => Some(CopyAsk {
+                show_in_finder: true,
+                actions: edited_differently
+                    .iter()
+                    .map(|other| keep(*other))
+                    .chain(std::iter::once(kitlings()))
+                    .collect(),
+                hidden: edited_differently.first() != Some(&index),
+            }),
+            TakenCopyReason::ChangedOnBothSides { update, .. } => Some(CopyAsk {
+                show_in_finder: true,
+                actions: vec![
+                    keep(index),
+                    if update.is_some() {
+                        (USE_UPDATE.to_owned(), CopyAskAction::Replace)
+                    } else {
+                        kitlings()
+                    },
+                ],
+                hidden: false,
+            }),
+            TakenCopyReason::Unreadable(_) => Some(CopyAsk {
+                show_in_finder: true,
+                actions: vec![kitlings()],
+                hidden: false,
+            }),
+            TakenCopyReason::UntrustedProject { .. } => Some(CopyAsk {
+                show_in_finder: false,
+                actions: vec![(REVIEW_PROJECT.to_owned(), CopyAskAction::ReviewProject)],
+                hidden: false,
+            }),
+            TakenCopyReason::AgentWritesOff => Some(CopyAsk {
+                show_in_finder: true,
+                actions: vec![
+                    (KEEP_THIS_EDIT.to_owned(), CopyAskAction::UseCopy(index)),
+                    kitlings(),
+                ],
+                hidden: false,
+            }),
+            TakenCopyReason::OwnEdits
+            | TakenCopyReason::CouldntUpdate(_)
+            | TakenCopyReason::NameInUse(_) => None,
+        })
+        .collect()
+}
+
+/// The Project whose untrusted copy the `index`th taken copy line names, for Review project.
+pub(crate) fn taken_copy_project(
+    detail: &engine::read_models::ResourceDetail,
+    index: usize,
+) -> Option<String> {
+    match &detail.taken_copies.get(index)?.reason {
+        engine::read_models::TakenCopyReason::UntrustedProject { project_id, .. } => {
+            Some(project_id.clone())
+        }
+        _ => None,
+    }
+}
+
 /// The Targets the taken copy lines name, so the attention count leaves their copies out.
 pub(crate) fn taken_copy_targets(detail: &engine::read_models::ResourceDetail) -> Vec<String> {
     detail
@@ -681,7 +836,13 @@ fn copy_can_become_version(
     detail: &engine::read_models::ResourceDetail,
     copy: &engine::read_models::TakenCopy,
 ) -> bool {
-    if copy.reason != engine::read_models::TakenCopyReason::OwnEdits {
+    if !matches!(
+        copy.reason,
+        engine::read_models::TakenCopyReason::OwnEdits
+            | engine::read_models::TakenCopyReason::EditedDifferently { .. }
+            | engine::read_models::TakenCopyReason::ChangedOnBothSides { .. }
+            | engine::read_models::TakenCopyReason::AgentWritesOff
+    ) {
         return false;
     }
     let tracked = detail.resource.sources.iter().any(|source| {
@@ -721,6 +882,28 @@ pub(crate) fn taken_copy_mutations(
         }
         TakenFileChoice::UseCopy => Vec::new(),
         TakenFileChoice::Replace if copy_holder(copy).is_some() => Vec::new(),
+        // Copies edited differently are one question: Kitling's version goes over each of them.
+        TakenFileChoice::Replace
+            if matches!(
+                copy.reason,
+                engine::read_models::TakenCopyReason::EditedDifferently { .. }
+            ) =>
+        {
+            vec![engine::mutations::LibraryMutation::TakeOverCopies {
+                resource_id,
+                target_ids: detail
+                    .taken_copies
+                    .iter()
+                    .filter(|copy| {
+                        matches!(
+                            copy.reason,
+                            engine::read_models::TakenCopyReason::EditedDifferently { .. }
+                        )
+                    })
+                    .flat_map(|copy| copy.target_ids.iter().cloned())
+                    .collect(),
+            }]
+        }
         TakenFileChoice::Replace => vec![engine::mutations::LibraryMutation::TakeOverCopies {
             resource_id,
             target_ids: copy.target_ids.clone(),
@@ -739,15 +922,21 @@ pub(crate) fn taken_copy_mutations(
 }
 
 /// "Take over these copies (N)", shown above the taken copy lines when more than one can be
-/// taken over (another Resource's copy never can), and the one mutation that takes every one
-/// of them over.
+/// taken over (another Resource's copy never can, and an edit made in a harness folder asks its
+/// own question), and the one mutation that takes every one of them over.
 pub(crate) fn take_over_all_copies(
     detail: &engine::read_models::ResourceDetail,
 ) -> Option<(String, engine::mutations::LibraryMutation)> {
+    use engine::read_models::TakenCopyReason;
     let copies = detail
         .taken_copies
         .iter()
-        .filter(|copy| copy_holder(copy).is_none())
+        .filter(|copy| {
+            matches!(
+                copy.reason,
+                TakenCopyReason::OwnEdits | TakenCopyReason::CouldntUpdate(_)
+            )
+        })
         .collect::<Vec<_>>();
     let count = copies.len();
     (count > 1).then(|| {
@@ -786,6 +975,84 @@ pub(crate) fn delivery_choice_failed(
         format!("{action}. Try again.")
     } else {
         format!("{action}: {reason}.")
+    }
+}
+
+/// More actions' item, the selection bar's button, and the Off fact's button that switch a
+/// Skill, Agent or Command off, or on again. An Instruction has neither.
+pub(crate) const TURN_OFF: &str = "Turn off";
+pub(crate) const TURN_ON: &str = "Turn on";
+/// The word an Off Resource's row leads its description with, and adds to its accessible name.
+pub(crate) const OFF: &str = "Off";
+
+/// What the switch of a Resource that is `off` offers: Turn on once it is off.
+pub(crate) const fn turn_off_label(off: bool) -> &'static str {
+    if off { TURN_ON } else { TURN_OFF }
+}
+
+/// The first line of an Off Resource's details: "Off · in your Library only", or, where Turn
+/// off left a copy in a harness folder (one changed there, or the user's own), "Off · Cursor
+/// still has your own copy". `None` while the Resource is on.
+pub(crate) fn off_fact(detail: &engine::read_models::ResourceDetail) -> Option<String> {
+    if !detail.off {
+        return None;
+    }
+    // Turn off removed every copy Kitling wrote that was still as it wrote it, so a receipt
+    // left is a changed copy; a present source is the user's own.
+    let harnesses = detail
+        .installation_receipts
+        .iter()
+        .map(|receipt| receipt.harness)
+        .chain(
+            detail
+                .resource
+                .sources
+                .iter()
+                .filter(|source| source.status != SourceStatus::Missing)
+                .map(|source| source.harness),
+        )
+        .fold(Vec::new(), |mut names, harness| {
+            let name = runtime::harness_catalog::display_name(harness);
+            if !names.contains(&name) {
+                names.push(name);
+            }
+            names
+        });
+    Some(match harnesses.as_slice() {
+        [] => format!("{OFF} · in your Library only"),
+        [one] => format!("{OFF} · {one} still has your own copy"),
+        [rest @ .., last] => format!(
+            "{OFF} · {} and {last} still have your own copies",
+            rest.join(", ")
+        ),
+    })
+}
+
+/// Turn off (or Turn on, when `turn_on`) of `name` changed nothing: which, then the Library's
+/// reason.
+pub(crate) fn turn_off_failed(turn_on: bool, name: &str, reason: &str) -> String {
+    let action = if turn_on { "turn on" } else { "turn off" };
+    let name = domain::trust::visible_text(name);
+    let reason = domain::trust::visible_text(reason.trim().trim_end_matches('.'));
+    if reason.is_empty() {
+        format!("Couldn’t {action} {name}. Try again.")
+    } else {
+        format!("Couldn’t {action} {name}: {reason}.")
+    }
+}
+
+/// What Turn off (or Turn on) from the selection or Usage did, where no details show it:
+/// "Turned off Code Review", "Turned off Code Review and SQL Review", "Turned off 3 resources".
+pub(crate) fn turned_off_notice(turn_on: bool, names: &[String]) -> String {
+    let action = if turn_on { "Turned on" } else { "Turned off" };
+    match names {
+        [one] => format!("{action} {}", domain::trust::visible_text(one)),
+        [first, second] => format!(
+            "{action} {} and {}",
+            domain::trust::visible_text(first),
+            domain::trust::visible_text(second)
+        ),
+        many => format!("{action} {} resources", many.len()),
     }
 }
 
@@ -932,6 +1199,8 @@ pub(crate) struct FollowBanner {
     pub(crate) use_update: bool,
     /// Resume updates: take the source's updates again.
     pub(crate) resume: bool,
+    /// See changes: what the waiting update would change, before Use update.
+    pub(crate) see_changes: bool,
 }
 
 /// The banner for a skill that follows `source` (its list name) and takes its updates as
@@ -1033,6 +1302,8 @@ pub(crate) fn follow_banner(
         body,
         use_update,
         resume,
+        // An update that waits can be read before it is used.
+        see_changes: use_update,
     })
 }
 

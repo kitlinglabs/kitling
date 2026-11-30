@@ -104,6 +104,7 @@ fn render_object(out: &mut String, map: &Map<String, Value>, etag: Option<&str>)
             "harnesses" => harness_targets(value),
             "running_operations" => running_operations(value),
             "waiting_for_you" => waiting(value),
+            "copies_left" => copies_left(value),
             _ => scalar(value),
         };
         let _ = writeln!(out, "{key:width$}  {text}");
@@ -116,6 +117,17 @@ fn render_object(out: &mut String, map: &Map<String, Value>, etag: Option<&str>)
             let _ = writeln!(out, "\n{}", body.trim_end());
         }
     }
+}
+
+/// The copies a Turn off left: `claude-code (own), cursor (changed)`.
+fn copies_left(value: &Value) -> String {
+    value
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|copy| format!("{} ({})", scalar(&copy["harness"]), scalar(&copy["reason"])))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// One line for a create's Harness delivery: where it landed, failed, or collided.

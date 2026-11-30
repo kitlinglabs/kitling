@@ -112,9 +112,17 @@ fn inventory_finds_default_user_and_project_harnesses() -> Result<(), Box<dyn st
 
     apply_harness_inventory(&mut snapshot, &environment);
 
-    assert_eq!(snapshot.targets.len(), 12);
-    assert_eq!(snapshot.harnesses.len(), 6);
-    assert!(snapshot.harnesses.iter().all(|summary| summary.available));
+    // Every harness has a user Target and one in the Project, but Amp, which has no Project
+    // folder of its own.
+    assert_eq!(snapshot.targets.len(), 2 * HarnessId::BUILT_IN.len() - 1);
+    assert_eq!(snapshot.harnesses.len(), HarnessId::BUILT_IN.len());
+    // Only the six whose folders exist; the skills-only ones are not on this Mac.
+    assert!(
+        snapshot
+            .harnesses
+            .iter()
+            .all(|summary| summary.available != summary.harness.is_skills_only())
+    );
     let Some(claude) = snapshot
         .harnesses
         .iter()
@@ -187,7 +195,7 @@ fn inventory_keeps_all_harness_rows_when_config_is_absent() -> Result<(), Box<dy
 
     apply_harness_inventory(&mut snapshot, &environment);
 
-    assert_eq!(snapshot.harnesses.len(), 6);
+    assert_eq!(snapshot.harnesses.len(), HarnessId::BUILT_IN.len());
     assert!(
         snapshot
             .harnesses
@@ -200,7 +208,7 @@ fn inventory_keeps_all_harness_rows_when_config_is_absent() -> Result<(), Box<dy
             .iter()
             .filter(|target| target.scope == Scope::User)
             .count(),
-        6
+        HarnessId::BUILT_IN.len()
     );
     Ok(())
 }
@@ -586,8 +594,90 @@ fn codexs_skills_folder_is_shared_with_its_declared_readers() {
         shared,
         Some(engine::harness_catalog::SharedSkillFolder {
             folder: "~/.agents/skills".to_owned(),
-            readers: vec![HarnessId::Cursor, HarnessId::DeepSeek, HarnessId::Pi],
+            readers: vec![
+                HarnessId::Cursor,
+                HarnessId::DeepSeek,
+                HarnessId::Pi,
+                HarnessId::Gemini,
+                HarnessId::Copilot,
+                HarnessId::Amp,
+            ],
         })
     );
     assert_eq!(shared_skill_folder(HarnessId::Pi), None);
+    assert_eq!(shared_skill_folder(HarnessId::Gemini), None);
+}
+
+/// A skills-only harness gets a user Target for Skills alone, and a Project Target only where
+/// it has a Project folder of its own: Amp's are Codex's and Claude Code's.
+#[test]
+fn skills_only_harnesses_take_skills_and_only_their_own_project_folders()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fixture = TempDir::new()?;
+    let home = fixture.path().join("home");
+    let project = fixture.path().join("project");
+    for path in [
+        home.join(".gemini"),
+        home.join(".config/amp"),
+        project.clone(),
+    ] {
+        fs::create_dir_all(path)?;
+    }
+    let environment = HarnessEnvironment::for_home(&home);
+    let snapshot = snapshot(&home, &project);
+    let targets = crate::inventory::discover_targets(&snapshot.projects, &environment);
+    let target = |harness, scope| {
+        targets
+            .iter()
+            .find(|target| target.harness == harness && target.scope == scope)
+            .ok_or_else(|| format!("{harness:?} {scope:?} target"))
+    };
+    let gemini = target(HarnessId::Gemini, Scope::User)?;
+    assert!(gemini.available);
+    assert_eq!(
+        gemini.install_roots.skill.as_deref(),
+        Some(home.join(".gemini").to_string_lossy().as_ref())
+    );
+    for kind in [
+        ResourceKind::Agent,
+        ResourceKind::Command,
+        ResourceKind::Instruction,
+    ] {
+        assert!(!crate::spec::spec(HarnessId::Gemini).supports_kind(kind));
+    }
+    assert!(target(HarnessId::Gemini, Scope::Project)?.available);
+    assert!(target(HarnessId::Amp, Scope::User)?.available);
+    assert!(target(HarnessId::Amp, Scope::Project).is_err());
+    Ok(())
+}
+
+/// A folder a harness reads skills from or writes them to belongs to it, installed or not; any
+/// other folder in the home belongs to none.
+#[test]
+fn a_skill_folder_belongs_to_the_first_harness_that_reads_or_writes_it() {
+    let home = Path::new("/home/person");
+    let environment = HarnessEnvironment::for_home(home);
+    for (folder, owner) in [
+        (".agents/skills", Some(HarnessId::Codex)),
+        (".agents/skills/deploy", Some(HarnessId::Codex)),
+        (".claude/skills", Some(HarnessId::ClaudeCode)),
+        (".gemini/skills", Some(HarnessId::Gemini)),
+        (".kiro/skills", Some(HarnessId::Kiro)),
+        (".config/amp/skills", Some(HarnessId::Amp)),
+        (".hermes/skills", None),
+    ] {
+        assert_eq!(
+            skill_folder_owner(&environment, &home.join(folder), None),
+            owner,
+            "{folder}"
+        );
+    }
+    assert_eq!(
+        skill_folder_owner(
+            &environment,
+            &home.join(".gemini/skills"),
+            Some(HarnessId::Gemini)
+        ),
+        None
+    );
 }

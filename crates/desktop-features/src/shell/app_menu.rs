@@ -6,8 +6,9 @@ use crate::actions::ToggleFps;
 use crate::actions::{
     AddFromGit, CancelEditor, CheckForUpdates, CheckSourcesForUpdates, CloseWindow, FocusSearch,
     ImportResource, MinimizeWindow, NewAgent, NewCommand, NewContext, NewPrompt, NewResource,
-    OpenGlobalSearch, Quit, RefreshStatus, SaveResource, ShowAbout, ShowContexts, ShowDiscover,
-    ShowEvals, ShowPrompts, ShowResources, ShowSettings, ShowSetup, ShowUsage, ZoomWindow,
+    OpenGlobalSearch, Quit, RefreshStatus, ReportProblem, SaveResource, ShowAbout, ShowContexts,
+    ShowDiscover, ShowEvals, ShowPrompts, ShowResources, ShowSettings, ShowSetup, ShowUsage,
+    ShowWhatsNew, ZoomWindow,
 };
 use crate::actions::{HideKitling, HideOtherApps, ShowAllApps};
 use crate::shell::menu_bar::MenuBarHost;
@@ -22,6 +23,8 @@ pub fn install_menus(cx: &mut App) {
     // them, so they are disabled without one.
     cx.on_action(|action: &ShowAbout, cx| MenuBarHost::open_window_for(action, cx))
         .on_action(|action: &CheckForUpdates, cx| MenuBarHost::open_window_for(action, cx))
+        .on_action(|action: &ShowWhatsNew, cx| MenuBarHost::open_window_for(action, cx))
+        .on_action(|action: &ReportProblem, cx| MenuBarHost::open_window_for(action, cx))
         .on_action(|action: &ShowSettings, cx| MenuBarHost::open_window_for(action, cx))
         .on_action(|action: &ShowPrompts, cx| MenuBarHost::open_window_for(action, cx))
         .on_action(|action: &ShowContexts, cx| MenuBarHost::open_window_for(action, cx))
@@ -176,6 +179,8 @@ fn app_menus(checking_sources: bool) -> Vec<Menu> {
             name: "Help".into(),
             disabled: false,
             items: vec![
+                MenuItem::action("What’s New in Kitling", ShowWhatsNew),
+                MenuItem::action("Report a Problem…", ReportProblem),
                 MenuItem::action("Check for Updates", CheckForUpdates),
                 MenuItem::separator(),
                 MenuItem::action("About Kitling", ShowAbout),
@@ -286,6 +291,11 @@ mod tests {
             "the update check of sources, apart from Kitling's own Check for Updates"
         );
         assert!(has_item("Kitling", "Check for Updates", &CheckForUpdates));
+        assert!(has_item("Help", "What’s New in Kitling", &ShowWhatsNew));
+        assert!(
+            has_item("Help", "Report a Problem…", &ReportProblem),
+            "the native menu's item opens a sheet, so it ends in an ellipsis"
+        );
         assert!(
             has_item("Edit", "Find", &FocusSearch),
             "⌘F finds in the page"

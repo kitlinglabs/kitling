@@ -291,7 +291,8 @@ fn strip_ansi(text: &str) -> String {
 }
 
 /// Replaces the userinfo of every `scheme://userinfo@host` in `text` with `***`.
-fn redact_userinfo(text: &str) -> String {
+#[must_use]
+pub fn redact_userinfo(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(index) = rest.find("://") {

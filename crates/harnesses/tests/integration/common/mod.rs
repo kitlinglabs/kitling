@@ -92,6 +92,11 @@ pub fn native_root_name(harness: HarnessId) -> &'static str {
         HarnessId::OpenCode => ".config/opencode",
         HarnessId::DeepSeek => ".dsh",
         HarnessId::Pi => ".pi/agent",
+        HarnessId::Gemini => ".gemini",
+        HarnessId::Copilot => ".copilot",
+        HarnessId::Cline => ".cline",
+        HarnessId::Kiro => ".kiro",
+        HarnessId::Amp => ".config/amp",
         HarnessId::Custom(_) => panic!("built-in fixtures only"),
     }
 }

@@ -61,6 +61,8 @@ gpui::actions!(
         SelectAllResources,
         ShowAbout,
         CheckForUpdates,
+        ShowWhatsNew,
+        ReportProblem,
         ChooseProjectFolder,
         ReviewProjectTrust,
         RemoveSelectedProject,

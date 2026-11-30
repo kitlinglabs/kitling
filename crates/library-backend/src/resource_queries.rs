@@ -106,6 +106,8 @@ pub(crate) fn compact_read_model(
         recovery_operations: indexed_model.recovery_operations,
         targets,
         running_operations: indexed_model.running_operations,
+        tags: indexed_model.tags,
+        untagged_count: indexed_model.untagged_count,
     }
 }
 

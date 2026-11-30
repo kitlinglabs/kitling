@@ -8,7 +8,7 @@
 use super::add_from_git::{
     ADD_TITLE, AddFromGitSheet, BRANCH_AND_FOLDER, BRANCH_LABEL, CANCEL, CONTINUE, DECLINE,
     ErrorField, FOLDER_LABEL, FieldFocus, GETTING_FILES, NEW_HOST, REVIEW_FILES, Recovery,
-    URL_LABEL,
+    URL_HINT, URL_LABEL,
 };
 use super::library_session_controller::LibrarySessionController;
 use crate::presenters::actor_display;
@@ -20,8 +20,9 @@ use gpui::{
     AnyElement, App, ClickEvent, Context, Entity, FocusHandle, Focusable, Render, Role,
     SharedString, Subscription, WeakEntity, Window, div, prelude::*, px,
 };
+use gpui_base::TestSupportExt as _;
 use gpui_component::{
-    ActiveTheme as _, Disableable as _,
+    ActiveTheme as _, Disableable as _, Icon, IconName,
     collapsible::Collapsible,
     form, h_flex,
     input::{Input, InputEvent, InputState},
@@ -137,12 +138,36 @@ impl AddFromGitView {
                 .map(|error| SharedString::from(error.message.clone()))
         };
         let toggle = self.sheet.clone();
+        let url_error = error_for(ErrorField::Url);
         let url_field = form::field()
             .id("add-from-git-url")
             .label(URL_LABEL)
-            .when_some(error_for(ErrorField::Url), form::Field::error)
+            .map(|field| match url_error {
+                None => field.description(URL_HINT),
+                // The refusal names every form, so it stands in for the hint, wrapped to the
+                // field's width (the field's own error line keeps to one line).
+                Some(error) => field
+                    .accessibility_description(error.clone())
+                    .description_fn(move |_, cx| {
+                        h_flex()
+                            .id("add-from-git-url-error")
+                            .test_support()
+                            .role(Role::Alert)
+                            .aria_label(error.clone())
+                            .items_start()
+                            .gap_1()
+                            .text_color(cx.theme().danger)
+                            .child(Icon::new(IconName::CircleX).flex_shrink_0().mt(px(2.)))
+                            .child(div().flex_1().min_w_0().child(error.clone()))
+                    }),
+            })
             .w_full()
             .child(Input::new(&self.url).aria_label(URL_LABEL).disabled(busy));
+        // GitHub's short form, resolved as it is typed.
+        let typed = self.url.read(cx).value();
+        let short_form = super::add_from_git::short_form(&typed).map(|short| {
+            muted_line("add-from-git-short-form", short.line(), cx).into_any_element()
+        });
         let branch = Collapsible::new()
             .open(sheet.branch_open())
             .gap(px(8.))
@@ -184,7 +209,7 @@ impl AddFromGitView {
             );
         // A Discover result's repository keeps its result's flags while the URL names it.
         let flags = sheet
-            .discovered_at(&self.url.read(cx).value())
+            .discovered_at(&typed)
             .map(|discovered| {
                 crate::routes::discover::discover_view::flag_pills(
                     "add-from-git-url",
@@ -194,6 +219,7 @@ impl AddFromGitView {
             .filter(|pills| !pills.is_empty())
             .map(|pills| h_flex().gap(px(8.)).children(pills).into_any_element());
         let mut content = vec![url_field.into_any_element()];
+        content.extend(short_form);
         content.extend(flags);
         content.push(branch.into_any_element());
         content

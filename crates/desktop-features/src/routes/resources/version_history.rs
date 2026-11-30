@@ -1,6 +1,8 @@
 //! The inspector's version history (ADR 0002): the selected Resource's versions in one list,
-//! newest first. An earlier version expands in place to show what using it would change, with
-//! Use this version.
+//! newest first. A version expands in place to show what it changed from the version before it
+//! (L5 in `design/library-control/wireframes.html`), an earlier one with Use this version.
+//! Opened from See changes on a waiting update, a row above the current version shows what
+//! that update would change before it applies.
 //!
 //! [`VersionHistory`] is the entity the detail pane observes and places while the history is
 //! open; `version_history_view.rs` renders it. The Resources route opens and closes it, and runs
@@ -20,17 +22,21 @@ use crate::routes::library::library_session_controller::LibrarySessionController
 use crate::routes::resources::resource_presenters::lone_harness_reading;
 use crate::routes::resources::version_history_view::{DiffListing, DiffRows};
 use chrono::{DateTime, Local};
-use desktop_app::revision_diff::{DiffLine, FileChange, FileDiff};
-use desktop_app::supervisor::LibraryRequestHandle;
+use desktop_app::supervisor::{LibraryRequestHandle, SupervisorRequestError};
 use domain::identifiers::{ResourceId, RevisionId};
 use domain::resource::{NativeSourceRef, ResourceKind};
 use domain::revision::{ResourceRevision, RestoreRevisionError, RevisionOrigin};
-use engine::errors::RequestError;
+use engine::errors::FailureClass;
 use engine::eval_overview::RunComparison;
 use engine::eval_records::EvalRunRecord;
 use engine::eval_statistics::ChangeVerdict;
 use engine::mutations::LibraryMutation;
-use gpui::{App, Context, Entity, EventEmitter, FocusHandle, SharedString, Task, Window};
+use engine::revision_changes::{
+    ChangedLine, ContentChanges, ExecutableChange, FileChanges, FilePresence, RevisionChanges,
+};
+use gpui::{
+    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, SharedString, Task, Window,
+};
 use runtime::outcomes::{LibraryMutationError, LibraryMutationFailureKind};
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -79,6 +85,10 @@ pub(crate) fn revision_origin_label(
                 (false, None) => "Changed outside Kitling".to_owned(),
             }
         }
+        Some(RevisionOrigin::EditedInHarness { harness, .. }) => format!(
+            "Edited in {}",
+            runtime::harness_catalog::display_name(*harness)
+        ),
         Some(RevisionOrigin::Merged) => "Merged".to_owned(),
         Some(RevisionOrigin::Restored { from_revision_id }) => {
             match restored_from(from_revision_id) {
@@ -523,44 +533,84 @@ pub(crate) enum VersionListState {
     Error(SharedString),
 }
 
-/// Shown when the expanded version's files match the current version's.
-pub(crate) const NO_CHANGES: &str = "This version matches the current version.";
+/// The open version's heading: what it changed from the version before it.
+pub(crate) const CHANGED_FROM_BEFORE: &str = "Changed from the version before";
+/// The open first version's heading: there is no version before it.
+pub(crate) const FIRST_VERSION_FILES: &str = "Its files";
+/// The waiting update's heading: what it would change in the current version.
+pub(crate) const CHANGED_FROM_CURRENT: &str = "What the update changes";
+/// The waiting update's row, above the current version.
+pub(crate) const WAITING_UPDATE_ROW: &str = "Update waiting · not used yet";
+/// Shown when the open version's files match the version before.
+pub(crate) const NO_CHANGES: &str = "Nothing changed in its files.";
+/// Shown when no update waits any more (it applied, or the source moved on).
+pub(crate) const NO_WAITING_UPDATE: &str = "No update is waiting.";
+/// Said of a file that brings code that runs.
+pub(crate) const RUNS_CODE: &str = "runs code";
+/// Said of a file whose permissions are declined on this Mac; Allow beside it allows them.
+pub(crate) const NOT_ALLOWED_YET: &str = "not allowed yet";
+/// Changed lines the open version shows before Show all.
+pub(crate) const PREVIEW_DIFF_LINES: usize = 200;
+/// The description is version metadata, not a file; its changes read under this name.
+pub(crate) const DESCRIPTION_PATH: &str = "Description";
 
-/// What using the expanded version would do to one file, in words: "+3 added · −1 removed" for
-/// changed lines, "Added" or "Removed" for a whole file. `None` for an unchanged file.
-pub(crate) fn file_change_summary(change: &FileChange) -> Option<String> {
+/// What a version did to one file, in words: "+3 −1" for changed lines, "new" or "removed" for
+/// a whole file, "changed" for a binary file, and whether it now runs as a program. A new
+/// script says "runs code"; a file whose permissions wait says "not allowed yet".
+pub(crate) fn file_change_summary(file: &FileChanges, not_allowed: bool) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    match (file.presence, &file.content) {
+        (FilePresence::Added, _) => parts.push("new".to_owned()),
+        (FilePresence::Removed, _) => parts.push("removed".to_owned()),
+        (FilePresence::Kept, ContentChanges::Text(text)) => {
+            parts.push(format!("+{} −{}", text.added, text.removed));
+        }
+        (FilePresence::Kept, ContentChanges::Binary) => parts.push("changed".to_owned()),
+        (FilePresence::Kept, ContentChanges::Same) => {}
+    }
+    match file.executable_change {
+        ExecutableChange::Became => parts.push("now runs as a program".to_owned()),
+        ExecutableChange::NoLonger => parts.push("no longer runs as a program".to_owned()),
+        ExecutableChange::Unchanged if file.runs_code => parts.push(RUNS_CODE.to_owned()),
+        ExecutableChange::Unchanged => {}
+    }
+    if not_allowed {
+        parts.push(NOT_ALLOWED_YET.to_owned());
+    }
+    parts.join(" · ")
+}
+
+/// The line a binary file shows in place of its text: "image.png changed".
+pub(crate) fn binary_file_line(path: &str, presence: FilePresence) -> String {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    match presence {
+        FilePresence::Added => format!("{name} added"),
+        FilePresence::Removed => format!("{name} removed"),
+        FilePresence::Kept => format!("{name} changed"),
+    }
+}
+
+/// The line a file whose bytes are the same shows: only whether it runs as a program changed.
+pub(crate) const fn same_text_line(change: ExecutableChange) -> &'static str {
     match change {
-        FileChange::Unchanged => None,
-        FileChange::Added => Some("Added".to_owned()),
-        FileChange::Removed => Some("Removed".to_owned()),
-        FileChange::BinaryChanged => Some("Binary file changed".to_owned()),
-        FileChange::TextChanged(lines) => {
-            let count =
-                |kind: fn(&DiffLine) -> bool| lines.iter().filter(|line| kind(line)).count();
-            let added = count(|line| matches!(line, DiffLine::Added(_)));
-            let removed = count(|line| matches!(line, DiffLine::Removed(_)));
-            let parts = [
-                (added > 0).then(|| format!("+{added} added")),
-                (removed > 0).then(|| format!("−{removed} removed")),
-            ];
-            let summary = parts.into_iter().flatten().collect::<Vec<_>>().join(" · ");
-            Some(if summary.is_empty() {
-                "Changed".to_owned()
-            } else {
-                summary
-            })
+        ExecutableChange::NoLonger => "Its text is the same; it no longer runs as a program.",
+        ExecutableChange::Became | ExecutableChange::Unchanged => {
+            "Its text is the same; it now runs as a program."
         }
     }
 }
 
+/// Said where a file's lines stop because the comparison was too long to list.
+pub(crate) const LINES_CUT_SHORT: &str = "The rest is too long to show here.";
+
 /// The visible marker of one diff line, so meaning never depends on colour alone.
-pub(crate) fn diff_line_text(line: &DiffLine) -> String {
+pub(crate) fn diff_line_text(line: &ChangedLine) -> String {
     match line {
-        DiffLine::Context(text) => format!("  {text}"),
-        DiffLine::Removed(text) => format!("− {text}"),
-        DiffLine::Added(text) => format!("+ {text}"),
-        DiffLine::Skipped(1) => "⋯ 1 unchanged line".to_owned(),
-        DiffLine::Skipped(count) => format!("⋯ {count} unchanged lines"),
+        ChangedLine::Unchanged(text) => format!("  {text}"),
+        ChangedLine::Removed(text) => format!("− {text}"),
+        ChangedLine::Added(text) => format!("+ {text}"),
+        ChangedLine::Skipped(1) => "⋯ 1 unchanged line".to_owned(),
+        ChangedLine::Skipped(count) => format!("⋯ {count} unchanged lines"),
     }
 }
 
@@ -573,6 +623,8 @@ pub(crate) enum VersionDiffState {
     Loading,
     /// The comparison is shown from the history's `diff_listing`.
     Loaded,
+    /// The waiting update's row is open, and no update waits any more.
+    NothingWaiting,
     /// The comparison could not be read; its cause was logged.
     Error,
 }
@@ -619,38 +671,23 @@ pub(crate) struct VersionListRequest {
     generation: u64,
 }
 
-/// One comparison of the expanded version, admitted for one opening of the history. It runs
-/// from the current version to the expanded one: what changes if you use it.
+/// What the open comparison shows.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum DiffSubject {
+    /// A listed version, compared with the version before it.
+    Version(RevisionId),
+    /// The update waiting for the Resource, compared with the current version `head`.
+    WaitingUpdate { head: RevisionId },
+}
+
+/// One comparison of the open version or the waiting update, admitted for one opening of the
+/// history.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct VersionDiffRequest {
     resource_id: ResourceId,
-    pub(crate) current: RevisionId,
-    pub(crate) selected: RevisionId,
-    /// The current and expanded versions' descriptions.
-    descriptions: (String, String),
+    pub(crate) subject: DiffSubject,
     session: u64,
     generation: u64,
-}
-
-/// The comparison of two versions, from `from` to `to`: their files, led by the description
-/// when it changed, since it is version metadata rather than a file.
-pub(crate) fn version_diff(
-    from: &[engine::read_models::RevisionFile],
-    to: &[engine::read_models::RevisionFile],
-    (from_description, to_description): (&str, &str),
-) -> Vec<FileDiff> {
-    let files = desktop_app::revision_diff::diff_revision_files(from, to);
-    if from_description == to_description {
-        return files;
-    }
-    let description = FileDiff {
-        relative_path: "description".to_owned(),
-        change: FileChange::TextChanged(desktop_app::revision_diff::unified_line_diff(
-            from_description,
-            to_description,
-        )),
-    };
-    std::iter::once(description).chain(files).collect()
 }
 
 /// One Use this version, admitted for one opening of the history.
@@ -690,6 +727,9 @@ impl VersionRestoreRequest {
 pub(crate) enum VersionHistoryEvent {
     /// Use this version on the expanded version.
     UseVersion,
+    /// Allow beside a file whose permissions are not allowed yet: allow the Resource's declined
+    /// permissions, as the details' Allow does.
+    AllowPermissions,
 }
 
 /// Which row takes keyboard focus once the list renders.
@@ -702,6 +742,10 @@ pub(crate) enum FocusRow {
 }
 
 /// Window-local version history of the selected Resource, shown in place of the details.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent view states: the waiting row shown and open, Show all, collapse on load"
+)]
 pub(crate) struct VersionHistory {
     library: Entity<LibrarySessionController>,
     /// The history's region; focused on opening, so no text input keeps focus.
@@ -712,16 +756,24 @@ pub(crate) struct VersionHistory {
     sources: Vec<NativeSourceRef>,
     /// Bumped on every open and close, so work started for an earlier opening is ignored.
     session: u64,
-    /// The version to expand once the list loads; the newest earlier version otherwise.
+    /// The version to expand once the list loads; the current version otherwise.
     requested: Option<RevisionId>,
+    /// The update waiting for the Resource has a row above the current version (opened from
+    /// See changes on it).
+    waiting: bool,
+    /// The waiting update's row is the expanded one.
+    waiting_open: bool,
+    /// The paths whose permissions are declined at the current version: the current version's
+    /// changes say "not allowed yet" beside them, with Allow.
+    not_allowed: Vec<String>,
     /// The next list load expands nothing: a version was just used.
     collapse_on_load: bool,
     list: VersionListState,
     list_generation: u64,
     list_task: Option<Task<()>>,
-    /// The expanded version; never the current one.
+    /// The expanded version.
     selected: Option<RevisionId>,
-    /// Show all changes is on for the expanded version.
+    /// Show all is on for the expanded version.
     show_all_changes: bool,
     diff: VersionDiffState,
     pub(super) diff_listing: Option<DiffListing>,
@@ -752,6 +804,9 @@ impl VersionHistory {
             sources: Vec::new(),
             session: 0,
             requested: None,
+            waiting: false,
+            waiting_open: false,
+            not_allowed: Vec::new(),
             collapse_on_load: false,
             list: VersionListState::Idle,
             list_generation: 0,
@@ -859,9 +914,8 @@ impl VersionHistory {
         cx.notify();
     }
 
-    /// Shows `resource_id`'s history with `select` expanded once it loads (the newest earlier
-    /// version when `None`), and takes keyboard focus. `sources` are the Resource's native
-    /// sources.
+    /// Shows `resource_id`'s history with `select` expanded once it loads (the current version
+    /// when `None`), and takes keyboard focus. `sources` are the Resource's native sources.
     pub(crate) fn open(
         &mut self,
         resource_id: ResourceId,
@@ -871,6 +925,23 @@ impl VersionHistory {
         cx: &mut Context<Self>,
     ) {
         self.begin_open(resource_id, select);
+        self.sources = sources;
+        self.focus_handle.focus(window, cx);
+        self.request_list(cx);
+        cx.notify();
+    }
+
+    /// See changes on a waiting update: shows `resource_id`'s history with the update that
+    /// waits for it in a row above the current version, expanded to what it would change.
+    pub(crate) fn open_waiting_update(
+        &mut self,
+        resource_id: ResourceId,
+        sources: Vec<NativeSourceRef>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.begin_open(resource_id, None);
+        self.waiting = true;
         self.sources = sources;
         self.focus_handle.focus(window, cx);
         self.request_list(cx);
@@ -935,6 +1006,7 @@ impl VersionHistory {
     fn reset(&mut self) {
         self.session = self.session.wrapping_add(1);
         self.requested = None;
+        self.waiting = false;
         self.collapse_on_load = false;
         self.list = VersionListState::Idle;
         self.list_task = None;
@@ -947,12 +1019,29 @@ impl VersionHistory {
 
     fn clear_selection(&mut self) {
         self.selected = None;
+        self.waiting_open = false;
         self.show_all_changes = false;
         self.diff = VersionDiffState::Idle;
         self.diff_listing = None;
         self.diff_generation = self.diff_generation.wrapping_add(1);
         self.diff_task = None;
         self.diff_busy.reset();
+    }
+
+    /// The paths whose permissions are declined at the current version, so its changes say
+    /// "not allowed yet" beside them. Kept across openings; the host sets it before each.
+    pub(crate) fn set_not_allowed(&mut self, paths: Vec<String>) {
+        self.not_allowed = paths;
+    }
+
+    /// Whether the waiting update has a row (the history was opened from See changes on it).
+    pub(crate) const fn shows_waiting_update(&self) -> bool {
+        self.waiting
+    }
+
+    /// Whether the waiting update's row is the expanded one.
+    pub(crate) const fn waiting_update_open(&self) -> bool {
+        self.waiting_open
     }
 
     pub(crate) fn begin_list_request(&mut self) -> Option<VersionListRequest> {
@@ -968,9 +1057,9 @@ impl VersionHistory {
         })
     }
 
-    /// Accepts a loaded list. Returns the version to expand: the requested one when it is an
-    /// earlier version, otherwise the newest earlier version; nothing when there is none, or
-    /// when a version was just used.
+    /// Accepts a loaded list. Returns the version to expand: the requested one when it is
+    /// listed, otherwise the current version; nothing when it is the only version, when the
+    /// waiting update's row expands instead, or when a version was just used.
     pub(crate) fn complete_list_request(
         &mut self,
         request: &VersionListRequest,
@@ -1002,7 +1091,7 @@ impl VersionHistory {
         let requested = requested.and_then(|requested| {
             self.items()
                 .iter()
-                .find(|item| item.revision_id == requested && !item.is_current)
+                .find(|item| item.revision_id == requested)
                 .map(|item| (item.revision_id.clone(), item.attempt.clone()))
         });
         if let Some((revision_id, attempt)) = requested {
@@ -1015,6 +1104,10 @@ impl VersionHistory {
                 }
             }
             return Some(revision_id);
+        }
+        // The waiting update's row expands instead (`request_list`).
+        if self.waiting {
+            return None;
         }
         // Attempts wait in their shut group; the newest earlier published version expands.
         self.items()
@@ -1071,6 +1164,8 @@ impl VersionHistory {
             let _ = history.update(cx, |history, cx| {
                 if let Some(selected) = history.complete_list_request(&completion, list) {
                     history.select_version(selected, cx);
+                } else if history.waiting {
+                    history.select_waiting_update(cx);
                 }
                 cx.notify();
             });
@@ -1085,9 +1180,8 @@ impl VersionHistory {
         }
     }
 
-    /// Expands one listed earlier version. Returns the comparison to load, from the current
-    /// version to it. `None` when the version is not listed, is the current one, or a restore
-    /// is running.
+    /// Expands one listed version. Returns the comparison to load: what it changed from the
+    /// version before it. `None` when the version is not listed or a restore is running.
     pub(crate) fn begin_selection(
         &mut self,
         revision_id: RevisionId,
@@ -1095,21 +1189,33 @@ impl VersionHistory {
         if self.restore_pending() {
             return None;
         }
-        let items = self.items();
-        let selected = items
+        self.items()
             .iter()
-            .find(|item| item.revision_id == revision_id && !item.is_current)?;
-        let current = items.iter().find(|item| item.is_current)?;
-        let descriptions = (current.description.clone(), selected.description.clone());
-        let current = current.revision_id.clone();
+            .find(|item| item.revision_id == revision_id)?;
         self.clear_selection();
         self.selected = Some(revision_id.clone());
+        self.begin_diff(DiffSubject::Version(revision_id))
+    }
+
+    /// Expands the waiting update's row. Returns the comparison to load: what the update would
+    /// change in the current version. `None` without a waiting row, a listed current version,
+    /// or while a restore is running.
+    pub(crate) fn begin_waiting_selection(&mut self) -> Option<VersionDiffRequest> {
+        if self.restore_pending() || !self.waiting {
+            return None;
+        }
+        let head = self.items().iter().find(|item| item.is_current)?;
+        let head = head.revision_id.clone();
+        self.clear_selection();
+        self.waiting_open = true;
+        self.begin_diff(DiffSubject::WaitingUpdate { head })
+    }
+
+    fn begin_diff(&mut self, subject: DiffSubject) -> Option<VersionDiffRequest> {
         self.diff = VersionDiffState::Loading;
         Some(VersionDiffRequest {
             resource_id: self.resource_id.clone()?,
-            current,
-            selected: revision_id,
-            descriptions,
+            subject,
             session: self.session,
             generation: self.diff_generation,
         })
@@ -1120,19 +1226,21 @@ impl VersionHistory {
         (request.session, request.generation) == (self.session, self.diff_generation)
     }
 
-    /// Shows the answer to the comparison `request`, unless a newer one replaced it. `Err`
-    /// shows the comparison's error. Returns whether it was shown.
+    /// Shows the answer to the comparison `request`, unless a newer one replaced it: its rows,
+    /// `Ok(None)` when no update waits any more, or `Err` for the comparison's error. Returns
+    /// whether it was shown.
     pub(crate) fn complete_diff_request(
         &mut self,
         request: &VersionDiffRequest,
-        diff: Result<DiffRows, ()>,
+        diff: Result<Option<DiffRows>, ()>,
     ) -> bool {
         if !self.is_current_diff(request) {
             return false;
         }
         self.diff_task = None;
         (self.diff, self.diff_listing) = match diff {
-            Ok(diff) => (VersionDiffState::Loaded, Some(DiffListing::new(diff))),
+            Ok(Some(diff)) => (VersionDiffState::Loaded, Some(DiffListing::new(diff))),
+            Ok(None) => (VersionDiffState::NothingWaiting, None),
             Err(()) => (VersionDiffState::Error, None),
         };
         true
@@ -1152,9 +1260,22 @@ impl VersionHistory {
         }
     }
 
-    /// Show all changes, or Show fewer changes, on the expanded version.
+    /// Expands the waiting update's row, or collapses it when it is the expanded one.
+    pub(crate) fn toggle_waiting_update(&mut self, cx: &mut Context<Self>) {
+        if self.restore_pending() {
+            return;
+        }
+        if self.waiting_open {
+            self.clear_selection();
+            cx.notify();
+        } else {
+            self.select_waiting_update(cx);
+        }
+    }
+
+    /// Show all, or Show fewer, on the expanded version.
     pub(crate) fn toggle_all_changes(&mut self, cx: &mut Context<Self>) {
-        if self.selected.is_some() {
+        if self.selected.is_some() || self.waiting_open {
             self.show_all_changes = !self.show_all_changes;
             cx.notify();
         }
@@ -1169,36 +1290,65 @@ impl VersionHistory {
         self.load_diff(request, cx);
     }
 
-    /// Reads both versions' files for `request` and shows what changes between them. A busy
-    /// Library is asked again quietly after each pause of the backoff; past the last, or on any
-    /// other failure, the comparison shows its error and the cause is logged.
-    fn load_diff(&mut self, request: VersionDiffRequest, cx: &mut Context<Self>) {
-        let receivers = self.request_handle(cx).and_then(|handle| {
-            Some((
-                handle
-                    .request_revision_files(request.resource_id.clone(), request.current.clone())?,
-                handle.request_revision_files(
-                    request.resource_id.clone(),
-                    request.selected.clone(),
-                )?,
-            ))
-        });
-        let Some((current, selected)) = receivers else {
-            self.fail_diff(
-                &request,
-                &RequestError::Busy {
-                    reason: "the Library refused the version reads".to_owned(),
-                },
-                cx,
-            );
+    /// Expands the waiting update's row and loads what it would change.
+    pub(crate) fn select_waiting_update(&mut self, cx: &mut Context<Self>) {
+        cx.notify();
+        let Some(request) = self.begin_waiting_selection() else {
             return;
         };
-        let completion = request.clone();
-        let descriptions = request.descriptions;
+        self.load_diff(request, cx);
+    }
+
+    /// Expands again whatever the failed comparison was for: Try again.
+    pub(crate) fn retry_diff(&mut self, cx: &mut Context<Self>) {
+        if self.waiting_open {
+            self.select_waiting_update(cx);
+        } else if let Some(selected) = self.selected.clone() {
+            self.select_version(selected, cx);
+        }
+    }
+
+    /// Reads the comparison `request` asks for and shows it. A busy Library is asked again
+    /// quietly after each pause of the backoff; past the last, or on any other failure, the
+    /// comparison shows its error and the cause is logged.
+    fn load_diff(&mut self, request: VersionDiffRequest, cx: &mut Context<Self>) {
+        let read: Option<Task<Result<Option<RevisionChanges>, SupervisorRequestError>>> =
+            match &request.subject {
+                DiffSubject::Version(revision_id) => self.request_handle(cx).map(|handle| {
+                    let read = handle.read_revision_changes(
+                        request.resource_id.clone(),
+                        revision_id.clone(),
+                        cx,
+                    );
+                    cx.background_spawn(async move { read.await.map(Some) })
+                }),
+                DiffSubject::WaitingUpdate { head } => self
+                    .library
+                    .read(cx)
+                    .read_waiting_update_changes(&request.resource_id, head.clone(), cx),
+            };
+        let Some(read) = read else {
+            self.fail_diff(&request, &SupervisorRequestError::NotOpen, cx);
+            return;
+        };
+        // Permissions are declined at the current version's digests, so only its own changes
+        // say "not allowed yet".
+        let not_allowed = match &request.subject {
+            DiffSubject::Version(revision_id)
+                if self
+                    .items()
+                    .iter()
+                    .any(|item| item.is_current && item.revision_id == *revision_id) =>
+            {
+                self.not_allowed.clone()
+            }
+            _ => Vec::new(),
+        };
+        let completion = request;
         self.diff_task = Some(cx.spawn(async move |history, cx| {
-            let (current, selected) = match (current.recv().await, selected.recv().await) {
-                (Ok(current), Ok(selected)) => (current, selected),
-                (Err(error), _) | (_, Err(error)) => {
+            let changes = match read.await {
+                Ok(changes) => changes,
+                Err(error) => {
                     let _ = history.update(cx, |history, cx| {
                         history.fail_diff(&completion, &error, cx);
                     });
@@ -1207,13 +1357,9 @@ impl VersionHistory {
             };
             let diff = cx
                 .background_executor()
-                .spawn(async move {
-                    DiffRows::build(&version_diff(
-                        &current.files,
-                        &selected.files,
-                        (&descriptions.0, &descriptions.1),
-                    ))
-                })
+                .spawn(
+                    async move { changes.map(|changes| DiffRows::build(&changes, &not_allowed)) },
+                )
                 .await;
             let _ = history.update(cx, |history, cx| {
                 history.complete_diff_request(&completion, Ok(diff));
@@ -1228,13 +1374,14 @@ impl VersionHistory {
     fn fail_diff(
         &mut self,
         request: &VersionDiffRequest,
-        error: &RequestError,
+        error: &SupervisorRequestError,
         cx: &mut Context<Self>,
     ) {
         if !self.is_current_diff(request) {
             return;
         }
-        if matches!(error, RequestError::Busy { .. }) {
+        if matches!(error, SupervisorRequestError::Command(failure) if failure.class == FailureClass::Busy)
+        {
             let retry = request.clone();
             if self.diff_busy.schedule(cx, move |history, cx| {
                 if history.is_current_diff(&retry) {
@@ -1244,7 +1391,7 @@ impl VersionHistory {
                 return;
             }
         }
-        tracing::warn!(resource_id = %request.resource_id, error = request_error_message(error), "could not load a version comparison");
+        tracing::warn!(resource_id = %request.resource_id, %error, "could not load a version comparison");
         self.complete_diff_request(request, Err(()));
         cx.notify();
     }

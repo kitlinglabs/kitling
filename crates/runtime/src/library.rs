@@ -56,8 +56,12 @@ use library_backend::SqliteLibraryBackend;
 /// The coordinator of an open Library, over the `SQLite` backend.
 pub type BackendCoordinator = LibraryCoordinator<SqliteLibraryBackend>;
 use std::num::NonZeroUsize;
+use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
+
+/// The Library database schema this build creates and opens, as a problem report states it.
+pub const LIBRARY_SCHEMA_VERSION: u32 = storage::library_store::DATABASE_SCHEMA_VERSION;
 
 /// Direct jobs ([`LibraryRuntime::execute_direct`]) the coordinator admits concurrently, beside
 /// the lanes' own slots.
@@ -97,6 +101,26 @@ pub struct LibraryRuntime {
     owner: Option<OwnerGuard>,
 }
 
+/// How edits to Kitling's copies flow back: after the quiet period, unless agent writes are off
+/// (Settings › Agent access), as saved in the support directory under the harnesses' `home`
+/// (the process `HOME` in the app; a verify frame's own home under test, so a frame never reads
+/// the real user's setting). The runtime's own tests observe without a clock to advance and
+/// read no preference file, so there an edit is taken in on the observation that finds it.
+fn runtime_edit_flow(home: Option<&Path>) -> library_backend::edit_flow::EditFlow {
+    let flow = library_backend::edit_flow::EditFlow::default();
+    if cfg!(test) {
+        return flow.with_quiet_period(std::time::Duration::ZERO);
+    }
+    let home = home.map(Path::to_path_buf);
+    flow.with_agent_writes(move || {
+        let policy = home.as_deref().map_or_else(
+            crate::preferences::load_agent_write_policy,
+            crate::preferences::load_agent_write_policy_in,
+        );
+        policy == crate::preferences::AgentWritePolicy::On
+    })
+}
+
 impl LibraryRuntime {
     /// Opens the Library at `location` for automatic delivery into the Harnesses
     /// `harness_configuration` enables under `harness_environment`.
@@ -122,7 +146,10 @@ impl LibraryRuntime {
         )
         .with_plugin_changes(scheduler.plugin_changes())
         .with_own_harness_writes(scheduler.own_harness_writes())
-        .with_awaited_delivery(scheduler.awaited_delivery());
+        .with_awaited_delivery(scheduler.awaited_delivery())
+        // Kitling can't tell a person's edit to a harness copy from an agent's, so with agent
+        // writes off (Settings › Agent access) an edit asks instead of being taken in.
+        .with_edit_flow(runtime_edit_flow(harness_environment.home_dir()));
         let plugins = backend.plugin_cache();
         let source_references = Arc::new(crate::sources::SourceReferences::default());
         let lane = || LaneRuntime {
@@ -566,6 +593,7 @@ const fn is_interactive_read(command: &LibraryCommand) -> bool {
             | LibraryCommand::ReadResourceDrafts { .. }
             | LibraryCommand::ReadResourceRevisions { .. }
             | LibraryCommand::ReadRevisionFiles { .. }
+            | LibraryCommand::ReadRevisionChanges { .. }
             | LibraryCommand::ReadResourceActivity { .. }
             | LibraryCommand::ReadUsageOverview { .. }
             | LibraryCommand::ReadEvalRuns { .. }

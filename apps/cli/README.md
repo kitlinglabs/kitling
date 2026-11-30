@@ -44,6 +44,8 @@ kitling skill get <selector>                       # id, slug, or name; prints e
 kitling skill create --name N [--description D] [--tag T]... --file <path|-> [--project <name|id>] [--idempotency-key K]
 kitling skill update <selector> [--name ...] [--file ...] --if-match <etag> | --force
 kitling skill delete <selector> --if-match <etag> | --force [--dry-run]
+kitling skill off <selector>   # skills, agents, commands: no harness loads it; Kitling's copies are removed, a changed or your own copy stays
+kitling skill on <selector>    # back on: Kitling puts its copies back
 kitling skill propose <selector> [--name ...] --file <path|-> [--if-match <etag>] [--proposal-id id]   # applies, like update (kept for compatibility)
 kitling install <selector> [--kind skill] --harness <id> [--scope user|project] [--project <name|id>] [--if-match <etag>] [--dry-run | --plan-out plan.json [--force-overwrite]]
 kitling install <selector> [--kind skill] --target <id> [--target-root <dir>] [--if-match <etag>] [--dry-run | --plan-out plan.json [--force-overwrite]]
@@ -137,7 +139,8 @@ its revision and client capabilities in `_meta`; `server/discover` answers what 
 supports) beside the `initialize` revisions `2025-11-25`, `2025-06-18` and `2025-03-26`. Its tools
 are built around an agent's jobs: `status`, `search` (every kind at once: skills, agents,
 commands, instructions, prompts, contexts), `get`, `save` (create, change, or add a local file;
-`publish false` keeps a change unpublished), `publish`, `delete`, `install`, and `project_add`;
+`publish false` keeps a change unpublished; `off true|false` with `slug_or_id` turns a skill,
+agent or command off or on), `publish`, `delete`, `install`, and `project_add`;
 and the eval loop's `eval_run` (with `dry_run`), `eval_status`, `eval_cancel`, `eval_results`,
 `eval_trial`, `eval_suite_get`, `eval_suite_save` and `eval_cases_draft`. Eval runs happen in the
 Kitling app, which must have the Library open, and need "Agents can run evals" in Settings →

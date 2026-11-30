@@ -19,6 +19,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub(crate) const ADD_TITLE: &str = "Add from Git";
 pub(crate) const REQUEST_TITLE: &str = "Add this source?";
 pub(crate) const URL_LABEL: &str = "Repository URL";
+/// Under the URL field: every form it takes (L12).
+pub(crate) const URL_HINT: &str = "A git repository, owner/repo, or owner/repo@skill.";
+/// Under the URL field when the text is none of those forms.
+pub(crate) const NOT_A_LINK: &str =
+    "Kitling can't add from this link. Paste a git repository, owner/repo, or owner/repo@skill.";
 pub(crate) const BRANCH_AND_FOLDER: &str = "Branch and folder";
 pub(crate) const BRANCH_LABEL: &str = "Branch or tag";
 pub(crate) const FOLDER_LABEL: &str = "Folder";
@@ -122,7 +127,7 @@ pub(crate) fn validation_error(error: &ValidationError) -> AddError {
         "url" if lower.contains("credentials") || lower.contains("password") => {
             AddError::new("Remove the password or token", ErrorField::Url)
         }
-        "url" => AddError::new("Enter an https, ssh, or git@ URL", ErrorField::Url),
+        "url" => AddError::new(NOT_A_LINK, ErrorField::Url),
         "reference" => AddError::new("Not a branch or tag name", ErrorField::Branch),
         _ => AddError::new("Not a folder in the repository", ErrorField::Folder),
     }
@@ -234,6 +239,16 @@ pub(crate) fn source_error_line(
             "Nothing to add here".to_owned(),
             Some(Recovery::ChooseFolder),
         ),
+        // The skill `owner/repo@skill` named, as typed (sanitised by the runtime).
+        SourceErrorKind::SkillNotFound => (
+            match error {
+                SourceError::SkillNotFound(skill) => {
+                    format!("No skill “{}” here", visible_text(skill))
+                }
+                _ => "No skill of that name here".to_owned(),
+            },
+            Some(Recovery::ChangeUrl),
+        ),
         SourceErrorKind::Marketplace => (
             "A plugin without a marketplace".to_owned(),
             Some(Recovery::ChooseFolder),
@@ -289,6 +304,66 @@ pub(crate) fn split_github_link(text: &str) -> Option<Prefill> {
         reference: reference.to_owned(),
         path: folder.join("/"),
     })
+}
+
+/// GitHub's short form, `owner/repo` or `owner/repo@skill` (skills.sh's): the repository on
+/// github.com and, with `@skill`, the one skill of it to add.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct ShortForm {
+    /// `owner/repo`.
+    pub(crate) repository: String,
+    pub(crate) skill: Option<String>,
+}
+
+impl ShortForm {
+    /// The repository's URL, which then goes through the ordinary URL rules.
+    pub(crate) fn url(&self) -> String {
+        format!("https://github.com/{}", self.repository)
+    }
+
+    /// What it resolves to, under the URL field: "Skill code-review in github.com/acme/skills",
+    /// or "Repository github.com/acme/skills", whose skills are listed as a pasted
+    /// repository's are.
+    pub(crate) fn line(&self) -> String {
+        self.skill.as_ref().map_or_else(
+            || format!("Repository github.com/{}", self.repository),
+            |skill| format!("Skill {skill} in github.com/{}", self.repository),
+        )
+    }
+}
+
+/// `text` read as GitHub's short form: an owner and a repository named by GitHub's rules
+/// (ASCII letters, digits, `-`, `_`, and `.`, not starting with `-`, never `.` or holding
+/// `..`; a trailing `.git` is dropped), and optionally `@` and a skill named by the same
+/// rules. `None` for anything else (a URL, `git@host:path`, a local path such as `./x` or
+/// `~/x`, an empty `@`), which stays as typed for the URL rules.
+pub(crate) fn short_form(text: &str) -> Option<ShortForm> {
+    fn named(part: &str) -> bool {
+        !part.is_empty()
+            && part != "."
+            && !part.starts_with('-')
+            && !part.contains("..")
+            && part
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    }
+    let text = text.trim();
+    let (repository, skill) = match text.split_once('@') {
+        Some((repository, skill)) => (repository, Some(skill)),
+        None => (text, None),
+    };
+    let (owner, name) = repository.split_once('/')?;
+    let name = name.strip_suffix(".git").unwrap_or(name);
+    (named(owner) && named(name) && skill.is_none_or(named)).then(|| ShortForm {
+        repository: format!("{owner}/{name}"),
+        skill: skill.map(str::to_owned),
+    })
+}
+
+/// What a URL field names for the URL rules: the URL of GitHub's short form, or the text as
+/// typed.
+fn typed_url(text: &str) -> String {
+    short_form(text).map_or_else(|| text.trim().to_owned(), |short| short.url())
 }
 
 /// Files that break a bundle rule (a link, an unsafe or colliding name).
@@ -363,6 +438,14 @@ pub(crate) struct Prefill {
     pub(crate) url: String,
     pub(crate) reference: String,
     pub(crate) path: String,
+}
+
+/// A fetch Continue started: what to fetch, the skill of it `owner/repo@skill` named, and the
+/// token that names this fetch to its answer.
+pub(crate) struct Begun {
+    pub(crate) source: ProposedSource,
+    pub(crate) skill: Option<String>,
+    pub(crate) token: FetchToken,
 }
 
 /// The Add from Git sheet's state.
@@ -453,7 +536,7 @@ impl AddFromGitSheet {
     /// result filled in (any branch or folder of it), so it is fetched anonymously and its
     /// flags show.
     pub(crate) fn discovered_at(&self, url: &str) -> Option<&Discovered> {
-        let typed = ProposedSource::parse(url.trim(), None, None).ok()?;
+        let typed = ProposedSource::parse(&typed_url(url), None, None).ok()?;
         self.discovered
             .as_ref()
             .filter(|(source, _)| source.url.is_same_repository(&typed.url))
@@ -563,25 +646,27 @@ impl AddFromGitSheet {
 
     /// Continue: validates the fields (empty ones are absent) and starts fetching. `None` when a
     /// field is refused (the error shows) or a fetch is already running. A proposed source
-    /// fetches exactly what was proposed. The token names this fetch to its answer.
+    /// fetches exactly what was proposed. GitHub's short form names its repository's URL, and
+    /// `owner/repo@skill` the skill to narrow it to.
     pub(crate) fn begin(
         &mut self,
         url: &str,
         reference: &str,
         path: &str,
         cx: &mut Context<Self>,
-    ) -> Option<(ProposedSource, FetchToken)> {
+    ) -> Option<Begun> {
         fn present(value: &str) -> Option<&str> {
             Some(value.trim()).filter(|value| !value.is_empty())
         }
         if !matches!(self.phase, AddPhase::Editing) {
             return None;
         }
-        let source = if let Some(request) = &self.request {
-            request.source.clone()
+        let (source, skill) = if let Some(request) = &self.request {
+            (request.source.clone(), None)
         } else {
-            match ProposedSource::parse(url.trim(), present(reference), present(path)) {
-                Ok(source) => source,
+            let skill = short_form(url).and_then(|short| short.skill);
+            match ProposedSource::parse(&typed_url(url), present(reference), present(path)) {
+                Ok(source) => (source, skill),
                 Err(error) => {
                     self.error = Some(validation_error(&error));
                     self.focus = Some(match error.field.as_str() {
@@ -609,7 +694,11 @@ impl AddFromGitSheet {
         });
         self.error = None;
         cx.notify();
-        Some((source, token))
+        Some(Begun {
+            source,
+            skill,
+            token,
+        })
     }
 
     /// 300 ms passed and `token`'s files are still coming: the busy label shows.

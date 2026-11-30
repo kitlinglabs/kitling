@@ -30,6 +30,8 @@ pub struct ResourceCollectionKey {
     pub(crate) sort: engine::insights::resource_ordering::ResourceSort,
     pub(crate) instruction_filter: engine::queries::ResourceInstructionFilter,
     pub(crate) needs_attention: bool,
+    pub(crate) only_off: bool,
+    pub(crate) tag: Option<engine::queries::ResourceTagFilter>,
 }
 
 impl ResourceCollectionKey {
@@ -46,6 +48,8 @@ impl ResourceCollectionKey {
             sort: request.sort,
             instruction_filter: request.instruction_filter,
             needs_attention: request.needs_attention,
+            only_off: request.only_off,
+            tag: request.tag.clone(),
         }
     }
 
@@ -62,6 +66,8 @@ impl ResourceCollectionKey {
             sort: page.sort,
             instruction_filter: page.instruction_filter,
             needs_attention: page.needs_attention,
+            only_off: page.only_off,
+            tag: page.tag.clone(),
         }
     }
 
@@ -74,7 +80,9 @@ impl ResourceCollectionKey {
             .with_activity_window(self.activity_window)
             .with_sort(self.sort)
             .with_instruction_filter(self.instruction_filter)
-            .with_needs_attention(self.needs_attention);
+            .with_needs_attention(self.needs_attention)
+            .with_only_off(self.only_off)
+            .with_tag(self.tag.clone());
         if let Some(harness) = self.harness {
             request.for_harness(harness)
         } else {
@@ -563,6 +571,8 @@ impl CollectionPage for ResourcePage {
             sort: self.sort,
             instruction_filter: self.instruction_filter,
             needs_attention: self.needs_attention,
+            only_off: self.only_off,
+            tag: self.tag.clone(),
             offset,
             limit,
             total_count: self.total_count,

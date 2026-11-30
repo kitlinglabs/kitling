@@ -138,6 +138,8 @@ pub enum HeldBack {
     ProjectScope,
     /// The user chose Keep for this revision.
     Kept,
+    /// The user turned it off: no harness loads it, and it stays on purpose.
+    Off,
 }
 
 /// The classification of one Resource for one window.
@@ -319,6 +321,8 @@ pub struct ResourceEvidence {
     pub instruction_lines: Option<u64>,
     /// Bundle digest the user chose Keep for, when any.
     pub kept_bundle_digest: Option<BundleDigest>,
+    /// Whether the user turned it off (Turn off): never suggested for deletion.
+    pub off: bool,
 }
 
 /// What one harness reports for the window.
@@ -518,6 +522,8 @@ pub struct HeldBackCounts {
     pub project_scope: usize,
     /// [`HeldBack::Kept`].
     pub kept: usize,
+    /// [`HeldBack::Off`].
+    pub off: usize,
 }
 
 impl HeldBackCounts {
@@ -530,6 +536,7 @@ impl HeldBackCounts {
             + self.short_history
             + self.project_scope
             + self.kept
+            + self.off
     }
 }
 
@@ -568,7 +575,7 @@ pub struct UsageOverview {
 ///
 /// `used_copy` is another Resource with the same kind and name that was loaded in the window;
 /// [`build_overview`] finds it. The checks run in this order, and the first that applies wins:
-/// used in the window, kept at this revision, project scope only, no reporting harness, new to
+/// used in the window, off, kept at this revision, project scope only, no reporting harness, new to
 /// a reporting harness, a reporting harness with incomplete coverage or that offered it in only
 /// a few sessions (or none that offered it in enough), an inferred harness whose history starts
 /// inside the window, a used copy, then last used or never used.
@@ -593,6 +600,10 @@ pub fn classify(
             .max()
             .unwrap_or(request.now_ms);
         return UsageVerdict::Used { loads, last_at_ms };
+    }
+    // Turned off: it costs nothing now and is kept on purpose, so it is never suggested.
+    if resource.off {
+        return UsageVerdict::HeldBack(HeldBack::Off);
     }
     if resource
         .kept_bundle_digest
@@ -703,6 +714,7 @@ pub fn build_overview(
                     HeldBack::ShortHistory => &mut held_back.short_history,
                     HeldBack::ProjectScope => &mut held_back.project_scope,
                     HeldBack::Kept => &mut held_back.kept,
+                    HeldBack::Off => &mut held_back.off,
                 } += 1;
             }
         }
@@ -742,6 +754,7 @@ pub fn build_overview(
                 HeldBack::ShortHistory => &mut held.short_history,
                 HeldBack::ProjectScope => &mut held.project_scope,
                 HeldBack::Kept => &mut held.kept,
+                HeldBack::Off => &mut held.off,
             },
         } += 1;
     }
@@ -793,10 +806,11 @@ pub fn strongest_unused_evidence(row: &UsageRow) -> Option<(HarnessId, u64)> {
 ///
 /// One harness with complete history offered it in enough sessions without a load
 /// ([`strongest_unused_evidence`]), though the verdict, which every harness must agree on because
-/// Delete is Library-wide, can't say so yet. A kept row is the person's choice, so it never is.
+/// Delete is Library-wide, can't say so yet. A kept or off row is the person's choice, so it
+/// never is.
 #[must_use]
 pub fn likely_unused(row: &UsageRow) -> bool {
-    matches!(row.verdict, UsageVerdict::HeldBack(held) if held != HeldBack::Kept)
+    matches!(row.verdict, UsageVerdict::HeldBack(held) if held != HeldBack::Kept && held != HeldBack::Off)
         && strongest_unused_evidence(row).is_some()
 }
 
@@ -1325,6 +1339,7 @@ mod tests {
             footprints: vec![footprint(HarnessId::ClaudeCode, 50, 900)],
             instruction_lines: None,
             kept_bundle_digest: None,
+            off: false,
         }
     }
 
@@ -1345,6 +1360,11 @@ mod tests {
         let kept = {
             let mut resource = resource("kept", "Kept");
             resource.kept_bundle_digest = resource.precondition.bundle_digest().cloned();
+            resource
+        };
+        let off = {
+            let mut resource = resource("off", "Off");
+            resource.off = true;
             resource
         };
         let kept_older_revision = {
@@ -1402,6 +1422,12 @@ mod tests {
                 last_used,
                 None,
                 UsageVerdict::Candidate(DeletionCandidate::LastUsed { at_ms: OLD }),
+            ),
+            (
+                "off, though never used",
+                off,
+                None,
+                UsageVerdict::HeldBack(HeldBack::Off),
             ),
             (
                 "copy of a used twin",
@@ -1821,6 +1847,7 @@ mod tests {
                 short_history: 0,
                 project_scope: 1,
                 kept: 1,
+                off: 0,
             }
         );
         assert_eq!(overview.held_back.total(), 5);

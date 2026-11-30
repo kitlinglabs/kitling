@@ -298,7 +298,10 @@ fn resource_page(id: &str) -> engine::read_models::ResourcePage {
         harness_installation_status: None,
         insights: ResourceInsightSummary::empty(ActivityWindow::Days30),
         head: None,
+        off: false,
         origin_summary: None,
+        edited_in: None,
+        waiting_edit: None,
     });
     page
 }

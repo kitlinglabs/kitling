@@ -40,6 +40,16 @@ pub(crate) fn zone(cx: &App) -> chrono::FixedOffset {
         chrono::Local::now().offset().fix()
     }
 }
+
+/// Today's date in [`zone`] at [`now_ms`]: the pinned day under a [`PinnedClock`], so a verify
+/// frame that shows a date reads the same on every day it is rendered.
+pub(crate) fn today(cx: &App) -> chrono::NaiveDate {
+    chrono::DateTime::from_timestamp_millis(now_ms(cx)).map_or_else(
+        || chrono::Local::now().date_naive(),
+        |now| now.with_timezone(&zone(cx)).date_naive(),
+    )
+}
+
 const HOUR: i64 = 60;
 const DAY: i64 = 24 * HOUR;
 

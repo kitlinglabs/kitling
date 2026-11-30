@@ -7,8 +7,8 @@ use domain::harness::HarnessId;
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 const SKILL: &str = "---\nname: release-notes\ndescription: Write release notes\n---\n\n# Notes\n";
-/// The user's edit of [`SKILL`] in a harness that Kitling never adopts on its own: it asks for a
-/// permission (`allowed-tools`), so the copy waits for the user.
+/// The user's edit of [`SKILL`] in a harness: it asks for a permission (`allowed-tools`), which
+/// arrives not allowed when an edit is taken in.
 const EDITED_SKILL: &str = "---\nname: release-notes\ndescription: Write release notes\nallowed-tools: Bash\n---\n\n# My edit\n";
 
 struct PluginFixture {
@@ -1215,10 +1215,12 @@ fn a_create_is_provided_by_plugin_only_when_every_active_target_is() -> TestResu
     Ok(())
 }
 
-/// A copy the user edited in the harness that Kitling did not adopt reads "Changed in AI
-/// harness", and a later pass over every Resource leaves the edit alone: the user decides.
+/// A copy the user edited at a Target no plugin provides (Codex's) is taken in as the new
+/// version "Edited in Codex", and a later pass over every Resource keeps the edit: the copy
+/// reads in sync and holds the edited body, while the permission it added (`allowed-tools`)
+/// stays out of delivery until it is allowed.
 #[test]
-fn a_later_reconciliation_leaves_an_edited_copy_alone() -> TestResult {
+fn a_later_reconciliation_keeps_an_edit_taken_in_from_a_harness() -> TestResult {
     let fixture = PluginFixture::new()?;
     fixture.observe();
     let resource_id = fixture.import(SKILL)?;
@@ -1230,11 +1232,20 @@ fn a_later_reconciliation_leaves_an_edited_copy_alone() -> TestResult {
     fixture.add_project("other")?;
     fixture.harness.runtime.run_until_idle();
 
-    assert_eq!(std::fs::read_to_string(&codex_copy)?, edited);
+    let delivered = std::fs::read_to_string(&codex_copy)?;
+    assert!(delivered.contains("# My edit"), "{delivered}");
+    assert!(!delivered.contains("allowed-tools"), "{delivered}");
     let detail = fixture.plain_detail(&resource_id)?;
+    assert!(matches!(
+        detail.head_origin,
+        Some(domain::revision::RevisionOrigin::EditedInHarness {
+            harness: domain::harness::HarnessId::Codex,
+            ..
+        })
+    ));
     assert_eq!(
         codex_receipt(&detail).ok_or("no Codex receipt")?.status,
-        domain::installation::InstallationStatus::Modified
+        domain::installation::InstallationStatus::InSync
     );
     Ok(())
 }

@@ -166,9 +166,10 @@ pub(crate) fn root_change_notice(
     )
 }
 
-/// The muted line on a turned-off harness's Settings row when it still reads a skills folder
-/// Kitling writes for another harness that is on, so turning it off visibly does not stop
-/// those skills. Nothing for a harness that is on or not installed.
+/// The muted line on a reader harness's Settings row when it reads a skills folder Kitling
+/// writes for another harness that is on: a turned-off reader still gets those skills, so
+/// turning it off visibly does not stop them, and a skills-only reader that is on gets them
+/// there, with no copy of its own. Nothing for a full harness that is on, or one not installed.
 pub(crate) fn still_gets_skills_line(
     harness: HarnessId,
     catalog: &engine::harness_catalog::HarnessCatalog,
@@ -181,7 +182,7 @@ pub(crate) fn still_gets_skills_line(
             .find(|state| state.harness == harness)
     };
     let reader = state(harness)?;
-    if reader.enabled || !reader.detected {
+    if !reader.detected || (reader.enabled && !harness.is_skills_only()) {
         return None;
     }
     catalog.harnesses.iter().find_map(|writer| {
@@ -190,8 +191,9 @@ pub(crate) fn still_gets_skills_line(
             && shared.readers.contains(&harness)
             && state(writer.harness).is_some_and(|state| state.active))
         .then(|| {
+            let lead = if reader.enabled { "Gets" } else { "Still gets" };
             format!(
-                "Still gets your skills from {}’s folder ({}).",
+                "{lead} your skills from {}’s folder ({}).",
                 writer.display_name, shared.folder
             )
         })
@@ -566,12 +568,18 @@ mod tests {
                     "Codex",
                     Some(SharedSkillFolder {
                         folder: "~/.agents/skills".into(),
-                        readers: vec![HarnessId::Cursor, HarnessId::DeepSeek, HarnessId::Pi],
+                        readers: vec![
+                            HarnessId::Cursor,
+                            HarnessId::DeepSeek,
+                            HarnessId::Pi,
+                            HarnessId::Gemini,
+                        ],
                     }),
                 ),
                 entry(HarnessId::Cursor, "Cursor", None),
                 entry(HarnessId::DeepSeek, "DeepSeek", None),
                 entry(HarnessId::Pi, "Pi", None),
+                entry(HarnessId::Gemini, "Gemini CLI", None),
             ],
             rejected: Vec::new(),
         };
@@ -594,6 +602,7 @@ mod tests {
             (HarnessId::Cursor, true, false),
             (HarnessId::DeepSeek, true, true),
             (HarnessId::Pi, false, false),
+            (HarnessId::Gemini, true, true),
         ]);
         let line = |harness, model: &HarnessConfigurationReadModel| {
             still_gets_skills_line(harness, &catalog, model)
@@ -606,12 +615,19 @@ mod tests {
         for harness in [HarnessId::Codex, HarnessId::DeepSeek, HarnessId::Pi] {
             assert_eq!(line(harness, &codex_on), None, "{harness:?}");
         }
+        // A skills-only reader that is on gets them there, with no copy of its own.
+        assert_eq!(
+            line(HarnessId::Gemini, &codex_on).as_deref(),
+            Some("Gets your skills from Codex’s folder (~/.agents/skills).")
+        );
         // Nothing is written there while the writer is off.
         let codex_off = read_model(&[
             (HarnessId::Codex, true, false),
             (HarnessId::Cursor, true, false),
+            (HarnessId::Gemini, true, true),
         ]);
         assert_eq!(line(HarnessId::Cursor, &codex_off), None);
+        assert_eq!(line(HarnessId::Gemini, &codex_off), None);
     }
 
     #[test]

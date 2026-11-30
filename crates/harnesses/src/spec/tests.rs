@@ -9,7 +9,7 @@ use domain::{
 use super::*;
 use registry::HarnessRegistry;
 
-const SUPPORTED_HARNESSES: [HarnessId; 6] = HarnessId::BUILT_IN;
+const SUPPORTED_HARNESSES: [HarnessId; 11] = HarnessId::BUILT_IN;
 
 fn builtin_specs() -> Vec<&'static HarnessSpec> {
     HarnessRegistry::built_in().specs().collect()
@@ -92,6 +92,11 @@ fn builtin_specs_back_every_supported_harness_in_order() {
             HarnessId::OpenCode => "OpenCode",
             HarnessId::DeepSeek => "DeepSeek",
             HarnessId::Pi => "Pi",
+            HarnessId::Gemini => "Gemini CLI",
+            HarnessId::Copilot => "GitHub Copilot",
+            HarnessId::Cline => "Cline",
+            HarnessId::Kiro => "Kiro",
+            HarnessId::Amp => "Amp",
             HarnessId::Custom(_) => panic!("built-ins only"),
         };
         assert_eq!(spec.name, expected_name);
@@ -102,6 +107,11 @@ fn builtin_specs_back_every_supported_harness_in_order() {
         );
         assert_eq!(super::spec(harness), *spec);
         assert_eq!(HarnessRegistry::built_in().spec(harness), Some(*spec));
+        assert_eq!(
+            spec.skills_only,
+            harness.is_skills_only(),
+            "{expected_name}"
+        );
     }
 }
 
@@ -933,6 +943,11 @@ fn declared_skill_folder_readers_are_the_harnesses_that_discover_the_folder()
         ".dsh",
         ".pi/agent",
         ".agents",
+        ".gemini",
+        ".copilot",
+        ".cline",
+        ".kiro",
+        ".config/amp",
     ] {
         fs::create_dir_all(home.join(root))?;
     }

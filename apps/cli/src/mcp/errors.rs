@@ -373,7 +373,7 @@ mod tests {
                     "install needs --harness <id> (or --target <id> --target-root <dir>)",
                     None,
                 ),
-                "Say which harness to install into: harness is one of claude-code, codex, cursor, opencode, deepseek, pi.",
+                "Say which harness to install into: harness is one of claude-code, codex, cursor, opencode, deepseek, pi, gemini, copilot, cline, kiro, amp.",
             ),
             (
                 said(
@@ -382,7 +382,7 @@ mod tests {
                     "invalid request: unknown Harness id \"emacs\"",
                     None,
                 ),
-                "There is no harness \"emacs\": harness is one of claude-code, codex, cursor, opencode, deepseek, pi.",
+                "There is no harness \"emacs\": harness is one of claude-code, codex, cursor, opencode, deepseek, pi, gemini, copilot, cline, kiro, amp.",
             ),
             (
                 said(

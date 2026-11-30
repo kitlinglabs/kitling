@@ -772,8 +772,8 @@ impl UsageView {
     }
 
     /// The opened row's actions, on a line of its own under it: Keep for a suggested one, Edit
-    /// description, Open in Library, and Delete. Each names its row for a screen reader, and
-    /// closes the line as it acts.
+    /// description, Open in Library, Turn off (not for an Instruction), and Delete. Each names
+    /// its row for a screen reader, and closes the line as it acts.
     fn row_actions_line(index: usize, row: &TrimRow, cx: &Context<Self>) -> TableRow {
         let resource_id = row.resource_id.clone();
         let name = row.name.clone();
@@ -822,6 +822,20 @@ impl UsageView {
                 cx.emit(UsageViewEvent::OpenResource(resource_id.clone()));
             }))
         };
+        let turn_off = row.turn_off.map(|label| {
+            let resource_id = row.resource_id.clone();
+            let turn_on = row.off;
+            action(
+                "usage-row-turn-off",
+                label,
+                format!("{label} {name}"),
+                ButtonRole::Neutral,
+            )
+            .on_click(cx.listener(move |view, _, _, cx| {
+                view.row_actions = None;
+                view.turn_off(&resource_id, turn_on, cx);
+            }))
+        });
         let delete = action(
             "usage-row-delete",
             copy::DELETE,
@@ -846,6 +860,7 @@ impl UsageView {
                     .children(keep)
                     .child(edit)
                     .child(open)
+                    .children(turn_off)
                     .child(delete),
             ),
         )

@@ -207,6 +207,10 @@ pub enum Act {
     /// clock advances in [`crate::driver::QUIET_PERIOD`] steps, settling after each, so a chain
     /// of timers (a retry after a backoff, then another) fires in order.
     WaitMs(u64),
+    /// Turns the mouse wheel over the window's largest painted scroll area
+    /// (`Role::ScrollView`), one step at a time, until the one matching control is painted
+    /// wholly inside the viewport, as a person scrolls a long page to a control below it.
+    ScrollTo(Query),
 }
 
 impl Act {
@@ -318,6 +322,7 @@ impl fmt::Display for Act {
             Self::Type { target, text } => write!(f, "type({target}, {text:?})"),
             Self::Key(keys) => write!(f, "key({:?})", keys.as_str()),
             Self::WaitMs(ms) => write!(f, "wait_ms({ms})"),
+            Self::ScrollTo(query) => write!(f, "scroll_to({query})"),
         }
     }
 }

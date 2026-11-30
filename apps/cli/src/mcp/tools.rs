@@ -66,6 +66,8 @@ pub fn operations(tool: &str) -> &'static [&'static str] {
             "prompt_update",
             "context_save",
             "import",
+            "resource_turn_off",
+            "resource_turn_on",
             "resource_get",
             "prompt_get",
             "context_get",
@@ -370,6 +372,14 @@ pub fn save_fields(kind: &str) -> &'static [&'static str] {
             "files",
             "remove_files",
         ],
+        "instruction" => &[
+            "name",
+            "description",
+            "content",
+            "tags",
+            "project",
+            "publish",
+        ],
         _ => &[
             "name",
             "description",
@@ -377,6 +387,7 @@ pub fn save_fields(kind: &str) -> &'static [&'static str] {
             "tags",
             "project",
             "publish",
+            "off",
         ],
     }
 }
@@ -401,7 +412,9 @@ const SAVE_DESCRIPTION: &str = "Create or change one item in the user's Kitling 
     another item of the kind has fails with conflict naming that one: change it instead. To try \
     a change to a skill, agent, command or instruction without delivering it, pass publish \
     false: it is kept as an unpublished version (the reply has its revision_id and \
-    unpublished true) and nothing changes in the user's harnesses until you publish it.";
+    unpublished true) and nothing changes in the user's harnesses until you publish it. To stop \
+    a skill, agent or command loading without deleting it, pass slug_or_id and off true; off \
+    false turns it on again. An instruction can't be turned off.";
 
 /// Every tool, in a fixed order.
 #[allow(clippy::too_many_lines)] // A flat table of tools reads best in one place.
@@ -664,6 +677,14 @@ fn tools() -> Vec<Value> {
                          publish); true, the default, applies it at once",
                     ),
                 ),
+                (
+                    "off",
+                    boolean(
+                        "A skill, agent or command, with slug_or_id and nothing else (no \
+                         if_match): true turns it off, so no harness loads it and Kitling's \
+                         copies are removed; false turns it back on",
+                    ),
+                ),
             ],
             output: output(
                 &["kind", "slug"],
@@ -684,6 +705,8 @@ fn tools() -> Vec<Value> {
                     ("waiting_for_you", waiting_for_you()),
                     ("notice", of("string")),
                     ("etag", of("string")),
+                    ("removed_copies", of("integer")),
+                    ("copies_left", of("array")),
                 ],
             ),
         },

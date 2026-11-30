@@ -156,7 +156,15 @@ fn run_verify_and_exit_if_requested() {
 #[allow(clippy::too_many_lines)] // The app's composition, in start-up order.
 fn main() {
     run_verify_and_exit_if_requested();
-    let logging = infrastructure::logging::initialize();
+    // One id names this session in its first log record and in the session marker, so the next
+    // launch can find the lines of a session that didn't quit cleanly.
+    let session_id = uuid::Uuid::new_v4().to_string();
+    let logging = infrastructure::logging::initialize(&session_id);
+    let session_marker = infrastructure::session_marker::SessionMarker::in_support_folder();
+    let unclean_exit = std::thread::spawn(move || {
+        infrastructure::session_marker::SessionMarker::in_support_folder()
+            .and_then(|marker| marker.begin(&session_id))
+    });
     // Every preference is read once, on its own thread while the platform starts; the writer is
     // installed from what it read before anything reads a preference.
     let preference_store: std::sync::Arc<dyn desktop_app::preferences::PreferenceStore> =
@@ -208,8 +216,20 @@ fn main() {
         }
     });
     app.run(move |cx: &mut App| {
-        // Dropping the guard flushes the log, so it is the last step of shutdown.
-        desktop_app::supervisor::AfterShutdown::install(cx, move || drop(logging));
+        // Dropping the guard flushes the log, so it is the last step of shutdown; removing the
+        // session marker just before says this session quit cleanly.
+        desktop_app::supervisor::AfterShutdown::install(cx, move || {
+            if let Some(marker) = &session_marker {
+                marker.end();
+            }
+            drop(logging);
+        });
+        desktop_app::help::CrashNotice::install(
+            unclean_exit
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
+            cx,
+        );
         production_host(preference_store).install(cx);
         let stored_preferences = stored_preferences
             .join()
@@ -335,6 +355,8 @@ fn production_host(
         releases: Arc::new(infrastructure::releases::github_releases),
         agent_setup: Arc::new(infrastructure::agent_connections::AgentConnections::machine()),
         preferences,
+        harness_specs: runtime::custom_harness::spec_directory(),
+        help: Arc::new(infrastructure::help_files::LogFolder::machine()),
     }
 }
 

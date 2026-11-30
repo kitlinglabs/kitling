@@ -525,6 +525,47 @@ fn revision_files_return_each_revision_content_for_diffing() -> Result<(), Box<d
     Ok(())
 }
 
+/// A version's changes compare it with the version before it, line by line; the first version
+/// compares with nothing, so its files are all new.
+#[test]
+fn revision_changes_compare_a_version_with_the_one_before_it() -> Result<(), Box<dyn Error>> {
+    use engine::revision_changes::{ChangedLine, ContentChanges, FilePresence};
+    let fixture = restore_fixture()?;
+    let read = |revision_id: &domain::identifiers::RevisionId| -> Result<_, Box<dyn Error>> {
+        match fixture
+            .coordinator
+            .execute(LibraryCommand::ReadRevisionChanges {
+                generation: fixture.coordinator.current_generation()?,
+                resource_id: fixture.resource_id.clone(),
+                revision_id: revision_id.clone(),
+            })? {
+            CommandResult::RevisionChanges { changes } => Ok(*changes),
+            _ => Err("revision changes read did not complete".into()),
+        }
+    };
+    let second = read(fixture.second.revision_id())?;
+    assert_eq!(second.base.as_ref(), Some(fixture.first.revision_id()));
+    assert_eq!(second.files.len(), 1);
+    assert_eq!(second.files[0].path, "SKILL.md");
+    assert_eq!(second.files[0].presence, FilePresence::Kept);
+    let ContentChanges::Text(text) = &second.files[0].content else {
+        return Err("SKILL.md is text".into());
+    };
+    assert_eq!((text.added, text.removed), (1, 1));
+    assert_eq!(
+        text.lines,
+        [
+            ChangedLine::Removed("# First".into()),
+            ChangedLine::Added("# Second".into())
+        ]
+    );
+
+    let first = read(fixture.first.revision_id())?;
+    assert_eq!(first.base, None);
+    assert_eq!(first.files[0].presence, FilePresence::Added);
+    Ok(())
+}
+
 #[test]
 fn revision_files_reject_a_revision_of_another_resource() -> Result<(), Box<dyn Error>> {
     let fixture = restore_fixture()?;

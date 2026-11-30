@@ -124,7 +124,7 @@ fn capture_child() {
     if std::env::var_os("KITLING_LOG_TEST_CHILD").is_none() {
         return;
     }
-    let _guard = initialize();
+    let _guard = initialize("child-session");
     assert!(
         std::env::var_os("KITLING_LOG_TEST_PANIC").is_none(),
         "private-panic-sentinel"
@@ -200,6 +200,15 @@ fn process_startup_and_shutdown_are_captured() -> io::Result<()> {
             "missing {expected}: {captured}"
         );
     }
+    // The start record names the session, so a report finds that session's lines by it.
+    let lines = captured.lines().map(str::to_owned).collect::<Vec<_>>();
+    let session = desktop_app::help::session_lines(&lines, "child-session");
+    assert!(
+        session
+            .iter()
+            .any(|line| line.contains("structured capture evidence")),
+        "{captured}"
+    );
     Ok(())
 }
 

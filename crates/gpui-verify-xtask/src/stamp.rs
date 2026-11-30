@@ -26,9 +26,13 @@ pub struct Stamp {
 
 /// Records the tree state of `root` now.
 ///
-/// The digest covers `git diff HEAD` over `verified` (binary-safe, no external diff
-/// drivers) plus every untracked, non-ignored file there with the hash of its contents, so a
-/// new file counts as a change.
+/// The digest covers every path under `verified` that `git diff HEAD` lists (its modes, `HEAD`
+/// blob, and status) with the hash of its working-tree contents, plus every untracked,
+/// non-ignored file there with the hash of its contents, so a new file counts as a change.
+///
+/// Files are hashed directly instead of diffed: `git diff --binary` base85-encodes both sides
+/// of every changed screenshot baseline (170 MB and 9 s for 442 baselines), and the gate hooks
+/// stamp the tree around every shell command.
 ///
 /// # Errors
 ///
@@ -44,22 +48,47 @@ pub fn current(root: &Path, verified: &[&str]) -> Result<Stamp> {
 ///
 /// Returns an error when git fails.
 pub fn current_excluding(root: &Path, verified: &[&str], excluded: &[&str]) -> Result<Stamp> {
+    tree(root, verified, excluded, Contents::Hashed)
+}
+
+/// A cheap fingerprint of the same files [`current`] covers, from their size and modification
+/// time instead of their contents: two fingerprints differ when a file there was written in
+/// between. For telling whether one shell command changed the tree, never as proof of a pass.
+///
+/// # Errors
+///
+/// Returns an error when git fails.
+pub fn fingerprint(root: &Path, verified: &[&str]) -> Result<Stamp> {
+    tree(root, verified, &[], Contents::Metadata)
+}
+
+/// How a changed file enters the digest.
+#[derive(Clone, Copy)]
+enum Contents {
+    Hashed,
+    Metadata,
+}
+
+fn tree(root: &Path, verified: &[&str], excluded: &[&str], contents: Contents) -> Result<Stamp> {
     let head = git(root, &["rev-parse", "HEAD"])?;
     let head = String::from_utf8_lossy(&head).trim().to_owned();
     let mut pathspecs: Vec<String> = verified.iter().map(|path| (*path).to_owned()).collect();
     pathspecs.extend(excluded.iter().map(|path| format!(":(exclude){path}")));
     let pathspecs: Vec<&str> = pathspecs.iter().map(String::as_str).collect();
 
-    let mut diff_args = vec![
+    // `--raw -z` entries are `:<old mode> <new mode> <old blob> <new blob> <status>` then the
+    // path; git compares sizes and contents itself, so a file only touched is not listed.
+    let mut raw_args = vec![
         "diff",
         "HEAD",
-        "--binary",
-        "--no-ext-diff",
-        "--no-color",
+        "--raw",
+        "--no-renames",
+        "--no-abbrev",
+        "-z",
         "--",
     ];
-    diff_args.extend(&pathspecs);
-    let diff = git(root, &diff_args)?;
+    raw_args.extend(&pathspecs);
+    let raw = git(root, &raw_args)?;
     let mut untracked_args = vec!["ls-files", "--others", "--exclude-standard", "-z", "--"];
     untracked_args.extend(&pathspecs);
     let untracked = git(root, &untracked_args)?;
@@ -70,15 +99,31 @@ pub fn current_excluding(root: &Path, verified: &[&str], excluded: &[&str]) -> R
     untracked.sort_unstable();
 
     let mut hasher = Sha256::new();
-    hasher.update(&diff);
-    for path in untracked {
-        let text = String::from_utf8_lossy(path);
-        let contents =
-            fs::read(root.join(text.as_ref())).map_or_else(|_| "unreadable".to_owned(), sha256_hex);
-        hasher.update(b"\0untracked\0");
+    let mut hash_file = |kind: &[u8], path: &[u8], missing: &str| {
+        let path_buf = root.join(String::from_utf8_lossy(path).as_ref());
+        let digest = match contents {
+            Contents::Hashed => fs::read(&path_buf).map(sha256_hex),
+            Contents::Metadata => fs::metadata(&path_buf).map(|metadata| {
+                let modified = metadata
+                    .modified()
+                    .ok()
+                    .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map_or(0, |since| since.as_nanos());
+                format!("{}:{modified}", metadata.len())
+            }),
+        }
+        .unwrap_or_else(|_| missing.to_owned());
+        hasher.update(kind);
         hasher.update(path);
         hasher.update(b"\0");
-        hasher.update(contents.as_bytes());
+        hasher.update(digest.as_bytes());
+    };
+    let mut fields = raw.split(|byte| *byte == 0);
+    while let (Some(meta), Some(path)) = (fields.next(), fields.next()) {
+        hash_file(meta, path, "deleted");
+    }
+    for path in untracked {
+        hash_file(b"\0untracked\0", path, "unreadable");
     }
     Ok(Stamp {
         head,
@@ -294,6 +339,30 @@ mod tests {
         fs::write(root.join("apps/desktop/view.rs"), "fn a() {}")?;
         fs::write(root.join("apps/desktop/new.rs"), "")?;
         assert_ne!(excluding(root)?, before, "an untracked file counts");
+        Ok(())
+    }
+
+    #[test]
+    fn every_edit_to_a_tracked_binary_file_changes_the_stamp() -> anyhow::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let shot = "apps/desktop/tests/visual-baselines/a.png";
+        init_test_repo(root, &[(shot, "\0old")])?;
+
+        fs::write(root.join(shot), "\0first")?;
+        let first = current(root, VERIFIED)?;
+        fs::write(root.join(shot), "\0second")?;
+        let second = current(root, VERIFIED)?;
+        // A diff without `--binary` only says "Binary files differ" both times.
+        assert_ne!(first, second, "a second edit to the same binary counts");
+        fs::write(root.join(shot), "\0first")?;
+        assert_eq!(
+            current(root, VERIFIED)?,
+            first,
+            "the same contents stamp the same"
+        );
+        fs::remove_file(root.join(shot))?;
+        assert_ne!(current(root, VERIFIED)?, first, "deleting it counts");
         Ok(())
     }
 }

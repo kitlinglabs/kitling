@@ -291,6 +291,8 @@ impl SqliteLibraryBackend {
             sort: request.sort,
             instruction_filter: request.instruction_filter,
             needs_attention: request.needs_attention,
+            only_off: request.only_off,
+            tag: request.tag.clone(),
             offset: request.offset,
             limit: request.limit,
             total_count: indexed_page.total_count,

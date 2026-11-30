@@ -36,6 +36,9 @@ operation_kinds! {
     IMPORT_FOLDER = "import-folder",
     APPROVE_FILES = "approve-files",
     INCLUDE_TARGET = "include-target",
+    TURN_OFF = "turn-off",
+    TURN_ON = "turn-on",
+    TAG_RESOURCES = "tag-resources",
     INSTALL_FROM_UPSTREAM = "install-from-upstream",
     RESOLVE_UPSTREAM = "resolve-upstream",
     STOP_UPSTREAM_UPDATES = "stop-upstream-updates",
@@ -98,8 +101,14 @@ pub(crate) const UNKEEP_RESOURCE: &str = "unkeep-resource";
 /// it writes members of a source at its pin, as a resolve does.
 pub(crate) const ADD_UPSTREAM_MEMBERS: &str = "add-upstream-members";
 
+/// The evidence `mutation` untagging Resources, renaming a tag and removing a tag record under
+/// [`TAG_RESOURCES`]: each is one change to the Library's tags, so no new kind is needed.
+pub(crate) const UNTAG_RESOURCES: &str = "untag-resources";
+pub(crate) const RENAME_TAG: &str = "rename-tag";
+pub(crate) const REMOVE_TAG: &str = "remove-tag";
+
 /// `(kind, evidence)` pairs where a writer's evidence names something other than its kind.
-const OTHER_EVIDENCE: [(&str, &str); 9] = [
+const OTHER_EVIDENCE: [(&str, &str); 12] = [
     (CREATE_RESOURCE, CREATE_HARNESS_INSTRUCTION),
     (INCLUDE_TARGET, EXCLUDE_TARGET),
     (INCLUDE_TARGET, KEEP_RESOURCE),
@@ -109,6 +118,9 @@ const OTHER_EVIDENCE: [(&str, &str); 9] = [
     (STOP_UPSTREAM_UPDATES, SET_UPSTREAM_UPDATES),
     (RESOLVE_UPSTREAM, USE_SOURCE_VERSION),
     (RESOLVE_UPSTREAM, ADD_UPSTREAM_MEMBERS),
+    (TAG_RESOURCES, UNTAG_RESOURCES),
+    (TAG_RESOURCES, RENAME_TAG),
+    (TAG_RESOURCES, REMOVE_TAG),
 ];
 
 /// Whether an operation's evidence `mutation` belongs to its stored kind.

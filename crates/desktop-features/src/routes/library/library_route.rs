@@ -78,6 +78,10 @@ pub enum ResourcePageAcceptance {
     Revalidating,
 }
 
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent filters the user sets one by one"
+)]
 pub(crate) struct LibraryViewState {
     pub(crate) projects: Vec<Project>,
     /// Repositories agents ran in recently that are not Projects yet, newest first, for the
@@ -90,6 +94,13 @@ pub(crate) struct LibraryViewState {
     pub(crate) harness_operator: engine::queries::ResourceFilterOperator,
     /// Only Resources needing attention (the attention notification's Open sets it).
     pub(crate) needs_attention: bool,
+    /// Only Resources that are off (Filters › Off).
+    pub(crate) only_off: bool,
+    /// Only one tag's Resources, or the untagged ones (Filters › Tag, or a tag's page).
+    pub(crate) tag_filter: Option<engine::queries::ResourceTagFilter>,
+    /// The Library shows a tag's page: the tag filter is the page's, headed by the tag, not a
+    /// chip.
+    pub(crate) tag_page: bool,
     pub(crate) search: Entity<InputState>,
     pub(crate) activity_window: ActivityWindow,
     pub(crate) resource_sort: ResourceSort,
@@ -185,7 +196,7 @@ struct ProjectedPageCache {
     base: Arc<ResourcePage>,
     projected: Arc<ResourcePage>,
     lens: Option<HarnessId>,
-    recency_minute: u64,
+    recency_minute: i64,
     rows: Rc<[crate::routes::library::library_presenters::ResourceRowLabels]>,
 }
 
@@ -207,6 +218,9 @@ pub struct LibraryRoute {
     /// another deletion, but the row stays listed.
     /// Remove copy requests in flight, by Resource and Target.
     pending_copy_removals: HashSet<(domain::identifiers::ResourceId, String)>,
+    /// Resources whose Turn off or Turn on is in flight: neither switch nor Delete can start
+    /// beside it.
+    pending_turn_offs: HashSet<domain::identifiers::ResourceId>,
     projected_page: RefCell<Option<ProjectedPageCache>>,
     refresh_task: Option<Task<()>>,
     query_debounce: Debounced,
@@ -290,6 +304,29 @@ impl LibraryRoute {
         self.model.needs_attention = value;
     }
 
+    pub(crate) const fn set_only_off(&mut self, value: bool) {
+        self.model.only_off = value;
+    }
+
+    /// Filters by `filter` (Filters › Tag), leaving a tag's page, or shows `filter`'s tag as a
+    /// page when `page`.
+    pub(crate) fn set_tag_filter(
+        &mut self,
+        filter: Option<engine::queries::ResourceTagFilter>,
+        page: bool,
+    ) {
+        self.model.tag_page = page && filter.is_some();
+        self.model.tag_filter = filter;
+    }
+
+    /// The tag whose page the Library shows, if any.
+    pub(crate) fn tag_page(&self) -> Option<&str> {
+        match (&self.model.tag_filter, self.model.tag_page) {
+            (Some(engine::queries::ResourceTagFilter::Tag(tag)), true) => Some(tag),
+            _ => None,
+        }
+    }
+
     pub(crate) const fn set_activity_window(&mut self, value: ActivityWindow) {
         self.model.activity_window = value;
     }
@@ -316,7 +353,9 @@ impl LibraryRoute {
         .with_instruction_filter(
             crate::routes::library::library_projection::LIBRARY_RESOURCE_INSTRUCTION_FILTER,
         )
-        .with_needs_attention(self.model.needs_attention);
+        .with_needs_attention(self.model.needs_attention)
+        .with_only_off(self.model.only_off)
+        .with_tag(self.model.tag_filter.clone());
         let request = match &self.model.workspace_selection {
             WorkspaceSelection::GlobalVault => request,
             // A Project's page lists what the repository adds, not the whole Library again.
@@ -352,6 +391,9 @@ impl LibraryRoute {
                 harness_filter: None,
                 harness_operator: engine::queries::ResourceFilterOperator::Is,
                 needs_attention: false,
+                only_off: false,
+                tag_filter: None,
+                tag_page: false,
                 search,
                 activity_window: ActivityWindow::Days30,
                 resource_sort: DEFAULT_RESOURCE_SORT,
@@ -366,6 +408,7 @@ impl LibraryRoute {
             page_request: page_transitions::PageRequest::None,
             resource_deletions: ResourceDeletions::default(),
             pending_copy_removals: HashSet::new(),
+            pending_turn_offs: HashSet::new(),
             projected_page: RefCell::new(None),
             refresh_task: None,
             query_debounce: Debounced::default(),
@@ -467,6 +510,7 @@ impl LibraryRoute {
         resource_id: &domain::identifiers::ResourceId,
     ) -> bool {
         self.resource_deletions.state(resource_id).is_some()
+            || self.pending_turn_offs.contains(resource_id)
             || self
                 .pending_copy_removals
                 .iter()
@@ -474,7 +518,9 @@ impl LibraryRoute {
     }
 
     pub(crate) fn has_resource_mutations(&self) -> bool {
-        !self.resource_deletions.is_empty() || !self.pending_copy_removals.is_empty()
+        !self.resource_deletions.is_empty()
+            || !self.pending_copy_removals.is_empty()
+            || !self.pending_turn_offs.is_empty()
     }
 
     /// Marks a Remove copy on `resource_id` at `target_id` in flight, so Delete cannot start
@@ -500,6 +546,16 @@ impl LibraryRoute {
     /// Ends every Remove copy on a Library switch; a reply arriving later has nothing to end.
     pub(crate) fn end_copy_removals(&mut self) {
         self.pending_copy_removals.clear();
+    }
+
+    /// Marks a Turn off or Turn on of `resource_id` in flight; false when one already is.
+    pub(crate) fn begin_turn_off(&mut self, resource_id: domain::identifiers::ResourceId) -> bool {
+        self.pending_turn_offs.insert(resource_id)
+    }
+
+    /// Ends the Turn off or Turn on [`Self::begin_turn_off`] started, however it ended.
+    pub(crate) fn end_turn_off(&mut self, resource_id: &domain::identifiers::ResourceId) {
+        self.pending_turn_offs.remove(resource_id);
     }
 
     pub(crate) fn reject_resource_deletion(
@@ -530,6 +586,7 @@ impl LibraryRoute {
         self.release_projected_page();
         self.resource_deletions.clear();
         self.pending_copy_removals.clear();
+        self.pending_turn_offs.clear();
         self.model.activity_coverage_unavailable = false;
         self.clear_tasks();
     }

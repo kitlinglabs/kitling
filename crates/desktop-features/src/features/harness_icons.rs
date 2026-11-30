@@ -16,6 +16,11 @@ pub const fn icon_path(harness: HarnessId) -> &'static str {
         HarnessId::OpenCode => "harnesses/opencode.svg",
         HarnessId::DeepSeek => "harnesses/deepseek.svg",
         HarnessId::Pi => "harnesses/pi.svg",
+        HarnessId::Gemini => "harnesses/gemini.svg",
+        HarnessId::Copilot => "harnesses/copilot.svg",
+        HarnessId::Cline => "harnesses/cline.svg",
+        HarnessId::Kiro => "harnesses/kiro.svg",
+        HarnessId::Amp => "harnesses/amp.svg",
         HarnessId::Custom(_) => CUSTOM_ICON_PATH,
     }
 }
@@ -34,9 +39,15 @@ const fn icon_path_for_appearance(harness: HarnessId, is_dark: bool) -> &'static
 
 const fn uses_foreground_color(harness: HarnessId, is_dark: bool) -> bool {
     match harness {
-        HarnessId::OpenCode | HarnessId::Pi | HarnessId::Custom(_) => true,
+        HarnessId::OpenCode
+        | HarnessId::Pi
+        | HarnessId::Copilot
+        | HarnessId::Cline
+        | HarnessId::Kiro
+        | HarnessId::Amp
+        | HarnessId::Custom(_) => true,
         HarnessId::Codex | HarnessId::Cursor => is_dark,
-        HarnessId::ClaudeCode | HarnessId::DeepSeek => false,
+        HarnessId::ClaudeCode | HarnessId::DeepSeek | HarnessId::Gemini => false,
     }
 }
 

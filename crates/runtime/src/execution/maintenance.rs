@@ -311,6 +311,27 @@ pub fn requeue_source_observation(scheduler: &LibraryScheduler, superseded: Supe
     }
 }
 
+/// The observation that takes in the edits `source` found still settling, and its wait.
+///
+/// It observes the edited copies' own paths once their quiet period is over
+/// (`requeue_source_observation`). `None` when no edit settles.
+#[must_use]
+pub fn settling_edits_observation(
+    source: Option<&LibrarySourceUpdate>,
+) -> Option<(SupersededSources, Duration)> {
+    let Some(LibrarySourceUpdate::Updated(result)) = source else {
+        return None;
+    };
+    let settling = result.settling_edits.as_ref()?;
+    Some((
+        SupersededSources {
+            request: SourceRefreshRequest::dirty_roots(settling.paths.iter().cloned()),
+            plugins: false,
+        },
+        settling.due_in,
+    ))
+}
+
 /// The first wait before a superseded source observation is admitted again.
 pub const SOURCE_OBSERVATION_RETRY_MIN: Duration = Duration::from_millis(250);
 /// The longest wait before a superseded source observation is admitted again.

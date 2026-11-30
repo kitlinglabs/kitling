@@ -121,23 +121,83 @@ struct ChosenDiscard {
 
 impl ResourceRoute {
     /// Shows the selected Resource's version history in place of its details, with `select`
-    /// selected once it loads (the newest earlier version when `None`).
+    /// expanded once it loads (the current version when `None`).
     pub(crate) fn open_version_history(
         &self,
         select: Option<RevisionId>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.open_history(window, cx, |history, resource_id, sources, window, cx| {
+            history.open(resource_id, sources, select, window, cx);
+        });
+    }
+
+    /// See changes on a waiting update: the selected Resource's version history with the
+    /// update that waits for it above the current version, expanded to what it would change.
+    pub(crate) fn open_waiting_update(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_history(window, cx, |history, resource_id, sources, window, cx| {
+            history.open_waiting_update(resource_id, sources, window, cx);
+        });
+    }
+
+    /// Opens the history as `open` does, for the selected Resource, its native sources, and
+    /// the paths whose permissions it was delivered without (they say "not allowed yet").
+    fn open_history(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        open: impl FnOnce(
+            &mut VersionHistory,
+            ResourceId,
+            Vec<domain::resource::NativeSourceRef>,
+            &mut Window,
+            &mut Context<VersionHistory>,
+        ),
+    ) {
         let Some(resource_id) = self.selected_id_cloned(cx) else {
             return;
         };
-        let sources = self
+        let detail = self
             .selected_detail()
-            .filter(|detail| detail.resource.id == resource_id)
+            .filter(|detail| detail.resource.id == resource_id);
+        let sources = detail
             .map(|detail| detail.resource.sources.clone())
             .unwrap_or_default();
+        let not_allowed = detail
+            .map(|detail| {
+                detail
+                    .declined_permissions
+                    .iter()
+                    .map(|approval| approval.path.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
         self.version_history.update(cx, |history, cx| {
-            history.open(resource_id, sources, select, window, cx);
+            history.set_not_allowed(not_allowed);
+            open(history, resource_id, sources, window, cx);
+        });
+    }
+
+    /// Allow beside a file in the history whose permissions are not allowed yet: allows the
+    /// selected Resource's declined permissions, as the details' Allow does, and shows the
+    /// open version again without "not allowed yet".
+    pub(crate) fn allow_permissions_from_history(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(mutation) = self.selected_detail().and_then(
+            crate::routes::resources::resource_route::detail_view::allow_declined_mutation,
+        ) else {
+            return;
+        };
+        self.library.update(cx, |library, cx| {
+            library.submit_target_choice(mutation, window, cx);
+        });
+        self.version_history.update(cx, |history, cx| {
+            history.set_not_allowed(Vec::new());
+            history.retry_diff(cx);
         });
     }
 

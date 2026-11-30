@@ -2,7 +2,7 @@
 
 use super::super::migrations::{
     FIRST_RELEASED_SCHEMA_VERSION, MigrationStep, UPGRADE_BACKUP_FILE, is_upgradable_schema_marker,
-    upgrade_schema,
+    upgrade_library, upgrade_schema,
 };
 use super::*;
 use std::path::PathBuf;
@@ -359,16 +359,94 @@ fn every_release_fixture_opens_with_its_contents_and_the_current_schema() -> Tes
     Ok(())
 }
 
-/// A version 31 Library gains the eval effort columns, loses `usage_session_models`, and ends
-/// with a new Library's schema.
+/// The version 31 schema as it was frozen; see the file's header.
+const VERSION_31_SCHEMA: &str = include_str!("../../../tests/fixtures/schemas/v31.sql");
+
+/// Creates a version 31 Library at `root` from the frozen schema, with a new Library's identity.
+fn version_31_library(root: &Path) -> Result<Connection, Box<dyn std::error::Error>> {
+    let identity = tempdir()?;
+    drop(current_library(identity.path())?);
+    let old = Connection::open(root.join(DATABASE_FILE))?;
+    old.execute_batch(VERSION_31_SCHEMA)?;
+    old.execute(
+        "ATTACH DATABASE ?1 AS identity",
+        params![identity.path().join(DATABASE_FILE).to_string_lossy()],
+    )?;
+    old.execute_batch(
+        "INSERT INTO workspace_meta SELECT * FROM identity.workspace_meta;
+         UPDATE workspace_meta SET value = '31' WHERE key = 'schema_version';
+         DETACH DATABASE identity;",
+    )?;
+    Ok(old)
+}
+
+/// The Library on a Mac that ran a version 31 build opens with this build and ends with a new
+/// Library's schema.
 #[test]
-fn version_31_library_gains_eval_efforts_and_drops_session_models() -> TestResult {
+fn a_version_31_library_opens_with_the_current_schema() -> TestResult {
+    let (reference_root, root) = (tempdir()?, tempdir()?);
+    let reference = schema_shape(&current_library(reference_root.path())?)?;
+    drop(version_31_library(root.path())?);
+
+    let mut store = LibraryStore::open(root.path())?;
+    store.validate_current_schema()?;
+    assert_eq!(schema_shape(&store.connection)?, reference);
+    assert_eq!(
+        stored_version(&store.connection)?,
+        DATABASE_SCHEMA_VERSION.to_string()
+    );
+    Ok(())
+}
+
+/// Upgrading a version 31 Library keeps the rows of the tables it rebuilds, and the rebuilt
+/// tables take the values this build writes, which `schema_shape` can't show because it skips
+/// CHECK constraints.
+#[test]
+fn a_version_31_upgrade_keeps_rows_and_takes_new_values() -> TestResult {
+    let root = tempdir()?;
+    let mut old = version_31_library(root.path())?;
+    old.execute_batch(
+        "INSERT INTO resources (id, name, description, kind, tags_json, file_count, source_count)
+             VALUES ('skill-1', 'review', 'Reviews code', 'skill', '[]', 0, 0);
+         INSERT INTO upstream_sources
+             (source_id, kind, kind_json, pin_commit, pin_upstream_digest, added_at_ms)
+             VALUES ('source-1', 'git', '{}', '0123456789abcdef0123456789abcdef01234567',
+                     'sha256:pin', 0);
+         INSERT INTO upstream_members (resource_id, source_id, upstream_path, baseline_digest)
+             VALUES ('skill-1', 'source-1', 'skills/review', 'sha256:baseline');
+         INSERT INTO upstream_member_updates (resource_id, paused, held_digest)
+             VALUES ('skill-1', 'regressed', 'sha256:held');",
+    )?;
+
+    upgrade_library(&mut old, &root.path().join(UPGRADE_BACKUP_FILE))?;
+
+    let kept: (String, String) = old.query_row(
+        "SELECT paused, held_digest FROM upstream_member_updates WHERE resource_id = 'skill-1'",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    assert_eq!(kept, ("regressed".to_owned(), "sha256:held".to_owned()));
+    old.execute_batch(
+        "UPDATE upstream_member_updates SET paused = 'unfinished' WHERE resource_id = 'skill-1';
+         INSERT INTO eval_runs (run_id, resource_id, started_at_ms, finished_at_ms, trigger, status)
+             VALUES ('run-1', 'skill-1', 0, 0, 'manual', 'running');
+         INSERT INTO resource_off (resource_id) VALUES ('skill-1');",
+    )?;
+    Ok(())
+}
+
+/// Development builds between the freeze's source (6991dd64) and version 32 also marked their
+/// Libraries 31, with `usage_session_models` and most of version 32's eval columns. They upgrade
+/// too.
+#[test]
+fn a_version_31_library_from_a_development_build_upgrades() -> TestResult {
     let (reference_root, root) = (tempdir()?, tempdir()?);
     let reference = schema_shape(&current_library(reference_root.path())?)?;
     let old = current_library(root.path())?;
     old.execute_batch(
         "ALTER TABLE eval_arm_runs DROP COLUMN asked_effort;
          ALTER TABLE eval_trials DROP COLUMN effort;
+         DROP TABLE resource_off;
          CREATE TABLE usage_session_models (
              session_key TEXT NOT NULL CHECK (length(CAST(session_key AS BLOB)) = 64),
              model TEXT NOT NULL CHECK (length(CAST(model AS BLOB)) BETWEEN 1 AND 256),

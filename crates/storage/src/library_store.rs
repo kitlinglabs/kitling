@@ -50,9 +50,12 @@ mod publications;
 mod read_model;
 mod resource_authority;
 mod resource_index;
+mod resource_off;
 pub mod retention;
 mod revisions;
 mod schema;
+pub use schema::DATABASE_SCHEMA_VERSION;
+mod tags;
 mod targets;
 pub(crate) mod timestamps;
 pub mod upstream_sources;
@@ -138,8 +141,9 @@ struct PreparedRevisionChange {
 pub(crate) struct RevisionOrigins {
     every: Option<RevisionOrigin>,
     /// Resources adopted from a native source. Their origin path is made portable only when
-    /// the revision is prepared, where the Harness home and Project roots are known.
-    adopted: HashMap<String, NativeSourceRef>,
+    /// the revision is prepared, where the Harness home and Project roots are known. `true`
+    /// when the source is Kitling's own copy edited in its harness (`EditedInHarness`).
+    adopted: HashMap<String, (NativeSourceRef, bool)>,
     /// Resources whose revision has its own origin, such as members of one upstream resolve.
     each: HashMap<String, RevisionOrigin>,
 }
@@ -165,7 +169,19 @@ impl RevisionOrigins {
         resource_id: impl Into<String>,
         source: &NativeSourceRef,
     ) {
-        self.adopted.insert(resource_id.into(), source.clone());
+        self.adopted
+            .insert(resource_id.into(), (source.clone(), false));
+    }
+
+    /// Records that one Resource's revision is Kitling's copy at `source`, edited in its
+    /// harness: "Edited in <harness>", with the copy's path in its portable form.
+    pub(crate) fn insert_edited_in_harness(
+        &mut self,
+        resource_id: impl Into<String>,
+        source: &NativeSourceRef,
+    ) {
+        self.adopted
+            .insert(resource_id.into(), (source.clone(), true));
     }
 
     fn for_resource(&self, resource_id: &str, paths: &PortablePaths) -> Option<RevisionOrigin> {
@@ -174,13 +190,19 @@ impl RevisionOrigins {
         }
         self.adopted.get(resource_id).map_or_else(
             || self.every.clone(),
-            |source| {
-                Some(RevisionOrigin::AdoptedFromSource {
-                    path: paths.source_path(
-                        &source.real_path,
-                        source.scope,
-                        source.project_id.as_deref(),
-                    ),
+            |(source, edited)| {
+                let path = paths.source_path(
+                    &source.real_path,
+                    source.scope,
+                    source.project_id.as_deref(),
+                );
+                Some(if *edited {
+                    RevisionOrigin::EditedInHarness {
+                        harness: source.harness,
+                        path,
+                    }
+                } else {
+                    RevisionOrigin::AdoptedFromSource { path }
                 })
             },
         )
@@ -532,6 +554,10 @@ pub struct LibraryReadModel {
     pub recovery_operations: Vec<RecoveryOperationSummary>,
     /// Bounded durable operations that started and have not finished, newest first.
     pub running_operations: Vec<engine::read_models::RunningOperationSummary>,
+    /// The tags listed Resources carry, by name ([`LibraryStore::tag_summaries`]).
+    pub tags: Vec<engine::read_models::TagSummary>,
+    /// How many listed Resources carry no tag.
+    pub untagged_count: usize,
 }
 
 /// `SQLite` metadata/index state for one local library.

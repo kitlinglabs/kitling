@@ -22,6 +22,9 @@ pub(crate) struct LibraryNavigationState {
     pub(crate) harness: Option<HarnessId>,
     pub(crate) harness_operator: engine::queries::ResourceFilterOperator,
     pub(crate) needs_attention: bool,
+    pub(crate) only_off: bool,
+    pub(crate) tag: Option<engine::queries::ResourceTagFilter>,
+    pub(crate) tag_page: bool,
     pub(crate) activity: ActivityWindow,
     pub(crate) sort: ResourceSort,
     pub(crate) workspace: WorkspaceSelection,
@@ -36,6 +39,9 @@ impl LibraryNavigationState {
             harness: None,
             harness_operator: engine::queries::ResourceFilterOperator::Is,
             needs_attention: false,
+            only_off: false,
+            tag: None,
+            tag_page: false,
             activity: ActivityWindow::Days30,
             sort: DEFAULT_RESOURCE_SORT,
             workspace: WorkspaceSelection::GlobalVault,
@@ -52,6 +58,9 @@ impl LibraryRoute {
             harness: self.model.harness_filter,
             harness_operator: self.model.harness_operator,
             needs_attention: self.model.needs_attention,
+            only_off: self.model.only_off,
+            tag: self.model.tag_filter.clone(),
+            tag_page: self.model.tag_page,
             activity: self.model.activity_window,
             sort: self.model.resource_sort,
             workspace: self.model.workspace_selection.clone(),
@@ -69,6 +78,9 @@ impl LibraryRoute {
         self.model.harness_filter = state.harness;
         self.model.harness_operator = state.harness_operator;
         self.model.needs_attention = state.needs_attention;
+        self.model.only_off = state.only_off;
+        self.model.tag_filter.clone_from(&state.tag);
+        self.model.tag_page = state.tag_page;
         self.model.activity_window = state.activity;
         self.model.resource_sort = state.sort;
         self.model.workspace_selection.clone_from(&state.workspace);

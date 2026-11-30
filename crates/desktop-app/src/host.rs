@@ -39,6 +39,12 @@ pub struct Host {
     pub agent_setup: Arc<dyn AgentSetup>,
     /// Where preferences and the login item are kept.
     pub preferences: Arc<dyn PreferenceStore>,
+    /// The folder of the person's own harness specs (`harnesses/` in Kitling's support folder),
+    /// which Settings › Harnesses › Add a harness writes; `None`: nowhere to save one.
+    pub harness_specs: Option<std::path::PathBuf>,
+    /// The logs, the Downloads folder Save logs writes to, and this Mac's version (Report a
+    /// problem, Save logs).
+    pub help: Arc<dyn crate::help::HelpFiles>,
 }
 
 impl Global for Host {}
@@ -62,6 +68,8 @@ impl Host {
             releases: Arc::new(|| Box::new(SandboxedSource)),
             agent_setup: Arc::new(InertAgentSetup),
             preferences: Arc::new(InertPreferences),
+            harness_specs: None,
+            help: Arc::new(crate::help::InertHelpFiles),
         }
     }
 

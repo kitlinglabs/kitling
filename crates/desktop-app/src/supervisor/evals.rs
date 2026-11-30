@@ -154,6 +154,32 @@ impl LibraryRequestHandle {
             .and_then(|runtime| runtime.scheduler().eval_lane().admit(run_id, label).ok())
     }
 
+    /// What `revision_id` of `resource_id` changed from the version before it (Version
+    /// history's open version).
+    pub fn read_revision_changes(
+        &self,
+        resource_id: ResourceId,
+        revision_id: RevisionId,
+        cx: &App,
+    ) -> Task<Result<engine::revision_changes::RevisionChanges, SupervisorRequestError>> {
+        let Some(reads) = self.handle.direct_reads(&self.library, cx) else {
+            return SupervisorRequestError::not_open();
+        };
+        cx.background_spawn(async move {
+            match execute_direct(&reads, |generation| LibraryCommand::ReadRevisionChanges {
+                generation,
+                resource_id,
+                revision_id,
+            })
+            .await
+            .map_err(SupervisorRequestError::Command)?
+            {
+                CommandResult::RevisionChanges { changes } => Ok(*changes),
+                _ => Err(SupervisorRequestError::Mismatched("a version's changes")),
+            }
+        })
+    }
+
     /// The newest recorded runs of `resource_id`, newest first.
     pub fn read_eval_runs(
         &self,

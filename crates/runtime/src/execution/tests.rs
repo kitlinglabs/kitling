@@ -351,6 +351,105 @@ fn completed_create_skips_disabled_harness() -> Result<(), Box<dyn std::error::E
     Ok(())
 }
 
+/// Turn off removes only the copies still exactly as Kitling wrote them, leaves a copy changed
+/// in the harness, and no automatic delivery writes it back; Turn on redelivers. An
+/// Instruction can't be turned off.
+#[test]
+fn turning_off_removes_kitlings_copies_and_turning_on_puts_them_back()
+-> Result<(), Box<dyn std::error::Error>> {
+    use engine::mutations::{CopyLeft, CopyLeftReason, LibraryMutation, MutationOutcome};
+    let root = tempfile::tempdir()?;
+    let home = root.path().join("home");
+    let library = root.path().join("library");
+    std::fs::create_dir_all(&library)?;
+    std::fs::create_dir_all(home.join(".claude"))?;
+    std::fs::create_dir_all(home.join(".codex"))?;
+    let harness = CreateHarness::new(&home, &library, &linked_configuration());
+    let MutationOutcome::Resource { resource_id } = mutate(
+        &harness,
+        LibraryMutation::CreateResource {
+            input: skill_input(domain::resource::InvocationPolicy::default()),
+            project_id: None,
+            idempotency_key: None,
+        },
+    )?
+    else {
+        return Err("the create named no Resource".into());
+    };
+    let claude = home.join(".claude/skills/kitling/skills/instant-skill/SKILL.md");
+    let codex = home.join(".agents/skills/instant-skill/SKILL.md");
+    assert!(claude.is_file() && codex.is_file(), "delivered to both");
+    std::fs::write(&codex, "# Instant Skill\nEdited in Codex.\n")?;
+
+    let outcome = mutate(
+        &harness,
+        LibraryMutation::TurnOff {
+            resource_id: resource_id.clone(),
+        },
+    )?;
+    assert_eq!(
+        outcome,
+        MutationOutcome::TurnedOff {
+            resource_id: resource_id.clone(),
+            removed: 1,
+            left: vec![CopyLeft {
+                harness: domain::harness::HarnessId::Codex,
+                reason: CopyLeftReason::Changed,
+            }],
+        }
+    );
+    assert!(!claude.exists(), "Kitling's own copy left");
+    assert_eq!(
+        std::fs::read_to_string(&codex)?,
+        "# Instant Skill\nEdited in Codex.\n",
+        "the changed copy stays as it is"
+    );
+    // A pass over every active harness, as a harness turned on later starts, writes nothing.
+    continue_reconciliation(
+        harness.scheduler(),
+        HarnessReconciliationRequest::all_active(),
+    );
+    harness.runtime.run_until_idle();
+    assert!(!claude.exists(), "nothing delivers an Off Resource");
+
+    mutate(&harness, LibraryMutation::TurnOn { resource_id })?;
+    assert!(claude.is_file(), "Turn on delivers it again");
+
+    let MutationOutcome::Resource {
+        resource_id: instruction,
+    } = mutate(
+        &harness,
+        LibraryMutation::CreateResource {
+            input: domain::inputs::CreateResourceInput {
+                name: "Shared Instruction".into(),
+                description: String::new(),
+                kind: domain::resource::ResourceKind::Instruction,
+                content: "# Shared instruction\n".into(),
+                tags: Vec::new(),
+                invocation_policy: domain::resource::InvocationPolicy::default(),
+            },
+            project_id: None,
+            idempotency_key: None,
+        },
+    )?
+    else {
+        return Err("the create named no Resource".into());
+    };
+    let refused = mutate(
+        &harness,
+        LibraryMutation::TurnOff {
+            resource_id: instruction,
+        },
+    );
+    assert!(
+        refused.as_ref().is_err_and(|error| error
+            .to_string()
+            .contains("Instructions can't be turned off")),
+        "{refused:?}"
+    );
+    Ok(())
+}
+
 #[test]
 fn completed_skill_create_gives_claude_its_own_copy_in_the_plugin()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -2162,11 +2261,11 @@ fn an_adopted_claude_skill_plans_cleanly_after_codex_receives_the_shared_copy()
     Ok(())
 }
 
-/// An edit made outside Kitling to a copy Kitling delivered must be noticed when sources are
-/// observed: the receipt reads `Modified` (shown as "Changed in AI harness") and the edit is
-/// kept. Discovery hid managed locations, so such an edit was never surfaced.
+/// An edit made outside Kitling to a copy Kitling delivered is noticed when sources are
+/// observed and, once it settles (the runtime's tests wait no quiet period), becomes the
+/// Resource's new version "Edited in Codex": the copy keeps the edit and reads in sync.
 #[test]
-fn an_outside_edit_to_a_delivered_copy_marks_its_receipt_modified()
+fn an_outside_edit_to_a_delivered_copy_becomes_a_version_edited_in_its_harness()
 -> Result<(), Box<dyn std::error::Error>> {
     let root = tempfile::tempdir()?;
     let home = root.path().join("home");
@@ -2225,6 +2324,17 @@ fn an_outside_edit_to_a_delivered_copy_marks_its_receipt_modified()
         edited,
         "the outside edit is kept, never overwritten"
     );
+    assert!(
+        matches!(
+            detail.head_origin,
+            Some(domain::revision::RevisionOrigin::EditedInHarness {
+                harness: domain::harness::HarnessId::Codex,
+                ..
+            })
+        ),
+        "the edit is the new version: {:?}",
+        detail.head_origin
+    );
     let statuses = detail
         .installation_receipts
         .iter()
@@ -2233,9 +2343,9 @@ fn an_outside_edit_to_a_delivered_copy_marks_its_receipt_modified()
     assert!(
         statuses.iter().any(
             |(harness, status)| *harness == domain::harness::HarnessId::Codex
-                && *status == domain::installation::InstallationStatus::Modified
+                && *status == domain::installation::InstallationStatus::InSync
         ),
-        "the edited Codex copy reads Modified: {statuses:?}"
+        "the edited Codex copy reads in sync: {statuses:?}"
     );
     Ok(())
 }

@@ -726,6 +726,43 @@ impl<'de> Deserialize<'de> for TagSet {
     }
 }
 
+/// A tag as typed, in the form Kitling keeps tags: lowercase words joined by hyphens.
+///
+/// "Code Review" becomes "code-review". Anything but a letter or digit separates words. A
+/// separator typed last stays as one hyphen, so the next word can follow it; [`tag_name`]
+/// drops it.
+#[must_use]
+pub fn typed_tag(value: &str) -> String {
+    let mut tag = String::with_capacity(value.len());
+    let mut separated = false;
+    for character in value.chars() {
+        if character.is_alphanumeric() {
+            if separated && !tag.is_empty() {
+                tag.push('-');
+            }
+            separated = false;
+            tag.extend(character.to_lowercase());
+        } else {
+            separated = true;
+        }
+    }
+    if separated && !tag.is_empty() {
+        tag.push('-');
+    }
+    tag
+}
+
+/// The tag `value` names once typed ([`typed_tag`] without a trailing hyphen); `None` when it
+/// holds no letter or digit.
+#[must_use]
+pub fn tag_name(value: &str) -> Option<String> {
+    let mut tag = typed_tag(value);
+    if tag.ends_with('-') {
+        tag.pop();
+    }
+    (!tag.is_empty()).then_some(tag)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -917,5 +954,19 @@ mod tests {
         assert!(DeviceId::try_new("unsafe/device").is_err());
         assert!(DeviceId::try_new("x".repeat(129)).is_err());
         Ok(())
+    }
+
+    #[test]
+    fn a_typed_tag_becomes_lowercase_words_and_hyphens() {
+        for (typed, as_typed, name) in [
+            ("Code Review", "code-review", Some("code-review")),
+            ("  code__review!! ", "code-review-", Some("code-review")),
+            ("review ", "review-", Some("review")),
+            ("-Écrit 2", "écrit-2", Some("écrit-2")),
+            (" - ", "", None),
+        ] {
+            assert_eq!(typed_tag(typed), as_typed, "{typed:?}");
+            assert_eq!(tag_name(typed).as_deref(), name, "{typed:?}");
+        }
     }
 }

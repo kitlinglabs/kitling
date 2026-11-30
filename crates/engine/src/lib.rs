@@ -57,7 +57,8 @@ pub mod responder;
 #[cfg(test)]
 mod test_support;
 
-// Library context: Prompts, Contexts, and the content page requests they share (`library/`).
+// Library context: Prompts, Contexts, the content page requests they share, and what a
+// version changed (`library/`).
 #[path = "library/content.rs"]
 pub mod content;
 #[path = "library/context_import.rs"]
@@ -66,6 +67,8 @@ pub mod context_import;
 pub mod contexts;
 #[path = "library/prompts.rs"]
 pub mod prompts;
+#[path = "library/revision_changes.rs"]
+pub mod revision_changes;
 
 // Harnesses and delivery context: the Harness catalog, install previews and Target work,
 // plugin provisioning and naming, Project trust, and one-click installs (`delivery/`).

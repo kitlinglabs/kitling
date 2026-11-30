@@ -619,6 +619,7 @@ impl LibrarySessionController {
             &library,
             git,
             source.clone(),
+            None,
             project_id,
             FetchControls::new(authority),
             cx,

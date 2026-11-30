@@ -152,7 +152,10 @@ fn row_labels_carry_the_badge_and_one_line_description() {
         harness_installation_status: None,
         insights: ResourceInsightSummary::empty(ActivityWindow::Days30),
         head: None,
+        off: false,
         origin_summary: None,
+        edited_in: None,
+        waiting_edit: None,
     };
     let request = ResourcePageRequest::new(0, 10, "", None);
     let mut page = ResourcePage::empty(LibraryId::from_u128(1), Generation::default(), &request);
@@ -163,7 +166,7 @@ fn row_labels_carry_the_badge_and_one_line_description() {
         row("everywhere", vec![HarnessId::ClaudeCode, HarnessId::Codex]),
     ];
 
-    let labels = super::resource_row_labels(&page, None);
+    let labels = super::resource_row_labels(&page, None, 0);
     let [gone, present, everywhere] = &*labels else {
         panic!("one label set per entry");
     };
@@ -181,6 +184,145 @@ fn row_labels_carry_the_badge_and_one_line_description() {
         everywhere.accessible_label,
         "everywhere, Skill in the Library"
     );
+}
+
+/// An Off row says so in words: "Off" leads its description, and its accessible name ends in
+/// it, so neither sight nor a screen reader depends on the dimmed icon.
+#[test]
+fn an_off_row_leads_its_description_with_off() {
+    use engine::{
+        ids::{Generation, LibraryId},
+        queries::ResourcePageRequest,
+        read_models::{ResourceListEntry, ResourcePage},
+    };
+    let row = ResourceListEntry {
+        id: desktop_app::test_id("docs"),
+        name: "Docs Writer".to_owned(),
+        description: "Drafts documentation.".to_owned(),
+        kind: domain::resource::ResourceKind::Agent,
+        file_count: 1,
+        source_count: 1,
+        tags: Vec::new(),
+        available_harnesses: Vec::new(),
+        plugin_harnesses: Vec::new(),
+        harness_source_status: None,
+        harness_installation_status: None,
+        insights: ResourceInsightSummary::empty(ActivityWindow::Days30),
+        head: None,
+        off: true,
+        origin_summary: None,
+        edited_in: None,
+        waiting_edit: None,
+    };
+    let request = ResourcePageRequest::new(0, 10, "", None);
+    let mut page = ResourcePage::empty(LibraryId::from_u128(1), Generation::default(), &request);
+    page.entries = vec![row];
+
+    let labels = super::resource_row_labels(&page, None, 0);
+    let [off] = &*labels else {
+        panic!("one label set per entry");
+    };
+    assert!(off.off);
+    assert!(
+        !off.installed_nowhere,
+        "an Off row is in no harness on purpose, so it isn't flagged"
+    );
+    assert_eq!(off.description, "Off · Drafts documentation.");
+    assert_eq!(off.full_description, "Off · Drafts documentation.");
+    assert_eq!(
+        off.accessible_label,
+        "Docs Writer, Agent in the Library, Off"
+    );
+}
+
+/// An edit taken in from a harness reads as a plain fact before the description; one that
+/// waits for the user says "Needs you" and is flagged to be drawn in the warning colour. Both
+/// are in the accessible name in words.
+#[test]
+fn an_edited_row_says_where_it_was_edited_and_a_waiting_one_needs_you() {
+    use engine::{
+        ids::{Generation, LibraryId},
+        queries::ResourcePageRequest,
+        read_models::{EditedIn, ResourceListEntry, ResourcePage},
+    };
+    const NOW: i64 = 1_000_000_000;
+    let row = |id: &str, edited_in, waiting_edit| ResourceListEntry {
+        id: desktop_app::test_id(id.to_owned()),
+        name: id.to_owned(),
+        description: "Reviews code.".to_owned(),
+        kind: domain::resource::ResourceKind::Skill,
+        file_count: 1,
+        source_count: 1,
+        tags: Vec::new(),
+        available_harnesses: vec![HarnessId::ClaudeCode],
+        plugin_harnesses: Vec::new(),
+        harness_source_status: None,
+        harness_installation_status: None,
+        insights: ResourceInsightSummary::empty(ActivityWindow::Days30),
+        head: None,
+        off: false,
+        origin_summary: None,
+        edited_in,
+        waiting_edit,
+    };
+    let request = ResourcePageRequest::new(0, 10, "", None);
+    let mut page = ResourcePage::empty(LibraryId::from_u128(1), Generation::default(), &request);
+    page.entries = vec![
+        row(
+            "edited",
+            Some(EditedIn {
+                harness: HarnessId::ClaudeCode,
+                at_ms: NOW - 10_000,
+            }),
+            None,
+        ),
+        row(
+            "later",
+            Some(EditedIn {
+                harness: HarnessId::Codex,
+                at_ms: NOW - 3 * 60 * 60_000,
+            }),
+            None,
+        ),
+        row("waiting", None, Some(HarnessId::Cursor)),
+        row("plain", None, None),
+    ];
+
+    let labels = super::resource_row_labels(&page, None, NOW);
+    let [edited, later, waiting, plain] = &*labels else {
+        panic!("one label set per entry");
+    };
+    let Some(edited_lead) = edited.edit_lead.as_ref() else {
+        panic!("an edited row has a lead");
+    };
+    assert_eq!(edited_lead.text, "Edited in Claude Code · just now");
+    assert!(
+        !edited_lead.needs_you,
+        "no warning colour for an edit taken in"
+    );
+    assert_eq!(edited.description, "Reviews code.");
+    assert_eq!(
+        edited.full_description,
+        "Edited in Claude Code · just now · Reviews code."
+    );
+    assert_eq!(
+        edited.accessible_label,
+        "edited, Skill in the Library, Edited in Claude Code, just now"
+    );
+    assert_eq!(
+        later.edit_lead.as_ref().map(|lead| lead.text.as_ref()),
+        Some("Edited in Codex · 3 hours ago")
+    );
+    let Some(waiting_lead) = waiting.edit_lead.as_ref() else {
+        panic!("a waiting row has a lead");
+    };
+    assert_eq!(waiting_lead.text, "Needs you · Cursor's copy was changed");
+    assert!(waiting_lead.needs_you);
+    assert_eq!(
+        waiting.accessible_label,
+        "waiting, Skill in the Library, Needs you, Cursor's copy was changed"
+    );
+    assert_eq!(plain.edit_lead, None);
 }
 
 #[test]
@@ -204,7 +346,10 @@ fn rows_sharing_a_name_say_where_each_came_from() {
         harness_installation_status: None,
         insights: ResourceInsightSummary::empty(ActivityWindow::Days30),
         head: None,
+        off: false,
         origin_summary: origin.map(str::to_owned),
+        edited_in: None,
+        waiting_edit: None,
     };
     let request = ResourcePageRequest::new(0, 10, "", None);
     let mut page = ResourcePage::empty(LibraryId::from_u128(1), Generation::default(), &request);
@@ -214,7 +359,7 @@ fn rows_sharing_a_name_say_where_each_came_from() {
         row("c", "unique", Some("/work/one/skills")),
     ];
 
-    let labels = super::resource_row_labels(&page, None);
+    let labels = super::resource_row_labels(&page, None, 0);
     let [first, second, unique] = &*labels else {
         panic!("one label set per entry");
     };
@@ -251,7 +396,10 @@ fn rows_whose_every_copy_is_gone_are_installed_nowhere_in_the_library_lens() {
         harness_installation_status: None,
         insights: ResourceInsightSummary::empty(ActivityWindow::Days30),
         head: None,
+        off: false,
         origin_summary: None,
+        edited_in: None,
+        waiting_edit: None,
     };
     let library = ResourceScope::User;
     assert!(super::resource_row_not_installed_anywhere(
@@ -293,7 +441,10 @@ fn a_plugin_only_resource_is_not_installed_nowhere() {
         harness_installation_status: None,
         insights: ResourceInsightSummary::empty(ActivityWindow::Days30),
         head: None,
+        off: false,
         origin_summary: None,
+        edited_in: None,
+        waiting_edit: None,
     };
     assert!(!super::resource_row_not_installed_anywhere(
         &row,
@@ -312,27 +463,60 @@ fn the_selection_bar_counts_and_names_the_kind() {
         SelectionBarLabels {
             summary: "Select resources".to_owned(),
             select_all: Some("Select all 11".to_owned()),
+            turn_off: None,
             delete: "Delete".to_owned(),
         }
     );
     assert_eq!(
-        selection_bar_labels(3, &[Skill, Skill, Skill], 11, false),
+        selection_bar_labels(3, &[(Skill, false); 3], 11, false),
         SelectionBarLabels {
             summary: "3 selected".to_owned(),
             select_all: Some("Select all 11".to_owned()),
+            turn_off: Some("Turn off".to_owned()),
             delete: "Delete 3 skills".to_owned(),
         }
     );
     assert_eq!(
-        selection_bar_labels(1, &[Skill], 1, true),
+        selection_bar_labels(1, &[(Skill, false)], 1, true),
         SelectionBarLabels {
             summary: "1 selected".to_owned(),
             select_all: None,
+            turn_off: Some("Turn off".to_owned()),
             delete: "Delete 1 skill".to_owned(),
         }
     );
     assert_eq!(
-        selection_bar_labels(2, &[Skill, Agent], 2, true).delete,
+        selection_bar_labels(2, &[(Skill, false), (Agent, false)], 2, true).delete,
         "Delete 2 resources"
+    );
+}
+
+/// Turn off acts on the selected Skills, Agents and Commands only: it counts them when an
+/// Instruction is among the selection, goes when only Instructions are, and reads Turn on
+/// once every one it acts on is off.
+#[test]
+fn the_selection_bar_turns_off_all_but_instructions() {
+    use super::selection_bar_labels;
+    use domain::resource::ResourceKind::{Agent, Instruction, Skill};
+    let turn_off = |members: &[(domain::resource::ResourceKind, bool)]| {
+        selection_bar_labels(members.len(), members, 11, false).turn_off
+    };
+    assert_eq!(
+        turn_off(&[(Skill, false), (Agent, false), (Instruction, false)]).as_deref(),
+        Some("Turn off 2")
+    );
+    assert_eq!(turn_off(&[(Instruction, false)]), None);
+    assert_eq!(
+        turn_off(&[(Skill, true), (Agent, true)]).as_deref(),
+        Some("Turn on")
+    );
+    assert_eq!(
+        turn_off(&[(Skill, true), (Instruction, false)]).as_deref(),
+        Some("Turn on 1")
+    );
+    assert_eq!(
+        turn_off(&[(Skill, true), (Agent, false)]).as_deref(),
+        Some("Turn off"),
+        "one still on: Turn off"
     );
 }

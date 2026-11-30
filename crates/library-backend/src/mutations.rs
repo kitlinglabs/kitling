@@ -1,6 +1,7 @@
 //! Mutation ledger encoding and execution for the `SQLite` backend.
 
-use engine::mutations::LibraryMutation;
+use domain::identifiers::ResourceId;
+use engine::mutations::{LibraryMutation, TagChange};
 use std::path::Path;
 use storage::library_store::agent_lookup::CreateIdempotencyRecord;
 use storage::{
@@ -38,6 +39,8 @@ pub(crate) const fn mutation_name(mutation: &LibraryMutation) -> &'static str {
         LibraryMutation::ClearActivityHistory { .. } => "clear_activity_history",
         LibraryMutation::KeepResource { .. } => "keep_resource",
         LibraryMutation::UnkeepResource { .. } => "unkeep_resource",
+        LibraryMutation::TurnOff { .. } => "turn_off",
+        LibraryMutation::TurnOn { .. } => "turn_on",
         LibraryMutation::ImportFolder { .. } => "import_folder",
         LibraryMutation::ReplaceWithFolder { .. } => "replace_with_folder",
         LibraryMutation::ApproveFiles { .. } => "approve_files",
@@ -55,6 +58,7 @@ pub(crate) const fn mutation_name(mutation: &LibraryMutation) -> &'static str {
         LibraryMutation::UseSourceVersion { .. } => "use_source_version",
         LibraryMutation::RemoveUpstreamSource { .. } => "remove_upstream_source",
         LibraryMutation::AllowRequestedPermissions { .. } => "allow_requested_permissions",
+        LibraryMutation::ChangeTags { .. } => "change_tags",
     }
 }
 
@@ -198,6 +202,14 @@ pub(crate) fn mutation_ledger_details(
                 "mutation": operation_kinds::UNKEEP_RESOURCE,
                 "resourceId": resource_id.as_str(),
             }),
+        ),
+        LibraryMutation::TurnOff { resource_id } => (
+            operation_kinds::TURN_OFF,
+            serde_json::json!({"mutation": "turn-off", "resourceId": resource_id.as_str()}),
+        ),
+        LibraryMutation::TurnOn { resource_id } => (
+            operation_kinds::TURN_ON,
+            serde_json::json!({"mutation": "turn-on", "resourceId": resource_id.as_str()}),
         ),
         LibraryMutation::ImportFolder { reviewed, .. } => (
             operation_kinds::IMPORT_FOLDER,
@@ -369,6 +381,30 @@ pub(crate) fn mutation_ledger_details(
                 "mutation": operation_kinds::ALLOW_REQUESTED_PERMISSIONS,
                 "requestId": request_id,
             }),
+        ),
+        LibraryMutation::ChangeTags { change } => (
+            operation_kinds::TAG_RESOURCES,
+            match change {
+                TagChange::Add { tag, resource_ids } => serde_json::json!({
+                    "mutation": operation_kinds::TAG_RESOURCES,
+                    "tag": tag,
+                    "resourceIds": resource_ids.iter().map(ResourceId::as_str).collect::<Vec<_>>(),
+                }),
+                TagChange::Remove { tag, resource_ids } => serde_json::json!({
+                    "mutation": operation_kinds::UNTAG_RESOURCES,
+                    "tag": tag,
+                    "resourceIds": resource_ids.iter().map(ResourceId::as_str).collect::<Vec<_>>(),
+                }),
+                TagChange::Rename { tag, to } => serde_json::json!({
+                    "mutation": operation_kinds::RENAME_TAG,
+                    "tag": tag,
+                    "to": to,
+                }),
+                TagChange::Delete { tag } => serde_json::json!({
+                    "mutation": operation_kinds::REMOVE_TAG,
+                    "tag": tag,
+                }),
+            },
         ),
     };
     serde_json::to_string(&value)
@@ -645,6 +681,22 @@ impl SqliteLibraryBackend {
                     resource_id: resource_id.clone(),
                 }
             }
+            // The copies leave after this commits (`SqliteLibraryBackend::remove_copies_of_off`),
+            // each as its own availability removal.
+            LibraryMutation::TurnOff { resource_id } => {
+                self.with_index_store(|store| store.turn_off(resource_id))?;
+                MutationOutcome::TurnedOff {
+                    resource_id: resource_id.clone(),
+                    removed: 0,
+                    left: Vec::new(),
+                }
+            }
+            LibraryMutation::TurnOn { resource_id } => {
+                self.with_index_store(|store| store.turn_on(resource_id))?;
+                MutationOutcome::TurnedOn {
+                    resource_id: resource_id.clone(),
+                }
+            }
             LibraryMutation::ImportFolder {
                 path,
                 project_id,
@@ -733,6 +785,13 @@ impl SqliteLibraryBackend {
             LibraryMutation::AllowRequestedPermissions { request_id } => {
                 self.allow_requested_permissions(request_id)?
             }
+            // Tags are content: each Resource the change alters gets a new version, all in one
+            // authority commit, recorded as who asked for it.
+            LibraryMutation::ChangeTags { change } => MutationOutcome::Retagged {
+                resource_ids: ResourceAuthoring::default()
+                    .change_tags(&self.data_root, change, revision_origin(operation.actor()))?
+                    .into_boxed_slice(),
+            },
         };
         Ok(outcome)
     }

@@ -3,32 +3,34 @@
 //! listed only when More actions → Show files asks for them. The follow banner above the facts
 //! lives here too.
 
-use super::{Banner, ResourceDetailEvent, ResourceDetailView, banner_action, emit_on_click};
+use super::{
+    Banner, ResourceDetailEvent, ResourceDetailView, VERSION_HISTORY_LABEL, banner_action,
+    emit_on_click,
+};
 use crate::features::harness_icons::icon as harness_icon;
+use crate::features::resource_components::power_icon;
 use crate::routes::library::harness_line::SET_UP_HARNESSES;
 use crate::routes::library::source_presenters::{SourceAction, SourceLine};
+use crate::routes::library::tag_presenters::{TAGS, open_tag_label};
 use crate::routes::resources::resource_inspector::ResourceInspectorView;
 use crate::routes::resources::resource_presenters::{
-    COPY_EDITED, COPY_REMOVED, DeliveryException, FollowBanner, InstallationFact, KEEP_THEIRS,
-    OPEN_OTHER_RESOURCE, PluginLine, PluginLineState, REMOVE_COPY, REMOVING_COPY, ResourceLocation,
-    TakenFileChoice, USE_KITLINGS_VERSION, USE_UPDATE, delivery_exception_copy, resource_locations,
+    COPY_EDITED, COPY_REMOVED, CopyAsk, CopyAskAction, DeliveryException, FollowBanner,
+    InstallationFact, KEEP_THEIRS, OPEN_OTHER_RESOURCE, PluginLine, PluginLineState, REMOVE_COPY,
+    REMOVING_COPY, ResourceLocation, SHOW_COPY_IN_FINDER, TURN_ON, TakenFileChoice,
+    USE_KITLINGS_VERSION, USE_UPDATE, delivery_exception_copy, resource_locations,
     resource_locations_label, unnamed_attention,
 };
-use desktop_ui::primitives::button::toolbar_button;
-use desktop_ui::primitives::button::{ButtonRole, button as app_button};
+use desktop_ui::primitives::button::{
+    ButtonRole, CONTROL_HEIGHT, button as app_button, icon_button,
+};
 use desktop_ui::primitives::status::{Tone, status_line};
 use gpui::{
-    AnyElement, App, Entity, Pixels, Role, SharedString, TextStyle, WeakEntity, Window, div,
-    prelude::*, px, rems,
+    AnyElement, App, Entity, Pixels, Role, SharedString, WeakEntity, Window, div, prelude::*, px,
 };
 use gpui_base::TestSupportExt as _;
 use gpui_component::{
-    ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, StyledExt as _,
-    button::{Button, ButtonVariants as _},
-    h_flex,
-    skeleton::Skeleton,
-    tooltip::Tooltip,
-    v_flex,
+    ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, StyledExt as _, h_flex,
+    skeleton::Skeleton, tooltip::Tooltip, v_flex,
 };
 use std::sync::Arc;
 
@@ -38,6 +40,8 @@ pub(super) struct FactsStrip {
     /// "3 versions · changed 2m ago": opens the version history. None until the count is read,
     /// when the row keeps its place with a placeholder.
     pub(super) versions: Option<String>,
+    /// The Resource's tags: a row of chips, each opening its tag's page. None, no row.
+    pub(super) tags: Arc<[String]>,
     /// The marketplaces the Skill was added to, one row each, under Versions.
     pub(super) publications: Vec<PublicationRow>,
     pub(super) facts: Arc<[InstallationFact]>,
@@ -45,6 +49,9 @@ pub(super) struct FactsStrip {
     pub(super) source_line: Option<SourceLine>,
     /// It was installed without the tool permissions it asks for.
     pub(super) declined_permissions: bool,
+    /// The Resource is off: its line leads, and the delivery lines below it go, since no
+    /// harness gets it.
+    pub(super) off_line: Option<OffLine>,
     /// Labels of the Targets deselected at install.
     pub(super) excluded_targets: Arc<[String]>,
     /// Targets an enabled harness plugin provides (S4b).
@@ -66,13 +73,16 @@ pub(super) struct FactsStrip {
 }
 
 impl RenderOnce for FactsStrip {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    #[allow(clippy::too_many_lines)]
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let Self {
             versions,
+            tags,
             publications,
             facts,
             source_line,
             declined_permissions,
+            off_line,
             excluded_targets,
             plugin_lines,
             taken_files,
@@ -86,6 +96,9 @@ impl RenderOnce for FactsStrip {
         let is_dark = cx.theme().mode.is_dark();
         let expanded = inspector.read(cx).locations_expanded();
         let locations = resource_locations(&facts);
+        // Off, no harness gets the Resource on purpose: its line says where a copy stays, and
+        // nothing about delivery waits for the user.
+        let on = off_line.is_none();
         // An edited copy is named on its taken copy line, and the exception line names its own
         // copies: the count is for the rest.
         let attention = unnamed_attention(&facts, &taken_copies.targets, exception.as_ref());
@@ -103,8 +116,11 @@ impl RenderOnce for FactsStrip {
             .gap_1p5()
             .text_xs()
             .text_color(cx.theme().muted_foreground)
+            .when_some(off_line, |this, line| {
+                this.child(off_line_row(line, view.clone(), cx))
+            })
             // Every enabled harness has every Resource, so the row speaks only of exceptions.
-            .when(installed_nowhere || attention > 0, |this| {
+            .when(on && (installed_nowhere || attention > 0), |this| {
                 // A Target the user deselected offers its own Send below; otherwise no harness
                 // is enabled, and enabling one is the way on.
                 let set_up =
@@ -118,58 +134,98 @@ impl RenderOnce for FactsStrip {
                     source_status_line(line, view.clone(), cx),
                 ))
             })
-            .child(versions_row(versions, &view, window, cx))
+            .child(versions_row(versions, &view, cx))
+            .when(!tags.is_empty(), |this| this.child(tags_row(&tags, &view)))
             .children(
                 publications
                     .into_iter()
                     .enumerate()
                     .map(|(index, row)| publication_row(index, row, &view, cx)),
             )
-            .when(declined_permissions, |this| {
-                this.child(declined_permissions_line(view.clone(), cx))
-            })
-            .children(
-                excluded_targets
-                    .iter()
-                    .enumerate()
-                    .map(|(index, label)| excluded_line(index, label, view.clone())),
-            )
-            .children(
-                taken_files
-                    .iter()
-                    .enumerate()
-                    .map(|(index, text)| taken_file_line(index, text.clone(), &view)),
-            )
-            .when_some(taken_copies.take_over_all, |this, label| {
-                this.child(h_flex().child(take_over_all_button(label, &view)))
-            })
-            .children(
-                taken_copies
-                    .lines
-                    .iter()
-                    .enumerate()
-                    .map(|(index, line)| taken_copy_line(index, line, &view)),
-            )
-            .children(
-                override_files
-                    .iter()
-                    .enumerate()
-                    .map(|(index, text)| override_file_line(index, text.clone())),
-            )
-            .children(
-                plugin_lines
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, line)| plugin_line(index, line, view.clone(), &inspector, cx)),
-            )
-            .when_some(exception, |this, exception| {
-                this.child(exception_line(&exception, view, cx))
+            .when(on, |this| {
+                this.when(declined_permissions, |this| {
+                    this.child(declined_permissions_line(view.clone(), cx))
+                })
+                .children(
+                    excluded_targets
+                        .iter()
+                        .enumerate()
+                        .map(|(index, label)| excluded_line(index, label, view.clone())),
+                )
+                .children(
+                    taken_files
+                        .iter()
+                        .enumerate()
+                        .map(|(index, text)| taken_file_line(index, text.clone(), &view)),
+                )
+                .when_some(taken_copies.take_over_all, |this, label| {
+                    this.child(h_flex().child(take_over_all_button(label, &view)))
+                })
+                .children(
+                    taken_copies
+                        .lines
+                        .iter()
+                        .enumerate()
+                        .map(|(index, line)| taken_copy_line(index, line, &view, cx)),
+                )
+                .children(
+                    override_files
+                        .iter()
+                        .enumerate()
+                        .map(|(index, text)| override_file_line(index, text.clone())),
+                )
+                .children(
+                    plugin_lines.into_iter().enumerate().map(|(index, line)| {
+                        plugin_line(index, line, view.clone(), &inspector, cx)
+                    }),
+                )
+                .when_some(exception, |this, exception| {
+                    this.child(exception_line(&exception, view, cx))
+                })
             })
             .when(expanded && !locations.is_empty(), |this| {
                 this.child(div().child(resource_locations_label(&locations)))
                     .child(Locations { locations, is_dark })
             })
     }
+}
+
+/// The Off line as the details show it.
+#[derive(Clone, Debug)]
+pub(super) struct OffLine {
+    /// "Off · in your Library only", or "Off · Cursor still has your own copy".
+    pub(super) text: SharedString,
+    /// A change of this Resource is in flight, so Turn on waits.
+    pub(super) busy: bool,
+}
+
+/// "⏻ Off · in your Library only · Turn on": the first line of an Off Resource's facts. The
+/// power symbol leads; the words carry the meaning.
+fn off_line_row(line: OffLine, view: WeakEntity<ResourceDetailView>, cx: &App) -> impl IntoElement {
+    h_flex()
+        .id("resource-off")
+        .test_support()
+        .role(Role::Group)
+        .aria_label(line.text.clone())
+        .flex_wrap()
+        .items_center()
+        .gap_2()
+        .child(
+            h_flex()
+                .min_w_0()
+                .items_center()
+                .gap_1p5()
+                .text_color(cx.theme().foreground)
+                .child(power_icon().size_3p5())
+                .child(div().min_w_0().child(line.text)),
+        )
+        .child(
+            app_button("resource-turn-on", ButtonRole::Neutral)
+                .label(TURN_ON)
+                .xsmall()
+                .disabled(line.busy)
+                .on_click(emit_on_click(view, ResourceDetailEvent::TurnOn)),
+        )
 }
 
 /// One Marketplace row as the details show it.
@@ -229,7 +285,7 @@ fn publication_row(
                 .when_some(line.action, |this, action| {
                     let view = view.clone();
                     this.child(
-                        toolbar_button(("resource-publication-action", index), cx)
+                        app_button(("resource-publication-action", index), ButtonRole::Neutral)
                             .label(action.label())
                             .xsmall()
                             .loading(busy)
@@ -276,7 +332,7 @@ const MARKETPLACE_LABEL: &str = "Shared";
 const FACT_LABEL_WIDTH: f32 = 64.;
 
 /// One fact: its muted label, then its value. `value_id` names the value's cell. The cell is a
-/// row, so a value such as the Versions link keeps its own width and starts right after the
+/// row, so a value such as the Versions text keeps its own width and starts right after the
 /// label; in a plain block it would stretch and centre its words in the space left.
 fn fact_row(
     value_id: &'static str,
@@ -298,48 +354,109 @@ fn fact_row(
         )
 }
 
-/// The Versions row. Every Resource has a version, so the row is always there: until its count
-/// is read a quiet bar the link's height holds the place, and the body does not move when the
-/// count arrives.
+/// The Tags row: one small button per tag, opening its page (L1).
+fn tags_row(tags: &[String], view: &WeakEntity<ResourceDetailView>) -> impl IntoElement {
+    fact_row(
+        "resource-tags-fact-value",
+        TAGS,
+        h_flex()
+            .flex_wrap()
+            .gap_1()
+            .children(tags.iter().enumerate().map(|(index, tag)| {
+                app_button(("resource-tag", index), ButtonRole::Neutral)
+                    .label(domain::trust::visible_text(tag))
+                    .accessibility_label(open_tag_label(tag))
+                    .xsmall()
+                    .on_click(emit_on_click(
+                        view.clone(),
+                        ResourceDetailEvent::ShowTag(index),
+                    ))
+            })),
+    )
+}
+
+/// The Versions row: "3 versions · changed 2m ago" in words, then the Version history button.
+/// Every Resource has a version, so the row is always there: until its count is read a quiet
+/// bar as tall as the button holds the place, and the body does not move when the count arrives.
 fn versions_row(
     versions: Option<String>,
     view: &WeakEntity<ResourceDetailView>,
-    window: &Window,
     cx: &App,
 ) -> impl IntoElement {
     fact_row(
         "resource-versions-fact-value",
         "Versions",
         versions.map_or_else(
-            || versions_placeholder(window, cx),
+            || versions_placeholder(cx),
             |versions| {
-                Button::new("resource-versions-fact")
-                    .link()
-                    .label(versions)
-                    .xsmall()
-                    .on_click(emit_on_click(
-                        view.clone(),
-                        ResourceDetailEvent::ShowVersionHistory,
-                    ))
+                let versions = SharedString::from(versions);
+                h_flex()
+                    .items_center()
+                    .gap_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .id("resource-versions-fact")
+                            .test_support()
+                            .role(Role::Label)
+                            .aria_label(versions.clone())
+                            .min_w_0()
+                            .truncate()
+                            .child(versions),
+                    )
+                    .child(
+                        icon_button(
+                            "resource-version-history",
+                            VERSION_HISTORY_LABEL,
+                            Icon::empty().path(VERSION_HISTORY_ICON_PATH),
+                            cx,
+                        )
+                        .xsmall()
+                        .on_click(emit_on_click(
+                            view.clone(),
+                            ResourceDetailEvent::ShowVersionHistory,
+                        )),
+                    )
                     .into_any_element()
             },
         ),
     )
 }
 
-/// Stands in for the Versions link while its count is read: a muted bar in a box as tall as the
-/// link, so the strip keeps its height. It is not a control and says nothing, since there is
-/// nothing yet to open or announce.
-fn versions_placeholder(window: &Window, cx: &App) -> AnyElement {
-    // A link button has no padding, so its height is one line of its xsmall label: the default
-    // line height over `text_xs`, rounded as text layout rounds it.
-    let link_height = TextStyle {
-        font_size: rems(0.75).into(),
-        ..TextStyle::default()
-    }
-    .line_height_in_pixels(window.rem_size());
+/// The Version history glyph for `Icon::empty().path(..)`: gpui-component's names have none.
+const VERSION_HISTORY_ICON_PATH: &str = "ui/history.svg";
+/// See changes' glyph: a file with + and −.
+const SEE_CHANGES_ICON_PATH: &str = "ui/file-diff.svg";
+
+/// See changes (L5): an icon button whose tooltip is its accessible name, opening Version
+/// history on what the last update changed, or on the waiting update.
+fn see_changes_button(
+    id: &'static str,
+    see: crate::routes::library::source_presenters::SeeChanges,
+    view: WeakEntity<ResourceDetailView>,
+    cx: &App,
+) -> impl IntoElement {
+    use crate::routes::library::source_presenters::{SEE_CHANGES, SeeChanges};
+    let event = match see {
+        SeeChanges::AppliedUpdate => ResourceDetailEvent::SeeAppliedChanges,
+        SeeChanges::WaitingUpdate => ResourceDetailEvent::SeeWaitingUpdate,
+    };
+    icon_button(
+        id,
+        SEE_CHANGES,
+        Icon::empty().path(SEE_CHANGES_ICON_PATH),
+        cx,
+    )
+    .xsmall()
+    .on_click(emit_on_click(view, event))
+}
+
+/// Stands in for the Versions text and its button while the count is read: a muted bar in a
+/// box as tall as the button, so the strip keeps its height. It is not a control and says
+/// nothing, since there is nothing yet to open or announce.
+fn versions_placeholder(cx: &App) -> AnyElement {
     h_flex()
-        .h(link_height)
+        .h(px(CONTROL_HEIGHT))
         .items_center()
         .child(
             Skeleton::new()
@@ -351,8 +468,8 @@ fn versions_placeholder(window: &Window, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// About as wide as "2 versions · changed just now".
-const VERSIONS_PLACEHOLDER_WIDTH: f32 = 140.;
+/// About as wide as "2 versions · changed just now" and its button.
+const VERSIONS_PLACEHOLDER_WIDTH: f32 = 160.;
 
 /// The banner over the facts when the source's updates wait (`follow_banner`): what happened in
 /// words, then Use update (the page's primary) and Resume updates as the state offers them.
@@ -366,6 +483,7 @@ pub(super) fn render_follow_banner(
         body,
         use_update,
         resume,
+        see_changes,
     } = banner;
     h_flex()
         .id("resource-follow-banner")
@@ -399,7 +517,16 @@ pub(super) fn render_follow_banner(
         .child(
             h_flex()
                 .flex_none()
+                .items_center()
                 .gap_2()
+                .when(see_changes, |this| {
+                    this.child(see_changes_button(
+                        "resource-follow-banner-see-changes",
+                        crate::routes::library::source_presenters::SeeChanges::WaitingUpdate,
+                        view.clone(),
+                        cx,
+                    ))
+                })
                 .when(resume, |this| {
                     this.child(
                         app_button("resource-follow-banner-resume", ButtonRole::Neutral)
@@ -645,9 +772,8 @@ fn identity_row(
         })
         .when_some(set_up, |this, view| {
             this.child(
-                // A link, as the Versions fact is: it leads to Settings' Harnesses page.
-                Button::new("resource-set-up-harnesses")
-                    .link()
+                // It leads to Settings' Harnesses page.
+                app_button("resource-set-up-harnesses", ButtonRole::Neutral)
                     .label(SET_UP_HARNESSES)
                     .xsmall()
                     .on_click(emit_on_click(view, ResourceDetailEvent::SetUpHarnesses)),
@@ -688,6 +814,8 @@ fn source_status_line(
     let status = line.status.clone();
     let failure = line.failure;
     let note = line.note;
+    let see_changes = line.see_changes;
+    let see_view = view.clone();
     let row = h_flex()
         .id("resource-source-line")
         .test_support()
@@ -726,7 +854,7 @@ fn source_status_line(
                                     desktop_ui::primitives::button::ButtonRole::Primary,
                                 )
                             } else {
-                                toolbar_button(("resource-source-line-new", index), cx)
+                                app_button(("resource-source-line-new", index), ButtonRole::Neutral)
                             };
                             button
                                 .label(action.label())
@@ -754,7 +882,7 @@ fn source_status_line(
                     desktop_ui::primitives::button::ButtonRole::Primary,
                 )
             } else {
-                toolbar_button("resource-source-line-action", cx)
+                app_button("resource-source-line-action", ButtonRole::Neutral)
             };
             this.child(
                 button
@@ -779,6 +907,14 @@ fn source_status_line(
                         let _ = view.update(cx, |_, cx| cx.emit(event));
                     }),
             )
+        })
+        .when_some(see_changes, |this, see| {
+            this.child(see_changes_button(
+                "resource-source-line-see-changes",
+                see,
+                see_view,
+                cx,
+            ))
         });
     // It shrinks with its cell, so a long source name truncates rather than overflowing.
     v_flex()
@@ -828,7 +964,7 @@ fn declined_permissions_line(view: WeakEntity<ResourceDetailView>, cx: &App) -> 
                 .child(RUNS_WITHOUT_PERMISSIONS),
         )
         .child(
-            toolbar_button("resource-declined-permissions-allow", cx)
+            app_button("resource-declined-permissions-allow", ButtonRole::Neutral)
                 .label(ALLOW_PERMISSIONS)
                 .accessibility_label(ALLOW_PERMISSIONS_LABEL)
                 .xsmall()
@@ -860,15 +996,17 @@ fn excluded_line(
         .gap_2()
         .child(div().child(text))
         .child(
-            Button::new(("resource-excluded-target-send", index))
-                .link()
-                .label("Send")
-                .xsmall()
-                .on_click(move |_, _, cx| {
-                    let _ = view.update(cx, |_, cx| {
-                        cx.emit(ResourceDetailEvent::IncludeTarget(index));
-                    });
-                }),
+            app_button(
+                ("resource-excluded-target-send", index),
+                ButtonRole::Neutral,
+            )
+            .label("Send")
+            .xsmall()
+            .on_click(move |_, _, cx| {
+                let _ = view.update(cx, |_, cx| {
+                    cx.emit(ResourceDetailEvent::IncludeTarget(index));
+                });
+            }),
         )
 }
 
@@ -882,8 +1020,7 @@ fn taken_file_line(
 ) -> impl IntoElement {
     let choice = |id: &'static str, label: &'static str, event: ResourceDetailEvent| {
         let view = view.clone();
-        Button::new((id, index))
-            .link()
+        app_button((id, index), ButtonRole::Neutral)
             .label(label)
             .xsmall()
             .on_click(move |_, _, cx| {
@@ -931,6 +1068,9 @@ pub(super) struct TakenCopyLine {
     /// Another Resource's copy holds the place: the line offers Open (that Resource) in place
     /// of Use Kitling's version.
     pub(super) held_by_other: bool,
+    /// The question an edit made in a harness folder asks (L6 states), in place of the own
+    /// copy choices.
+    pub(super) ask: Option<CopyAsk>,
 }
 
 /// "Cursor has its own copy · Use Cursor's version · Use Kitling's version · Keep theirs":
@@ -944,11 +1084,14 @@ fn taken_copy_line(
     index: usize,
     line: &TakenCopyLine,
     view: &WeakEntity<ResourceDetailView>,
-) -> impl IntoElement {
+    cx: &App,
+) -> AnyElement {
+    if let Some(ask) = &line.ask {
+        return edit_ask_line(index, line, ask, view, cx);
+    }
     let choice = |id: &'static str, label: SharedString, event: ResourceDetailEvent| {
         let view = view.clone();
-        Button::new((id, index))
-            .link()
+        app_button((id, index), ButtonRole::Neutral)
             .label(label)
             .xsmall()
             .on_click(move |_, _, cx| {
@@ -997,6 +1140,83 @@ fn taken_copy_line(
             KEEP_THEIRS.into(),
             ResourceDetailEvent::TakenCopy(index, TakenFileChoice::Keep),
         ))
+        .into_any_element()
+}
+
+/// "Claude Code's copy was changed. Agents can't change your Library, so Kitling asks first.",
+/// after a warning icon, then Show in Finder and the case's buttons (L6 states): Keep
+/// <Harness>'s, Keep this edit, Use update, Use Kitling's version, Review project. A line whose
+/// question another line already asks draws nothing.
+fn edit_ask_line(
+    index: usize,
+    line: &TakenCopyLine,
+    ask: &CopyAsk,
+    view: &WeakEntity<ResourceDetailView>,
+    cx: &App,
+) -> AnyElement {
+    if ask.hidden {
+        return div().into_any_element();
+    }
+    let buttons = ask.actions.iter().map(|(label, action)| {
+        let (id, event) = match action {
+            CopyAskAction::UseCopy(line) => (
+                ("resource-taken-copy-use-copy", *line),
+                ResourceDetailEvent::TakenCopy(*line, TakenFileChoice::UseCopy),
+            ),
+            CopyAskAction::Replace => (
+                ("resource-taken-copy-use", index),
+                ResourceDetailEvent::TakenCopy(index, TakenFileChoice::Replace),
+            ),
+            CopyAskAction::ReviewProject => (
+                ("resource-taken-copy-review-project", index),
+                ResourceDetailEvent::ReviewTakenCopyProject(index),
+            ),
+        };
+        app_button(id, ButtonRole::Neutral)
+            .label(SharedString::from(label.clone()))
+            .xsmall()
+            .on_click(emit_on_click(view.clone(), event))
+    });
+    let show_in_finder = ask.show_in_finder.then(|| {
+        icon_button(
+            ("resource-taken-copy-show", index),
+            SHOW_COPY_IN_FINDER,
+            Icon::new(IconName::FolderOpen),
+            cx,
+        )
+        .xsmall()
+        .on_click(emit_on_click(
+            view.clone(),
+            ResourceDetailEvent::ShowTakenCopy(index),
+        ))
+    });
+    v_flex()
+        .id(("resource-taken-copy", index))
+        .test_support()
+        .role(Role::Group)
+        .aria_label(line.text.clone())
+        .gap_1()
+        .child(
+            h_flex()
+                .items_start()
+                .gap_2()
+                .child(
+                    Icon::new(IconName::TriangleAlert)
+                        .size_3()
+                        .flex_none()
+                        .mt(px(3.))
+                        .text_color(cx.theme().warning),
+                )
+                .child(div().min_w_0().child(line.text.clone())),
+        )
+        .child(
+            h_flex()
+                .items_center()
+                .gap_2()
+                .children(show_in_finder)
+                .children(buttons),
+        )
+        .into_any_element()
 }
 
 /// "Take over these copies (N)": Use Kitling's version for every copy listed below it.
@@ -1005,8 +1225,7 @@ fn take_over_all_button(
     view: &WeakEntity<ResourceDetailView>,
 ) -> impl IntoElement {
     let view = view.clone();
-    Button::new("resource-take-over-copies")
-        .link()
+    app_button("resource-take-over-copies", ButtonRole::Neutral)
         .label(label)
         .xsmall()
         .on_click(move |_, _, cx| {
@@ -1051,15 +1270,17 @@ fn plugin_line(
     let ring = cx.theme().ring;
     let remove = move |label: &'static str| {
         let view = view.clone();
-        Button::new(("resource-plugin-provided-remove", index))
-            .link()
-            .label(label)
-            .xsmall()
-            .on_click(move |_, _, cx| {
-                let _ = view.update(cx, |_, cx| {
-                    cx.emit(ResourceDetailEvent::RemovePluginCopy(index));
-                });
-            })
+        app_button(
+            ("resource-plugin-provided-remove", index),
+            ButtonRole::Neutral,
+        )
+        .label(label)
+        .xsmall()
+        .on_click(move |_, _, cx| {
+            let _ = view.update(cx, |_, cx| {
+                cx.emit(ResourceDetailEvent::RemovePluginCopy(index));
+            });
+        })
     };
     let reason_mark = div()
         .id(("resource-plugin-provided-reason", index))
@@ -1128,7 +1349,7 @@ fn plugin_line(
 
 /// The one delivery exception: "Not in Codex yet" in words, or an outside change with View
 /// change, which opens the version history. An outside change is information, not a warning,
-/// so it reads muted with View change as its link; accent stays reserved for selection.
+/// so it reads muted with View change as its button; accent stays reserved for selection.
 fn exception_line(
     exception: &DeliveryException,
     view: WeakEntity<ResourceDetailView>,
@@ -1152,8 +1373,7 @@ fn exception_line(
         )
         .when_some(action, |this, action| {
             this.child(
-                Button::new("resource-delivery-exception-action")
-                    .link()
+                app_button("resource-delivery-exception-action", ButtonRole::Neutral)
                     .label(action)
                     .xsmall()
                     .on_click(move |_, _, cx| {

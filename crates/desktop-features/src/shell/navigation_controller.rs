@@ -13,7 +13,7 @@ use crate::shell::navigation::{NavigationLocation, SettingsPage};
 use crate::shell::shell_state::ShellState;
 use crate::{
     actions::CheckForUpdates, actions::CloseResourceDetails, actions::NavigateBack,
-    actions::NavigateForward, actions::NewPrompt, actions::ReturnToLibrary,
+    actions::NavigateForward, actions::NewPrompt, actions::ReportProblem, actions::ReturnToLibrary,
     actions::RevealDiscover, actions::ShowAbout, actions::ShowContexts, actions::ShowDiscover,
     actions::ShowEvals, actions::ShowPrompts, actions::ShowResources,
     actions::ShowResourcesNeedingAttention, actions::ShowSettings, actions::ShowSetup,
@@ -391,6 +391,16 @@ impl KitlingDesktop {
         self.record_navigation(previous, cx);
     }
 
+    /// See changes on a waiting update: the version history with the update above the current
+    /// version, recorded so Back returns to the details.
+    pub(crate) fn show_waiting_update(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let previous = self.navigation_location(cx);
+        self.resource_route.update(cx, |route, cx| {
+            route.open_waiting_update(window, cx);
+        });
+        self.record_navigation(previous, cx);
+    }
+
     /// Returns the inspector from the version history to the details, recorded so Back returns
     /// to the history.
     pub(crate) fn leave_version_history(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -450,16 +460,34 @@ impl KitlingDesktop {
         let previous = self.navigation_location(cx);
         self.set_route(Route::Resources, window, cx);
         self.resource_route.update(cx, |route, cx| {
+            route.show_tag_page(None, cx);
             route.select_workspace(WorkspaceSelection::Project(project_id), cx);
         });
         self.focus_library_collection(window, cx);
         self.record_navigation(previous, cx);
     }
 
-    /// Leaves a Project's page for the whole Library. A Project is a page, not a mode: every
-    /// other destination shows and installs Library-wide.
+    /// Opens a tag's page: the whole Library filtered by the tag, headed by it. Recorded in
+    /// navigation history like any destination.
+    pub(crate) fn show_tag(&mut self, tag: String, window: &mut Window, cx: &mut Context<Self>) {
+        if self.settle_instruction_editor(HeldNavigation::Route(Route::Resources), window, cx) {
+            return;
+        }
+        let previous = self.navigation_location(cx);
+        self.set_route(Route::Resources, window, cx);
+        self.resource_route.update(cx, |route, cx| {
+            route.select_workspace(WorkspaceSelection::GlobalVault, cx);
+            route.show_tag_page(Some(tag), cx);
+        });
+        self.focus_library_collection(window, cx);
+        self.record_navigation(previous, cx);
+    }
+
+    /// Leaves a Project's or a tag's page for the whole Library. A Project is a page, not a
+    /// mode: every other destination shows and installs Library-wide.
     fn show_whole_library(&self, cx: &mut Context<Self>) {
         self.resource_route.update(cx, |route, cx| {
+            route.show_tag_page(None, cx);
             route.select_workspace(WorkspaceSelection::GlobalVault, cx);
         });
     }
@@ -680,6 +708,23 @@ impl KitlingDesktop {
         self.open_settings_page(SettingsPage::About, window, cx);
         let updater = self.settings_route.read(cx).updater();
         updater.update(cx, gpui_updater::Updater::check);
+    }
+
+    /// Report a Problem: About, with the Report a problem sheet over it.
+    pub(crate) fn report_problem(
+        &mut self,
+        _: &ReportProblem,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_settings_page(SettingsPage::About, window, cx);
+        let status = self
+            .library_route
+            .read(cx)
+            .model()
+            .library_status_read_model
+            .clone();
+        crate::routes::settings::report_problem_sheet::open(status.as_deref(), None, window, cx);
     }
 
     /// Opens Settings on `page`.
