@@ -18,7 +18,7 @@ use serde::Deserialize;
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::io::Read as _;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 /// The directory every release carries.
@@ -194,10 +194,13 @@ pub fn parse_directory(bytes: &[u8]) -> Vec<Arc<DirectoryEntry>> {
         .collect()
 }
 
-/// The directory this release carries.
+/// The directory this release carries, parsed once and reused across callers.
 #[must_use]
 pub fn bundled_directory() -> Vec<Arc<DirectoryEntry>> {
-    parse_directory(BUNDLED_DIRECTORY)
+    static CACHE: OnceLock<Vec<Arc<DirectoryEntry>>> = OnceLock::new();
+    CACHE
+        .get_or_init(|| parse_directory(BUNDLED_DIRECTORY))
+        .clone()
 }
 
 /// `entries` in `sort`'s order. An entry's key breaks any tie, so the order is stable.
@@ -930,5 +933,15 @@ mod tests {
         ));
         assert_eq!(entries[0].identity(), "Acme/Skills");
         assert_eq!(entries[0].key(), "acme/skills/skills/tdd");
+    }
+
+    /// `bundled_directory()` parses the JSON once and shares the same `Arc` entries across calls.
+    #[test]
+    fn bundled_directory_is_memoized() {
+        let first = bundled_directory();
+        let second = bundled_directory();
+        assert_eq!(first.len(), second.len());
+        assert!(!first.is_empty());
+        assert!(Arc::ptr_eq(&first[0], &second[0]));
     }
 }

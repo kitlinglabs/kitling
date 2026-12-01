@@ -1,6 +1,8 @@
 //! Virtualized list rows and grid cards of the Resource collection view.
 
-use super::ResourceCollectionView;
+use super::{
+    CollectionEmitter, ResourceCollectionEvent, ResourceCollectionView, ResourceRowAction,
+};
 use crate::features::{
     resource_components::kind_tile as resource_kind_tile, resource_components::resource_kind_icon,
 };
@@ -11,7 +13,14 @@ use crate::routes::library::library_presenters::{
 use crate::routes::library::library_projection::ResourceListView;
 use crate::routes::library::library_route::LibraryCollectionView;
 use crate::routes::library::request_presenters::WANTS_MORE_TOOLS;
-use crate::routes::resources::resource_presenters::NOT_INSTALLED_ANYWHERE_LABEL;
+use crate::routes::library::share_sheet::{SHARE, SharedSkill};
+use crate::routes::library::tag_presenters::TAG;
+use crate::routes::resources::resource_presenters::{
+    COPY_INVOCATION, NOT_INSTALLED_ANYWHERE_LABEL, SHOW_IN_FINDER, current_plugin_name,
+    resource_invocation_command, resource_row_local_path, turn_off_label,
+};
+use crate::routes::resources::resource_route::turn_off::TurnOffTarget;
+use crate::routes::resources::selection::SelectedResource;
 use desktop_ui::primitives::selectable_surface::{SelectableSurface as _, SurfaceFill};
 use desktop_ui::primitives::status::{Tone as StatusTone, badge as status_badge};
 use desktop_ui::tokens::RESOURCE_COMPACT_ROW_HEIGHT;
@@ -24,13 +33,17 @@ use domain::resource::ResourceKind;
 use engine::insights::activity::ResourceInsightSummary;
 use engine::read_models::{ResourceListEntry, ResourcePage};
 use gpui::{
-    App, Context, ElementId, IntoElement, Pixels, Role, SharedString, div, prelude::*, px,
+    App, Context, ElementId, IntoElement, Pixels, Role, SharedString, Window, div, prelude::*, px,
     uniform_list,
 };
 use gpui_base::TestSupportExt as _;
 use gpui_component::{
-    ActiveTheme as _, Icon, IconName, StyledExt as _, checkbox::Checkbox, h_flex,
-    scroll::ScrollableElement as _, tooltip::Tooltip,
+    ActiveTheme as _, Icon, IconName, StyledExt as _,
+    checkbox::Checkbox,
+    h_flex,
+    menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem},
+    scroll::ScrollableElement as _,
+    tooltip::Tooltip,
 };
 use std::{ops::Range, rc::Rc};
 
@@ -681,6 +694,7 @@ impl ResourceCollectionView {
                         }),
                 )
             })
+            .block_mouse_except_scroll()
             .on_click(
                 cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                     let modifiers = event.modifiers();
@@ -694,6 +708,7 @@ impl ResourceCollectionView {
                     }
                 }),
             )
+            .context_menu(self.row_context_menu(row, cx))
             .into_any_element()
     }
 
@@ -776,6 +791,7 @@ impl ResourceCollectionView {
             .child(Icon::new(resource_kind_icon(kind)).size_4())
     }
 
+    #[allow(clippy::too_many_lines)] // One list row, read top to bottom.
     fn render_resource_row(
         &self,
         index: usize,
@@ -880,12 +896,126 @@ impl ResourceCollectionView {
                         .bg(cx.theme().border.opacity(0.7)),
                 )
             })
+            .block_mouse_except_scroll()
             .on_click(
                 cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                     this.click_resource(resource_id.clone(), event.modifiers(), window, cx);
                 }),
             )
+            .context_menu(self.row_context_menu(row, cx))
             .into_any_element()
+    }
+
+    /// Per-row right-click context menu for a Resource list row or grid card. Every item acts on
+    /// this specific Resource regardless of what is currently selected.
+    #[allow(clippy::too_many_lines)] // One flat menu, read top to bottom.
+    fn row_context_menu(
+        &self,
+        row: &ResourceListEntry,
+        cx: &Context<Self>,
+    ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
+        let emit = CollectionEmitter::new(cx);
+        let mutation_pending = self
+            .library_route
+            .read(cx)
+            .resource_mutation_pending(&row.id);
+        let has_invocation =
+            resource_invocation_command(&current_plugin_name(cx), row.kind, row.slug.as_str())
+                .is_some();
+        let data_root = self.library.read(cx).data_root();
+        let has_local_path =
+            resource_row_local_path(row.id.as_str(), row.origin_summary.as_deref(), data_root)
+                .is_some();
+        let resource_id = row.id.clone();
+        let slug = row.slug.clone();
+        let name = row.name.clone();
+        let kind = row.kind;
+        let off = row.off;
+        let origin_summary = row.origin_summary.clone();
+        let deletable = SelectedResource::from_entry(row);
+
+        move |menu, _, _| {
+            let emit_row = |action: ResourceRowAction| {
+                let emit = emit.clone();
+                move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
+                    emit.emit(ResourceCollectionEvent::RowAction(action.clone()), cx);
+                }
+            };
+            let menu = menu.item(PopupMenuItem::new("Edit").on_click(emit_row(
+                ResourceRowAction::Edit {
+                    resource_id: resource_id.clone(),
+                },
+            )));
+            let menu = if has_invocation {
+                menu.item(PopupMenuItem::new(COPY_INVOCATION).on_click(emit_row(
+                    ResourceRowAction::CopyInvocation {
+                        kind,
+                        slug: slug.clone(),
+                    },
+                )))
+            } else {
+                menu
+            };
+            let menu = menu.separator();
+            let menu = if kind == ResourceKind::Instruction {
+                menu
+            } else {
+                menu.item(
+                    PopupMenuItem::new(turn_off_label(off))
+                        .disabled(mutation_pending)
+                        .on_click(emit_row(ResourceRowAction::SetOff {
+                            target: TurnOffTarget {
+                                resource_id: resource_id.clone(),
+                                name: name.clone(),
+                                kind,
+                            },
+                            turn_on: off,
+                        })),
+                )
+            };
+            let menu = menu.item(PopupMenuItem::new(TAG).on_click(emit_row(
+                ResourceRowAction::Tag {
+                    resource_id: resource_id.clone(),
+                    name: name.clone(),
+                },
+            )));
+            let menu =
+                if kind == ResourceKind::Skill {
+                    menu.item(PopupMenuItem::new(SHARE).on_click(emit_row(
+                        ResourceRowAction::Share(SharedSkill {
+                            resource_id: resource_id.clone(),
+                            name: name.clone(),
+                            slug: slug.as_str().to_owned(),
+                        }),
+                    )))
+                } else {
+                    menu
+                };
+            let menu = menu.item(PopupMenuItem::new("Version history").on_click(emit_row(
+                ResourceRowAction::VersionHistory {
+                    resource_id: resource_id.clone(),
+                },
+            )));
+            let menu = if has_local_path {
+                menu.item(PopupMenuItem::new(SHOW_IN_FINDER).on_click(emit_row(
+                    ResourceRowAction::ShowInFinder {
+                        resource_id: resource_id.clone(),
+                        origin_summary: origin_summary.clone(),
+                    },
+                )))
+            } else {
+                menu
+            };
+            if let Some(selected) = deletable.clone() {
+                menu.separator().item(
+                    PopupMenuItem::new("Delete")
+                        .disabled(mutation_pending)
+                        .on_click(emit_row(ResourceRowAction::Delete(selected))),
+                )
+            } else {
+                menu
+            }
+        }
     }
 }
 
@@ -1010,5 +1140,145 @@ mod tests {
         cx.simulate_keystrokes("escape");
         crate::test_harness::settle(cx);
         assert_eq!(details_open(&view, cx), None, "the next Escape closes them");
+    }
+
+    /// Right-clicking a Resource row opens a row-scoped context menu (not the collection's
+    /// New resource / Import menu) whose actions operate on that specific row, even while
+    /// another row is selected; right-clicking empty canvas still opens New resource / Import.
+    #[allow(clippy::too_many_lines)] // End-to-end context menu flow across row and empty canvas.
+    #[gpui::test]
+    fn right_clicking_a_row_opens_row_context_menu_and_acts_on_that_row(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::routes::resources::resource_presenters::{COPY_INVOCATION, SHOW_IN_FINDER};
+        use crate::test_harness::{TempLibrary, open_library, settle_library};
+
+        let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+        let alpha = library
+            .create_skill("Alpha", "# Alpha")
+            .unwrap_or_else(|error| panic!("{error}"));
+        let beta = library
+            .create_skill("Beta", "# Beta")
+            .unwrap_or_else(|error| panic!("{error}"));
+        let (view, cx) = open_library(cx, &library);
+        // Wide window so both the collection list and Alpha's detail pane stay visible.
+        let window_handle = cx.update(|window, _| window.window_handle());
+        cx.simulate_window_resize(window_handle, gpui::size(gpui::px(1200.), gpui::px(760.)));
+        settle_library(cx);
+
+        // Select Alpha first, then right-click Beta.
+        view.update_in(cx, |view, window, cx| {
+            view.resource_route.update(cx, |route, cx| {
+                route.select(Some(alpha.clone()), cx);
+                route.set_inspector_visible(true, cx);
+                route.request_detail(window, cx);
+            });
+        });
+        settle_library(cx);
+
+        let snapshots = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+                gpui_base::test_support::snapshots(window)
+            })
+        };
+        let all_nodes = snapshots(cx);
+        let beta_row = all_nodes
+            .iter()
+            .find(|node| node.label().is_some_and(|label| label.starts_with("Beta")))
+            .cloned()
+            .unwrap_or_else(|| {
+                let labels: Vec<_> = all_nodes.iter().filter_map(|n| n.label()).collect();
+                panic!("Beta row is not drawn; labels={labels:?}")
+            });
+
+        let right_click = |pos: gpui::Point<gpui::Pixels>, cx: &mut gpui::VisualTestContext| {
+            cx.simulate_mouse_move(pos, None, gpui::Modifiers::default());
+            cx.simulate_mouse_down(pos, gpui::MouseButton::Right, gpui::Modifiers::default());
+            cx.simulate_mouse_up(pos, gpui::MouseButton::Right, gpui::Modifiers::default());
+            settle_library(cx);
+        };
+
+        right_click(beta_row.bounds().center(), cx);
+        let menu_nodes: Vec<_> = snapshots(cx)
+            .into_iter()
+            .filter(|node| node.role() == Some(gpui::Role::MenuItem))
+            .collect();
+        let menu_labels: Vec<String> = menu_nodes
+            .iter()
+            .filter_map(|node| node.label().map(str::to_owned))
+            .collect();
+        for expected in [
+            "Edit",
+            COPY_INVOCATION,
+            "Turn off",
+            "Tag",
+            "Share",
+            "Version history",
+            SHOW_IN_FINDER,
+            "Delete",
+        ] {
+            assert!(
+                menu_labels.iter().any(|label| label == expected),
+                "row context menu missing {expected:?}: {menu_labels:?}"
+            );
+        }
+        assert!(
+            !menu_labels
+                .iter()
+                .any(|label| label == "New resource" || label == "Import"),
+            "collection menu leaked onto row right-click: {menu_labels:?}"
+        );
+
+        // Click `Copy invocation` on Beta: clipboard receives Beta's command, not Alpha's.
+        let copy_item = menu_nodes
+            .iter()
+            .find(|node| node.label() == Some(COPY_INVOCATION))
+            .unwrap_or_else(|| panic!("Copy invocation menu item not found"));
+        cx.simulate_click(copy_item.bounds().center(), gpui::Modifiers::default());
+        settle_library(cx);
+        let clipboard = cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+        assert_eq!(clipboard.as_deref(), Some("/kitling:beta"));
+
+        // Right-click Beta again and choose `Edit`: Beta opens in inline Edit mode.
+        right_click(beta_row.bounds().center(), cx);
+        let edit_item = snapshots(cx)
+            .into_iter()
+            .find(|node| node.role() == Some(gpui::Role::MenuItem) && node.label() == Some("Edit"))
+            .unwrap_or_else(|| panic!("Edit menu item not found"));
+        cx.simulate_click(edit_item.bounds().center(), gpui::Modifiers::default());
+        settle_library(cx);
+        let (selected, editing) = view.read_with(cx, |view, cx| {
+            let route = view.resource_route.read(cx);
+            (
+                route.selected_id_cloned(cx),
+                route
+                    .inspector_view()
+                    .is_some_and(|inspector| inspector.read(cx).editing()),
+            )
+        });
+        assert_eq!(selected.as_ref(), Some(&beta));
+        assert!(
+            editing,
+            "Edit from row context menu enters inline Edit mode"
+        );
+
+        // Right-click empty canvas below the two rows: collection menu opens.
+        let empty_pos = gpui::point(
+            beta_row.bounds().center().x,
+            beta_row.bounds().bottom() + gpui::px(80.),
+        );
+        right_click(empty_pos, cx);
+        let empty_labels: Vec<String> = snapshots(cx)
+            .into_iter()
+            .filter(|node| node.role() == Some(gpui::Role::MenuItem))
+            .filter_map(|node| node.label().map(str::to_owned))
+            .collect();
+        assert!(
+            empty_labels.iter().any(|label| label == "New resource")
+                && empty_labels.iter().any(|label| label == "Import"),
+            "empty-canvas right-click did not open collection menu: {empty_labels:?}"
+        );
     }
 }

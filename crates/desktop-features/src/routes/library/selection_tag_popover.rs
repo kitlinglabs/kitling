@@ -22,9 +22,87 @@ use gpui_component::{
     v_flex,
 };
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 /// The popover's width.
-const POPOVER_WIDTH: f32 = 280.;
+pub(crate) const POPOVER_WIDTH: f32 = 280.;
+
+/// Builds the "New tag" input field shared by the selection bar popover, the detail pane
+/// popover, and the row context menu's Tag dialog: normalizes typed text with [`typed_tag`] and
+/// invokes `on_enter` on Return.
+pub(crate) fn new_tag_input<V: 'static>(
+    window: &mut Window,
+    cx: &mut Context<V>,
+    on_enter: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
+) -> (Entity<InputState>, Subscription) {
+    let input = cx.new(|cx| InputState::new(window, cx).placeholder(NEW_TAG));
+    let subscription = cx.subscribe_in(&input, window, move |this, input, event, window, cx| {
+        match event {
+            // "Code Review" becomes "code-review" as it is typed.
+            InputEvent::Change => {
+                let value = input.read(cx).value();
+                let typed = typed_tag(&value);
+                if typed != value.as_ref() {
+                    input.update(cx, |input, cx| input.set_value(typed, window, cx));
+                }
+            }
+            InputEvent::PressEnter { .. } => on_enter(this, window, cx),
+            _ => {}
+        }
+    });
+    input.update(cx, |input, cx| input.focus(window, cx));
+    (input, subscription)
+}
+
+/// Callback invoked when a tag checkbox is toggled (`add` is true to apply, false to remove).
+pub(crate) type TagToggleHandler = Rc<dyn Fn(String, bool, &mut Window, &mut App)>;
+
+/// Callback invoked when the user submits the "New tag" input via Add or Return.
+pub(crate) type TagAddHandler = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// Shared tag picker body: heading, scrollable tag checkboxes, and the New tag field with Add.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn render_tag_picker_body(
+    id_prefix: &'static str,
+    title: String,
+    tags: &[String],
+    counts: &BTreeMap<String, usize>,
+    selected: usize,
+    input: &Entity<InputState>,
+    on_toggle: &TagToggleHandler,
+    on_add_typed: TagAddHandler,
+    cx: &App,
+) -> AnyElement {
+    v_flex()
+        .id(SharedString::from(format!("{id_prefix}-tag-popover-body")))
+        .w(px(POPOVER_WIDTH))
+        .gap_3()
+        .when(!title.is_empty(), |this| {
+            this.child(div().text_sm().font_semibold().child(title))
+        })
+        .when(!tags.is_empty(), |this| {
+            this.child(render_tag_checkboxes(
+                id_prefix, tags, counts, selected, on_toggle, cx,
+            ))
+        })
+        .child(
+            h_flex()
+                .gap_2()
+                .items_center()
+                .child(Input::new(input).aria_label(NEW_TAG).flex_1())
+                .child(
+                    app_button(
+                        SharedString::from(format!("{id_prefix}-add-tag")),
+                        ButtonRole::Neutral,
+                    )
+                    .label(ADD_TAG)
+                    .on_click(move |_, window, cx| {
+                        on_add_typed(window, cx);
+                    }),
+                ),
+        )
+        .into_any_element()
+}
 
 /// The open Tag popover: its New tag field.
 pub(super) struct TagPopover {
@@ -35,22 +113,9 @@ pub(super) struct TagPopover {
 impl ResourceCollectionView {
     /// Opens the Tag popover with an empty New tag field, focused.
     fn open_tag_popover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder(NEW_TAG));
-        let subscription = cx.subscribe_in(&input, window, |this, input, event, window, cx| {
-            match event {
-                // "Code Review" becomes "code-review" as it is typed.
-                InputEvent::Change => {
-                    let value = input.read(cx).value();
-                    let typed = typed_tag(&value);
-                    if typed != value.as_ref() {
-                        input.update(cx, |input, cx| input.set_value(typed, window, cx));
-                    }
-                }
-                InputEvent::PressEnter { .. } => this.add_typed_tag(window, cx),
-                _ => {}
-            }
+        let (input, subscription) = new_tag_input(window, cx, |this, window, cx| {
+            this.add_typed_tag(window, cx);
         });
-        input.update(cx, |input, cx| input.focus(window, cx));
         self.tag_popover = Some(TagPopover {
             input,
             _subscription: subscription,
@@ -131,36 +196,27 @@ impl ResourceCollectionView {
                 let Some(input) = &input else {
                     return div().into_any_element();
                 };
-                let add = add.clone();
-                v_flex()
-                    .id("resource-selection-tag-popover-body")
-                    .w(px(POPOVER_WIDTH))
-                    .gap_3()
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_semibold()
-                            .child(SharedString::from(title.clone())),
-                    )
-                    .when(!tags.is_empty(), |this| {
-                        this.child(tag_checkboxes(&tags, &counts, selected, &emit, cx))
-                    })
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .items_center()
-                            .child(Input::new(input).aria_label(NEW_TAG).flex_1())
-                            .child(
-                                app_button("resource-selection-add-tag", ButtonRole::Neutral)
-                                    .label(ADD_TAG)
-                                    .on_click(move |_, window, cx| {
-                                        let _ = add.update(cx, |this, cx| {
-                                            this.add_typed_tag(window, cx);
-                                        });
-                                    }),
-                            ),
-                    )
-                    .into_any_element()
+                let emit_toggle = emit.clone();
+                let on_toggle: TagToggleHandler = Rc::new(move |tag, add, _, cx| {
+                    emit_toggle.emit(ResourceCollectionEvent::TagSelected { tag, add }, cx);
+                });
+                let add_view = add.clone();
+                let on_add_typed: TagAddHandler = Rc::new(move |window, cx| {
+                    let _ = add_view.update(cx, |this, cx| {
+                        this.add_typed_tag(window, cx);
+                    });
+                });
+                render_tag_picker_body(
+                    "resource-selection",
+                    title.clone(),
+                    &tags,
+                    &counts,
+                    selected,
+                    input,
+                    &on_toggle,
+                    on_add_typed,
+                    cx,
+                )
             })
             .into_any_element()
     }
@@ -168,15 +224,16 @@ impl ResourceCollectionView {
 
 /// One checkbox per tag: ticked when every selected Resource carries it, a dash and "2 of 3"
 /// when only some do. Clicking gives it to all of them, or takes it from all once all have it.
-fn tag_checkboxes(
+fn render_tag_checkboxes(
+    id_prefix: &'static str,
     tags: &[String],
     counts: &BTreeMap<String, usize>,
     selected: usize,
-    emit: &CollectionEmitter,
+    on_toggle: &TagToggleHandler,
     cx: &App,
 ) -> AnyElement {
     v_flex()
-        .id("resource-selection-tags")
+        .id(SharedString::from(format!("{id_prefix}-tags")))
         .role(Role::Group)
         .aria_label(TAG)
         .max_h(px(240.))
@@ -189,21 +246,19 @@ fn tag_checkboxes(
                 (false, true) => CheckboxState::Indeterminate,
                 (false, false) => CheckboxState::Unchecked,
             };
-            let emit = emit.clone();
-            let change = ResourceCollectionEvent::TagSelected {
-                tag: tag.clone(),
-                add: check.adds(),
-            };
+            let on_toggle = Rc::clone(on_toggle);
+            let toggled_tag = tag.clone();
+            let add = check.adds();
             let mark = match state {
                 CheckboxState::Checked => Some(IconName::Check),
                 CheckboxState::Indeterminate => Some(IconName::Minus),
                 CheckboxState::Unchecked => None,
             };
             let on = mark.is_some();
-            Checkbox::new(("resource-selection-tag", index))
+            Checkbox::new((SharedString::from(format!("{id_prefix}-tag")), index))
                 .state(state)
                 .accessibility_label(tag_check_label(tag, &check))
-                .on_change(move |_, _, _, cx| emit.emit(change.clone(), cx))
+                .on_change(move |_, _, window, cx| on_toggle(toggled_tag.clone(), add, window, cx))
                 .w_full()
                 .rounded(cx.theme().radius)
                 .child(

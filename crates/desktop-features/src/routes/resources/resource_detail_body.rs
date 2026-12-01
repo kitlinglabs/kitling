@@ -41,10 +41,14 @@ pub(super) struct DetailSummary {
     /// The skill's update waits on its eval check: what the check does or found, shown instead
     /// of the follow banner.
     pub(super) check_banner: Option<crate::routes::evals::waiting_update::UpdateCheckBanner>,
+    /// How Claude Code invokes this Resource (`/<plugin>:<slug>` or `<plugin>:<slug>`).
+    pub(super) invocation: Option<SharedString>,
     /// "3 versions · changed 2m ago", once read.
     pub(super) versions: Option<String>,
-    /// The Resource's tags, as chips that open each tag's page; no row without one.
+    /// The Resource's tags, as chips that open each tag's page, plus `+ Tag`.
     pub(super) tags: Arc<[String]>,
+    /// State for the inline `+ Tag` popover alongside the tag chips.
+    pub(super) tag_picker: super::facts::DetailTagPicker,
     /// The marketplaces the Skill was added to, one row each, under Versions.
     pub(super) publications: Vec<super::facts::PublicationRow>,
     pub(super) facts: Arc<[InstallationFact]>,
@@ -85,8 +89,10 @@ impl DetailSummary {
             .into_iter()
             .chain([
                 FactsStrip {
+                    invocation: self.invocation,
                     versions: self.versions,
                     tags: self.tags,
+                    tag_picker: self.tag_picker,
                     publications: self.publications,
                     facts: self.facts,
                     source_line: self.source_line,

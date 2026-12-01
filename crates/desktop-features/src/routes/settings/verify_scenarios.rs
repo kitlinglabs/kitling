@@ -140,18 +140,21 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
             .expect(Expectation::Present(button(
                 "Back to Library from Settings",
             ))),
-        // Opened again, Setup asks for sources (a first run leaves them to Add from Git): one
-        // address field with its Add. Past the saved choices, the optional steps can be left
-        // with Done. The sandbox has no Claude Code, so no plugin name step comes first.
-        Scenario::new(ScenarioRoute::Settings, "setup-again-sources", fixture())?
-            .act(Act::Click(button("Run setup again")))
-            .act(continue_setup())
-            .expect(Expectation::Focused(
-                Query::role(RoleName::Textbox).named("Repository or marketplace address"),
-            ))
-            .expect(Expectation::Present(button("Add")))
-            .expect(Expectation::Present(button("Done")))
-            .expect(Expectation::Absent(button("Cancel"))),
+        // Opened again with a detected harness, Setup asks for sources: one address field with its
+        // Add. Past the saved choices, the optional steps can be left with Done.
+        Scenario::new(
+            ScenarioRoute::Settings,
+            "setup-again-sources",
+            Seed::ClaudeCodeInstalled,
+        )?
+        .act(Act::Click(button("Run setup again")))
+        .act(continue_setup())
+        .expect(Expectation::Focused(
+            Query::role(RoleName::Textbox).named("Repository or marketplace address"),
+        ))
+        .expect(Expectation::Present(button("Add")))
+        .expect(Expectation::Present(button("Done")))
+        .expect(Expectation::Absent(button("Cancel"))),
         // Moving Claude Code's plugins into Kitling from Settings, when one couldn't move (the
         // sandbox has no git), ends in one summary sheet naming each failure, with Close and Try
         // again for only those.

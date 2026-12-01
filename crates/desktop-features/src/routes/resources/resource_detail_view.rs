@@ -19,9 +19,10 @@ use crate::routes::paged_query_collection::{LOAD_FAILED_DESCRIPTION, TRY_AGAIN};
 use crate::routes::resources::resource_inspector::ResourceInspectorView;
 use crate::routes::resources::resource_presenters::{
     InstallationFact, NOT_INSTALLED_ANYWHERE_LABEL, RESOURCE_CONTENT_HORIZONTAL_PADDING_PX,
-    TakenFileChoice, delivery_exception, display_home, follow_banner, has_duplicate_leading_title,
-    installation_facts, off_fact, override_file_lines, plugin_lines, render_resource_edit_status,
-    resource_detail_not_installed_anywhere, take_over_all_copies, taken_copy_asks,
+    TakenFileChoice, current_plugin_name, delivery_exception, display_home, follow_banner,
+    has_duplicate_leading_title, installation_facts, off_fact, override_file_lines, plugin_lines,
+    render_resource_edit_status, resource_detail_not_installed_anywhere,
+    resource_invocation_command, resource_local_path, take_over_all_copies, taken_copy_asks,
     taken_copy_holders, taken_copy_lines, taken_copy_mutations, taken_copy_project,
     taken_copy_reasons, taken_copy_targets, taken_copy_use_labels, taken_file_lines,
     taken_file_mutation,
@@ -46,8 +47,9 @@ use gpui::{
     Window, div, prelude::*, px,
 };
 use gpui_base::TestSupportExt as _;
-use gpui_component::{ActiveTheme as _, Disableable as _, IconName, h_flex};
+use gpui_component::{ActiveTheme as _, Disableable as _, IconName, h_flex, input::InputState};
 use header::{DetailActions, DetailHeader, EditState, FollowedSource};
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 /// The pane's error state when a Resource's first read failed.
@@ -55,7 +57,7 @@ const DETAIL_LOAD_FAILED: &str = "Couldn’t open this resource";
 
 /// User intent from the detail pane that the Resources route applies to the edit session and
 /// deletion, or reports to the shell for closing the details, which navigation history records.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum ResourceDetailEvent {
     Close,
     RetryDetail,
@@ -152,10 +154,28 @@ pub(crate) enum ResourceDetailEvent {
     ReviewTakenCopyProject(usize),
     /// A tag chip: open that tag's page, by the tag's position among the Resource's tags.
     ShowTag(usize),
+    /// The inline `+ Tag` popover: add or remove `tag` on the shown Resource.
+    ChangeTag {
+        tag: String,
+        add: bool,
+    },
     /// More actions → Turn off: no harness loads the Resource; it stays in the Library.
     TurnOff,
     /// More actions → Turn on, or the Off line's Turn on: harnesses load it again.
     TurnOn,
+    /// The Command fact's Copy button: copy the invocation string to the clipboard.
+    CopyInvocation,
+    /// More actions → Show in Finder: reveal the Resource's file or bundle directory in Finder.
+    ShowInFinder,
+    /// More actions → Open in Editor: open the Resource's file in the default macOS editor.
+    OpenInEditor,
+}
+
+/// The open inline `+ Tag` popover: which Resource it opened on, and its New tag field.
+struct DetailTagPopover {
+    resource_id: domain::identifiers::ResourceId,
+    input: Entity<InputState>,
+    _subscription: Subscription,
 }
 
 pub(crate) struct ResourceDetailView {
@@ -168,6 +188,8 @@ pub(crate) struct ResourceDetailView {
     requests: Entity<crate::routes::library::library_requests::LibraryRequests>,
     /// The shown Skill's publications, for its Marketplace rows.
     publications: Entity<crate::routes::library::publications::Publications>,
+    /// The Library route, for pending mutations and the Library's tag list.
+    library_route: Entity<LibraryRoute>,
     /// The route that owns this pane; held weakly so the pane does not keep its owner alive.
     route: WeakEntity<super::ResourceRoute>,
     /// The header meets the window's top edge, so its background drags the window.
@@ -179,10 +201,12 @@ pub(crate) struct ResourceDetailView {
     /// A banner's button acted on this Resource; once that banner goes, focus moves to the
     /// heading instead of being lost with the button.
     focus_heading_after: Option<(domain::identifiers::ResourceId, Banner)>,
+    /// The inline `+ Tag` popover state while open.
+    tag_popover: Option<DetailTagPopover>,
     /// What the shown detail alone determines, derived once per detail instead of every render.
     derivations: DetailDerivations,
     /// Whether the shown Resource had a change in progress when last rendered; the Library
-    /// route is observed only for this.
+    /// route is observed for this and for Library tags while the tag popover is open.
     mutation_pending: bool,
     _subscriptions: Vec<Subscription>,
 }
@@ -280,9 +304,12 @@ impl ResourceDetailView {
             cx.observe(&content_text, |_, _, cx| cx.notify()),
             cx.observe(route, |_, _, cx| cx.notify()),
             cx.observe(selection, |_, _, cx| cx.notify()),
-            // Only the shown Resource's pending change is read from the Library route.
+            // Re-render when the shown Resource's pending mutation flips, or when the Library's
+            // tag list changes while the inline tag popover is open.
             cx.observe(library_route, |this, _, cx| {
-                if this.shown_mutation_pending(cx) != this.mutation_pending {
+                if this.tag_popover.is_some()
+                    || this.shown_mutation_pending(cx) != this.mutation_pending
+                {
                     cx.notify();
                 }
             }),
@@ -299,15 +326,56 @@ impl ResourceDetailView {
             sources,
             requests,
             publications,
+            library_route: library_route.clone(),
             route: route.downgrade(),
             window_drag: WindowDrag::default(),
             heading_focus: cx.focus_handle(),
             more_actions_focus: cx.focus_handle(),
             focus_heading_after: None,
+            tag_popover: None,
             derivations: DetailDerivations::default(),
             mutation_pending: false,
             _subscriptions: subscriptions,
         }
+    }
+
+    pub(super) fn open_tag_popover(
+        &mut self,
+        resource_id: domain::identifiers::ResourceId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (input, subscription) =
+            crate::routes::library::library_collection_view::tag_popover::new_tag_input(
+                window,
+                cx,
+                Self::add_typed_tag,
+            );
+        self.tag_popover = Some(DetailTagPopover {
+            resource_id,
+            input,
+            _subscription: subscription,
+        });
+        cx.notify();
+    }
+
+    pub(super) fn close_tag_popover(&mut self, cx: &mut Context<Self>) {
+        if self.tag_popover.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    pub(super) fn add_typed_tag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(popover) = &self.tag_popover else {
+            return;
+        };
+        let Some(tag) = domain::identifiers::tag_name(&popover.input.read(cx).value()) else {
+            return;
+        };
+        popover
+            .input
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        cx.emit(ResourceDetailEvent::ChangeTag { tag, add: true });
     }
 }
 
@@ -330,7 +398,7 @@ fn banner_action(
                         .map(|detail| detail.resource.id.clone())
                 })
                 .map(|resource_id| (resource_id, banner));
-            cx.emit(event);
+            cx.emit(event.clone());
         });
     }
 }
@@ -341,7 +409,7 @@ fn emit_on_click(
     event: ResourceDetailEvent,
 ) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static {
     move |_, _, cx| {
-        let _ = view.update(cx, |_, cx| cx.emit(event));
+        let _ = view.update(cx, |_, cx| cx.emit(event.clone()));
     }
 }
 
@@ -408,6 +476,7 @@ impl ResourceDetailView {
                     .then_some(model_invocation),
                 mutation_pending,
                 files_shown: None,
+                has_local_files: false,
                 stop_updates: upstream.is_some(),
                 source: upstream,
                 shareable: resource.kind == ResourceKind::Skill,
@@ -454,6 +523,14 @@ impl ResourceDetailView {
         };
 
         let resource = &detail.resource;
+        if stand_in
+            || self
+                .tag_popover
+                .as_ref()
+                .is_some_and(|popover| popover.resource_id != resource.id)
+        {
+            self.tag_popover = None;
+        }
         if !stand_in && self.version_history.read(cx).is_open() {
             return self.render_version_history(&resource.name, resource.kind, compact, cx);
         }
@@ -467,8 +544,15 @@ impl ResourceDetailView {
         // Show files is offered only when there are files.
         header.actions.files_shown =
             (!derived.facts.is_empty()).then(|| self.inspector.read(cx).locations_expanded());
+        // Show in Finder and Open in Editor appear whenever the Resource has a local file/folder.
+        let data_root = route.library.read(cx).data_root();
+        header.actions.has_local_files = resource_local_path(&detail, data_root).is_some();
         // An Instruction is never off, so it has no switch.
         header.actions.off = (resource.kind != ResourceKind::Instruction).then_some(detail.off);
+        let plugin_name = current_plugin_name(cx);
+        let invocation =
+            resource_invocation_command(&plugin_name, resource.kind, resource.slug.as_str())
+                .map(SharedString::from);
         let head_origin = route.head_origin();
         let source_line = self.source_line(resource, head_origin.as_ref(), cx);
         let lines = plugin_lines(&detail, route.plugin_copy_removal());
@@ -491,11 +575,37 @@ impl ResourceDetailView {
             });
             (follow_banner, check_banner)
         };
+        let mut library_tags = BTreeSet::new();
+        if let Some(status) = self
+            .library_route
+            .read(cx)
+            .model()
+            .library_status_read_model
+            .as_deref()
+        {
+            for tag in &status.tags {
+                library_tags.insert(tag.name.clone());
+            }
+        }
+        for tag in &resource.tags {
+            library_tags.insert(tag.clone());
+        }
+        let tag_picker = facts::DetailTagPicker {
+            resource_id: resource.id.clone(),
+            library_tags: library_tags.into_iter().collect::<Vec<_>>().into(),
+            open: self.tag_popover.is_some(),
+            input: self
+                .tag_popover
+                .as_ref()
+                .map(|popover| popover.input.clone()),
+        };
         let summary = DetailSummary {
             follow_banner,
             check_banner,
+            invocation,
             versions: route.versions_fact(),
             tags: resource.tags.clone().into(),
+            tag_picker,
             publications: self.publication_rows(&resource.id, cx),
             facts: derived.facts,
             source_line,
@@ -1214,6 +1324,14 @@ impl super::ResourceRoute {
                     cx.emit(super::ResourceRouteEvent::ShowTag(tag));
                 }
             }
+            ResourceDetailEvent::ChangeTag { tag, add } => {
+                if let Some(resource_id) = self
+                    .selected_detail()
+                    .map(|detail| detail.resource.id.clone())
+                {
+                    self.tag_resource(resource_id, &tag, add, window, cx);
+                }
+            }
             ResourceDetailEvent::TurnOff | ResourceDetailEvent::TurnOn => {
                 if let Some(detail) = self.selected_detail() {
                     let target = super::turn_off::TurnOffTarget {
@@ -1224,6 +1342,38 @@ impl super::ResourceRoute {
                     // The details show what changed: their Off line comes or goes.
                     let turn_on = event == ResourceDetailEvent::TurnOn;
                     self.turn_off_resources(vec![target], turn_on, false, window, cx);
+                }
+            }
+            ResourceDetailEvent::CopyInvocation => {
+                let plugin_name = current_plugin_name(cx);
+                let command = self.selected_detail().and_then(|detail| {
+                    resource_invocation_command(
+                        &plugin_name,
+                        detail.resource.kind,
+                        detail.resource.slug.as_str(),
+                    )
+                });
+                if let Some(command) = command {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(command));
+                    self.update_resource_inspector(cx, |inspector, cx| {
+                        inspector.show_invocation_copied(cx);
+                    });
+                }
+            }
+            ResourceDetailEvent::ShowInFinder => {
+                let path = self.selected_detail().and_then(|detail| {
+                    resource_local_path(detail, self.library.read(cx).data_root())
+                });
+                if let Some(path) = path {
+                    cx.reveal_path(&path);
+                }
+            }
+            ResourceDetailEvent::OpenInEditor => {
+                let path = self.selected_detail().and_then(|detail| {
+                    resource_local_path(detail, self.library.read(cx).data_root())
+                });
+                if let Some(path) = path {
+                    cx.open_with_system(&path);
                 }
             }
         }

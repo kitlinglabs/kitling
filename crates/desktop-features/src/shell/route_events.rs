@@ -4,7 +4,9 @@
 
 use crate::actions::NewPrompt;
 use crate::routes::library::library_collection_view::toolbar::ResourceFilterProperty;
-use crate::routes::library::library_collection_view::{CreateIntent, ResourceCollectionEvent};
+use crate::routes::library::library_collection_view::{
+    CreateIntent, ResourceCollectionEvent, ResourceRowAction,
+};
 use crate::routes::library::library_projection::KindFilter;
 use crate::routes::library::library_session_controller::LibrarySessionController;
 use crate::routes::resource_editor::editor_controller::{
@@ -49,6 +51,7 @@ impl KitlingDesktop {
 
     /// Applies the collection's choices that navigation history records or that open another
     /// route. The Resources route applies the rest itself.
+    #[allow(clippy::too_many_lines)] // One arm per collection event, read top to bottom.
     pub(crate) fn handle_collection_event(
         &mut self,
         event: &ResourceCollectionEvent,
@@ -129,7 +132,24 @@ impl KitlingDesktop {
                     });
                 }
             },
-            ResourceCollectionEvent::OpenSelected
+            ResourceCollectionEvent::RowAction(ResourceRowAction::Edit { resource_id }) => {
+                let previous = self.navigation_location(cx);
+                self.resource_route.update(cx, |route, cx| {
+                    route.open_row_for_edit(resource_id.clone(), window, cx);
+                });
+                self.record_navigation(previous, cx);
+            }
+            ResourceCollectionEvent::RowAction(ResourceRowAction::VersionHistory {
+                resource_id,
+            }) => {
+                let previous = self.navigation_location(cx);
+                self.resource_route.update(cx, |route, cx| {
+                    route.open_row_version_history(resource_id.clone(), window, cx);
+                });
+                self.record_navigation(previous, cx);
+            }
+            ResourceCollectionEvent::RowAction(_)
+            | ResourceCollectionEvent::OpenSelected
             | ResourceCollectionEvent::RemoveHarnessFilter
             | ResourceCollectionEvent::AttentionFilter(_)
             | ResourceCollectionEvent::OffFilter(_)

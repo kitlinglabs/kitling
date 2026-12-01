@@ -10,13 +10,16 @@ use super::{
 use crate::features::harness_icons::icon as harness_icon;
 use crate::features::resource_components::power_icon;
 use crate::routes::library::harness_line::SET_UP_HARNESSES;
+use crate::routes::library::library_collection_view::tag_popover::{
+    TagAddHandler, TagToggleHandler, render_tag_picker_body,
+};
 use crate::routes::library::source_presenters::{SourceAction, SourceLine};
-use crate::routes::library::tag_presenters::{TAGS, open_tag_label};
+use crate::routes::library::tag_presenters::{TAG, TAGS, open_tag_label};
 use crate::routes::resources::resource_inspector::ResourceInspectorView;
 use crate::routes::resources::resource_presenters::{
-    COPY_EDITED, COPY_REMOVED, CopyAsk, CopyAskAction, DeliveryException, FollowBanner,
-    InstallationFact, KEEP_THEIRS, OPEN_OTHER_RESOURCE, PluginLine, PluginLineState, REMOVE_COPY,
-    REMOVING_COPY, ResourceLocation, SHOW_COPY_IN_FINDER, TURN_ON, TakenFileChoice,
+    COPIED, COPY_COMMAND, COPY_EDITED, COPY_REMOVED, CopyAsk, CopyAskAction, DeliveryException,
+    FollowBanner, InstallationFact, KEEP_THEIRS, OPEN_OTHER_RESOURCE, PluginLine, PluginLineState,
+    REMOVE_COPY, REMOVING_COPY, ResourceLocation, SHOW_COPY_IN_FINDER, TURN_ON, TakenFileChoice,
     USE_KITLINGS_VERSION, USE_UPDATE, delivery_exception_copy, resource_locations,
     resource_locations_label, unnamed_attention,
 };
@@ -30,18 +33,35 @@ use gpui::{
 use gpui_base::TestSupportExt as _;
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, StyledExt as _, h_flex,
-    skeleton::Skeleton, tooltip::Tooltip, v_flex,
+    input::InputState, popover::Popover, skeleton::Skeleton, tooltip::Tooltip, v_flex,
 };
+use std::collections::BTreeMap;
+use std::rc::Rc;
 use std::sync::Arc;
+
+/// State for the detail pane's inline `+ Tag` popover.
+#[derive(Clone)]
+pub(super) struct DetailTagPicker {
+    pub(super) resource_id: domain::identifiers::ResourceId,
+    /// All tags in the Library (plus any on this Resource), in order.
+    pub(super) library_tags: Arc<[String]>,
+    pub(super) open: bool,
+    pub(super) input: Option<Entity<InputState>>,
+}
 
 /// One row of harness marks, then the files when Show files is on.
 #[derive(IntoElement)]
 pub(super) struct FactsStrip {
+    /// How Claude Code invokes this Resource (`/kitling:<slug>` or `kitling:<slug>`). `None` for
+    /// Instructions, which have no invocation command.
+    pub(super) invocation: Option<SharedString>,
     /// "3 versions · changed 2m ago": opens the version history. None until the count is read,
     /// when the row keeps its place with a placeholder.
     pub(super) versions: Option<String>,
-    /// The Resource's tags: a row of chips, each opening its tag's page. None, no row.
+    /// The Resource's tags: a row of chips, each opening its tag's page, plus `+ Tag`.
     pub(super) tags: Arc<[String]>,
+    /// State for the inline `+ Tag` popover alongside the tag chips.
+    pub(super) tag_picker: DetailTagPicker,
     /// The marketplaces the Skill was added to, one row each, under Versions.
     pub(super) publications: Vec<PublicationRow>,
     pub(super) facts: Arc<[InstallationFact]>,
@@ -76,8 +96,10 @@ impl RenderOnce for FactsStrip {
     #[allow(clippy::too_many_lines)]
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let Self {
+            invocation,
             versions,
             tags,
+            tag_picker,
             publications,
             facts,
             source_line,
@@ -94,7 +116,13 @@ impl RenderOnce for FactsStrip {
             inspector,
         } = self;
         let is_dark = cx.theme().mode.is_dark();
-        let expanded = inspector.read(cx).locations_expanded();
+        let (expanded, invocation_copied) = {
+            let inspector = inspector.read(cx);
+            (
+                inspector.locations_expanded(),
+                inspector.invocation_copied(),
+            )
+        };
         let locations = resource_locations(&facts);
         // Off, no harness gets the Resource on purpose: its line says where a copy stays, and
         // nothing about delivery waits for the user.
@@ -127,6 +155,9 @@ impl RenderOnce for FactsStrip {
                     (installed_nowhere && excluded_targets.is_empty()).then(|| view.clone());
                 this.child(identity_row(attention, installed_nowhere, set_up, cx))
             })
+            .when_some(invocation, |this, command| {
+                this.child(invocation_row(command, invocation_copied, &view, cx))
+            })
             .when_some(source_line, |this, line| {
                 this.child(fact_row(
                     "resource-source-fact-value",
@@ -135,7 +166,7 @@ impl RenderOnce for FactsStrip {
                 ))
             })
             .child(versions_row(versions, &view, cx))
-            .when(!tags.is_empty(), |this| this.child(tags_row(&tags, &view)))
+            .child(tags_row(&tags, tag_picker, &view))
             .children(
                 publications
                     .into_iter()
@@ -354,13 +385,119 @@ fn fact_row(
         )
 }
 
-/// The Tags row: one small button per tag, opening its page (L1).
-fn tags_row(tags: &[String], view: &WeakEntity<ResourceDetailView>) -> impl IntoElement {
+/// The Command row: the invocation command (e.g. `/kitling:review`) in monospace with a one-click
+/// copy button and brief "Copied" confirmation.
+fn invocation_row(
+    command: SharedString,
+    copied: bool,
+    view: &WeakEntity<ResourceDetailView>,
+    cx: &App,
+) -> impl IntoElement {
+    let copy_button = if copied {
+        icon_button(
+            "resource-copy-invocation",
+            COPIED,
+            Icon::new(IconName::Check).text_color(cx.theme().success),
+            cx,
+        )
+    } else {
+        icon_button("resource-copy-invocation", COPY_COMMAND, IconName::Copy, cx)
+    }
+    .xsmall()
+    .on_click(emit_on_click(
+        view.clone(),
+        ResourceDetailEvent::CopyInvocation,
+    ));
+    fact_row(
+        "resource-invocation-fact-value",
+        "Command",
+        h_flex()
+            .items_center()
+            .gap_1()
+            .min_w_0()
+            .child(
+                div()
+                    .id("resource-invocation-fact")
+                    .test_support()
+                    .role(Role::Label)
+                    .aria_label(command.clone())
+                    .font_family(cx.theme().mono_font_family.clone())
+                    .text_color(cx.theme().foreground)
+                    .min_w_0()
+                    .truncate()
+                    .child(command),
+            )
+            .child(copy_button),
+    )
+}
+
+/// The Tags row: one small button per tag (opening its tag page), plus a `+ Tag` chip that opens
+/// the shared tag picker popover directly on this Resource.
+fn tags_row(
+    tags: &[String],
+    picker: DetailTagPicker,
+    view: &WeakEntity<ResourceDetailView>,
+) -> impl IntoElement {
+    let counts: BTreeMap<String, usize> = tags.iter().map(|tag| (tag.clone(), 1)).collect();
+    let trigger = app_button("resource-detail-tag-trigger", ButtonRole::Neutral)
+        .icon(IconName::Plus)
+        .label(TAG)
+        .accessibility_label("Add tag")
+        .xsmall();
+    let open_view = view.clone();
+    let toggle_view = view.clone();
+    let add_view = view.clone();
+    let resource_id = picker.resource_id;
+    let library_tags = picker.library_tags;
+    let input = picker.input;
+    let add_tag_popover = Popover::new("resource-detail-tag-popover")
+        .open(picker.open)
+        .anchor(gpui::Anchor::TopLeft)
+        .on_open_change(move |open, window, cx| {
+            let _ = open_view.update(cx, |this, cx| {
+                if *open {
+                    this.open_tag_popover(resource_id.clone(), window, cx);
+                } else {
+                    this.close_tag_popover(cx);
+                }
+            });
+        })
+        .accessibility_label(TAGS)
+        .accessible_trigger(trigger)
+        .content(move |_, _, cx| {
+            let Some(input) = &input else {
+                return div().into_any_element();
+            };
+            let toggle_view = toggle_view.clone();
+            let on_toggle: TagToggleHandler = Rc::new(move |tag, add, _, cx| {
+                let _ = toggle_view.update(cx, |_, cx| {
+                    cx.emit(ResourceDetailEvent::ChangeTag { tag, add });
+                });
+            });
+            let add_view = add_view.clone();
+            let on_add_typed: TagAddHandler = Rc::new(move |window, cx| {
+                let _ = add_view.update(cx, |this, cx| {
+                    this.add_typed_tag(window, cx);
+                });
+            });
+            render_tag_picker_body(
+                "resource-detail",
+                TAGS.to_owned(),
+                &library_tags,
+                &counts,
+                1,
+                input,
+                &on_toggle,
+                on_add_typed,
+                cx,
+            )
+        });
     fact_row(
         "resource-tags-fact-value",
         TAGS,
         h_flex()
             .flex_wrap()
+            .items_center()
             .gap_1()
             .children(tags.iter().enumerate().map(|(index, tag)| {
                 app_button(("resource-tag", index), ButtonRole::Neutral)
@@ -371,7 +508,8 @@ fn tags_row(tags: &[String], view: &WeakEntity<ResourceDetailView>) -> impl Into
                         view.clone(),
                         ResourceDetailEvent::ShowTag(index),
                     ))
-            })),
+            }))
+            .child(add_tag_popover),
     )
 }
 
@@ -1024,7 +1162,7 @@ fn taken_file_line(
             .label(label)
             .xsmall()
             .on_click(move |_, _, cx| {
-                let _ = view.update(cx, |_, cx| cx.emit(event));
+                let _ = view.update(cx, |_, cx| cx.emit(event.clone()));
             })
     };
     h_flex()
@@ -1095,7 +1233,7 @@ fn taken_copy_line(
             .label(label)
             .xsmall()
             .on_click(move |_, _, cx| {
-                let _ = view.update(cx, |_, cx| cx.emit(event));
+                let _ = view.update(cx, |_, cx| cx.emit(event.clone()));
             })
     };
     let text = div().min_w_0().truncate().child(line.text.clone());

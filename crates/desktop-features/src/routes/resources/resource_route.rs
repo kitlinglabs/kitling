@@ -15,7 +15,7 @@ use std::sync::Arc;
 use crate::busy_backoff::BUSY_BACKOFF;
 use crate::debounce::Debounced;
 use crate::routes::library::library_collection_view::{
-    ResourceCollectionEvent, ResourceCollectionView,
+    ResourceCollectionEvent, ResourceCollectionView, ResourceRowAction,
 };
 use crate::routes::library::library_projection::{
     KindFilter, global_instruction_summaries_from_read_model,
@@ -27,7 +27,10 @@ use crate::routes::library::library_session_controller::{
 };
 use crate::routes::resource_editor::state::ResourceEditorState;
 use crate::routes::resources::resource_inspector::{ResourceInspectorEvent, ResourceInspectorView};
-use crate::routes::resources::resource_presenters::PluginCopyRemoval;
+use crate::routes::resources::resource_presenters::{
+    PluginCopyRemoval, current_plugin_name, resource_invocation_command, resource_local_path,
+    resource_row_local_path,
+};
 use crate::routes::resources::resource_route_view::ResourceRouteView;
 use crate::routes::resources::selection::Selection;
 use crate::routes::resources::version_history::{VersionHistory, VersionHistoryEvent};
@@ -52,6 +55,7 @@ use gpui::{
     AnyWindowHandle, App, AppContext as _, Context, Entity, EventEmitter, Focusable as _,
     Subscription, Window,
 };
+use gpui_component::WindowExt as _;
 use runtime::errors::SupervisorError;
 
 #[path = "resource_delete.rs"]
@@ -457,6 +461,13 @@ pub(crate) enum ResourceRouteEvent {
     ShowTag(String),
 }
 
+/// A follow-up action waiting for a row's detail read to arrive (from a row's context menu).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum PendingRowOpen {
+    Edit,
+    VersionHistory,
+}
+
 /// Window-local Resources route entity: owns the inspector workflow, its detail delivery, the
 /// selection, the route view with its collection and detail panes, and the inline inspector edit
 /// and save workflow.
@@ -488,6 +499,8 @@ pub(crate) struct ResourceRoute {
     /// A just-saved Resource the accepted page may not list yet. It stays selected until a page
     /// lists it or another Resource is selected.
     awaiting_listing: Option<ResourceId>,
+    /// A row context-menu Edit or Version history waiting for that Resource's detail read.
+    pending_row_open: Option<(ResourceId, PendingRowOpen)>,
     /// How many busy answers the selected Resource's detail read has had.
     detail_busy_answers: u8,
     /// The quiet retry waiting out a busy detail answer's pause.
@@ -575,6 +588,7 @@ impl ResourceRoute {
             plugin_copy_removal: None,
             delete_sheet: cx.new(|_| delete::sheet::DeleteSheet::default()),
             awaiting_listing: None,
+            pending_row_open: None,
             detail_busy_answers: 0,
             detail_busy_retry: Debounced::default(),
             loading_delay: Debounced::default(),
@@ -690,6 +704,9 @@ impl ResourceRoute {
             ResourceCollectionEvent::SwitchTag { turn_on } => self.switch_tag(*turn_on, window, cx),
             ResourceCollectionEvent::RenameTag => self.rename_tag(window, cx),
             ResourceCollectionEvent::RemoveTag => self.remove_tag(window, cx),
+            ResourceCollectionEvent::RowAction(action) => {
+                self.handle_row_action(action, window, cx);
+            }
             ResourceCollectionEvent::Select { .. }
             | ResourceCollectionEvent::Navigate { .. }
             | ResourceCollectionEvent::KindFilter { .. }
@@ -698,6 +715,118 @@ impl ResourceRoute {
             | ResourceCollectionEvent::ManageHarnesses
             | ResourceCollectionEvent::Create(_) => {}
         }
+    }
+
+    fn handle_row_action(
+        &self,
+        action: &ResourceRowAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match action {
+            // Navigation-recording actions (Edit, VersionHistory) are handled by the shell.
+            ResourceRowAction::Edit { .. } | ResourceRowAction::VersionHistory { .. } => {}
+            ResourceRowAction::CopyInvocation { kind, slug } => {
+                let plugin_name = current_plugin_name(cx);
+                if let Some(command) =
+                    resource_invocation_command(&plugin_name, *kind, slug.as_str())
+                {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(command.clone()));
+                    window.push_notification(
+                        gpui_component::notification::Notification::success(format!(
+                            "Copied {command}"
+                        )),
+                        cx,
+                    );
+                }
+            }
+            ResourceRowAction::SetOff { target, turn_on } => {
+                self.turn_off_resources(vec![target.clone()], *turn_on, true, window, cx);
+            }
+            ResourceRowAction::Tag { resource_id, name } => {
+                self.open_row_tag_dialog(resource_id.clone(), name, window, cx);
+            }
+            ResourceRowAction::Share(skill) => {
+                let library = self.library.clone();
+                let skill = skill.clone();
+                window.defer(cx, move |window, cx| {
+                    library.update(cx, |library, cx| library.open_share(skill, window, cx));
+                });
+            }
+            ResourceRowAction::ShowInFinder {
+                resource_id,
+                origin_summary,
+            } => {
+                let data_root = self.library.read(cx).data_root();
+                let path = self
+                    .selected_detail()
+                    .filter(|detail| &detail.resource.id == resource_id)
+                    .and_then(|detail| resource_local_path(detail, data_root))
+                    .or_else(|| {
+                        resource_row_local_path(
+                            resource_id.as_str(),
+                            origin_summary.as_deref(),
+                            data_root,
+                        )
+                    });
+                if let Some(path) = path {
+                    cx.reveal_path(&path);
+                }
+            }
+            ResourceRowAction::Delete(selected) => {
+                self.request_targets_deletion(vec![selected.target.clone()], &[], window, cx);
+            }
+        }
+    }
+
+    /// Row context menu → Edit: selects `resource_id`, shows its details, and enters inline Edit
+    /// mode as soon as its detail is ready.
+    pub(crate) fn open_row_for_edit(
+        &mut self,
+        resource_id: ResourceId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .selected_detail()
+            .is_some_and(|detail| detail.resource.id == resource_id)
+        {
+            self.pending_row_open = None;
+            self.set_inspector_visible(true, cx);
+            self.close_version_history(cx);
+            self.ensure_inspector_view(window, cx);
+            self.update_resource_inspector(cx, |inspector, cx| {
+                inspector.start_editing(window, cx);
+            });
+            return;
+        }
+        self.pending_row_open = Some((resource_id.clone(), PendingRowOpen::Edit));
+        self.select(Some(resource_id), cx);
+        self.set_inspector_visible(true, cx);
+        self.request_detail(window, cx);
+    }
+
+    /// Row context menu → Version history: selects `resource_id`, shows its details, and opens
+    /// its Version history as soon as its detail is ready.
+    pub(crate) fn open_row_version_history(
+        &mut self,
+        resource_id: ResourceId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .selected_detail()
+            .is_some_and(|detail| detail.resource.id == resource_id)
+        {
+            self.pending_row_open = None;
+            self.set_inspector_visible(true, cx);
+            cx.emit(ResourceRouteEvent::ShowVersionHistory { select: None });
+            return;
+        }
+        self.pending_row_open = Some((resource_id.clone(), PendingRowOpen::VersionHistory));
+        self.select(Some(resource_id), cx);
+        self.set_inspector_visible(true, cx);
+        self.request_detail(window, cx);
     }
 
     /// Focuses the Resource collection, so keyboard navigation starts there.
@@ -970,7 +1099,7 @@ impl ResourceRoute {
                 }
             }),
             cx.subscribe_in(&detail_view, window, |this, _, event, window, cx| {
-                this.handle_detail_event(*event, window, cx);
+                this.handle_detail_event(event.clone(), window, cx);
             }),
         ]);
         self.view
@@ -1196,6 +1325,7 @@ impl ResourceRoute {
     /// Clears the selection, its detail, and its edit, and hides the details. Closing finishes
     /// the edit first.
     fn clear_selection(&mut self, cx: &mut Context<Self>) {
+        self.pending_row_open = None;
         self.leave_resource_edit(cx);
         self.workflow.clear_selection();
         self.loading_delay.cancel();
@@ -1223,6 +1353,7 @@ impl ResourceRoute {
 
     /// Drops the selection, the inspector, and its edit for a Library switch.
     pub(crate) fn reset_for_library_switch(&mut self, cx: &mut Context<Self>) {
+        self.pending_row_open = None;
         self.end_selecting(cx);
         self.abandon_plugin_copy_removals(cx);
         self.workflow.clear_selection();
@@ -1281,6 +1412,22 @@ impl ResourceRoute {
                 .update(cx, |library, cx| library.load_publications(resource_id, cx));
         }
         cx.emit(ResourceRouteEvent::DetailLoaded);
+        if let Some((pending_id, action)) = self.pending_row_open.take()
+            && self
+                .selected_detail()
+                .is_some_and(|detail| detail.resource.id == pending_id)
+        {
+            match action {
+                PendingRowOpen::Edit => {
+                    self.update_resource_inspector(cx, |inspector, cx| {
+                        inspector.start_editing(window, cx);
+                    });
+                }
+                PendingRowOpen::VersionHistory => {
+                    cx.emit(ResourceRouteEvent::ShowVersionHistory { select: None });
+                }
+            }
+        }
     }
 
     /// Reads where the shown head came from, and how many versions there are, once per head.

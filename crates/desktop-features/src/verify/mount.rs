@@ -234,9 +234,17 @@ pub(crate) fn seed_resource_page_with(
         page.entries = (0..count)
             .map(|index| {
                 let id = format!("resource-{index}");
+                let slug =
+                    domain::identifiers::ResourceSlug::try_new(id.clone()).map_err(|source| {
+                        SeedError::InvalidId {
+                            id: id.clone(),
+                            source,
+                        }
+                    })?;
                 let mut entry = engine::read_models::ResourceListEntry {
                     id: ResourceId::try_from(id.clone())
                         .map_err(|source| SeedError::InvalidId { id, source })?,
+                    slug,
                     name: format!("Resource {index}"),
                     description: String::new(),
                     kind: domain::resource::ResourceKind::Skill,

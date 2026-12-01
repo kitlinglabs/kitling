@@ -19,6 +19,7 @@ fn activity_failure_degrades_existing_page_without_erasing_footprint() {
     insights.current_instruction_tokens = Some(128);
     page.entries.push(ResourceListEntry {
         id: desktop_app::test_id("resource"),
+        slug: desktop_app::test_id("resource"),
         name: "Resource".into(),
         description: String::new(),
         kind: ResourceKind::Skill,

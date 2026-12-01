@@ -464,18 +464,30 @@ mod tests {
 
     #[test]
     fn popular_sources_rank_repositories_by_their_total_installs() {
-        let template = runtime::discovery::bundled_directory().first().map_or_else(
-            || panic!("the bundled directory has entries"),
-            |entry| (**entry).clone(),
-        );
         let entry = |repository: &str, folder: &str, installs| {
+            let (owner, repo) = repository
+                .split_once('/')
+                .unwrap_or_else(|| panic!("expected owner/repo, got {repository}"));
             let url = format!("https://github.com/{repository}");
             Arc::new(DirectoryEntry {
+                kind: runtime::discovery::EntryKind::Skill,
+                name: folder.to_owned(),
                 source: ProposedSource::parse(&url, None, Some(folder)).unwrap_or_else(|error| {
                     panic!("{error}");
                 }),
+                owner: owner.to_owned(),
+                repository: repo.to_owned(),
+                description: String::new(),
+                updated: None,
+                created: None,
+                licence: None,
                 installs: Some(installs),
-                ..template.clone()
+                stars: 0,
+                active_weeks: 0,
+                skills: None,
+                maker: false,
+                collected: chrono::NaiveDate::from_ymd_opt(2026, 11, 7)
+                    .unwrap_or_else(|| panic!("valid date")),
             })
         };
         let entries = [

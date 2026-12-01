@@ -83,6 +83,7 @@ fn indexed_route_projection_uses_the_page(cx: &mut gpui::TestAppContext) {
         page.kind_counts = [1, 0, 0, 0];
         page.entries.push(ResourceListEntry {
             id: desktop_app::test_id("indexed-resource"),
+            slug: desktop_app::test_id("indexed-resource"),
             name: "Indexed resource".to_owned(),
             description: String::new(),
             kind: ResourceKind::Skill,

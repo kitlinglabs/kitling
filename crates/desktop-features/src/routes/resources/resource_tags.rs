@@ -5,22 +5,31 @@
 use super::ResourceRoute;
 use super::turn_off::TurnOffTarget;
 use crate::presenters::submission_error_message;
+use crate::routes::library::library_collection_view::tag_popover::{
+    TagAddHandler, TagToggleHandler, new_tag_input, render_tag_picker_body,
+};
 use crate::routes::library::library_route::LibraryRoute;
 use crate::routes::library::tag_presenters::{
-    CANCEL, REMOVE_TAG, RENAME, RENAME_TAG, TAG_NAME, remove_tag_prompt, tag_change_failed,
+    CANCEL, REMOVE_TAG, RENAME, RENAME_TAG, TAG, TAG_NAME, remove_tag_prompt, tag_change_failed,
 };
 use crate::routes::resource_editor::controller::submit_resource_mutation;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
+use domain::identifiers::ResourceId;
 use engine::mutations::{LibraryMutation, TagChange};
 use engine::queries::ResourceTagFilter;
 use engine::read_models::TagSummary;
-use gpui::{Context, PromptButton, PromptLevel, Role, Window, div, prelude::*, px};
+use gpui::{
+    Context, Entity, PromptButton, PromptLevel, Role, Subscription, WeakEntity, Window, div,
+    prelude::*, px,
+};
 use gpui_component::{
     WindowExt as _,
     input::{Input, InputState},
     notification::Notification,
 };
 use runtime::outcomes::LibraryMutationUpdate;
+use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 impl ResourceRoute {
     /// Filters by `filter` (Filters › Tag), or shows its tag as a page when `page`; the page
@@ -101,6 +110,63 @@ impl ResourceRoute {
             })
             .collect();
         self.turn_off_resources(targets, turn_on, false, window, cx);
+    }
+
+    /// Gives `tag` to `resource_id`, or takes it off when `add` is false.
+    pub(crate) fn tag_resource(
+        &self,
+        resource_id: ResourceId,
+        tag: &str,
+        add: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let tag = tag.to_owned();
+        let change = if add {
+            TagChange::Add {
+                tag,
+                resource_ids: vec![resource_id],
+            }
+        } else {
+            TagChange::Remove {
+                tag,
+                resource_ids: vec![resource_id],
+            }
+        };
+        self.submit_tag_change(change, window, cx);
+    }
+
+    /// Row context menu → Tag: opens a compact tag picker dialog acting on `resource_id`,
+    /// staying live as tags are added or removed.
+    pub(crate) fn open_row_tag_dialog(
+        &self,
+        resource_id: ResourceId,
+        name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let route = cx.entity().downgrade();
+        let library_route = self.library_route.clone();
+        let picker = cx.new(|cx| RowTagDialog::new(resource_id, route, library_route, window, cx));
+        let title = format!("{TAG} “{}”", domain::trust::visible_text(name));
+        window.open_dialog(cx, move |dialog, _, _| {
+            dialog
+                .title(title.clone())
+                .accessibility_label(title.clone())
+                .w(px(328.))
+                .close_button(false)
+                .child(picker.clone())
+                .footer(
+                    div().flex().justify_end().child(
+                        app_button("close-row-tag-dialog", ButtonRole::Neutral)
+                            .label("Done")
+                            .on_click(|_, window, cx| {
+                                window
+                                    .dispatch_action(Box::new(gpui_component::dialog::Cancel), cx);
+                            }),
+                    ),
+                )
+        });
     }
 
     /// The Tag popover's click: gives `tag` to every selected Resource, or takes it from them.
@@ -262,6 +328,112 @@ impl ResourceRoute {
             });
         })
         .detach();
+    }
+}
+
+/// Live tag picker body inside the row context menu's Tag dialog. Observes [`LibraryRoute`] so
+/// checkboxes and Library tags update immediately after every toggle or new tag.
+struct RowTagDialog {
+    resource_id: ResourceId,
+    route: WeakEntity<ResourceRoute>,
+    library_route: Entity<LibraryRoute>,
+    input: Entity<InputState>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl RowTagDialog {
+    fn new(
+        resource_id: ResourceId,
+        route: WeakEntity<ResourceRoute>,
+        library_route: Entity<LibraryRoute>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let (input, input_sub) = new_tag_input(window, cx, Self::add_typed_tag);
+        let route_sub = cx.observe(&library_route, |_, _, cx| cx.notify());
+        Self {
+            resource_id,
+            route,
+            library_route,
+            input,
+            _subscriptions: vec![input_sub, route_sub],
+        }
+    }
+
+    fn add_typed_tag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tag) = domain::identifiers::tag_name(&self.input.read(cx).value()) else {
+            return;
+        };
+        self.input
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        let resource_id = self.resource_id.clone();
+        let _ = self.route.update(cx, |route, cx| {
+            route.tag_resource(resource_id, &tag, true, window, cx);
+        });
+    }
+}
+
+impl gpui::Render for RowTagDialog {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let library_route = self.library_route.read(cx);
+        let row_tags: Vec<String> =
+            crate::routes::library::library_route::project_library_route_resources(library_route)
+                .page
+                .as_ref()
+                .and_then(|page| {
+                    page.entries
+                        .iter()
+                        .find(|entry| entry.id == self.resource_id)
+                })
+                .map(|entry| entry.tags.clone())
+                .or_else(|| {
+                    self.route.upgrade().and_then(|route| {
+                        route
+                            .read(cx)
+                            .selected_detail()
+                            .filter(|detail| detail.resource.id == self.resource_id)
+                            .map(|detail| detail.resource.tags.clone())
+                    })
+                })
+                .unwrap_or_default();
+        let counts: BTreeMap<String, usize> = row_tags.iter().map(|tag| (tag.clone(), 1)).collect();
+        let mut all_tags = BTreeSet::new();
+        if let Some(status) = library_route.model().library_status_read_model.as_deref() {
+            for tag in &status.tags {
+                all_tags.insert(tag.name.clone());
+            }
+        }
+        for tag in &row_tags {
+            all_tags.insert(tag.clone());
+        }
+        let tags: Vec<String> = all_tags.into_iter().collect();
+
+        let route = self.route.clone();
+        let resource_id = self.resource_id.clone();
+        let on_toggle: TagToggleHandler = Rc::new(move |tag, add, window, cx| {
+            let resource_id = resource_id.clone();
+            let _ = route.update(cx, |route, cx| {
+                route.tag_resource(resource_id, &tag, add, window, cx);
+            });
+        });
+        let view = cx.weak_entity();
+        let on_add_typed: TagAddHandler = Rc::new(move |window, cx| {
+            let _ = view.update(cx, |this, cx| {
+                this.add_typed_tag(window, cx);
+            });
+        });
+
+        render_tag_picker_body(
+            "row-tag",
+            String::new(),
+            &tags,
+            &counts,
+            1,
+            &self.input,
+            &on_toggle,
+            on_add_typed,
+            cx,
+        )
     }
 }
 

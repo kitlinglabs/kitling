@@ -54,6 +54,7 @@ mod tests {
         page.entries = (0..2)
             .map(|index| engine::read_models::ResourceListEntry {
                 id: desktop_app::test_id(format!("resource-{index}")),
+                slug: desktop_app::test_id(format!("resource-{index}")),
                 name: format!("Resource {index}"),
                 description: String::new(),
                 kind: domain::resource::ResourceKind::Skill,

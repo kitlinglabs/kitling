@@ -118,6 +118,8 @@ pub struct HarnessAvailability {
     /// until the person chooses ([`SupervisorHandle::use_new_harness_folder`] or
     /// [`SupervisorHandle::keep_previous_harness_folder`]).
     root_changes: Vec<engine::harness_catalog::TargetRootChange>,
+    /// Configured Claude Code plugin name (`None` for the default `kitling`).
+    plugin_name: Option<String>,
 }
 
 impl HarnessAvailability {
@@ -136,6 +138,12 @@ impl HarnessAvailability {
     #[must_use]
     pub fn root_changes(&self) -> &[engine::harness_catalog::TargetRootChange] {
         &self.root_changes
+    }
+
+    /// Configured Claude Code plugin name (`None` for the default `kitling`).
+    #[must_use]
+    pub fn plugin_name(&self) -> Option<&str> {
+        self.plugin_name.as_deref()
     }
 
     /// Detection has landed and no AI harness gets the Library: none is both detected and
@@ -218,10 +226,12 @@ impl ApplicationSupervisor {
 
     fn install_registry(cx: &mut App, mut registry: LibraryRegistry) {
         let read_model = registry.current_harness_read_model();
+        let plugin_name = registry.harness_host.plugin_name();
         let harness_availability = cx.new(|_| HarnessAvailability {
             read_model,
             detection_landed: false,
             root_changes: Vec::new(),
+            plugin_name,
         });
         registry.harness_availability = Some(harness_availability.clone());
         let supervisor = Self {

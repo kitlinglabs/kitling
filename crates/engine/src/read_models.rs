@@ -3,7 +3,7 @@
 use domain::{
     discovery::DiscoveryCandidate,
     harness::HarnessId,
-    identifiers::{BundleDigest, ResourceId, RevisionId},
+    identifiers::{BundleDigest, ResourceId, ResourceSlug, RevisionId},
     installation::{HarnessTarget, InstallationReceipt, InstallationStatus},
     library::Project,
     resource::{NativeSourceRef, Resource, ResourceKind, SourceStatus, SourceTracking},
@@ -370,6 +370,8 @@ pub enum CapabilityAvailability {
 pub struct ResourceListEntry {
     /// Stable resource identity.
     pub id: ResourceId,
+    /// Stable canonical slug used in invocation commands and exports.
+    pub slug: ResourceSlug,
     /// Display name.
     pub name: String,
     /// Human-readable description.
@@ -789,6 +791,7 @@ impl From<&Resource> for ResourceListEntry {
         available_harnesses.dedup();
         Self {
             id: resource.id.clone(),
+            slug: resource.slug.clone(),
             name: resource.name.clone(),
             description: resource.description.clone(),
             kind: resource.kind,

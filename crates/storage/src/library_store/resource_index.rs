@@ -14,7 +14,7 @@ use super::{
 use chrono::Utc;
 use domain::{
     harness::HarnessId,
-    identifiers::{BundleDigest, ResourceId, RevisionId},
+    identifiers::{BundleDigest, ResourceId, ResourceSlug, RevisionId},
     installation::InstallationStatus,
     resource::{ResourceKind, SourceStatus},
 };
@@ -614,7 +614,8 @@ impl<'a> ResourcePageQuery<'a> {
                     current_footprint.current_instruction_tokens,
                     listed_head.revision_id, listed_revision.bundle_digest, {ORIGIN_PATH_SQL},
                     EXISTS(SELECT 1 FROM resource_off AS off WHERE off.resource_id = resource.id),
-                    {EDITED_IN_SQL}, listed_revision.created_at_ms, {WAITING_EDIT_SQL}
+                    {EDITED_IN_SQL}, listed_revision.created_at_ms, {WAITING_EDIT_SQL},
+                    COALESCE(json_extract(resource.payload_json, '$.slug'), resource.id)
              FROM resources AS resource
              {selected_join}
              LEFT JOIN activity ON activity.resource_id = resource.id
@@ -926,8 +927,12 @@ fn resource_list_entry_from_row(
         (Some(harness), Some(at_ms)) => Some(engine::read_models::EditedIn { harness, at_ms }),
         _ => None,
     };
+    let slug = ResourceSlug::try_new(row.get::<_, String>(23)?).map_err(|error| {
+        rusqlite::Error::FromSqlConversionFailure(23, rusqlite::types::Type::Text, Box::new(error))
+    })?;
     Ok(ResourceListEntry {
         id,
+        slug,
         name: row.get(1)?,
         description: row.get(2)?,
         kind,

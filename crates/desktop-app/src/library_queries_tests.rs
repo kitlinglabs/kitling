@@ -17,6 +17,7 @@ use engine::{
 fn resource_entry(id: &str) -> ResourceListEntry {
     ResourceListEntry {
         id: crate::test_id(id.to_owned()),
+        slug: crate::test_id(id.to_owned()),
         name: id.to_owned(),
         description: String::new(),
         kind: domain::resource::ResourceKind::Skill,

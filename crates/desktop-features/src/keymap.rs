@@ -111,6 +111,11 @@ pub fn app_key_bindings() -> Vec<KeyBinding> {
             Some(crate::routes::setup::setup_view::SETUP_CONTEXT),
         ),
         KeyBinding::new(
+            "enter",
+            crate::actions::ContinueSetup,
+            Some("Setup && !Input"),
+        ),
+        KeyBinding::new(
             "cmd-enter",
             crate::actions::ContinueSetup,
             Some("Setup > Input"),

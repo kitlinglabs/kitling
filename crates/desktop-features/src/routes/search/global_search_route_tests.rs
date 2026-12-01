@@ -286,6 +286,7 @@ fn resource_page(id: &str) -> engine::read_models::ResourcePage {
     );
     page.entries.push(ResourceListEntry {
         id: desktop_app::test_id(id.to_owned()),
+        slug: desktop_app::test_id(id.to_owned()),
         name: format!("Resource {id}"),
         description: String::new(),
         kind: domain::resource::ResourceKind::Skill,

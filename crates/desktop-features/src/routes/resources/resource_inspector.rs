@@ -18,6 +18,7 @@ const RESOURCE_DESCRIPTION_EDITOR_MAX_ROWS: usize = 6;
 /// tall as a long document would lay the whole document out each time.
 const RESOURCE_BODY_EDITOR_MAX_ROWS: usize = 32;
 const SAVED_FEEDBACK_DURATION: Duration = Duration::from_secs(3);
+const COPIED_FEEDBACK_DURATION: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ResourceInspectorField {
@@ -118,6 +119,9 @@ pub struct ResourceInspectorView {
     saved_feedback: bool,
     saved_feedback_generation: u64,
     saved_feedback_timer: Debounced,
+    invocation_copied: bool,
+    invocation_copied_generation: u64,
+    invocation_copied_timer: Debounced,
     body_scroll: ScrollHandle,
     preview_scroll: ListState,
     content: Entity<TextareaState>,
@@ -168,6 +172,9 @@ impl ResourceInspectorView {
             saved_feedback: false,
             saved_feedback_generation: 0,
             saved_feedback_timer: Debounced::default(),
+            invocation_copied: false,
+            invocation_copied_generation: 0,
+            invocation_copied_timer: Debounced::default(),
             body_scroll: ScrollHandle::new(),
             preview_scroll: ListState::new(2, ListAlignment::Top, px(300.))
                 .with_uniform_item_height(px(80.)),
@@ -193,6 +200,30 @@ impl ResourceInspectorView {
 
     pub(crate) const fn saved_feedback(&self) -> bool {
         self.saved_feedback
+    }
+
+    pub(crate) const fn invocation_copied(&self) -> bool {
+        self.invocation_copied
+    }
+
+    /// Shows a short "Copied" confirmation on the invocation command's copy button.
+    pub(crate) fn show_invocation_copied(&mut self, cx: &mut Context<Self>) {
+        self.invocation_copied_generation = self.invocation_copied_generation.wrapping_add(1);
+        let generation = self.invocation_copied_generation;
+        self.invocation_copied = true;
+        self.invocation_copied_timer.schedule(
+            COPIED_FEEDBACK_DURATION,
+            cx,
+            move |inspector, cx| {
+                if inspector.invocation_copied_generation != generation {
+                    return;
+                }
+                inspector.invocation_copied = false;
+                inspector.invocation_copied_timer.cancel();
+                cx.notify();
+            },
+        );
+        cx.notify();
     }
 
     /// Shows a short confirmation after a committed edit. The generation guard prevents a
@@ -329,6 +360,7 @@ impl ResourceInspectorView {
         AnyInputState::from(self.content.clone()).set_value(&body, window, cx);
         self.content_kind = ResourceContentKind::for_resource(&detail.resource);
         self.replace_preview(&body, cx);
+        self.remeasure_summary();
     }
 
     pub(crate) fn replace_edit_snapshot(
@@ -392,6 +424,9 @@ impl ResourceInspectorView {
         self.saved_feedback_generation = self.saved_feedback_generation.wrapping_add(1);
         self.saved_feedback = false;
         self.saved_feedback_timer.cancel();
+        self.invocation_copied_generation = self.invocation_copied_generation.wrapping_add(1);
+        self.invocation_copied = false;
+        self.invocation_copied_timer.cancel();
         self.locations_expanded = false;
         self.editing = false;
     }

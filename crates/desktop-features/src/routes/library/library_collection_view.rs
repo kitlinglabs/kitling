@@ -85,7 +85,7 @@ use runtime::harness_catalog::supports_kind as supports_resource_kind;
 #[path = "resource_collection_rows.rs"]
 mod rows;
 #[path = "selection_tag_popover.rs"]
-mod tag_popover;
+pub(crate) mod tag_popover;
 #[path = "resource_collection_toolbar.rs"]
 pub(crate) mod toolbar;
 
@@ -103,6 +103,39 @@ pub(crate) enum CreateIntent {
     Prompt,
     Context,
     Import,
+}
+
+/// A row-scoped action chosen from a Resource row or grid card's right-click context menu.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum ResourceRowAction {
+    /// Open the Resource's details and enter inline Edit mode.
+    Edit { resource_id: ResourceId },
+    /// Copy the Resource's invocation command (`/kitling:<slug>` or `kitling:<slug>`).
+    CopyInvocation {
+        kind: ResourceKind,
+        slug: domain::identifiers::ResourceSlug,
+    },
+    /// Turn the Resource off (or back on when `turn_on`).
+    SetOff {
+        target: crate::routes::resources::resource_route::turn_off::TurnOffTarget,
+        turn_on: bool,
+    },
+    /// Open the tag picker for this specific Resource.
+    Tag {
+        resource_id: ResourceId,
+        name: String,
+    },
+    /// Open the Share sheet for this Skill.
+    Share(crate::routes::library::share_sheet::SharedSkill),
+    /// Open this Resource's Version history.
+    VersionHistory { resource_id: ResourceId },
+    /// Reveal this Resource's local file or bundle folder in Finder.
+    ShowInFinder {
+        resource_id: ResourceId,
+        origin_summary: Option<String>,
+    },
+    /// Open the Delete sheet for this Resource.
+    Delete(SelectedResource),
 }
 
 /// User intent the collection cannot satisfy on its own. The Resources route applies paging,
@@ -169,6 +202,8 @@ pub(crate) enum ResourceCollectionEvent {
     RenameTag,
     /// A tag page's More → Remove tag.
     RemoveTag,
+    /// A row-scoped action from a Resource row or grid card's right-click menu.
+    RowAction(ResourceRowAction),
 }
 
 /// How the Library route arranges the collection and the detail pane.
@@ -1443,8 +1478,23 @@ impl ResourceCollectionView {
                     .flex()
                     .flex_col()
                     .flex_1()
+                    .relative()
                     .overflow_hidden()
                     .bg(cx.theme().colors.list)
+                    .child(
+                        // Empty-canvas context menu behind the rows: each row's
+                        // `block_mouse_except_scroll` occludes this hitbox so right-clicking a
+                        // row opens only that row's menu while right-clicking empty space opens
+                        // the collection menu.
+                        div()
+                            .id("resource-list-empty-canvas")
+                            .absolute()
+                            .inset_0()
+                            .context_menu(|menu, _, _| {
+                                menu.menu("New resource", Box::new(NewResource))
+                                    .menu("Import", Box::new(ImportResource))
+                            }),
+                    )
                     .when_some(refresh_status, |this, (retrying, copy)| {
                         this.child(self.render_refresh_status(retrying, copy, cx))
                     })
@@ -1483,13 +1533,7 @@ impl ResourceCollectionView {
                     .when(
                         rows_shown && collection_view == LibraryCollectionView::Grid,
                         |this| this.child(self.render_grid_rows(visible_count, view, cx)),
-                    )
-                    // One menu for the whole collection: its items do not depend on the row
-                    // under the pointer, so rows do not each carry their own.
-                    .context_menu(|menu, _, _| {
-                        menu.menu("New resource", Box::new(NewResource))
-                            .menu("Import", Box::new(ImportResource))
-                    }),
+                    ),
             )
             .when(page_has_more, |this| {
                 this.child(

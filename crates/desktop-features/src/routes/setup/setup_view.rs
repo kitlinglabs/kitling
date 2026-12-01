@@ -1,9 +1,11 @@
 //! The setup page as its own GPUI view over [`SetupRoute`].
 //!
-//! Setup is four steps, one question each: which harnesses share the Library, the plugin name
-//! Claude Code shows, optionally the command-line tool and agent connections, then the Library
-//! being added and ready. The scan runs from the start, since it only reads; adding waits for
-//! the first two answers, because adding a copy delivers it to every enabled harness.
+//! Setup asks only what applies: which harnesses share the Library, optionally repositories and
+//! marketplaces (when at least one harness is detected) and the command-line tool / agent
+//! connections (when a harness is chosen and the CLI binary is bundled), then the Library being
+//! added and ready. The plugin name stays `kitling` by default and remains editable in Settings.
+//! The scan runs from the start, since it only reads; adding waits for the harness choice,
+//! because adding a copy delivers it to every enabled harness.
 
 use crate::actions::{ContinueSetup, SkipSetup};
 use crate::features::harness_icons::icon as harness_icon;
@@ -11,9 +13,7 @@ use crate::features::harness_install::install_link;
 use crate::features::library_file::{LibraryFileView, Placement as LibraryFilePlacement};
 use crate::routes::library::harness_plugins::QueueSummary;
 use crate::routes::library::library_session_controller::LibrarySessionController;
-use crate::routes::settings::plugin_name_settings::{
-    DEFAULT_PLUGIN_NAME, current_name, plugin_name_problem, save_name, stored_name,
-};
+use crate::routes::settings::plugin_name_settings::{DEFAULT_PLUGIN_NAME, current_name};
 use crate::routes::setup::setup_agents_view::SetupAgentsView;
 use crate::routes::setup::setup_presenters::{
     adoption_progress_label, adoption_progress_percent, library_size_label, ready_summary_label,
@@ -36,11 +36,8 @@ use gpui::{
 };
 use gpui_base::{Checkbox, TestSupportExt as _};
 use gpui_component::{
-    ActiveTheme as _, Disableable as _, IconName, Sizable as _, StyledExt as _, h_flex,
-    input::{Input, InputEvent, InputState},
-    kbd::Kbd,
-    progress::Progress,
-    v_flex,
+    ActiveTheme as _, Disableable as _, IconName, Sizable as _, StyledExt as _, h_flex, kbd::Kbd,
+    progress::Progress, v_flex,
 };
 
 /// The key context Setup's ⌘Return binds in.
@@ -86,7 +83,6 @@ const fn step_copy(step: SetupStep) -> (&'static str, &'static str) {
             "Which AI harnesses should share your Library?",
             "Each one gets the same skills, agents, and commands.",
         ),
-        SetupStep::PluginName => ("How should your skills appear?", plugin_name_detail(true)),
         SetupStep::Sources => (
             "Where do you get your plugins?",
             "Paste any GitHub repository or marketplace: your own, your team’s, or one you follow.",
@@ -99,48 +95,6 @@ const fn step_copy(step: SetupStep) -> (&'static str, &'static str) {
     }
 }
 
-/// The line under the name step's heading: Claude Code is spoken of as in use only when it is
-/// chosen.
-const fn plugin_name_detail(claude_code_chosen: bool) -> &'static str {
-    if claude_code_chosen {
-        "Claude Code shows this name before each skill."
-    } else {
-        "If you use Claude Code, it shows this name before each skill."
-    }
-}
-
-/// The name Claude Code would show for a typed plugin name: the default while the field is
-/// empty, and `None` while the name is not plain (its error shows instead).
-fn plugin_name_shown(typed: &str) -> Option<String> {
-    stored_name(typed).map_or_else(
-        || Some(DEFAULT_PLUGIN_NAME.to_owned()),
-        |name| engine::plugin_name::valid_plugin_name(&name).then_some(name),
-    )
-}
-
-/// What the name step's "Appears as" row previews.
-#[derive(Clone, Debug, Eq, PartialEq)]
-enum PluginPreview {
-    /// The typed name, which is plain.
-    Plain(String),
-    /// The typed name is not plain: the last plain one (typed, else the name in use), if any.
-    Stale(Option<String>),
-}
-
-/// The preview for `typed`: itself when plain, else `last_plain` or the name `in_use`.
-fn plugin_preview(typed: &str, last_plain: Option<&str>, in_use: &str) -> PluginPreview {
-    plugin_name_shown(typed).map_or_else(
-        || {
-            PluginPreview::Stale(
-                last_plain
-                    .map(str::to_owned)
-                    .or_else(|| plugin_name_shown(in_use)),
-            )
-        },
-        PluginPreview::Plain,
-    )
-}
-
 /// Renders Setup from the observed [`SetupRoute`]. It observes the Library session and the
 /// harness detection for the tools step.
 pub(crate) struct SetupView {
@@ -150,8 +104,6 @@ pub(crate) struct SetupView {
     sources: Entity<SetupSourcesView>,
     /// "Import a Library file", for starting from another Mac's Library on a first run.
     library_file: Entity<LibraryFileView>,
-    /// Built on first render of the name step, which has the window an input needs.
-    plugin_input: Option<Entity<InputState>>,
     /// Why the last Continue could not save the choices.
     save_error: Option<SharedString>,
     saving: Option<Task<()>>,
@@ -163,8 +115,6 @@ pub(crate) struct SetupView {
     /// shown (Settings may have changed it), so rendering never reads the disk.
     plugin_name: String,
     plugin_name_read: Option<Task<()>>,
-    /// The last plain name typed, previewed (dimmed) while the field holds one that is not.
-    last_plain_name: Option<String>,
     /// The harnesses Kitling works with, from the harness catalog, each with its install page,
     /// as the tools step lists them when none is found. The shell reads the catalog once.
     installable: Vec<(HarnessId, Option<&'static str>)>,
@@ -173,7 +123,7 @@ pub(crate) struct SetupView {
     /// "Claude Code found", once a harness appears while the step showed none: announced, not
     /// drawn, as the harness's card takes the list's place.
     found_announcement: Option<SharedString>,
-    subscriptions: Vec<Subscription>,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl EventEmitter<SetupEvent> for SetupView {}
@@ -213,6 +163,14 @@ impl SetupView {
             shown = now_shown;
         }));
         let agents = cx.new(|cx| SetupAgentsView::new(route.clone(), cx));
+        // Skip Agents automatically if the background CLI check reports it unavailable.
+        subscriptions.push(cx.observe(&agents, |view, _, cx| {
+            if view.step(cx) == SetupStep::Agents && !view.agents.read(cx).cli_available() {
+                let next = view.plan(cx).next(SetupStep::Agents);
+                view.set_step(next, cx);
+            }
+            cx.notify();
+        }));
         let sources = cx.new(|cx| SetupSourcesView::new(library.clone(), cx));
         let library_file =
             cx.new(|cx| LibraryFileView::new(library.clone(), LibraryFilePlacement::Setup, cx));
@@ -225,14 +183,12 @@ impl SetupView {
             agents,
             sources,
             library_file,
-            plugin_input: None,
             save_error: None,
             saving: None,
             focused_step: None,
             first_tool_focus: cx.focus_handle(),
             plugin_name: DEFAULT_PLUGIN_NAME.to_owned(),
             plugin_name_read: None,
-            last_plain_name: None,
             // The skills-only harnesses wait in Settings › Harnesses: Setup offers the ones
             // Kitling knows in full.
             installable: catalog
@@ -243,7 +199,7 @@ impl SetupView {
                 .collect(),
             found_none: None,
             found_announcement: None,
-            subscriptions,
+            _subscriptions: subscriptions,
         };
         // Built just before Setup shows, the view reads the name when the route changes.
         if shown {
@@ -271,14 +227,14 @@ impl SetupView {
         self.route.read(cx).step()
     }
 
-    /// The steps this run shows: the plugin name only while Claude Code is chosen, and the
-    /// agents step only while a harness is.
+    /// The steps this run shows: Sources only when at least one harness is detected, and Agents
+    /// only when a harness is chosen and the bundled CLI binary is available.
     fn plan(&self, cx: &mut App) -> StepPlan {
         let chosen = self.route.read(cx).chosen_harnesses().map(<[_]>::to_vec);
-        let chosen = ToolChoices::current(chosen.as_deref(), cx).chosen;
+        let choices = ToolChoices::current(chosen.as_deref(), cx);
         StepPlan {
-            plugin_name: chosen.contains(&HarnessId::ClaudeCode),
-            agents: !chosen.is_empty(),
+            sources: !choices.detected.is_empty(),
+            agents: !choices.chosen.is_empty() && self.agents.read(cx).cli_available(),
         }
     }
 
@@ -323,36 +279,6 @@ impl SetupView {
         }
     }
 
-    fn plugin_input(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
-        if let Some(input) = &self.plugin_input {
-            return input.clone();
-        }
-        let in_use = self.plugin_name.clone();
-        let input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder(DEFAULT_PLUGIN_NAME)
-                .default_value(in_use)
-        });
-        self.subscriptions.push(
-            cx.subscribe_in(&input, window, |this, _, event, window, cx| match event {
-                InputEvent::Change => {
-                    // The name is checked as it is typed; whether another plugin has it is
-                    // checked on Continue.
-                    let typed = this.typed_plugin_name(cx);
-                    if let Some(plain) = plugin_name_shown(&typed) {
-                        this.last_plain_name = Some(plain);
-                    }
-                    this.save_error = plugin_name_problem(&typed).map(SharedString::from);
-                    cx.notify();
-                }
-                InputEvent::PressEnter { .. } => this.advance(window, cx),
-                _ => {}
-            }),
-        );
-        self.plugin_input = Some(input.clone());
-        input
-    }
-
     /// Whether the sources step's field shows its error.
     #[cfg(test)]
     pub(crate) fn source_field_error(&self, cx: &App) -> bool {
@@ -365,28 +291,13 @@ impl SetupView {
         self.sources.read(cx).names()
     }
 
-    /// Whether the plugin name field holds focus.
-    #[cfg(test)]
-    pub(crate) fn plugin_input_focused(&self, window: &Window, cx: &App) -> bool {
-        self.plugin_input
-            .as_ref()
-            .is_some_and(|input| input.read(cx).focus_handle(cx).is_focused(window))
-    }
-
     /// Whether the harnesses step's first harness holds focus.
     #[cfg(test)]
     pub(crate) fn first_tool_focused(&self, window: &Window) -> bool {
         self.first_tool_focus.is_focused(window)
     }
 
-    fn typed_plugin_name(&self, cx: &App) -> String {
-        self.plugin_input.as_ref().map_or_else(
-            || self.plugin_name.clone(),
-            |input| input.read(cx).value().to_string(),
-        )
-    }
-
-    /// Continue: the next step, saving the choices on leaving the name step, or the Library
+    /// Continue: the next step, saving the choices on leaving Tools, or the Library
     /// from the last step once it is ready.
     fn advance(&mut self, window: &Window, cx: &mut Context<Self>) {
         if self.saving.is_some() {
@@ -394,20 +305,9 @@ impl SetupView {
         }
         let plan = self.plan(cx);
         let step = self.step(cx);
-        // A name that is not plain is refused before anything is written.
-        if step == SetupStep::PluginName
-            && let Some(problem) = plugin_name_problem(&self.typed_plugin_name(cx))
-        {
-            self.save_error = Some(problem.into());
-            cx.notify();
-            return;
-        }
         match step {
             step if step == plan.saving_step() => self.save_choices(window, cx),
-            step @ (SetupStep::Tools
-            | SetupStep::PluginName
-            | SetupStep::Sources
-            | SetupStep::Agents) => {
+            step @ (SetupStep::Tools | SetupStep::Sources | SetupStep::Agents) => {
                 self.set_step(plan.next(step), cx);
             }
             SetupStep::Ready => {
@@ -420,10 +320,8 @@ impl SetupView {
         }
     }
 
-    /// Leaves Setup opened again. A name typed but not saved is dropped, so the next run starts
-    /// from the name in use.
+    /// Leaves Setup opened again.
     fn leave(&mut self, cx: &mut Context<Self>) {
-        self.plugin_input = None;
         self.save_error = None;
         cx.emit(SetupEvent::Leave);
     }
@@ -434,38 +332,12 @@ impl SetupView {
         }
     }
 
-    /// Saves the plugin name, then the chosen harnesses as a confirmed configuration; once
-    /// both are saved, adding may start. Both are written off the main thread.
+    /// Saves the chosen harnesses as a confirmed configuration off the main thread; once saved,
+    /// adding may start.
     fn save_choices(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let typed = self.typed_plugin_name(cx);
-        let name = stored_name(&typed);
-        let chosen_name = name.as_deref().unwrap_or(DEFAULT_PLUGIN_NAME).to_owned();
-        let name_write = (chosen_name != self.plugin_name).then(|| {
-            let name = name.clone();
-            cx.background_spawn(async move { save_name(name.as_deref()) })
-        });
         self.save_error = None;
         cx.notify();
         self.saving = Some(cx.spawn_in(window, async move |this, cx| {
-            if let Some(name_write) = name_write {
-                let written = name_write.await;
-                let named = this.update(cx, |this, cx| match written {
-                    Ok(()) => {
-                        apply_plugin_name(name, cx);
-                        this.plugin_name = chosen_name;
-                        true
-                    }
-                    Err(message) => {
-                        this.saving = None;
-                        this.save_error = Some(message);
-                        cx.notify();
-                        false
-                    }
-                });
-                if !matches!(named, Ok(true)) {
-                    return;
-                }
-            }
             let Ok(saved) = this.update(cx, |this, cx| this.save_harnesses(cx)) else {
                 return;
             };
@@ -685,64 +557,6 @@ impl SetupView {
             .into_any_element()
     }
 
-    fn render_plugin_name(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let input = self.plugin_input(window, cx);
-        // Arriving at the step puts the cursor in the field, so typing starts at once.
-        if self.focused_step != Some(SetupStep::PluginName) {
-            self.focused_step = Some(SetupStep::PluginName);
-            input.update(cx, |input, cx| input.focus(window, cx));
-        }
-        let preview = plugin_preview_row(
-            &plugin_preview(
-                &self.typed_plugin_name(cx),
-                self.last_plain_name.as_deref(),
-                &self.plugin_name,
-            ),
-            cx,
-        );
-        // The field's error sits right under it, lined up with the field, before the note.
-        let error = self.save_error.clone().map(|error| {
-            div().ml(px(136.)).child(status_line(
-                "setup-save-error",
-                error,
-                Tone::Error,
-                IconName::TriangleAlert,
-                cx,
-            ))
-        });
-        v_flex()
-            .gap_5()
-            .child(
-                v_flex()
-                    .gap_2()
-                    .child(
-                        h_flex()
-                            .gap_4()
-                            .items_center()
-                            .child(
-                                div()
-                                    .w(px(120.))
-                                    .text_sm()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .child("Plugin name"),
-                            )
-                            .child(Input::new(&input).aria_label("Plugin name").w(px(280.))),
-                    )
-                    .children(error),
-            )
-            // A name that is not plain empties the preview but keeps its row: its error says
-            // why, under the field.
-            .child(preview)
-            .child(setup_note(
-                "setup-name-note",
-                IconName::Info,
-                "",
-                HARNESSES_PLACE,
-                cx,
-            ))
-            .into_any_element()
-    }
-
     /// The sources step; its field takes focus when the step is shown.
     fn render_sources(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         if self.focused_step != Some(SetupStep::Sources) {
@@ -763,19 +577,10 @@ impl SetupView {
     ) -> AnyElement {
         let (heading, detail) = match step {
             SetupStep::Tools if Self::finds_none(cx) => (NONE_FOUND_HEADING, NONE_FOUND_DETAIL),
-            SetupStep::PluginName => {
-                let chosen = self.route.read(cx).chosen_harnesses().map(<[_]>::to_vec);
-                let choices = ToolChoices::current(chosen.as_deref(), cx);
-                (
-                    step_copy(step).0,
-                    plugin_name_detail(choices.chosen.contains(&HarnessId::ClaudeCode)),
-                )
-            }
             _ => step_copy(step),
         };
         let body = match step {
             SetupStep::Tools => self.render_tools(window, cx),
-            SetupStep::PluginName => self.render_plugin_name(window, cx),
             SetupStep::Sources => self.render_sources(window, cx),
             SetupStep::Agents | SetupStep::Ready => self.agents.clone().into_any_element(),
         };
@@ -793,21 +598,15 @@ impl SetupView {
                     .child(detail),
             )
             .child(div().mt_8().w_full().child(body))
-            // The plugin name step shows its error under its field instead.
-            .when_some(
-                self.save_error
-                    .clone()
-                    .filter(|_| step != SetupStep::PluginName),
-                |this, error| {
-                    this.child(div().mt_4().child(status_line(
-                        "setup-save-error",
-                        error,
-                        Tone::Error,
-                        IconName::TriangleAlert,
-                        cx,
-                    )))
-                },
-            )
+            .when_some(self.save_error.clone(), |this, error| {
+                this.child(div().mt_4().child(status_line(
+                    "setup-save-error",
+                    error,
+                    Tone::Error,
+                    IconName::TriangleAlert,
+                    cx,
+                )))
+            })
             .into_any_element()
     }
 
@@ -905,9 +704,7 @@ impl SetupView {
         let primary = session.primary_action();
         let setup_focus = self.route.focus_handle(cx);
         let continue_key = binding_keystroke(&ContinueSetup, SETUP_CONTEXT, cx);
-        let name_refused = step == SetupStep::PluginName
-            && plugin_name_problem(&self.typed_plugin_name(cx)).is_some();
-        let (label, enabled) = footer_primary(step, primary, finds_none, name_refused);
+        let (label, enabled) = footer_primary(step, primary, finds_none);
         let retry = step == SetupStep::Ready && primary == Some(SetupAction::Retry);
         let back = plan.previous(step).filter(|_| !retry);
         let exit = footer_exit(step, awaiting, self.route.read(cx).is_rerun());
@@ -927,6 +724,7 @@ impl SetupView {
                         match exit {
                             FooterExit::SetUpLater => app_button("setup-skip", ButtonRole::Neutral)
                                 .label("Set up later")
+                                .claim_activation_keys(true)
                                 .debug_selector(|| "setup-skip".to_owned())
                                 .on_click(move |_, window, cx| {
                                     setup_focus.dispatch_action(&SkipSetup, window, cx);
@@ -939,11 +737,12 @@ impl SetupView {
                                 };
                                 app_button(id, ButtonRole::Neutral)
                                     .label(label)
+                                    .claim_activation_keys(true)
                                     .on_click(cx.listener(|this, _, _, cx| this.leave(cx)))
                             }
                         }
                     }))
-                    // With no harness on this Mac there were no harnesses or name to save.
+                    // With no harness on this Mac there were no harnesses to save.
                     .children(saved_note(step).filter(|_| !finds_none).map(|note| {
                         div()
                             .id("setup-saved-note")
@@ -962,6 +761,7 @@ impl SetupView {
                         this.child(
                             app_button("setup-open-library", ButtonRole::Neutral)
                                 .label("Open Library")
+                                .claim_activation_keys(true)
                                 .on_click(cx.listener(|_, _, _, cx| {
                                     cx.emit(SetupEvent::ReturnToLibrary);
                                 })),
@@ -971,6 +771,7 @@ impl SetupView {
                         app_button("setup-back", ButtonRole::Neutral)
                             .label("Back")
                             .icon(IconName::ChevronLeft)
+                            .claim_activation_keys(true)
                             .on_click(cx.listener(|this, _, _, cx| this.back(cx)))
                     }))
                     .child(
@@ -984,6 +785,7 @@ impl SetupView {
                         )
                         .label(label)
                         .min_w(px(132.))
+                        .claim_activation_keys(true)
                         .loading(self.saving.is_some())
                         .disabled(!enabled || self.saving.is_some())
                         .when_some(continue_key.filter(|_| enabled), |button, keystroke| {
@@ -1023,95 +825,25 @@ fn ready_move_line(summary: Option<&QueueSummary>) -> Option<String> {
     }
 }
 
-/// The footer's primary button, label and whether it is on: Ready waits on the session's
-/// action, and the name step's Continue is off while the typed name is refused.
+/// The footer's primary button, label and whether it is on: Ready waits on the session's action.
 fn footer_primary(
     step: SetupStep,
     primary: Option<SetupAction>,
     finds_none: bool,
-    name_refused: bool,
 ) -> (&'static str, bool) {
     match step {
         SetupStep::Ready => primary.map_or(("Open Library", false), |action| {
             (setup_action_label(action), true)
         }),
         SetupStep::Tools if finds_none => (CONTINUE_WITHOUT_ONE, true),
-        SetupStep::PluginName => ("Continue", !name_refused),
         _ => ("Continue", true),
     }
-}
-
-/// The name step's "Appears as" row. It keeps its place while the name is not plain, showing
-/// the last plain name dimmed (or a dash when there was none), so the note below never jumps.
-fn plugin_preview_row(preview: &PluginPreview, cx: &App) -> AnyElement {
-    let (name, stale) = match preview {
-        PluginPreview::Plain(name) => (Some(name.as_str()), false),
-        PluginPreview::Stale(name) => (name.as_deref(), true),
-    };
-    let label = match (name, stale) {
-        (Some(name), false) => SharedString::from(format!("Appears as /{name}:review")),
-        (Some(name), true) => SharedString::from(format!(
-            "Still appears as /{name}:review until the name is plain"
-        )),
-        (None, _) => SharedString::from("Appears as nothing until the name is plain"),
-    };
-    let muted = cx.theme().muted_foreground;
-    h_flex()
-        .gap_4()
-        .items_center()
-        .child(
-            div()
-                .w(px(120.))
-                .text_sm()
-                .text_color(muted)
-                .child("Appears as"),
-        )
-        .child(
-            h_flex()
-                .id("setup-plugin-preview")
-                .test_support()
-                .role(Role::Group)
-                .aria_label(label)
-                .w(px(280.))
-                .px_3()
-                .py_2()
-                .gap_2()
-                .rounded(cx.theme().radius)
-                .border_1()
-                .border_color(cx.theme().border)
-                .bg(cx.theme().secondary)
-                .font_family(cx.theme().mono_font_family.clone())
-                .text_sm()
-                .child(div().text_color(muted).child(">"))
-                .child(name.map_or_else(
-                    || div().text_color(muted).child("—").into_any_element(),
-                    |name| {
-                        h_flex()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .text_color(if stale { muted } else { cx.theme().primary })
-                                    .child(format!("/{name}")),
-                            )
-                            .child(
-                                div()
-                                    .text_color(if stale { muted } else { cx.theme().foreground })
-                                    .child(":review"),
-                            )
-                            .into_any_element()
-                    },
-                )),
-        )
-        .into_any_element()
 }
 
 impl Render for SetupView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let step = self.step(cx);
-        if !matches!(
-            step,
-            SetupStep::Tools | SetupStep::PluginName | SetupStep::Sources
-        ) {
+        if !matches!(step, SetupStep::Tools | SetupStep::Sources) {
             self.focused_step = None;
         }
         let setup_focus_handle = self.route.focus_handle(cx);
@@ -1177,22 +909,22 @@ enum FooterExit {
 /// again can always be left, saying whether anything was saved yet.
 const fn footer_exit(step: SetupStep, awaiting: bool, rerun: bool) -> Option<FooterExit> {
     match step {
-        SetupStep::Tools | SetupStep::PluginName if awaiting => Some(FooterExit::SetUpLater),
-        SetupStep::Tools | SetupStep::PluginName if rerun => Some(FooterExit::Cancel),
+        SetupStep::Tools if awaiting => Some(FooterExit::SetUpLater),
+        SetupStep::Tools if rerun => Some(FooterExit::Cancel),
         SetupStep::Sources | SetupStep::Agents if rerun => Some(FooterExit::Done),
         _ => None,
     }
 }
 
 /// What the steps after the saved choices say beside the footer's way out.
-pub(crate) const CHOICES_SAVED: &str = "Your harnesses and plugin name are saved.";
+pub(crate) const CHOICES_SAVED: &str = "Your harnesses are saved.";
 
 /// The line on `step` saying the choices are saved: the optional steps come after the step
 /// that saves them, so leaving there keeps them (and the way out reads Done, not Cancel).
 const fn saved_note(step: SetupStep) -> Option<&'static str> {
     match step {
         SetupStep::Sources | SetupStep::Agents => Some(CHOICES_SAVED),
-        SetupStep::Tools | SetupStep::PluginName | SetupStep::Ready => None,
+        SetupStep::Tools | SetupStep::Ready => None,
     }
 }
 
@@ -1532,7 +1264,7 @@ impl RenderOnce for SetupHeader {
 }
 
 /// Makes the running app use the plugin name just saved, with no restart.
-pub(crate) fn apply_plugin_name(name: Option<String>, cx: &App) {
+pub(crate) fn apply_plugin_name(name: Option<String>, cx: &mut App) {
     if let Some(supervisor) = cx.try_global::<desktop_app::supervisor::ApplicationSupervisor>() {
         supervisor.handle().set_plugin_name(cx, name);
     }
@@ -1541,19 +1273,6 @@ pub(crate) fn apply_plugin_name(name: Option<String>, cx: &App) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::routes::settings::plugin_name_settings::NOT_PLAIN;
-
-    /// The preview shows the typed name while it is plain, the default while the field is empty,
-    /// and nothing while the name is not plain; that name is refused at once, before Continue.
-    #[test]
-    fn the_preview_shows_a_plain_name_and_hides_a_name_that_is_not() {
-        assert_eq!(plugin_name_shown("acme").as_deref(), Some("acme"));
-        assert_eq!(plugin_name_shown("  ").as_deref(), Some("kitling"));
-        assert_eq!(plugin_name_shown("My Plugin"), None);
-        assert_eq!(plugin_name_problem("My Plugin"), Some(NOT_PLAIN));
-        assert_eq!(plugin_name_problem(" acme "), None);
-        assert_eq!(plugin_name_problem(""), None, "empty is the default");
-    }
 
     /// The ready step says when a move into Kitling left plugins behind, naming a lone one.
     #[test]
@@ -1591,109 +1310,48 @@ mod tests {
         assert_eq!(ready_move_line(None), None);
     }
 
-    /// Continue on the name step is off while the typed name is not plain, so it never looks
-    /// ready and then does nothing.
     #[test]
-    fn an_invalid_plugin_name_disables_continue() {
-        let name_step = |typed: &str| {
-            footer_primary(
-                SetupStep::PluginName,
-                None,
-                false,
-                plugin_name_problem(typed).is_some(),
-            )
-        };
-        assert_eq!(name_step("My Plugin"), ("Continue", false));
-        assert_eq!(name_step("acme"), ("Continue", true));
-        assert_eq!(name_step(""), ("Continue", true));
+    fn footer_primary_matches_the_step() {
         assert_eq!(
-            footer_primary(SetupStep::Tools, None, true, true),
-            (CONTINUE_WITHOUT_ONE, true),
-            "only the name step reads the name"
-        );
-    }
-
-    struct PreviewRow(PluginPreview);
-
-    impl Render for PreviewRow {
-        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            plugin_preview_row(&self.0, cx)
-        }
-    }
-
-    /// The "Appears as" row stays while the name is not plain, so the note below it does not
-    /// jump up; it keeps the last plain name, dimmed, or a dash when there was none.
-    #[gpui::test]
-    fn the_preview_row_keeps_its_place(cx: &mut gpui::TestAppContext) {
-        cx.update(gpui_component::init);
-        for (shown, label) in [
-            (
-                PluginPreview::Plain("acme".to_owned()),
-                "Appears as /acme:review",
-            ),
-            (
-                PluginPreview::Stale(Some("acme".to_owned())),
-                "Still appears as /acme:review until the name is plain",
-            ),
-            (
-                PluginPreview::Stale(None),
-                "Appears as nothing until the name is plain",
-            ),
-        ] {
-            let (_, cx) = cx.add_window_view(|_, _| PreviewRow(shown.clone()));
-            cx.update(|window, cx| {
-                window.draw(cx).clear(cx);
-                let preview = desktop_ui::rendered_node(window, "setup-plugin-preview");
-                assert_eq!(preview.label(), Some(label));
-            });
-        }
-    }
-
-    /// An invalid name keeps showing the last plain one typed, else the name in use.
-    #[test]
-    fn an_invalid_name_previews_the_last_plain_one() {
-        assert_eq!(
-            plugin_preview("acme", None, "kitling"),
-            PluginPreview::Plain("acme".to_owned())
+            footer_primary(SetupStep::Tools, None, true),
+            (CONTINUE_WITHOUT_ONE, true)
         );
         assert_eq!(
-            plugin_preview("My Plugin", Some("acme"), "kitling"),
-            PluginPreview::Stale(Some("acme".to_owned()))
+            footer_primary(SetupStep::Tools, None, false),
+            ("Continue", true)
         );
         assert_eq!(
-            plugin_preview("My Plugin", None, "kitling"),
-            PluginPreview::Stale(Some("kitling".to_owned()))
+            footer_primary(SetupStep::Ready, None, false),
+            ("Open Library", false)
         );
         assert_eq!(
-            plugin_preview("My Plugin", None, "Not Plain"),
-            PluginPreview::Stale(None)
+            footer_primary(SetupStep::Ready, Some(SetupAction::ReturnToLibrary), false),
+            ("Open Library", true)
         );
     }
 
     /// Past the saved choices the step says they are kept, which is why its way out reads Done.
     #[test]
     fn the_steps_after_saving_say_the_choices_are_saved() {
-        use SetupStep::{Agents, PluginName, Ready, Sources, Tools};
+        use SetupStep::{Agents, Ready, Sources, Tools};
         assert_eq!(saved_note(Sources), Some(CHOICES_SAVED));
         assert_eq!(saved_note(Agents), Some(CHOICES_SAVED));
-        for step in [Tools, PluginName, Ready] {
+        for step in [Tools, Ready] {
             assert_eq!(saved_note(step), None, "{step:?}");
         }
-        assert_eq!(CHOICES_SAVED, "Your harnesses and plugin name are saved.");
+        assert_eq!(CHOICES_SAVED, "Your harnesses are saved.");
     }
 
     /// A first run offers only Set up later, while its choices are open; Setup opened again
     /// offers Cancel before the choices are saved and Done after.
     #[test]
     fn the_footer_exit_follows_the_run_and_the_step() {
-        use SetupStep::{Agents, PluginName, Ready, Sources, Tools};
+        use SetupStep::{Agents, Ready, Sources, Tools};
         for (step, awaiting, rerun, exit) in [
             (Tools, true, false, Some(FooterExit::SetUpLater)),
-            (PluginName, true, false, Some(FooterExit::SetUpLater)),
             (Sources, false, false, None),
             (Agents, false, false, None),
             (Tools, false, true, Some(FooterExit::Cancel)),
-            (PluginName, false, true, Some(FooterExit::Cancel)),
             (Sources, false, true, Some(FooterExit::Done)),
             (Agents, false, true, Some(FooterExit::Done)),
             (Ready, false, true, None),
@@ -1704,22 +1362,9 @@ mod tests {
         }
     }
 
-    /// The name step speaks of Claude Code as in use only when it is chosen.
-    #[test]
-    fn the_name_step_names_claude_code_only_when_it_is_chosen() {
-        assert_eq!(
-            plugin_name_detail(true),
-            "Claude Code shows this name before each skill."
-        );
-        assert_eq!(
-            plugin_name_detail(false),
-            "If you use Claude Code, it shows this name before each skill."
-        );
-    }
-
     #[test]
     fn question_steps_each_ask_one_thing() {
-        for step in [SetupStep::Tools, SetupStep::PluginName, SetupStep::Agents] {
+        for step in [SetupStep::Tools, SetupStep::Sources, SetupStep::Agents] {
             let (heading, detail) = step_copy(step);
             assert!(!heading.is_empty() && !detail.is_empty());
         }

@@ -88,6 +88,98 @@ pub(crate) const fn resource_model_invocation_description() -> &'static str {
     "Allows compatible AI harnesses to load this Resource automatically when a task matches."
 }
 
+/// Resource detail and row menu labels for revealing/opening files and copying invocation commands.
+pub(crate) const SHOW_IN_FINDER: &str = "Show in Finder";
+pub(crate) const OPEN_IN_EDITOR: &str = "Open in Editor";
+pub(crate) const COPY_INVOCATION: &str = "Copy invocation";
+pub(crate) const COPY_COMMAND: &str = "Copy command";
+pub(crate) const COPIED: &str = "Copied";
+
+/// The configured Claude Code plugin name (`kitling` unless Settings sets another), read without
+/// touching the disk from the process supervisor's observable availability state.
+pub(crate) fn current_plugin_name(cx: &App) -> String {
+    cx.try_global::<desktop_app::supervisor::ApplicationSupervisor>()
+        .and_then(|supervisor| {
+            supervisor
+                .harness_availability()
+                .read(cx)
+                .plugin_name()
+                .map(str::to_owned)
+        })
+        .unwrap_or_else(|| {
+            crate::routes::settings::plugin_name_settings::DEFAULT_PLUGIN_NAME.to_owned()
+        })
+}
+
+/// How Claude Code invokes a Resource (`/<plugin>:<slug>` for a Skill or Command,
+/// `<plugin>:<slug>` for an Agent; `None` for an Instruction, which is an ambient file).
+pub(crate) fn resource_invocation_command(
+    plugin_name: &str,
+    kind: ResourceKind,
+    slug: &str,
+) -> Option<String> {
+    if slug.is_empty() {
+        return None;
+    }
+    match kind {
+        ResourceKind::Skill | ResourceKind::Command => Some(format!("/{plugin_name}:{slug}")),
+        ResourceKind::Agent => Some(format!("{plugin_name}:{slug}")),
+        ResourceKind::Instruction => None,
+    }
+}
+
+/// The local file path on disk for `detail`: prefers a delivered harness copy (whose edits flow
+/// back into Kitling automatically), then a present native source, then the Library's canonical
+/// entrypoint or folder when `data_root` is open.
+pub(crate) fn resource_local_path(
+    detail: &engine::read_models::ResourceDetail,
+    data_root: Option<&std::path::Path>,
+) -> Option<std::path::PathBuf> {
+    if let Some(receipt) = detail.installation_receipts.iter().find(|receipt| {
+        !matches!(
+            receipt.status,
+            InstallationStatus::Missing | InstallationStatus::NotInstalled
+        )
+    }) {
+        if !receipt.absolute_path.is_empty() {
+            return Some(std::path::PathBuf::from(&receipt.absolute_path));
+        }
+        if !receipt.artifact_root.is_empty() {
+            return Some(std::path::PathBuf::from(&receipt.artifact_root));
+        }
+    }
+    if let Some(source) =
+        detail.resource.sources.iter().find(|source| {
+            source.status != SourceStatus::Missing && !source.logical_path.is_empty()
+        })
+    {
+        return Some(std::path::PathBuf::from(&source.logical_path));
+    }
+    let root = data_root?;
+    let canonical = root
+        .join("resources")
+        .join(detail.resource.id.as_str())
+        .join("canonical");
+    if detail.resource.entrypoint_path.is_empty() {
+        Some(canonical)
+    } else {
+        Some(canonical.join(&detail.resource.entrypoint_path))
+    }
+}
+
+/// The local directory on disk for a resource row when no detail is loaded yet: prefers the
+/// row's origin folder when present, else the Library's canonical folder.
+pub(crate) fn resource_row_local_path(
+    resource_id: &str,
+    origin_summary: Option<&str>,
+    data_root: Option<&std::path::Path>,
+) -> Option<std::path::PathBuf> {
+    if let Some(origin) = origin_summary.filter(|origin| !origin.is_empty()) {
+        return Some(std::path::PathBuf::from(origin));
+    }
+    data_root.map(|root| root.join("resources").join(resource_id).join("canonical"))
+}
+
 /// Where one copy of a Resource is installed, as the inspector's facts strip shows it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct InstallationFact {
