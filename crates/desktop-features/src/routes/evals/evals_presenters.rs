@@ -2423,9 +2423,6 @@ pub(super) struct PickerRow {
     /// Under the name: "Used 41 times this week", and on a suggested row why it is suggested:
     /// "Used 41 times this week · Doesn't say when to use it".
     pub(super) line: SharedString,
-    /// Its accessible name: "commit-message, Used 41 times this week, Doesn't say when to use
-    /// it".
-    pub(super) label: SharedString,
 }
 
 /// The picker: a line over it, then the skills an eval can be added to in two groups,
@@ -2445,14 +2442,6 @@ impl Picker {
     pub(super) const fn is_empty(&self) -> bool {
         self.suggested.is_empty() && self.all.is_empty()
     }
-}
-
-/// The picker's rows whose name holds `query`, ignoring case; every row for a blank query.
-pub(super) fn matching_rows<'a>(rows: &'a [PickerRow], query: &str) -> Vec<&'a PickerRow> {
-    let query = query.trim().to_lowercase();
-    rows.iter()
-        .filter(|row| query.is_empty() || row.name.to_lowercase().contains(&query))
-        .collect()
 }
 
 /// Most skills the picker suggests.
@@ -2548,21 +2537,14 @@ impl PickerSkill<'_> {
     /// Its row, giving `failing` as the reason when there is one.
     fn row(&self, reason: Option<QualityCheck>) -> PickerRow {
         let usage = usage_line(self.loads);
-        let (line, label) = reason.map_or_else(
-            || (usage.clone(), format!("{}, {usage}", self.name)),
-            |check| {
-                let reason = check_failure(check);
-                (
-                    format!("{usage} · {reason}"),
-                    format!("{}, {usage}, {reason}", self.name),
-                )
-            },
+        let line = reason.map_or_else(
+            || usage.clone(),
+            |check| format!("{usage} · {}", check_failure(check)),
         );
         PickerRow {
             resource_id: self.resource_id.clone(),
             name: self.name.to_owned().into(),
             line: line.into(),
-            label: label.into(),
         }
     }
 }
@@ -4644,16 +4626,6 @@ pub(super) mod tests {
             "by name, ignoring case; a listed skill whose version has no cases is offered too; a \
              skill with no version has nothing to build on"
         );
-        let matched = |query: &str| -> Vec<String> {
-            matching_rows(&page.picker.all, query)
-                .iter()
-                .map(|row| row.name.to_string())
-                .collect()
-        };
-        assert_eq!(matched(" D"), ["Docx", "pdf", "seo-audit"]);
-        assert_eq!(matched("zet"), ["zeta"]);
-        assert_eq!(matched("DOC"), ["Docx"]);
-        assert_eq!(matched("zzz"), Vec::<String>::new());
         let beta = ResourceId::try_new("beta").unwrap_or_else(|error| panic!("{error:?}"));
         let page = evals_page(&overview, Some(&beta), 0, &claude, &PageRuns::idle());
         assert_eq!(page.selected(), Some(&beta));
@@ -4858,10 +4830,6 @@ pub(super) mod tests {
             "two fail a check; the most used other fills the third place"
         );
         assert_eq!(
-            picker.suggested[0].label,
-            "commit-message, Used 41 times this week, Doesn't say when to use it"
-        );
-        assert_eq!(
             lines(&picker.all),
             [
                 ("agents-sdk", "Used 3 times this week"),
@@ -4869,22 +4837,10 @@ pub(super) mod tests {
             ],
             "a skill not used this month is never suggested, even when it fails a check"
         );
-        assert_eq!(picker.all[1].label, "api-design, Not used this month");
         assert_eq!(
             picker.lead,
             "Pick a skill. Kitling drafts its cases, you check them, and a quick check gives a \
              first result in about 10 minutes."
-        );
-        let names = |rows: Vec<&PickerRow>| -> Vec<String> {
-            rows.iter().map(|row| row.name.to_string()).collect()
-        };
-        assert_eq!(
-            names(matching_rows(&picker.suggested, "REVIEW")),
-            ["code-review", "sql-review"]
-        );
-        assert_eq!(
-            names(matching_rows(&picker.all, "review")),
-            Vec::<String>::new()
         );
 
         let failing_first = picker_for(&[
@@ -4913,7 +4869,11 @@ pub(super) mod tests {
             "at most 3, failing a check before used more"
         );
         assert_eq!(
-            names(failing_first.all.iter().collect()),
+            failing_first
+                .all
+                .iter()
+                .map(|row| row.name.as_ref())
+                .collect::<Vec<_>>(),
             ["most-used", "no-example"]
         );
 

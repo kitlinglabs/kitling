@@ -31,12 +31,17 @@ fn effort(name: &str) -> Query {
     Query::role(RoleName::Radio).named(name)
 }
 
+/// A skill row in the Add eval picker, named by the skill.
+fn skill(name: &str) -> Query {
+    native(gpui::Role::ListBoxOption, name)
+}
+
 /// The fixture's Evals page with Test Plan's sheet open from the header's Add eval, drafted
 /// with the sandbox's cases (five, five and three).
 fn test_plan_sheet(id: &str) -> Result<Scenario, InvalidScenarioId> {
     Ok(Scenario::new(ScenarioRoute::Evals, id, fixture())?
         .act(Act::Click(button("Add eval")))
-        .act(Act::Click(button("Test Plan, Not used this month"))))
+        .act(Act::Click(skill("Test Plan"))))
 }
 
 /// The sheet's drafting scenarios: the drafted cases in one list, drafting, a failed draft,
@@ -582,36 +587,22 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
             .expect(Expectation::Present(
                 Query::role(RoleName::Textbox).named("Search skills"),
             ))
-            .expect(Expectation::Present(button(
-                "Code Review, Used 27 times this week, Doesn't say when to use it",
-            ))),
+            .expect(Expectation::Present(skill("Code Review"))),
         // The search narrows both groups by name.
         Scenario::new(ScenarioRoute::Evals, "picker-search", Seed::NoEvalRuns)?
             .act(Act::Type {
                 target: Query::role(RoleName::Textbox).named("Search skills"),
                 text: "sql".to_owned(),
             })
-            .expect(Expectation::Present(button(
-                "SQL Review, Used 9 times this week, Doesn't say when to use it",
-            )))
-            .expect(Expectation::Absent(button(
-                "Code Review, Used 27 times this week, Doesn't say when to use it",
-            )))
-            .expect(Expectation::Absent(native(gpui::Role::Group, "All skills"))),
+            .expect(Expectation::Present(skill("SQL Review")))
+            .expect(Expectation::Absent(skill("Code Review")))
+            .expect(Expectation::Absent(skill("API Design"))),
         // Suggested: the three most used skills that fail a Quality check, each with its usage
         // and the check it fails; All skills: the rest by name, with their usage.
         Scenario::new(ScenarioRoute::Evals, "picker-suggested", Seed::NoEvalRuns)?
-            .expect(Expectation::Present(native(gpui::Role::Group, "Suggested")))
-            .expect(Expectation::Present(button(
-                "Commit Message, Used 41 times this week, Doesn't say when to use it",
-            )))
-            .expect(Expectation::Present(native(gpui::Role::Group, "All skills")))
-            .expect(Expectation::Present(button(
-                "API Design, Not used this month",
-            )))
-            .expect(Expectation::Present(button(
-                "Release Notes, Used 2 times this month",
-            ))),
+            .expect(Expectation::Present(skill("Commit Message")))
+            .expect(Expectation::Present(skill("API Design")))
+            .expect(Expectation::Present(skill("Release Notes"))),
         // The list header's Add eval offers the same rows: the skills whose version has no
         // cases, those never run (Test Plan) and those listed whose current version has none
         // (the fixture's Code Review ran an earlier one), which their own page offers Add eval
@@ -622,10 +613,8 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
                 gpui::Role::Group,
                 "Skills without an eval",
             )))
-            .expect(Expectation::Present(native(gpui::Role::Group, "All skills")))
-            .expect(Expectation::Absent(native(gpui::Role::Group, "Suggested")))
-            .expect(Expectation::Present(button("Test Plan, Not used this month")))
-            .expect(Expectation::Present(button("Code Review, Not used this month"))),
+            .expect(Expectation::Present(skill("Test Plan")))
+            .expect(Expectation::Present(skill("Code Review"))),
         // A head an agent's run tested says who started it and what it spent, under where it
         // ran.
         Scenario::new(ScenarioRoute::Evals, "agent-run", Seed::AgentEvals)?

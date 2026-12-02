@@ -6,7 +6,7 @@ use super::evals_presenters::{
     self as copy, Callout, CalloutAction, CheckKind, EvalRow, EvalsPage, FailureGroup, FooterLine,
     HarnessGrid, Inspector, Picker, PickerRow, QueuedLine, ReasonGroup, RowGroup, RowRunMark,
     ScoreTile, SheetAction, Stat, StatusKind, StepLine, StepStyle, StoppedStrip, Tests, TryColumn,
-    TryModel, matching_rows,
+    TryModel,
 };
 use super::evals_view::{EVALS_CONTEXT, EvalsView, TRY_VIEWER_CONTEXT};
 use super::run_strip::{self, RunningStrip};
@@ -41,8 +41,8 @@ use gpui_component::{
     button::{Button, ButtonVariants as _},
     checkbox::Checkbox,
     collapsible::Collapsible,
+    command::{Command, CommandGroup, CommandItem, CommandState},
     h_flex,
-    input::{Input, InputState},
     popover::Popover,
     progress::Progress,
     scroll::ScrollableElement as _,
@@ -70,10 +70,10 @@ const INSPECTOR_MAX_WIDTH: f32 = 680.;
 const GRID_CELL_WIDTH: f32 = 96.;
 /// The picker's width, in the empty page and the header's popover.
 const PICKER_WIDTH: f32 = 400.;
-/// A picker row: the skill's name over its usage line.
-const PICKER_ROW_HEIGHT: f32 = 48.;
 /// The header popover's list scrolls past this height.
 const PICKER_LIST_MAX_HEIGHT: f32 = 320.;
+/// The empty page's list scrolls past this height.
+const PICKER_PAGE_LIST_MAX_HEIGHT: f32 = 480.;
 
 /// A score tile's size: the row's small one, or the inspector's, which adds the band word.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -607,115 +607,96 @@ fn harness_name(harness: domain::harness::HarnessId, cx: &App) -> gpui::Div {
         .child(display_name(harness))
 }
 
-/// The picker: a search field over the skills an eval can be added to whose name matches it,
-/// in its Suggested and All skills groups, each under its heading. Choosing one opens its
-/// sheet. The list scrolls past `max_list_height`; without one it takes its full height, as on
-/// the empty page, which scrolls as a whole.
+/// The picker: Kit's command palette over the skills an eval can be added to, in its Suggested
+/// and All skills groups, each row the skill's name over its usage line. The search matches
+/// names; choosing a row (a click, or Return on the highlighted one) opens its sheet. The list
+/// scrolls past `max_list_height`. Typing redraws only the palette, never the page.
 fn picker(
     id: &'static str,
     picker: &Picker,
-    search: &Entity<InputState>,
-    max_list_height: Option<Pixels>,
+    state: &Entity<CommandState>,
+    max_list_height: Pixels,
+    bordered: bool,
     view: &WeakEntity<EvalsView>,
-    cx: &App,
 ) -> AnyElement {
-    let query = search.read(cx).value().to_string();
     let groups = [
-        ("suggested", copy::PICKER_SUGGESTED, &picker.suggested),
-        ("all", copy::PICKER_ALL, &picker.all),
+        (copy::PICKER_SUGGESTED, &picker.suggested),
+        (copy::PICKER_ALL, &picker.all),
     ]
-    .map(|(key, title, rows)| (key, title, matching_rows(rows, &query)));
-    let list = if groups.iter().all(|(_, _, rows)| rows.is_empty()) {
-        div()
-            .py_2()
-            .child(muted_line(
+    .into_iter()
+    .filter(|(_, rows)| !rows.is_empty())
+    .collect::<Vec<_>>();
+    // A confirmed row's place, its group then its row, names its skill.
+    let skills = groups
+        .iter()
+        .map(|(_, rows)| {
+            rows.iter()
+                .map(|row| row.resource_id.clone())
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
+    let view = view.clone();
+    groups
+        .into_iter()
+        .fold(Command::new(state), |command, (title, rows)| {
+            command.group(
+                CommandGroup::new()
+                    .label(title)
+                    .items(rows.iter().map(picker_item)),
+            )
+        })
+        .placeholder(copy::SEARCH_SKILLS)
+        .max_h(max_list_height)
+        .bordered(bordered)
+        .empty(move |_, _, cx| {
+            div().p_2().child(muted_line(
                 SharedString::from(format!("{id}-none")),
                 copy::NO_MATCHING_SKILL,
                 cx,
             ))
-            .into_any_element()
-    } else {
-        v_flex()
-            .id(SharedString::from(format!("{id}-list")))
-            .when_some(max_list_height, |list, height| {
-                list.max_h(height).overflow_y_scroll()
-            })
-            .gap_2()
-            .children(
-                groups
-                    .into_iter()
-                    .filter(|(_, _, rows)| !rows.is_empty())
-                    .map(|(key, title, rows)| {
-                        picker_group(&format!("{id}-{key}"), title, &rows, view, cx)
-                    }),
-            )
-            .into_any_element()
-    };
-    v_flex()
-        .w_full()
-        .gap_2()
-        .child(Input::new(search).aria_label(copy::SEARCH_SKILLS))
-        .child(list)
+        })
+        .on_confirm(move |at, window, cx| {
+            let Some(resource_id) = skills
+                .get(at.section)
+                .and_then(|rows| rows.get(at.row))
+                .cloned()
+            else {
+                return;
+            };
+            let _ = view.update(cx, |view, cx| view.open_sheet(&resource_id, window, cx));
+        })
         .into_any_element()
 }
 
-/// One of the picker's groups: its heading, which names it, over its rows, each the skill's
-/// name over its usage line, with a chevron.
-fn picker_group(
-    id: &str,
-    title: &'static str,
-    rows: &[&PickerRow],
-    view: &WeakEntity<EvalsView>,
-    cx: &App,
-) -> AnyElement {
-    let muted = cx.theme().muted_foreground;
-    v_flex()
-        .id(SharedString::from(id.to_owned()))
-        .test_support()
-        .role(Role::Group)
-        .aria_label(title)
-        .child(
-            div()
-                .pb_1()
-                .text_xs()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(muted)
-                .child(title),
-        )
-        .children(rows.iter().enumerate().map(|(index, row)| {
-            let view = view.clone();
-            let resource_id = row.resource_id.clone();
-            toolbar_button(SharedString::from(format!("{id}-{index}")), cx)
+/// A picker row: the skill's name over its usage line, with a chevron. The palette searches,
+/// and names the row by, the skill's name.
+fn picker_item(row: &PickerRow) -> CommandItem {
+    let (name, line) = (row.name.clone(), row.line.clone());
+    CommandItem::new()
+        .label(row.name.clone())
+        .child(move |_, cx| {
+            let muted = cx.theme().muted_foreground;
+            h_flex()
                 .w_full()
-                .h(px(PICKER_ROW_HEIGHT))
-                .accessibility_label(row.label.clone())
+                .min_w_0()
+                .justify_between()
+                .gap_2()
                 .child(
-                    h_flex()
-                        .w_full()
+                    v_flex()
                         .min_w_0()
-                        .justify_between()
-                        .gap_2()
+                        .items_start()
+                        .child(div().min_w_0().truncate().child(name.clone()))
                         .child(
-                            v_flex()
+                            div()
                                 .min_w_0()
-                                .items_start()
-                                .child(div().min_w_0().truncate().child(row.name.clone()))
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_xs()
-                                        .text_color(muted)
-                                        .child(row.line.clone()),
-                                ),
-                        )
-                        .child(Icon::new(IconName::ChevronRight).text_color(muted)),
+                                .truncate()
+                                .text_xs()
+                                .text_color(muted)
+                                .child(line.clone()),
+                        ),
                 )
-                .on_click(move |_, window, cx| {
-                    let _ = view.update(cx, |view, cx| view.open_sheet(&resource_id, window, cx));
-                })
-        }))
-        .into_any_element()
+                .child(Icon::new(IconName::ChevronRight).text_color(muted))
+        })
 }
 
 impl EvalsView {
@@ -830,15 +811,21 @@ impl EvalsView {
         if page.picker.is_empty() {
             return None;
         }
-        let search = self.picker_search.as_ref()?.0.clone();
+        let state = self.picker.clone()?;
         let rows = std::rc::Rc::clone(&page.picker);
         let view = cx.weak_entity();
         let toggled = view.clone();
+        let focused = state.clone();
         Some(
             Popover::new("evals-add-eval-picker")
                 .open(self.picker_open)
-                .on_open_change(move |open, _, cx| {
+                .on_open_change(move |open, window, cx| {
                     let _ = toggled.update(cx, |view, cx| view.set_picker_open(*open, cx));
+                    // Opened, the search takes the keys: type to narrow, arrows and Return to
+                    // choose.
+                    if *open {
+                        gpui::Focusable::focus_handle(focused.read(cx), cx).focus(window, cx);
+                    }
                 })
                 .trigger(
                     app_button("evals-add-eval", ButtonRole::Neutral)
@@ -856,10 +843,10 @@ impl EvalsView {
                         .child(picker(
                             "evals-picker",
                             &rows,
-                            &search,
-                            Some(px(PICKER_LIST_MAX_HEIGHT)),
+                            &state,
+                            px(PICKER_LIST_MAX_HEIGHT),
+                            false,
                             &view,
-                            cx,
                         ))
                         .child(
                             div()
@@ -994,7 +981,7 @@ impl EvalsView {
 
     /// No skill has an eval yet: the page is the picker.
     fn render_picker_page(&self, page: &EvalsPage, cx: &Context<Self>) -> AnyElement {
-        let Some((search, _)) = &self.picker_search else {
+        let Some(state) = &self.picker else {
             return div().into_any_element();
         };
         let theme = cx.theme();
@@ -1035,10 +1022,10 @@ impl EvalsView {
                     .child(picker(
                         "evals-empty-picker",
                         &page.picker,
-                        search,
-                        None,
+                        state,
+                        px(PICKER_PAGE_LIST_MAX_HEIGHT),
+                        true,
                         &cx.weak_entity(),
-                        cx,
                     )),
             )
             .into_any_element()
@@ -2431,7 +2418,7 @@ impl Render for EvalsView {
             .as_ref()
             .is_some_and(|page| !page.picker.is_empty())
         {
-            self.picker_search(window, cx);
+            self.picker_state(window, cx);
         }
         div()
             .id("evals-route")

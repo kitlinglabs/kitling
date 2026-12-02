@@ -53,7 +53,7 @@ use super::run_popover::{
 };
 use desktop_app::preference_writer;
 use gpui_component::WindowExt as _;
-use gpui_component::input::{InputEvent, InputState};
+use gpui_component::command::CommandState;
 
 /// The key context of the open try viewer: ← → move between tries, Esc or Space closes it.
 pub(crate) const TRY_VIEWER_CONTEXT: &str = "EvalsTryViewer";
@@ -171,8 +171,8 @@ pub(crate) struct EvalsView {
     check_after_setup: Option<(ResourceId, CheckKind, CheckSwitch)>,
     /// The open sheet came from the Library's Add eval, so Cancel goes back there.
     sheet_from_library: bool,
-    /// The picker's search field, made on its first draw.
-    pub(super) picker_search: Option<(Entity<InputState>, Subscription)>,
+    /// The Add eval picker's palette (its query, highlight and scroll), made on its first draw.
+    pub(super) picker: Option<Entity<CommandState>>,
     /// Whether the header's Add eval picker is open.
     pub(super) picker_open: bool,
     /// The harnesses evals run in as last probed (installed versions, their own models): what the
@@ -270,7 +270,7 @@ impl EvalsView {
             sheet_dialog: None,
             sheet_when_read: None,
             sheet_from_library: false,
-            picker_search: None,
+            picker: None,
             picker_open: false,
             setup: None,
             check_after_setup: None,
@@ -1036,25 +1036,11 @@ impl EvalsView {
         }
     }
 
-    /// The picker's search field, made on the first draw that shows it.
-    pub(super) fn picker_search(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Entity<InputState> {
-        if let Some((search, _)) = &self.picker_search {
-            return search.clone();
+    /// The picker's palette, made on the first draw that shows it (it needs the window).
+    pub(super) fn picker_state(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.picker.is_none() {
+            self.picker = Some(cx.new(|cx| CommandState::new(window, cx)));
         }
-        let search = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(super::evals_presenters::SEARCH_SKILLS)
-        });
-        let changed = cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::Change) {
-                cx.notify();
-            }
-        });
-        self.picker_search = Some((search.clone(), changed));
-        search
     }
 
     pub(super) fn set_picker_open(&mut self, open: bool, cx: &mut Context<Self>) {
