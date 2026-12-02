@@ -152,3 +152,197 @@ fn a_tag_in_the_details_opens_its_page(cx: &mut gpui::TestAppContext) {
     click(&chip, cx);
     assert_eq!(tag_page(&view, cx).as_deref(), Some("review"));
 }
+
+/// Inline `+ Tag` on the Resource detail pane adds a new tag and removes an existing tag in one
+/// click, updating both the detail pane chips and the sidebar tag count immediately.
+#[gpui::test]
+fn inline_tag_editing_adds_and_removes_tags_from_detail_pane(cx: &mut gpui::TestAppContext) {
+    let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+    let resource_id = library
+        .create_skill("Review", "# Review")
+        .unwrap_or_else(|error| panic!("{error}"));
+    let (view, cx) = open_library(cx, &library);
+    view.update_in(cx, |view, window, cx| {
+        view.resource_route.update(cx, |route, cx| {
+            route.select(Some(resource_id.clone()), cx);
+            route.set_inspector_visible(true, cx);
+            route.request_detail(window, cx);
+        });
+    });
+    settle_library(cx);
+    assert!(
+        drawn(&first_sidebar_tag(), cx).is_none(),
+        "no tags exist before inline tagging"
+    );
+
+    // Open the inline `+ Tag` popover directly from the detail pane.
+    let trigger = ["resource-detail-tag-trigger".into()];
+    click(&trigger, cx);
+    let add_btn = ["resource-detail-add-tag".into()];
+    assert!(
+        drawn(&add_btn, cx).is_some(),
+        "tag popover did not open after clicking + Tag"
+    );
+    cx.simulate_input("team");
+    click(&add_btn, cx);
+
+    let chip = [("resource-tag", 0usize).into()];
+    assert_eq!(
+        drawn(&chip, cx)
+            .unwrap_or_else(|| panic!("the detail pane shows the newly added tag chip"))
+            .label(),
+        Some("Open tag team")
+    );
+    assert_eq!(
+        drawn(&first_sidebar_tag(), cx)
+            .unwrap_or_else(|| panic!("the sidebar reflects the new tag immediately"))
+            .label(),
+        Some("team, 1 resource")
+    );
+
+    // Remove the tag by clicking its checkbox inside the still-open popover.
+    let checkbox = [("resource-detail-tag", 0usize).into()];
+    click(&checkbox, cx);
+
+    assert!(
+        drawn(&chip, cx).is_none(),
+        "removing the tag clears its chip from the detail pane"
+    );
+    assert!(
+        drawn(&first_sidebar_tag(), cx).is_none(),
+        "removing the last resource's tag clears it from the sidebar"
+    );
+}
+
+/// The detail pane displays the Resource's invocation command (reflecting the configured plugin
+/// name) with a working one-click copy button, and omits it for Instructions.
+#[gpui::test]
+fn detail_pane_displays_and_copies_invocation_and_reflects_plugin_name(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::routes::resources::resource_presenters::{
+        COPIED, COPY_COMMAND, resource_invocation_command,
+    };
+
+    assert_eq!(
+        resource_invocation_command("kitling", ResourceKind::Skill, "code-review").as_deref(),
+        Some("/kitling:code-review")
+    );
+    assert_eq!(
+        resource_invocation_command("acme", ResourceKind::Command, "deploy").as_deref(),
+        Some("/acme:deploy")
+    );
+    assert_eq!(
+        resource_invocation_command("acme", ResourceKind::Agent, "reviewer").as_deref(),
+        Some("acme:reviewer")
+    );
+    assert_eq!(
+        resource_invocation_command("kitling", ResourceKind::Instruction, "claude"),
+        None
+    );
+
+    let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+    let skill_id = library
+        .create_skill("Code Review", "# Code Review")
+        .unwrap_or_else(|error| panic!("{error}"));
+    let instruction_id = library
+        .create_tagged("Conventions", ResourceKind::Instruction, &[])
+        .unwrap_or_else(|error| panic!("{error}"));
+    let (view, cx) = open_library(cx, &library);
+
+    let open = |id: &ResourceId, cx: &mut gpui::VisualTestContext| {
+        view.update_in(cx, |view, window, cx| {
+            view.resource_route.update(cx, |route, cx| {
+                route.select(Some(id.clone()), cx);
+                route.set_inspector_visible(true, cx);
+                route.request_detail(window, cx);
+            });
+        });
+        settle_library(cx);
+    };
+
+    open(&skill_id, cx);
+    let fact = ["resource-invocation-fact".into()];
+    assert_eq!(
+        drawn(&fact, cx)
+            .unwrap_or_else(|| panic!("skill detail shows its invocation command"))
+            .label(),
+        Some("/kitling:code-review")
+    );
+    let copy_btn = ["resource-copy-invocation".into()];
+    assert_eq!(
+        drawn(&copy_btn, cx)
+            .unwrap_or_else(|| panic!("skill detail shows the copy button"))
+            .label(),
+        Some(COPY_COMMAND)
+    );
+    click(&copy_btn, cx);
+    let copied = cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert_eq!(copied.as_deref(), Some("/kitling:code-review"));
+    assert_eq!(
+        drawn(&copy_btn, cx)
+            .unwrap_or_else(|| panic!("copy button stays drawn with copied feedback"))
+            .label(),
+        Some(COPIED)
+    );
+
+    // Configuring a custom plugin name updates the displayed invocation immediately.
+    cx.update(|_, cx| {
+        let handle = cx
+            .global::<desktop_app::supervisor::ApplicationSupervisor>()
+            .handle();
+        handle.set_plugin_name(cx, Some("acme".to_owned()));
+    });
+    settle_library(cx);
+    assert_eq!(
+        drawn(&fact, cx)
+            .unwrap_or_else(|| panic!("invocation reflects updated plugin name"))
+            .label(),
+        Some("/acme:code-review")
+    );
+
+    // Instructions have no invocation command, so the Command row is hidden.
+    open(&instruction_id, cx);
+    assert!(
+        drawn(&fact, cx).is_none(),
+        "instructions do not display an invocation command"
+    );
+}
+
+/// Resource `More actions` includes `Show in Finder` and `Open in Editor` when local files exist.
+#[gpui::test]
+fn detail_more_actions_offers_show_in_finder_and_open_in_editor(cx: &mut gpui::TestAppContext) {
+    use crate::routes::resources::resource_presenters::{OPEN_IN_EDITOR, SHOW_IN_FINDER};
+
+    let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+    let skill_id = library
+        .create_skill("Code Review", "# Code Review")
+        .unwrap_or_else(|error| panic!("{error}"));
+    let (view, cx) = open_library(cx, &library);
+    view.update_in(cx, |view, window, cx| {
+        view.resource_route.update(cx, |route, cx| {
+            route.select(Some(skill_id.clone()), cx);
+            route.set_inspector_visible(true, cx);
+            route.request_detail(window, cx);
+        });
+    });
+    settle_library(cx);
+
+    click(&["resource-more-actions".into()], cx);
+    let labels = cx.update(|window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+        gpui_base::test_support::snapshots(window)
+            .into_iter()
+            .filter_map(|node| node.label().map(str::to_owned))
+            .collect::<Vec<_>>()
+    });
+    assert!(
+        labels.iter().any(|label| label == SHOW_IN_FINDER),
+        "More actions missing {SHOW_IN_FINDER}: {labels:?}"
+    );
+    assert!(
+        labels.iter().any(|label| label == OPEN_IN_EDITOR),
+        "More actions missing {OPEN_IN_EDITOR}: {labels:?}"
+    );
+}

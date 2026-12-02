@@ -60,6 +60,16 @@ type OpenResult = Rc<dyn Fn(&mut DiscoverView, &mut Window, &mut Context<Discove
 /// A result detail's control and source address.
 type DetailParts = (AnyElement, Option<SourceAddress>);
 
+/// Whether a repository's Install button leads its detail page as Primary, or is demoted to
+/// Neutral when its instructions could not be loaded ("Read its instructions before you install
+/// it.").
+const fn repository_detail_install_role(instructions: Option<&InstructionsState>) -> ButtonRole {
+    match instructions {
+        Some(InstructionsState::Failed) => ButtonRole::Neutral,
+        _ => ButtonRole::Primary,
+    }
+}
+
 /// What Install on a repository result asks for.
 fn repository_install(result: &DiscoverResult, repository: &DirectoryEntry) -> RepositoryInstall {
     RepositoryInstall {
@@ -189,7 +199,7 @@ impl DiscoverView {
                         Self::chevron(cx)
                     }
                 } else {
-                    self.repository_control(result, entry, id, ButtonRole::Neutral, cx)
+                    self.repository_control(result, entry, id, false, ButtonRole::Neutral, cx)
                 }
             }
         }
@@ -512,6 +522,7 @@ impl DiscoverView {
         result: &DiscoverResult,
         repository: &DirectoryEntry,
         id: &str,
+        detail: bool,
         role: ButtonRole,
         cx: &Context<Self>,
     ) -> AnyElement {
@@ -519,7 +530,11 @@ impl DiscoverView {
             let catalog = self.picks.read(cx).catalog();
             return self.in_library(
                 id,
-                role,
+                if detail {
+                    ButtonRole::Primary
+                } else {
+                    ButtonRole::Neutral
+                },
                 |status| {
                     follows_repository(std::slice::from_ref(status), catalog, repository)
                         == Follows::Added
@@ -527,9 +542,8 @@ impl DiscoverView {
                 cx,
             );
         }
-        let primary = matches!(role, ButtonRole::Primary);
         let named = skill_in_library(self.sources.read(cx), repository).cloned();
-        if named.is_some() && !primary {
+        if named.is_some() && !detail {
             return Self::in_your_library(id);
         }
         let fetching = matches!(
@@ -549,7 +563,7 @@ impl DiscoverView {
             )
         };
         // Open in Library leads a named skill's page and keeps Install's focus.
-        let leads = primary && named.is_none();
+        let leads = detail && named.is_none();
         if leads {
             self.install_drawn.set(true);
         }
@@ -656,14 +670,9 @@ impl DiscoverView {
         repository: &DirectoryEntry,
         cx: &Context<Self>,
     ) -> DetailParts {
+        let role = repository_detail_install_role(self.picks.read(cx).instructions(&result.key));
         (
-            self.repository_control(
-                result,
-                repository,
-                "discover-detail",
-                ButtonRole::Primary,
-                cx,
-            ),
+            self.repository_control(result, repository, "discover-detail", true, role, cx),
             Some(SourceAddress {
                 text: visible_text(&repository.source.url.identity()),
                 page: Some(source_page(&repository.source)),

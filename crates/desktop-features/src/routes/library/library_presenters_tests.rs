@@ -140,6 +140,7 @@ fn row_labels_carry_the_badge_and_one_line_description() {
     };
     let row = |id: &str, available_harnesses| ResourceListEntry {
         id: desktop_app::test_id(id.to_owned()),
+        slug: desktop_app::test_id(id.to_owned()),
         name: id.to_owned(),
         description: "Review\n  changes".to_owned(),
         kind: domain::resource::ResourceKind::Skill,
@@ -197,6 +198,7 @@ fn an_off_row_leads_its_description_with_off() {
     };
     let row = ResourceListEntry {
         id: desktop_app::test_id("docs"),
+        slug: desktop_app::test_id("docs"),
         name: "Docs Writer".to_owned(),
         description: "Drafts documentation.".to_owned(),
         kind: domain::resource::ResourceKind::Agent,
@@ -248,6 +250,7 @@ fn an_edited_row_says_where_it_was_edited_and_a_waiting_one_needs_you() {
     const NOW: i64 = 1_000_000_000;
     let row = |id: &str, edited_in, waiting_edit| ResourceListEntry {
         id: desktop_app::test_id(id.to_owned()),
+        slug: desktop_app::test_id(id.to_owned()),
         name: id.to_owned(),
         description: "Reviews code.".to_owned(),
         kind: domain::resource::ResourceKind::Skill,
@@ -334,6 +337,7 @@ fn rows_sharing_a_name_say_where_each_came_from() {
     };
     let row = |id: &str, name: &str, origin: Option<&str>| ResourceListEntry {
         id: desktop_app::test_id(id.to_owned()),
+        slug: desktop_app::test_id(id.to_owned()),
         name: name.to_owned(),
         description: "Drive a browser".to_owned(),
         kind: domain::resource::ResourceKind::Skill,
@@ -384,6 +388,7 @@ fn rows_whose_every_copy_is_gone_are_installed_nowhere_in_the_library_lens() {
     use engine::queries::ResourceScope;
     let row = |source_count, available_harnesses| engine::read_models::ResourceListEntry {
         id: desktop_app::test_id("resource"),
+        slug: desktop_app::test_id("resource"),
         name: "Resource".into(),
         description: String::new(),
         kind: domain::resource::ResourceKind::Skill,
@@ -429,6 +434,7 @@ fn rows_whose_every_copy_is_gone_are_installed_nowhere_in_the_library_lens() {
 fn a_plugin_only_resource_is_not_installed_nowhere() {
     let row = engine::read_models::ResourceListEntry {
         id: desktop_app::test_id("resource"),
+        slug: desktop_app::test_id("resource"),
         name: "Resource".into(),
         description: String::new(),
         kind: domain::resource::ResourceKind::Skill,

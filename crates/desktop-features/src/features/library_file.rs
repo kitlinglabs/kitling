@@ -365,6 +365,7 @@ impl LibraryFileView {
         };
         app_button(id, role)
             .label(label)
+            .claim_activation_keys(true)
             .loading(self.status == TransferStatus::Working(transfer))
             .disabled(!self.available(cx))
             .on_click(cx.listener(move |this, _, window, cx| this.start(transfer, window, cx)))

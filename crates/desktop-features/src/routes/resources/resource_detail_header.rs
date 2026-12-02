@@ -12,7 +12,7 @@ use crate::routes::library::source_presenters::{
 };
 use crate::routes::paged_query_collection::{REFRESH_FAILED, TRY_AGAIN};
 use crate::routes::resources::resource_presenters::{
-    RESOURCE_CONTENT_HORIZONTAL_PADDING_PX, turn_off_label,
+    OPEN_IN_EDITOR, RESOURCE_CONTENT_HORIZONTAL_PADDING_PX, SHOW_IN_FINDER, turn_off_label,
 };
 use desktop_ui::primitives::button::{
     ButtonRole, binding_keystroke, button as app_button, icon_button, toolbar_button,
@@ -45,6 +45,7 @@ pub(super) const EDIT_EVAL: &str = "Edit eval";
 
 /// What the actions menu offers for the shown Resource.
 #[derive(Clone)]
+#[allow(clippy::struct_excessive_bools)] // Menu visibility flags projected once per render.
 pub(super) struct DetailActions {
     /// Whether automatic invocation is allowed; `None` leaves the item out, because an
     /// Instruction has no invocation policy.
@@ -53,6 +54,9 @@ pub(super) struct DetailActions {
     pub(super) mutation_pending: bool,
     /// Whether the files are shown; `None` leaves Show files out, because there are none.
     pub(super) files_shown: Option<bool>,
+    /// Whether the Resource has a local file or bundle directory on disk for Show in Finder /
+    /// Open in Editor.
+    pub(super) has_local_files: bool,
     /// The Resource follows a source, so Stop updates is offered (design S4).
     pub(super) stop_updates: bool,
     /// The source the Resource follows, if any, for its More actions items.
@@ -454,6 +458,7 @@ fn actions_menu(
         model_invocation,
         mutation_pending,
         files_shown,
+        has_local_files,
         stop_updates,
         source,
         shareable,
@@ -469,7 +474,9 @@ fn actions_menu(
         .tooltip("More actions")
         .accessibility_label("More actions")
         .dropdown_menu(move |menu, _, _| {
+            let mut has_file_section = false;
             let menu = if let Some(shown) = files_shown {
+                has_file_section = true;
                 let files_view = view.clone();
                 menu.item(
                     PopupMenuItem::new(if shown { "Hide files" } else { "Show files" }).on_click(
@@ -482,7 +489,30 @@ fn actions_menu(
                         },
                     ),
                 )
-                .item(PopupMenuItem::separator())
+            } else {
+                menu
+            };
+            let menu = if has_local_files {
+                has_file_section = true;
+                let reveal_view = view.clone();
+                let open_view = view.clone();
+                menu.item(
+                    PopupMenuItem::new(SHOW_IN_FINDER).on_click(move |_, _, cx| {
+                        let _ = reveal_view
+                            .update(cx, |_, cx| cx.emit(ResourceDetailEvent::ShowInFinder));
+                    }),
+                )
+                .item(
+                    PopupMenuItem::new(OPEN_IN_EDITOR).on_click(move |_, _, cx| {
+                        let _ = open_view
+                            .update(cx, |_, cx| cx.emit(ResourceDetailEvent::OpenInEditor));
+                    }),
+                )
+            } else {
+                menu
+            };
+            let menu = if has_file_section {
+                menu.item(PopupMenuItem::separator())
             } else {
                 menu
             };

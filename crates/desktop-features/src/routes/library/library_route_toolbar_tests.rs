@@ -15,6 +15,7 @@ use engine::read_models::ResourceListEntry;
 fn library_row_accessibility_names_each_available_harness() {
     let row = ResourceListEntry {
         id: desktop_app::test_id("review"),
+        slug: desktop_app::test_id("review"),
         name: "Review".into(),
         description: "Review changes".into(),
         kind: ResourceKind::Skill,
@@ -99,6 +100,7 @@ fn row_metadata_keeps_harness_status_when_badges_are_present() {
     insights.last_observed_at_ms = Some(i64::MAX);
     let row = ResourceListEntry {
         id: desktop_app::test_id("review"),
+        slug: desktop_app::test_id("review"),
         name: "Review".into(),
         description: "Review changes".into(),
         kind: ResourceKind::Skill,

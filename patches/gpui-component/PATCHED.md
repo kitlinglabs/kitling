@@ -121,7 +121,8 @@ with unit tests in the same file or module.
 - `src/clipboard.rs`: `Clipboard::accessibility_label`, defaulting to the tooltip text.
 - `src/notification.rs`: a toast's icon-only close button is named "Dismiss notification", and
   the toast's alert is named by its title, else its message (a message under a title is its
-  description).
+  description). `Notification::close_button_inline` puts that close button beside the action,
+  always visible, instead of in the corner on hover, for a toast that stays until dismissed.
 - `src/title_bar.rs`: a fullscreen window keeps no left padding for the traffic lights it hides.
 - `src/command/state.rs`, `src/command/item.rs`: a palette row is named by its item's label
   (`aria_label`), so a row drawn by a custom child is still announced. Reinstalling a model whose

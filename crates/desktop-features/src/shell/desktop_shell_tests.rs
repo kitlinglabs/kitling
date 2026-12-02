@@ -1252,15 +1252,13 @@ fn the_tools_step_focuses_the_first_harness(cx: &mut gpui::TestAppContext) {
     });
 }
 
-/// A first run walks its steps: ⌘Return or Continue moves on, and leaving the name step saves
-/// the choices, which lets adding start.
+/// A first run walks its steps: plain Return (and ⌘Return) or Continue moves on, leaving Tools
+/// saves the choices and moves straight to Sources (skipping `PluginName`), and Back returns to
+/// Tools.
 #[gpui::test]
-fn setup_steps_continue_and_leaving_the_name_step_confirms_the_choices(
-    cx: &mut gpui::TestAppContext,
-) {
+fn setup_steps_continue_and_leaving_tools_confirms_the_choices(cx: &mut gpui::TestAppContext) {
     use crate::routes::setup::setup_route::SetupStep;
     use desktop_app::supervisor::ApplicationSupervisor;
-    // Claude Code is on this Mac, so Setup asks for the plugin name it shows.
     let handle = cx.update(|app| {
         ApplicationSupervisor::install_for_test(app);
         app.global::<ApplicationSupervisor>().handle()
@@ -1300,26 +1298,17 @@ fn setup_steps_continue_and_leaving_the_name_step_confirms_the_choices(
     };
     assert_eq!(step(cx), SetupStep::Tools);
 
+    // Plain Return advances Tools (skipping PluginName) and confirms choices.
     cx.update(|_, cx| cx.bind_keys(crate::keymap::app_key_bindings()));
-    cx.simulate_keystrokes("cmd-enter");
-    settle(cx);
-    assert_eq!(step(cx), SetupStep::PluginName);
-    shell.update_in(cx, |view, window, cx| {
-        assert!(
-            shown_setup(view).read(cx).plugin_input_focused(window, cx),
-            "the name step puts the cursor in its field"
-        );
-    });
-
-    click_rendered(&["setup-continue"], cx);
+    cx.simulate_keystrokes("enter");
     cx.run_until_parked();
+    settle(cx);
     assert_eq!(
         step(cx),
         SetupStep::Sources,
-        "the optional sources step follows the name"
+        "Sources follows Tools directly when a harness is detected"
     );
-    // The address field has focus: a non-address is caught before anything is fetched, and an
-    // address becomes a row.
+    // The address field has focus: plain Return submits the field rather than advancing Setup.
     cx.simulate_input("not an address");
     cx.simulate_keystrokes("enter");
     settle(cx);
@@ -1329,6 +1318,11 @@ fn setup_steps_continue_and_leaving_the_name_step_confirms_the_choices(
             "a non-address shows the field's error"
         );
     });
+    assert_eq!(
+        step(cx),
+        SetupStep::Sources,
+        "plain Return in the address field stays on Sources"
+    );
     cx.simulate_keystrokes("cmd-a backspace");
     cx.simulate_input("github.com/acme/tools");
     cx.simulate_keystrokes("enter");
@@ -1346,7 +1340,13 @@ fn setup_steps_continue_and_leaving_the_name_step_confirms_the_choices(
     });
 
     click_rendered(&["setup-back"], cx);
-    assert_eq!(step(cx), SetupStep::PluginName);
+    assert_eq!(step(cx), SetupStep::Tools);
+
+    // ⌘Return still advances too.
+    cx.simulate_keystrokes("cmd-enter");
+    cx.run_until_parked();
+    settle(cx);
+    assert_eq!(step(cx), SetupStep::Sources);
 }
 
 /// While Setup's last step is still finding resources, its progress bar spans the step's
@@ -1885,7 +1885,7 @@ fn replace_and_keep_send_their_own_intent(cx: &mut gpui::TestAppContext) {
         let events = events.clone();
         |_, cx| {
             cx.subscribe(&detail_view, move |_, event: &ResourceDetailEvent, _| {
-                events.borrow_mut().push(*event);
+                events.borrow_mut().push(event.clone());
             })
             .detach();
         }
@@ -3902,10 +3902,10 @@ fn home_and_end_jump_to_either_end_of_the_resource_list(cx: &mut gpui::TestAppCo
     assert_eq!(press("home", cx).as_deref(), Some("resource-0"));
 }
 
-/// A first run without Claude Code asks no plugin name but still offers sources, so the step
-/// count stays the same: Continue on the harnesses saves them and moves to Sources.
+/// A first run with zero detected harnesses skips Sources and Agents: Continue on Tools saves
+/// and goes straight to Ready (2 steps).
 #[gpui::test]
-fn a_first_run_without_claude_code_skips_only_the_name(cx: &mut gpui::TestAppContext) {
+fn a_first_run_with_no_harnesses_skips_sources_and_agents(cx: &mut gpui::TestAppContext) {
     use crate::routes::setup::setup_route::SetupStep;
     let (shell, _, cx) = mount(cx, Route::Resources, 0, ShellFrame::cached);
     shell.update_in(cx, |view, window, cx| {
@@ -3920,7 +3920,7 @@ fn a_first_run_without_claude_code_skips_only_the_name(cx: &mut gpui::TestAppCon
     click_rendered(&["setup-continue"], cx);
     cx.run_until_parked();
     shell.read_with(cx, |view, cx| {
-        assert_eq!(view.setup_route.read(cx).step(), SetupStep::Sources);
+        assert_eq!(view.setup_route.read(cx).step(), SetupStep::Ready);
         assert!(!view.setup_route.read(cx).session().awaiting_choices());
     });
 }

@@ -5,13 +5,11 @@ use desktop_app::setup::{SetupSession, SetupState};
 use domain::harness::HarnessId;
 use gpui::{AnyWindowHandle, App, Context, FocusHandle, Focusable, Window};
 
-/// The steps of Setup, in order. The first two hold the choices adding waits for.
+/// The steps of Setup, in order. The first holds the choices adding waits for.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, PartialOrd, Ord)]
 pub(crate) enum SetupStep {
     /// Which harnesses share the Library.
     Tools,
-    /// The name Claude Code shows before each Kitling skill.
-    PluginName,
     /// Optional: repositories and marketplaces to add plugins from.
     Sources,
     /// Optional: the command-line tool and connecting AI tools to Kitling.
@@ -20,13 +18,16 @@ pub(crate) enum SetupStep {
     Ready,
 }
 
-/// Which of Setup's steps this run shows: a step that does not apply is not asked. The
-/// optional sources step is always shown, first run and rerun alike, so the count stays put.
+/// Which of Setup's steps this run shows: a step that does not apply is not asked.
+///
+/// The plugin name is kept at its default (`kitling`, still editable in Settings), Sources is
+/// shown only when at least one AI harness is detected, and Agents is shown only when a harness
+/// is chosen and the bundled command-line tool is available.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct StepPlan {
-    /// Claude Code is chosen, the one harness that shows the plugin name.
-    pub(crate) plugin_name: bool,
-    /// A harness is chosen, so there is one to let ask Kitling.
+    /// At least one AI harness is detected on this Mac.
+    pub(crate) sources: bool,
+    /// A harness is chosen and the command-line tool is available, so there is one to connect.
     pub(crate) agents: bool,
 }
 
@@ -35,8 +36,7 @@ impl StepPlan {
     pub(crate) fn steps(self) -> Vec<SetupStep> {
         [
             Some(SetupStep::Tools),
-            self.plugin_name.then_some(SetupStep::PluginName),
-            Some(SetupStep::Sources),
+            self.sources.then_some(SetupStep::Sources),
             self.agents.then_some(SetupStep::Agents),
             Some(SetupStep::Ready),
         ]
@@ -69,14 +69,10 @@ impl StepPlan {
         self.steps().into_iter().rev().find(|shown| *shown < step)
     }
 
-    /// The step whose Continue saves the choices adding waits for: the last of Tools and the
-    /// plugin name that is shown.
+    /// The step whose Continue saves the choices adding waits for.
     pub(crate) const fn saving_step(self) -> SetupStep {
-        if self.plugin_name {
-            SetupStep::PluginName
-        } else {
-            SetupStep::Tools
-        }
+        let _ = self;
+        SetupStep::Tools
     }
 }
 
@@ -292,47 +288,47 @@ mod tests {
         );
     }
 
-    /// The plugin name is asked only for Claude Code, the agents step only while a harness is
-    /// chosen, and the optional sources step always.
+    /// Sources is shown only when a harness is detected, Agents only when a harness is chosen and
+    /// the CLI is available; with no harness detected Setup is two steps (Tools → Ready).
     #[test]
     fn steps_run_in_order_and_skip_what_does_not_apply() {
-        use SetupStep::{Agents, PluginName, Ready, Sources, Tools};
+        use SetupStep::{Agents, Ready, Sources, Tools};
         let all = StepPlan {
-            plugin_name: true,
+            sources: true,
             agents: true,
         };
-        assert_eq!(all.steps(), [Tools, PluginName, Sources, Agents, Ready]);
-        assert_eq!(all.next(Tools), PluginName);
-        assert_eq!(all.next(PluginName), Sources);
+        assert_eq!(all.steps(), [Tools, Sources, Agents, Ready]);
+        assert_eq!(all.next(Tools), Sources);
+        assert_eq!(all.next(Sources), Agents);
         assert_eq!(all.next(Agents), Ready);
         assert_eq!(all.previous(Agents), Some(Sources));
+        assert_eq!(all.previous(Sources), Some(Tools));
         assert_eq!(all.previous(Tools), None);
-        assert_eq!((all.number(Tools), all.count()), (1, 5));
-        assert_eq!((all.number(Ready), all.count()), (5, 5));
-        assert_eq!(all.saving_step(), PluginName);
+        assert_eq!((all.number(Tools), all.count()), (1, 4));
+        assert_eq!((all.number(Ready), all.count()), (4, 4));
+        assert_eq!(all.saving_step(), Tools);
 
-        let no_claude = StepPlan {
-            plugin_name: false,
-            agents: true,
-        };
-        assert_eq!(no_claude.steps(), [Tools, Sources, Agents, Ready]);
-        assert_eq!(
-            no_claude.saving_step(),
-            Tools,
-            "the harnesses save on leaving Tools"
-        );
-        assert_eq!((no_claude.number(Agents), no_claude.count()), (3, 4));
-        assert_eq!(no_claude.previous(Sources), Some(Tools));
-
-        // No harness on this Mac: nothing to name and none to let ask Kitling.
-        let none = StepPlan {
-            plugin_name: false,
+        // Harness detected, no bundled CLI: Agents is skipped.
+        let no_cli = StepPlan {
+            sources: true,
             agents: false,
         };
-        assert_eq!(none.steps(), [Tools, Sources, Ready]);
-        assert_eq!(none.next(Sources), Ready);
-        assert_eq!(none.previous(Ready), Some(Sources));
-        assert_eq!((none.number(Ready), none.count()), (3, 3));
+        assert_eq!(no_cli.steps(), [Tools, Sources, Ready]);
+        assert_eq!(no_cli.saving_step(), Tools);
+        assert_eq!(no_cli.next(Sources), Ready);
+        assert_eq!(no_cli.previous(Ready), Some(Sources));
+        assert_eq!((no_cli.number(Ready), no_cli.count()), (3, 3));
+
+        // No harness on this Mac: Sources and Agents are skipped (2 steps: Tools → Ready).
+        let none = StepPlan {
+            sources: false,
+            agents: false,
+        };
+        assert_eq!(none.steps(), [Tools, Ready]);
+        assert_eq!(none.next(Tools), Ready);
+        assert_eq!(none.previous(Ready), Some(Tools));
+        assert_eq!((none.number(Tools), none.count()), (1, 2));
+        assert_eq!((none.number(Ready), none.count()), (2, 2));
     }
 
     use super::*;

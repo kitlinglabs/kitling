@@ -131,11 +131,14 @@ fn add_from_git() -> Result<Vec<Scenario>, InvalidScenarioId> {
     ])
 }
 
-/// After an unclean exit the Library's notice slot offers to report it (L10); the first window
-/// after an update shows What's new (L11).
+/// After an unclean exit a toast floats bottom-right, offering to report it (L10); the first
+/// window after an update shows What's new (L11).
 fn help() -> Result<Vec<Scenario>, InvalidScenarioId> {
-    use crate::routes::settings::help_presenters::{QUIT_UNEXPECTEDLY, REPORT_IT, whats_new_title};
+    use crate::routes::settings::help_presenters::{
+        QUIT_UNEXPECTEDLY, REPORT_A_PROBLEM, REPORT_PROBLEM, UNEXPECTED_QUIT, whats_new_title,
+    };
     use crate::verify::scenario::HelpSeed;
+    let report = format!("{REPORT_PROBLEM}: {QUIT_UNEXPECTEDLY}");
     Ok(vec![
         Scenario::new(
             ScenarioRoute::Resources,
@@ -143,10 +146,24 @@ fn help() -> Result<Vec<Scenario>, InvalidScenarioId> {
             Seed::Help(HelpSeed::CrashedLastTime),
         )?
         .expect(Expectation::Present(
-            Query::role(RoleName::Native(gpui::Role::Status)).named(QUIT_UNEXPECTEDLY),
+            Query::role(RoleName::Native(gpui::Role::Alert)).named(QUIT_UNEXPECTEDLY),
         ))
-        .expect(Expectation::Present(button(REPORT_IT)))
-        .expect(Expectation::Present(button("Dismiss"))),
+        .expect(Expectation::Present(button(&report)))
+        .expect(Expectation::Present(button("Dismiss notification"))),
+        // Report problem opens the sheet with a pill saying what happened.
+        Scenario::new(
+            ScenarioRoute::Resources,
+            "crash-notice-report",
+            Seed::Help(HelpSeed::CrashedLastTime),
+        )?
+        .act(Act::Click(button(&report)))
+        .expect(Expectation::Present(
+            Query::role(RoleName::Native(gpui::Role::Dialog)).named(REPORT_A_PROBLEM),
+        ))
+        .expect(Expectation::Present(Query {
+            id: Some("report-trigger".to_owned()),
+            ..Query::role(RoleName::Native(gpui::Role::Label)).named(UNEXPECTED_QUIT)
+        })),
         Scenario::new(
             ScenarioRoute::Resources,
             "whats-new",

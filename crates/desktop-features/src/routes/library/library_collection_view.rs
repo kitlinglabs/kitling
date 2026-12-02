@@ -28,8 +28,6 @@ use crate::routes::library::tag_page_header::render_tag_page_header;
 use crate::routes::paged_query_collection::{LOAD_FAILED_DESCRIPTION, TRY_AGAIN};
 use crate::routes::resource_editor::state::ResourceEditorState;
 use crate::routes::resources::selection::{ManySelection, SelectedResource, Selection};
-use crate::routes::settings::help_presenters::{QUIT_UNEXPECTEDLY, REPORT_IT};
-use crate::routes::settings::report_problem_sheet;
 use crate::shell::project_menu::{selected_project_menu, selected_project_summary};
 use crate::shell::shell_state::ShellState;
 use crate::{
@@ -50,7 +48,6 @@ use crate::{
     routes::library::library_route::RESOURCE_LIST_CONTEXT,
     routes::resources::resource_route::should_render_resource_inspector,
 };
-use desktop_app::help::{CrashNotice, UncleanExit};
 use desktop_app::library_status::LibraryDataErrorKind;
 use desktop_app::navigation::Route;
 use desktop_app::supervisor::ApplicationSupervisor;
@@ -85,7 +82,7 @@ use runtime::harness_catalog::supports_kind as supports_resource_kind;
 #[path = "resource_collection_rows.rs"]
 mod rows;
 #[path = "selection_tag_popover.rs"]
-mod tag_popover;
+pub(crate) mod tag_popover;
 #[path = "resource_collection_toolbar.rs"]
 pub(crate) mod toolbar;
 
@@ -103,6 +100,39 @@ pub(crate) enum CreateIntent {
     Prompt,
     Context,
     Import,
+}
+
+/// A row-scoped action chosen from a Resource row or grid card's right-click context menu.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum ResourceRowAction {
+    /// Open the Resource's details and enter inline Edit mode.
+    Edit { resource_id: ResourceId },
+    /// Copy the Resource's invocation command (`/kitling:<slug>` or `kitling:<slug>`).
+    CopyInvocation {
+        kind: ResourceKind,
+        slug: domain::identifiers::ResourceSlug,
+    },
+    /// Turn the Resource off (or back on when `turn_on`).
+    SetOff {
+        target: crate::routes::resources::resource_route::turn_off::TurnOffTarget,
+        turn_on: bool,
+    },
+    /// Open the tag picker for this specific Resource.
+    Tag {
+        resource_id: ResourceId,
+        name: String,
+    },
+    /// Open the Share sheet for this Skill.
+    Share(crate::routes::library::share_sheet::SharedSkill),
+    /// Open this Resource's Version history.
+    VersionHistory { resource_id: ResourceId },
+    /// Reveal this Resource's local file or bundle folder in Finder.
+    ShowInFinder {
+        resource_id: ResourceId,
+        origin_summary: Option<String>,
+    },
+    /// Open the Delete sheet for this Resource.
+    Delete(SelectedResource),
 }
 
 /// User intent the collection cannot satisfy on its own. The Resources route applies paging,
@@ -169,6 +199,8 @@ pub(crate) enum ResourceCollectionEvent {
     RenameTag,
     /// A tag page's More → Remove tag.
     RemoveTag,
+    /// A row-scoped action from a Resource row or grid card's right-click menu.
+    RowAction(ResourceRowAction),
 }
 
 /// How the Library route arranges the collection and the detail pane.
@@ -415,9 +447,6 @@ impl ResourceCollectionView {
                 this.follow_harnesses(cx);
             }));
         }
-        // The crash notice shows in this window until any window's is dismissed or reported.
-        subscriptions
-            .push(cx.observe_global::<desktop_app::help::CrashNotice>(|_, cx| cx.notify()));
         let mut view = Self {
             library_route,
             library,
@@ -481,49 +510,10 @@ impl ResourceCollectionView {
             .text_color(cx.theme().muted_foreground)
     }
 
-    /// "Kitling quit unexpectedly last time" with Report it (the Report a problem sheet with
-    /// that session's log lines) and Dismiss; either ends it in every window.
-    fn render_crash_line(&self, crash: UncleanExit, cx: &Context<Self>) -> gpui::AnyElement {
-        let route = self.library_route.clone();
-        Self::notice_slot("library-crash-line", cx)
-            .aria_label(QUIT_UNEXPECTEDLY)
-            .child(Icon::new(IconName::Info).size_4())
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_color(cx.theme().foreground)
-                    .child(QUIT_UNEXPECTEDLY),
-            )
-            .child(
-                app_button("library-crash-report", ButtonRole::Neutral)
-                    .xsmall()
-                    .label(REPORT_IT)
-                    .on_click(move |_, window, cx| {
-                        let status = route.read(cx).model().library_status_read_model.clone();
-                        report_problem_sheet::open(
-                            status.as_deref(),
-                            Some(crash.clone()),
-                            window,
-                            cx,
-                        );
-                        CrashNotice::dismiss(cx);
-                    }),
-            )
-            .child(
-                icon_button("library-crash-dismiss", "Dismiss", IconName::Close, cx)
-                    .on_click(|_, _, cx| CrashNotice::dismiss(cx)),
-            )
-            .into_any_element()
-    }
-
-    /// The line under the results header: Kitling quit unexpectedly last time, while that
-    /// notice waits; else the line about AI harnesses: none gets the Library yet, with the way
-    /// to set one up, or the first arrived, until dismissed.
+    /// The line under the results header about AI harnesses: none gets the Library yet, with
+    /// the way to set one up, or the first arrived, until dismissed. (Kitling quitting
+    /// unexpectedly is a toast, so nothing here moves.)
     fn render_harness_line(&self, cx: &Context<Self>) -> Option<gpui::AnyElement> {
-        if let Some(crash) = CrashNotice::pending(cx) {
-            return Some(self.render_crash_line(crash, cx));
-        }
         let line = Self::notice_slot("library-harness-line", cx);
         match &self.harness_line {
             HarnessLine::Hidden => None,
@@ -1443,8 +1433,23 @@ impl ResourceCollectionView {
                     .flex()
                     .flex_col()
                     .flex_1()
+                    .relative()
                     .overflow_hidden()
                     .bg(cx.theme().colors.list)
+                    .child(
+                        // Empty-canvas context menu behind the rows: each row's
+                        // `block_mouse_except_scroll` occludes this hitbox so right-clicking a
+                        // row opens only that row's menu while right-clicking empty space opens
+                        // the collection menu.
+                        div()
+                            .id("resource-list-empty-canvas")
+                            .absolute()
+                            .inset_0()
+                            .context_menu(|menu, _, _| {
+                                menu.menu("New resource", Box::new(NewResource))
+                                    .menu("Import", Box::new(ImportResource))
+                            }),
+                    )
                     .when_some(refresh_status, |this, (retrying, copy)| {
                         this.child(self.render_refresh_status(retrying, copy, cx))
                     })
@@ -1483,13 +1488,7 @@ impl ResourceCollectionView {
                     .when(
                         rows_shown && collection_view == LibraryCollectionView::Grid,
                         |this| this.child(self.render_grid_rows(visible_count, view, cx)),
-                    )
-                    // One menu for the whole collection: its items do not depend on the row
-                    // under the pointer, so rows do not each carry their own.
-                    .context_menu(|menu, _, _| {
-                        menu.menu("New resource", Box::new(NewResource))
-                            .menu("Import", Box::new(ImportResource))
-                    }),
+                    ),
             )
             .when(page_has_more, |this| {
                 this.child(

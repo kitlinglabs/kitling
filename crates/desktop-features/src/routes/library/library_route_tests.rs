@@ -11,6 +11,7 @@ use engine::{
 fn entry(id: &str, window: ActivityWindow) -> ResourceListEntry {
     ResourceListEntry {
         id: desktop_app::test_id(id.to_owned()),
+        slug: desktop_app::test_id(id.to_owned()),
         name: id.to_owned(),
         description: String::new(),
         kind: domain::resource::ResourceKind::Skill,

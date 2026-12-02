@@ -94,6 +94,13 @@ impl SetupAgentsView {
         this
     }
 
+    /// Whether this build includes the `kitling` command-line tool that agent connections run
+    /// through. Once the check reports `CliInstall::Unavailable`, Setup skips the step instead of
+    /// showing a dead end.
+    pub(crate) fn cli_available(&self) -> bool {
+        can_connect(self.facts.as_ref().map(|facts| &facts.cli))
+    }
+
     /// Reads the install and the tools' settings in the background, then shows them.
     pub(crate) fn check(&mut self, cx: &Context<Self>) {
         let read = agent_facts::read_facts(cx);

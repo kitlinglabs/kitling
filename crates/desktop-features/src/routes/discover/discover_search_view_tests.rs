@@ -605,3 +605,34 @@ fn marketplaces_read_or_followed_are_searched(cx: &mut TestAppContext) {
         "focus goes back to the list"
     );
 }
+
+/// When a Discover item's instructions fail to load, its detail Install button is demoted from
+/// primary to neutral so it aligns with "Read its instructions before you install it."
+#[test]
+fn install_is_demoted_to_neutral_when_instructions_fail_to_load() {
+    use super::repository_detail_install_role;
+    use crate::routes::discover::discover_picks::InstructionsState;
+    use desktop_ui::primitives::button::ButtonRole;
+
+    assert!(matches!(
+        repository_detail_install_role(None),
+        ButtonRole::Primary
+    ));
+    assert!(matches!(
+        repository_detail_install_role(Some(&InstructionsState::Loading)),
+        ButtonRole::Primary
+    ));
+    assert!(matches!(
+        repository_detail_install_role(Some(&InstructionsState::Loaded(Arc::new(
+            runtime::discovery::Instructions {
+                text: "# Instructions".to_owned(),
+                shortened: false,
+            },
+        )))),
+        ButtonRole::Primary
+    ));
+    assert!(matches!(
+        repository_detail_install_role(Some(&InstructionsState::Failed)),
+        ButtonRole::Neutral
+    ));
+}
