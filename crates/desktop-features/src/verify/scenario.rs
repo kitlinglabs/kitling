@@ -100,6 +100,9 @@ pub enum Seed {
     /// unpublished, two of them evaluated against the published version (one better, one
     /// worse), then ran Code Review's published version itself, spending today's 1.2M tokens.
     AgentEvals,
+    /// The fixture Library where Code Review has a newer published version and a differing copy
+    /// saved from Cursor against that version before syncing.
+    SavedCopy,
     /// The fixture Library while an eval run Claude Code started holds Commit Message's eval
     /// lane, at trial 3 of 12 in Codex. No harness runs: the lane is held for the frame.
     AgentEvalRunning,

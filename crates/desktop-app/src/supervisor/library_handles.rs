@@ -71,8 +71,8 @@ impl LibraryRequestHandle {
         })
     }
 
-    /// [`Self::request_resource_revisions`] with the unpublished attempts among the versions,
-    /// each marked: what the version history lists.
+    /// [`Self::request_resource_revisions`] with the unpublished attempts and saved harness copies
+    /// among the versions, each marked: what the version history lists.
     #[must_use]
     pub fn request_resource_history(
         &self,

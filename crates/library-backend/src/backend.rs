@@ -599,7 +599,7 @@ impl LibraryBackend for SqliteLibraryBackend {
         }
         let revisions = self.with_index_store(|store| {
             if include_unpublished {
-                store.resource_revisions_including_unpublished(resource_id.as_str(), limit)
+                store.resource_revision_history(resource_id.as_str(), limit)
             } else {
                 store.resource_revisions(resource_id.as_str(), limit)
             }

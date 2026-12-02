@@ -1676,6 +1676,32 @@ fn details_and_views() -> Result<Vec<Scenario>, InvalidScenarioId> {
             .expect(Expectation::Present(Query::name(
                 "Changed by Claude · Better on evals (0 to 100), just now, current version",
             ))),
+        // A harness copy saved before syncing sits directly after the published version it was
+        // saved against, never marked current, and opens directly to its diff against that parent
+        // with Use this version.
+        Scenario::new(
+            ScenarioRoute::Resources,
+            "history-saved-copy",
+            Seed::SavedCopy,
+        )?
+        .act(Act::Click(row("Code Review, Skill in the Library")))
+        .act(Act::Click(versions_fact()))
+        .expect(Expectation::Present(
+            Query::role(RoleName::Heading).named(VERSION_HISTORY),
+        ))
+        .expect(Expectation::Present(button(
+            "Edited in Kitling, just now, current version",
+        )))
+        .expect(Expectation::Present(button(
+            "Saved from Cursor before syncing, just now",
+        )))
+        .expect(Expectation::Present(
+            Query::role(RoleName::Heading).named("Changed from the version before"),
+        ))
+        .expect(Expectation::Present(
+            Query::role(RoleName::Listitem).named("SKILL.md, +2 −1"),
+        ))
+        .expect(Expectation::Present(button("Use this version"))),
         // New resource opens its form, one type of four chosen, in a dialog named by its title.
         Scenario::new(ScenarioRoute::Resources, "new", fixture())?
             .act(Act::Click(button("New resource")))
