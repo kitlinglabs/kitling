@@ -407,27 +407,18 @@ use engine::insights::usage_overview::DeletionCandidate;
 
 fn candidate_ids(view: &Entity<UsageView>, cx: &VisualTestContext) -> Vec<ResourceId> {
     view.read_with(cx, |view, _| {
-        view.read_state()
-            .shown()
-            .map(|(overview, _)| {
-                overview
-                    .candidates
-                    .iter()
-                    .map(|row| row.resource_id.clone())
-                    .collect()
-            })
-            .unwrap_or_default()
+        view.read_state().shown().map_or_default(|(overview, _)| {
+            overview
+                .candidates
+                .iter()
+                .map(|row| row.resource_id.clone())
+                .collect()
+        })
     })
 }
 
 fn notice_count(cx: &mut VisualTestContext) -> usize {
-    cx.update(|window, cx| {
-        gpui_component::Root::read(window, cx)
-            .notification
-            .read(cx)
-            .notifications()
-            .len()
-    })
+    cx.update(|window, cx| window.notifications(cx).len())
 }
 
 /// A Can go row for a real Resource of `library`, at its current version.

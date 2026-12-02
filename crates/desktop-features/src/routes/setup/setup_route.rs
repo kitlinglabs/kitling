@@ -249,7 +249,7 @@ impl ToolChoices {
     pub(crate) fn current(chosen: Option<&[HarnessId]>, cx: &mut App) -> Self {
         let detected = cx
             .try_global::<desktop_app::supervisor::ApplicationSupervisor>()
-            .map(|supervisor| {
+            .map_or_default(|supervisor| {
                 supervisor
                     .harness_availability()
                     .read(cx)
@@ -259,8 +259,7 @@ impl ToolChoices {
                     .filter(|observation| observation.detected)
                     .map(|observation| observation.harness)
                     .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
+            });
         let configuration = desktop_app::preference_writer::load_setup(cx)
             .0
             .harness_configuration()

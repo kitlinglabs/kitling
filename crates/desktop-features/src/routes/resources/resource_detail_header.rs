@@ -429,6 +429,7 @@ fn edit_actions(
         ];
     };
     let save_shortcut = binding_keystroke(&SaveResource, "Kitling", cx);
+    let os = cx.platform_info().os;
     vec![
         toolbar_button("cancel-resource-edit", cx)
             .label("Cancel")
@@ -439,7 +440,7 @@ fn edit_actions(
             .disabled(!can_save)
             .when_some(save_shortcut, |button, keystroke| {
                 button
-                    .aria_keyshortcuts(keystroke.unparse())
+                    .aria_keyshortcuts(keystroke.unparse(os))
                     .child(Kbd::new(keystroke).appearance(false))
             })
             .on_click(emit_on_click(view.clone(), ResourceDetailEvent::SaveEdit))

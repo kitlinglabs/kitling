@@ -350,6 +350,7 @@ fn settings_path_row(
                                 Clipboard::new(SharedString::from(format!("{id}-copy")))
                                     .value(value)
                                     .tooltip("Copy path")
+                                    .accessibility_label("Copy path")
                                     .with_size(gpui_component::Size::Small),
                             )
                         }),

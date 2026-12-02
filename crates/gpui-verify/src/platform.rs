@@ -43,6 +43,10 @@ fn dismissed<T>() -> futures::channel::oneshot::Receiver<anyhow::Result<Option<T
 }
 
 impl Platform for SandboxedPlatform {
+    fn platform_info(&self) -> gpui::PlatformInfo {
+        self.inner.platform_info()
+    }
+
     fn background_executor(&self) -> BackgroundExecutor {
         self.inner.background_executor()
     }
@@ -75,6 +79,10 @@ impl Platform for SandboxedPlatform {
 
     fn displays(&self) -> Vec<Rc<dyn PlatformDisplay>> {
         self.inner.displays()
+    }
+
+    fn on_displays_changed(&self, callback: Box<dyn FnMut()>) {
+        self.inner.on_displays_changed(callback);
     }
 
     fn primary_display(&self) -> Option<Rc<dyn PlatformDisplay>> {
@@ -257,6 +265,16 @@ mod tests {
     }
 
     impl Platform for Untouchable {
+        // Asked while the app starts, not a host effect.
+        fn platform_info(&self) -> gpui::PlatformInfo {
+            gpui::PlatformInfo {
+                os: gpui::OperatingSystem::Mac,
+                target: gpui::PlatformTarget::Native,
+            }
+        }
+
+        fn on_displays_changed(&self, _: Box<dyn FnMut()>) {}
+
         fn background_executor(&self) -> BackgroundExecutor {
             untouched!()
         }

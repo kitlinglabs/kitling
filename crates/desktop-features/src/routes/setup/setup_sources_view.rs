@@ -67,9 +67,7 @@ enum Fetch {
 
 /// What the address field holds.
 fn input_value(input: Option<&Entity<InputState>>, cx: &App) -> String {
-    input
-        .map(|input| input.read(cx).value().to_string())
-        .unwrap_or_default()
+    input.map_or_default(|input| input.read(cx).value().to_string())
 }
 
 #[allow(clippy::struct_excessive_bools)] // Independent view flags, not a state machine.

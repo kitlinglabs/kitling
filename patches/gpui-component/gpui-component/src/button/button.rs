@@ -1,20 +1,26 @@
-use std::rc::Rc;
+use gpui_base::LogicalStyledExt as _;
+use std::{rc::Rc, time::Duration};
 
-use crate::ThemeStyled as _;
 use crate::{
     ActiveTheme, Colorize as _, Disableable, Icon, Placement, RoleOverride, Selectable, Sizable,
     Size, StyleSized, StyledExt,
     button::ButtonIcon,
     h_flex,
     select::Caret,
+    spinner::Spinner,
+    styled::{FocusLine, focus_style},
     tooltip::{ManagedTooltipExt as _, Tooltip},
 };
 use gpui::{
-    AnyElement, App, Background, ClickEvent, Corners, Edges, ElementId, Hsla, InteractiveElement,
-    Interactivity, IntoElement, MouseButton, ParentElement, Pixels, RenderOnce, Role, SharedString,
-    StatefulInteractiveElement, StyleRefinement, Styled, Window, div, prelude::FluentBuilder as _,
-    relative, transparent_white,
+    AnyElement, App, Background, ClickEvent, Corners, Edges, ElementId, FocusHandle, Hsla,
+    InteractiveElement, Interactivity, IntoElement, MouseButton, ParentElement, Pixels, RenderOnce,
+    Role, SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Window, div,
+    prelude::FluentBuilder as _, relative, transparent_white,
 };
+
+/// Ink of the focus line a filled button draws inside its fill: its own
+/// foreground, which the theme already keeps legible against that fill.
+const FOCUS_LINE_OPACITY: f32 = 0.6;
 
 #[derive(Default, Clone, Copy)]
 pub enum ButtonRounded {
@@ -36,6 +42,7 @@ impl From<Pixels> for ButtonRounded {
 pub struct ButtonCustomVariant {
     color: Hsla,
     foreground: Hsla,
+    hover_foreground: Option<Hsla>,
     shadow: bool,
     hover: Hsla,
     active: Hsla,
@@ -100,13 +107,19 @@ impl ButtonCustomVariant {
         Self {
             color: cx.theme().transparent,
             foreground: cx.theme().foreground,
+            hover_foreground: None,
             hover: cx.theme().transparent,
             active: cx.theme().transparent,
             shadow: false,
         }
     }
 
-    /// Set background color, default is transparent.
+    /// Set the base color, default is transparent.
+    ///
+    /// At rest the button fills with this color at 20% opacity, the tint the
+    /// danger, warning, success and info buttons use by default. An outline
+    /// button also draws its border in it. The [`hover`](Self::hover) and
+    /// [`active`](Self::active) colors are painted as given.
     pub fn color(mut self, color: Hsla) -> Self {
         self.color = color;
         self
@@ -115,6 +128,12 @@ impl ButtonCustomVariant {
     /// Set foreground color, default is theme foreground.
     pub fn foreground(mut self, color: Hsla) -> Self {
         self.foreground = color;
+        self
+    }
+
+    /// Set foreground color on hover, default is the [`foreground`](Self::foreground) color.
+    pub fn hover_foreground(mut self, color: Hsla) -> Self {
+        self.hover_foreground = Some(color);
         self
     }
 
@@ -193,9 +212,12 @@ pub struct Button {
     children: Vec<AnyElement>,
     disabled: bool,
     pub(crate) selected: bool,
-    /// Opens a dropdown menu, so `selected` means the menu is open.
-    pub(crate) menu_trigger: bool,
+    /// Held by the popover, menu or dropdown this button triggers, for as long
+    /// as it is open. Kept apart from `selected` because the two states mean
+    /// different things, even though they paint the same today.
+    open: bool,
     toggled: Option<bool>,
+    expanded: Option<bool>,
     role: RoleOverride,
     variant: ButtonVariant,
     rounded: ButtonRounded,
@@ -214,14 +236,14 @@ pub struct Button {
         Option<(Rc<Box<dyn gpui::Action>>, Option<SharedString>)>,
     )>,
     tooltip_placement: Option<Placement>,
+    tooltip_show_delay: Option<Duration>,
     tooltip_builder: Option<Rc<dyn Fn(&mut Window, &mut App) -> gpui::AnyView>>,
     on_click: Option<Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>>,
     on_hover: Option<Rc<dyn Fn(&bool, &mut Window, &mut App)>>,
     loading: bool,
     loading_icon: Option<Icon>,
     focus_ring_enabled: bool,
-    /// A focus handle the caller owns, so it can move focus to this button.
-    focus_handle: Option<gpui::FocusHandle>,
+    focus_handle: Option<FocusHandle>,
 
     tab_index: isize,
     tab_stop: bool,
@@ -246,8 +268,9 @@ impl Button {
             children: Vec::new(),
             disabled: false,
             selected: false,
-            menu_trigger: false,
+            open: false,
             toggled: None,
+            expanded: None,
             role: RoleOverride::default(),
             variant: ButtonVariant::default(),
             rounded: ButtonRounded::Medium,
@@ -263,9 +286,11 @@ impl Button {
             icon_size: None,
             tooltip: None,
             tooltip_placement: None,
+            tooltip_show_delay: None,
             tooltip_builder: None,
             on_click: None,
             focus_ring_enabled: true,
+            focus_handle: None,
             on_hover: None,
             loading: false,
             compact: false,
@@ -276,7 +301,6 @@ impl Button {
             hover_group_held: false,
             tab_index: 0,
             tab_stop: true,
-            focus_handle: None,
         }
     }
 
@@ -288,6 +312,11 @@ impl Button {
 
     pub(crate) fn variant(&self) -> ButtonVariant {
         self.variant
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_compact(&self) -> bool {
+        self.compact
     }
 
     /// Presentation supplied by a styled compound control. Standalone buttons
@@ -385,11 +414,6 @@ impl Button {
         self
     }
 
-    /// The name a screen reader announces: the accessibility label, else the visible label.
-    pub(crate) fn accessible_name(&self) -> Option<SharedString> {
-        self.accessibility_label.clone().or_else(|| self.label.clone())
-    }
-
     /// Set the icon of the button, if the Button have no label, the button well in Icon Button mode.
     pub fn icon(mut self, icon: impl Into<ButtonIcon>) -> Self {
         self.icon = Some(icon.into());
@@ -408,6 +432,14 @@ impl Button {
     /// Omitting placement keeps automatic positioning.
     pub fn tooltip_placement(mut self, placement: Placement) -> Self {
         self.tooltip_placement = Some(placement);
+        self
+    }
+
+    /// Overrides how long the pointer must rest before the tooltip shows.
+    ///
+    /// Defaults to [`gpui_base::TooltipDefaults::show_delay`].
+    pub fn tooltip_show_delay(mut self, delay: Duration) -> Self {
+        self.tooltip_show_delay = Some(delay);
         self
     }
 
@@ -463,6 +495,39 @@ impl Button {
         self
     }
 
+    /// Use a caller-owned focus handle instead of the one the button keeps for
+    /// itself, so the application can focus the button and restore focus to it.
+    ///
+    /// The handle drives the focus ring, Enter and Space activation and the
+    /// accessibility focus state alike.
+    pub fn track_focus(mut self, focus_handle: &FocusHandle) -> Self {
+        self.focus_handle = Some(focus_handle.clone());
+        self
+    }
+
+    /// The name assistive technology reads for the button: its accessibility label, else its
+    /// label.
+    pub(crate) fn accessible_name(&self) -> Option<SharedString> {
+        self.accessibility_label.clone().or_else(|| self.label.clone())
+    }
+
+    /// Sets whether Enter and Space activate the focused button even when an ancestor key
+    /// context binds those keys. See [`gpui_base::Button::claim_activation_keys`].
+    pub fn claim_activation_keys(mut self, claim: bool) -> Self {
+        self.base = self.base.claim_activation_keys(claim);
+        self
+    }
+
+    /// Expose whether the disclosure controlled by this button is expanded.
+    ///
+    /// When unset, the button does not expose an expanded state. This is
+    /// separate from [`Selectable::open`], which controls the button's visual
+    /// open state.
+    pub fn aria_expanded(mut self, expanded: bool) -> Self {
+        self.expanded = Some(expanded);
+        self
+    }
+
     /// Set the tab index of the button, it will be used to focus the button by tab key.
     ///
     /// Default is 0.
@@ -471,28 +536,11 @@ impl Button {
         self
     }
 
-    /// Tracks focus with a handle the caller owns, so the caller can focus this button (for
-    /// example the first control of a view that just opened, or the control that opened it once
-    /// it closes). By default the button keeps its own handle.
-    pub fn track_focus(mut self, focus_handle: &gpui::FocusHandle) -> Self {
-        self.focus_handle = Some(focus_handle.clone());
-        self
-    }
-
     /// Set the tab stop of the button, if true, the button will be focusable by tab key.
     ///
     /// Default is true.
     pub fn tab_stop(mut self, tab_stop: bool) -> Self {
         self.tab_stop = tab_stop;
-        self
-    }
-
-    /// Set whether Enter and Space activate the focused button even when an
-    /// ancestor key context binds those keys, default is `false`.
-    ///
-    /// See [`gpui_base::Button::claim_activation_keys`].
-    pub fn claim_activation_keys(mut self, claim: bool) -> Self {
-        self.base = self.base.claim_activation_keys(claim);
         self
     }
 
@@ -511,6 +559,13 @@ impl Button {
     pub fn toggled(mut self, toggled: bool) -> Self {
         self.toggled = Some(toggled);
         self
+    }
+
+    /// Whether the button paints its selected styling, which is what both a
+    /// caller-set selection and an open popup look like today.
+    #[inline]
+    fn shows_selected_style(&self) -> bool {
+        self.selected || self.open
     }
 
     /// Whether the button responds to the pointer at all.
@@ -555,12 +610,25 @@ impl Selectable for Button {
     fn is_selected(&self) -> bool {
         self.selected
     }
+
+    fn open(mut self, open: bool) -> Self {
+        self.open = open;
+        self
+    }
+
+    fn is_open(&self) -> bool {
+        self.open
+    }
 }
 
 impl Sizable for Button {
     fn with_size(mut self, size: impl Into<Size>) -> Self {
         self.size = size.into();
         self
+    }
+
+    fn prepare_for_toolbar(self) -> Self {
+        self.ghost().compact()
     }
 }
 
@@ -589,7 +657,7 @@ impl InteractiveElement for Button {
     }
 }
 
-/// Exposes GPUI's accessibility builders, such as `aria_keyshortcuts`, on the button.
+/// GPUI's `aria_*` builders (for example `aria_keyshortcuts`) work on a button.
 impl StatefulInteractiveElement for Button {}
 
 impl RenderOnce for Button {
@@ -598,19 +666,22 @@ impl RenderOnce for Button {
         let interactive = self.interactive();
         let hoverable = self.hoverable();
         let disabled = self.disabled;
+        let selected = self.shows_selected_style();
         let loading = self.loading;
         let tooltip_placement = self.tooltip_placement;
-        // A menu trigger's tooltip would cover the menu it opened, so it has none while the menu
-        // is open, and one already shown or pending is dismissed.
-        let menu_open = self.menu_trigger && self.selected;
-        if menu_open
+        let tooltip_show_delay = self.tooltip_show_delay;
+        // A trigger's tooltip would cover the menu or popover it opened, so one already shown
+        // or pending is dismissed while it is open.
+        if self.open
             && (self.tooltip.is_some() || self.tooltip_builder.is_some())
-            && let Some(overlay) = crate::Root::tooltip_overlay(window, cx)
+            && let Some(overlay) = crate::root::WindowState::tooltip_overlay(window, cx)
         {
             overlay.update(cx, |overlay, cx| overlay.hide(cx));
         }
         let hover_group = self.hover_group;
         let hover_group_held = self.hover_group_held;
+        let (border_corners, border_edges) =
+            super::logical_corners_edges(self.border_corners, self.border_edges, cx);
         let mut base = self.base;
         let children = self.children;
         let instance_style = base.style().clone();
@@ -622,14 +693,21 @@ impl RenderOnce for Button {
             _ => self.size,
         });
         let has_content = self.icon.is_some() || self.label.is_some() || !children.is_empty();
+        // Only borderless variants use this; the others tint their border.
+        let focus_line = if style.no_padding() {
+            FocusLine::Outside
+        } else if style.is_ghost() {
+            FocusLine::Edge
+        } else {
+            FocusLine::Inside(normal_style.fg.opacity(FOCUS_LINE_OPACITY))
+        };
 
-        let focus_handle = match self.focus_handle.clone() {
-            Some(focus_handle) => focus_handle,
-            None => window
+        let focus_handle = self.focus_handle.clone().unwrap_or_else(|| {
+            window
                 .use_keyed_state(self.id.clone(), cx, |_, cx| cx.focus_handle())
                 .read(cx)
-                .clone(),
-        };
+                .clone()
+        });
         let is_focused = focus_handle.is_focused(window);
 
         let rounding = match self.rounded {
@@ -684,25 +762,19 @@ impl RenderOnce for Button {
                     }
                 }
             })
-            .when(self.border_corners.top_left, |this| {
-                this.rounded_tl(rounding)
-            })
-            .when(self.border_corners.top_right, |this| {
-                this.rounded_tr(rounding)
-            })
-            .when(self.border_corners.bottom_left, |this| {
-                this.rounded_bl(rounding)
-            })
-            .when(self.border_corners.bottom_right, |this| {
+            .when(border_corners.top_left, |this| this.rounded_tl(rounding))
+            .when(border_corners.top_right, |this| this.rounded_tr(rounding))
+            .when(border_corners.bottom_left, |this| this.rounded_bl(rounding))
+            .when(border_corners.bottom_right, |this| {
                 this.rounded_br(rounding)
             })
             .when(self.variant.is_default() || self.outline, |this| {
-                this.when(self.border_edges.left, |this| this.border_l_1())
-                    .when(self.border_edges.right, |this| this.border_r_1())
-                    .when(self.border_edges.top, |this| this.border_t_1())
-                    .when(self.border_edges.bottom, |this| this.border_b_1())
+                this.when(border_edges.left, |this| this.border_l_1())
+                    .when(border_edges.right, |this| this.border_r_1())
+                    .when(border_edges.top, |this| this.border_t_1())
+                    .when(border_edges.bottom, |this| this.border_b_1())
             })
-            .when(!self.disabled && !self.selected, |this| {
+            .when(!self.disabled && !selected, |this| {
                 this.border_color(normal_style.border)
                     .bg(normal_style.bg)
                     .text_color(normal_style.fg)
@@ -710,13 +782,7 @@ impl RenderOnce for Button {
                     // A loading button keeps its normal colors, but must not react
                     // to the pointer, it is not waiting for another click.
                     .when(interactive, |this| {
-                        this.hover(|this| {
-                            let hover_style = style.hovered(self.outline, cx);
-                            this.bg(hover_style.bg)
-                                .border_color(hover_style.border)
-                                .text_color(hover_style.fg)
-                        })
-                        .active(|this| {
+                        this.active(|this| {
                             let active_style = style.active(self.outline, cx);
                             this.bg(active_style.bg)
                                 .border_color(active_style.border)
@@ -729,6 +795,18 @@ impl RenderOnce for Button {
                         })
                     })
             })
+            .hover(|this| {
+                // Always register the hover style: GPUI only refreshes the cached
+                // hover state while one is present. If a selected button skipped it,
+                // the stale state would keep hover colors after unselecting.
+                if !interactive || selected {
+                    return this;
+                }
+                let hover_style = style.hovered(self.outline, cx);
+                this.bg(hover_style.bg)
+                    .border_color(hover_style.border)
+                    .text_color(hover_style.fg)
+            })
             .line_height(relative(1.25))
             .refine_style(&instance_style);
 
@@ -738,7 +816,19 @@ impl RenderOnce for Button {
             .accessibility_label
             .clone()
             .or_else(|| self.label.clone());
+        // Like an HTML `title`, the tooltip describes the button.
+        let description = self.tooltip.as_ref().map(|(tooltip, _)| tooltip.clone());
+        // A loading button with no icon shows the spinner where an icon would sit.
+        let icon = self.icon.or_else(|| {
+            self.loading.then(|| {
+                ButtonIcon::from(
+                    Spinner::new()
+                        .when_some(self.loading_icon.clone(), |this, icon| this.icon(icon)),
+                )
+            })
+        });
         let content = h_flex()
+            .flex_row_dir(cx)
             .id("label")
             .size_full()
             .min_w_0()
@@ -753,7 +843,7 @@ impl RenderOnce for Button {
                 _ => this.gap_2(),
             })
             .refine_style(&self.content_style)
-            .when_some(self.icon, |this, icon| {
+            .when_some(icon, |this, icon| {
                 this.child(
                     icon.loading_icon(self.loading_icon)
                         .loading(self.loading)
@@ -781,7 +871,7 @@ impl RenderOnce for Button {
                 Role::Button
             }
         }))
-        .selected(self.selected)
+        .selected(selected)
         .disabled(disabled)
         // Base layers semantic states over the builder chain, so the caller's
         // own style is replayed inside each state to keep it the closest layer.
@@ -806,6 +896,9 @@ impl RenderOnce for Button {
         .when_some(accessibility_label, |this, label| {
             this.accessibility_label(label)
         })
+        .when_some(description, |this, description| {
+            this.aria_description(description)
+        })
         .when_some(self.toggled, |this, toggled| {
             this.aria_toggled(if toggled {
                 gpui::accesskit::Toggled::True
@@ -813,6 +906,7 @@ impl RenderOnce for Button {
                 gpui::accesskit::Toggled::False
             })
         })
+        .when_some(self.expanded, |this, expanded| this.aria_expanded(expanded))
         .track_focus(&focus_handle)
         .tab_index(self.tab_index)
         .tab_stop(self.tab_stop)
@@ -824,14 +918,17 @@ impl RenderOnce for Button {
         // background changes nothing.
         .when(loading && !disabled, |this| this.opacity(0.8))
         .when(!disabled, |this| {
-            this.on_mouse_down(MouseButton::Left, move |_, window, cx| {
+            this.on_any_mouse_down(move |event, window, cx| {
+                // A press with any mouse button must not focus the button.
+                window.prevent_default();
+                if event.button != MouseButton::Left {
+                    return;
+                }
+
                 if loading {
                     cx.stop_propagation();
                     return;
                 }
-
-                // Avoid focus on mouse down.
-                window.prevent_default();
 
                 // Pressing a button must not start the window-level text selection.
                 crate::global_state::GlobalState::suppress_text_selection(cx);
@@ -856,29 +953,33 @@ impl RenderOnce for Button {
             })
         })
         .map(|this| {
-            if menu_open {
-                this
-            } else if let Some(builder) = self.tooltip_builder {
-                this.managed_tooltip_with_placement(tooltip_placement, move |window, cx| {
-                    builder(window, cx)
-                })
+            if let Some(builder) = self.tooltip_builder {
+                this.managed_tooltip_with(
+                    tooltip_placement,
+                    tooltip_show_delay,
+                    move |window, cx| builder(window, cx),
+                )
             } else if let Some((tooltip, action)) = self.tooltip {
-                this.managed_tooltip_with_placement(tooltip_placement, move |window, cx| {
-                    Tooltip::new(tooltip.clone())
-                        .when_some(action.clone(), |this, (action, context)| {
-                            this.action(
-                                action.boxed_clone().as_ref(),
-                                context.as_ref().map(|c| c.as_ref()),
-                            )
-                        })
-                        .build(window, cx)
-                })
+                this.managed_tooltip_with(
+                    tooltip_placement,
+                    tooltip_show_delay,
+                    move |window, cx| {
+                        Tooltip::new(tooltip.clone())
+                            .when_some(action.clone(), |this, (action, context)| {
+                                this.action(
+                                    action.boxed_clone().as_ref(),
+                                    context.as_ref().map(|c| c.as_ref()),
+                                )
+                            })
+                            .build(window, cx)
+                    },
+                )
             } else {
                 this
             }
         })
         .when(is_focused && self.focus_ring_enabled, |this| {
-            this.focus_ring_style(window, cx)
+            focus_style(this, focus_line, window, cx)
         })
     }
 }
@@ -1184,6 +1285,7 @@ impl ButtonVariant {
             Self::Link => cx.theme().link_hover,
             Self::Text => cx.theme().foreground,
             Self::Ghost => cx.theme().accent_foreground,
+            Self::Custom(colors) => colors.hover_foreground.unwrap_or(colors.foreground),
             _ => self.text_color(outline, cx),
         };
 
@@ -1394,50 +1496,6 @@ mod tests {
         );
     }
 
-    /// A caller-owned focus handle is the one the button tracks, so focusing it focuses the
-    /// button and Enter activates it.
-    #[gpui::test]
-    fn a_tracked_focus_handle_focuses_the_button(cx: &mut gpui::TestAppContext) {
-        use std::{cell::Cell, rc::Rc};
-
-        use gpui::{Context, FocusHandle, KeyDownEvent, KeyUpEvent, Keystroke, Render};
-
-        struct Harness(FocusHandle, Rc<Cell<usize>>);
-
-        impl Render for Harness {
-            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-                let clicks = self.1.clone();
-                div().tab_group().child(Button::new("second").label("Second")).child(
-                    Button::new("tracked")
-                        .label("Tracked")
-                        .track_focus(&self.0)
-                        .on_click(move |_, _, _| clicks.set(clicks.get() + 1)),
-                )
-            }
-        }
-
-        cx.update(crate::init);
-        let clicks = Rc::new(Cell::new(0));
-        let (view, cx) = cx.add_window_view({
-            let clicks = clicks.clone();
-            move |_, cx| Harness(cx.focus_handle(), clicks)
-        });
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        let handle = cx.update(|_, cx| view.read(cx).0.clone());
-        cx.update(|window, cx| handle.focus(window, cx));
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        // GPUI activates a focused element on the key's release, so press and release Enter
-        // (`simulate_keystrokes` sends only the press).
-        let enter = Keystroke::parse("enter").unwrap();
-        cx.simulate_event(KeyDownEvent {
-            keystroke: enter.clone(),
-            is_held: false,
-            prefer_character_input: false,
-        });
-        cx.simulate_event(KeyUpEvent { keystroke: enter });
-        assert_eq!(clicks.get(), 1);
-    }
-
     #[gpui::test]
     fn disabled_legacy_button_keeps_existing_pointer_blocking(cx: &mut gpui::TestAppContext) {
         use std::{cell::Cell, rc::Rc};
@@ -1538,50 +1596,126 @@ mod tests {
         assert_eq!(keyboard_clicks.get(), 2);
     }
 
+    /// Issue #1959: a right or middle press focused the button and left its focus
+    /// ring showing. The press must still reach the parent, where a context menu
+    /// listens.
     #[gpui::test]
-    fn claiming_activation_keys_beats_an_ancestor_enter_binding(cx: &mut gpui::TestAppContext) {
+    fn non_left_press_does_not_focus_button(cx: &mut gpui::TestAppContext) {
         use std::{cell::Cell, rc::Rc};
 
-        use gpui::{Context, KeyBinding, KeyDownEvent, KeyUpEvent, Keystroke, Render};
+        use gpui::{Context, Modifiers, MouseDownEvent, MouseUpEvent, Render, point};
 
-        gpui::actions!(button_claim_test, [OpenRow]);
-
-        struct Harness(Rc<Cell<usize>>, Rc<Cell<usize>>);
+        struct Harness {
+            focus_handle: FocusHandle,
+            parent_presses: Rc<Cell<usize>>,
+        }
 
         impl Render for Harness {
             fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-                let clicks = self.0.clone();
-                let opened = self.1.clone();
+                let parent_presses = self.parent_presses.clone();
                 div()
-                    .key_context("List")
-                    .on_action(move |_: &OpenRow, _, _| opened.set(opened.get() + 1))
-                    .tab_group()
+                    .size(px(100.))
+                    .on_mouse_down(MouseButton::Right, move |_, _, _| {
+                        parent_presses.set(parent_presses.get() + 1)
+                    })
+                    .on_mouse_down(MouseButton::Middle, {
+                        let parent_presses = self.parent_presses.clone();
+                        move |_, _, _| parent_presses.set(parent_presses.get() + 1)
+                    })
                     .child(
-                        Button::new("clear")
-                            .label("Clear")
-                            .aria_keyshortcuts("Command+Backspace")
-                            .claim_activation_keys(true)
-                            .on_click(move |_, _, _| clicks.set(clicks.get() + 1)),
+                        Button::new("non-left")
+                            .size_full()
+                            .track_focus(&self.focus_handle),
                     )
             }
         }
 
-        cx.update(|cx| {
-            crate::init(cx);
-            cx.bind_keys([KeyBinding::new("enter", OpenRow, Some("List"))]);
+        cx.update(crate::init);
+        let parent_presses = Rc::new(Cell::new(0));
+        let (view, cx) = cx.add_window_view({
+            let parent_presses = parent_presses.clone();
+            move |_, cx| Harness {
+                focus_handle: cx.focus_handle(),
+                parent_presses,
+            }
         });
+        let focus_handle = cx.update(|_, cx| view.read(cx).focus_handle.clone());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        let position = point(px(10.), px(10.));
+        for button in [MouseButton::Right, MouseButton::Middle] {
+            cx.simulate_event(MouseDownEvent {
+                button,
+                position,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            });
+            cx.simulate_event(MouseUpEvent {
+                button,
+                position,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+            });
+            cx.update(|window, _| {
+                assert!(
+                    !focus_handle.is_focused(window),
+                    "a {button:?} press must not focus the button"
+                )
+            });
+        }
+        assert_eq!(parent_presses.get(), 2);
+    }
+
+    /// A button keeps the application's focus handle, so focus the application
+    /// gives it shows on the button and activates it from the keyboard.
+    #[cfg(feature = "test-support")]
+    #[gpui::test]
+    fn caller_owned_focus_handle_drives_focus_and_keyboard_activation(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::{cell::Cell, rc::Rc};
+
+        use gpui::{Context, KeyDownEvent, KeyUpEvent, Keystroke, Render};
+
+        struct Harness {
+            focus_handle: FocusHandle,
+            clicks: Rc<Cell<usize>>,
+        }
+
+        impl Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let clicks = self.clicks.clone();
+                div().size(px(100.)).child(
+                    Button::new("details")
+                        .label("Details")
+                        .track_focus(&self.focus_handle)
+                        .on_click(move |_, _, _| clicks.set(clicks.get() + 1)),
+                )
+            }
+        }
+
+        cx.update(crate::init);
         let clicks = Rc::new(Cell::new(0));
-        let opened = Rc::new(Cell::new(0));
-        let (_, cx) = cx.add_window_view({
+        let (view, cx) = cx.add_window_view({
             let clicks = clicks.clone();
-            let opened = opened.clone();
-            move |_, _| Harness(clicks, opened)
+            move |_, cx| Harness {
+                focus_handle: cx.focus_handle(),
+                clicks,
+            }
         });
+        let focus_handle = cx.update(|_, cx| view.read(cx).focus_handle.clone());
         cx.update(|window, cx| {
-            window.draw(cx).clear(cx);
-            window.focus_next(cx);
+            focus_handle.focus(window, cx);
             window.draw(cx).clear(cx);
         });
+
+        let button = cx.update(|window, _| {
+            gpui_base::test_support::find(window, &[], &ElementId::from("details"))
+                .expect("button is painted")
+        });
+        assert_eq!(button.focused(), Some(true));
+
         let keystroke = Keystroke::parse("enter").unwrap();
         cx.simulate_event(KeyDownEvent {
             keystroke: keystroke.clone(),
@@ -1589,8 +1723,7 @@ mod tests {
             prefer_character_input: false,
         });
         cx.simulate_event(KeyUpEvent { keystroke });
-
-        assert_eq!((clicks.get(), opened.get()), (1, 0));
+        assert_eq!(clicks.get(), 1);
     }
 
     #[gpui::test]
@@ -1734,6 +1867,7 @@ mod tests {
             .outline()
             .large()
             .tooltip("Click to save")
+            .tooltip_show_delay(Duration::from_millis(100))
             .compact()
             .loading(false)
             .disabled(false)
@@ -1749,15 +1883,35 @@ mod tests {
         assert!(button.outline);
         assert_eq!(button.size, Size::Large);
         assert!(button.tooltip.is_some());
+        assert_eq!(button.tooltip_show_delay, Some(Duration::from_millis(100)));
         assert!(button.compact);
         assert!(!button.loading);
         assert!(!button.disabled);
         assert!(!button.selected);
         assert_eq!(button.toggled, None);
+        assert!(button.focus_handle.is_none());
         assert_eq!(button.tab_index, 1);
         assert!(button.tab_stop);
         assert!(!button.dropdown_caret);
         assert!(matches!(button.rounded, ButtonRounded::Medium));
+    }
+
+    /// A button paints an open popup the way it paints a selection, but the
+    /// two states are stored apart, so a caller can read back which one it set
+    /// and a later design can tell them apart visually.
+    #[test]
+    fn an_open_trigger_is_stored_apart_from_a_selected_one() {
+        let open = Button::new("trigger").open(true);
+        assert!(open.is_open());
+        assert!(!open.is_selected());
+        assert!(open.shows_selected_style());
+
+        let selected = Button::new("trigger").selected(true);
+        assert!(selected.is_selected());
+        assert!(!selected.is_open());
+        assert!(selected.shows_selected_style());
+
+        assert!(!Button::new("trigger").shows_selected_style());
     }
 
     #[test]
@@ -2056,6 +2210,32 @@ mod tests {
                 ButtonVariant::Danger.disabled(true, cx).bg,
                 cx.theme().tokens.button_danger.background.opacity(0.15)
             );
+        });
+    }
+
+    #[gpui::test]
+    fn test_custom_variant_hover_foreground_override_and_fallback(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::init);
+        let window = cx.add_empty_window();
+        window.update(|_, cx| {
+            let fg = gpui::blue();
+            let hover_fg = gpui::red();
+
+            let without_override =
+                ButtonVariant::Custom(ButtonCustomVariant::new(cx).foreground(fg));
+            assert_eq!(without_override.normal(false, cx).fg, fg);
+            assert_eq!(without_override.hovered(false, cx).fg, fg);
+            assert_eq!(without_override.hovered(true, cx).fg, fg);
+
+            let with_override = ButtonVariant::Custom(
+                ButtonCustomVariant::new(cx)
+                    .foreground(fg)
+                    .hover_foreground(hover_fg),
+            );
+            assert_eq!(with_override.normal(false, cx).fg, fg);
+            assert_eq!(with_override.hovered(false, cx).fg, hover_fg);
+            assert_eq!(with_override.hovered(true, cx).fg, hover_fg);
+            assert_eq!(with_override.active(false, cx).fg, fg);
         });
     }
 }

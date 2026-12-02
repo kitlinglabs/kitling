@@ -30,7 +30,7 @@ pub fn rendered_node(
 /// Panics when `key` is not a keystroke.
 #[cfg(any(test, feature = "test-support"))]
 pub fn press(cx: &mut gpui::VisualTestContext, key: &str) {
-    let keystroke = gpui::Keystroke::parse(key)
+    let keystroke = gpui::Keystroke::parse_with_os(key, gpui::OperatingSystem::Mac)
         .unwrap_or_else(|error| panic!("invalid test keystroke {key}: {error}"));
     cx.simulate_event(gpui::KeyDownEvent {
         keystroke: keystroke.clone(),
@@ -49,7 +49,7 @@ mod library_widget_tests {
         alert::Alert,
         form,
         group_box::GroupBoxVariants as _,
-        setting::{SettingRow, SettingSection},
+        setting::{SettingPanel, SettingRow},
     };
 
     use super::rendered_node;
@@ -61,7 +61,7 @@ mod library_widget_tests {
             div()
                 .child(Alert::error("save-error", "Try again.").title("Couldn't save"))
                 .child(
-                    SettingSection::new(SharedString::from("settings-section-Theme"))
+                    SettingPanel::new(SharedString::from("settings-section-Theme"))
                         .fill()
                         .title("Theme")
                         .description("Follow macOS or keep a fixed appearance.")

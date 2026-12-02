@@ -114,7 +114,7 @@ pub fn frame_failures(window: &Window) -> Vec<Failure> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::accesskit::{Node, NodeId, Role, Tree as AxTree, TreeId};
+    use gpui::accesskit::{Node, NodeId, Role, TreeId, TreeInfo as AxTree};
 
     fn native(role: &str, name: Option<&str>) -> NativeA11yElement {
         NativeA11yElement {

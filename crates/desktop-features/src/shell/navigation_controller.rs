@@ -109,13 +109,11 @@ impl KitlingDesktop {
         let (prompt_query, prompt_id) = self
             .prompt_view
             .as_ref()
-            .map(|view| view.read(cx).navigation_state(cx))
-            .unwrap_or_default();
+            .map_or_default(|view| view.read(cx).navigation_state(cx));
         let (context_query, context_collection_id, context_document_id) = self
             .context_view
             .as_ref()
-            .map(|view| view.read(cx).navigation_state(cx))
-            .unwrap_or_default();
+            .map_or_default(|view| view.read(cx).navigation_state(cx));
         NavigationLocation {
             route: self.route(cx),
             settings_page: self.settings_route.read(cx).page(),

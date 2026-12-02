@@ -231,13 +231,12 @@ fn listed_names(view: &Entity<KitlingDesktop>, cx: &VisualTestContext) -> Vec<St
             .model()
             .library_resource_page
             .as_ref()
-            .map(|page| {
+            .map_or_default(|page| {
                 page.entries
                     .iter()
                     .map(|entry| entry.name.clone())
                     .collect()
             })
-            .unwrap_or_default()
     })
 }
 
@@ -2038,13 +2037,7 @@ fn creating_from_the_sheet_lists_the_resource_and_raises_a_notice(cx: &mut gpui:
             editor.read_with(cx, |state, _| state.intent().cloned()),
             None
         );
-        let notices = cx.update(|window, cx| {
-            gpui_component::Root::read(window, cx)
-                .notification
-                .read(cx)
-                .notifications()
-                .len()
-        });
+        let notices = cx.update(|window, cx| window.notifications(cx).len());
         assert_eq!(notices, 1, "the create raises one completion notice");
         Ok(())
     })());

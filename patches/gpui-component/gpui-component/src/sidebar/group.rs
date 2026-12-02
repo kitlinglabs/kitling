@@ -1,15 +1,18 @@
+use std::rc::Rc;
+
 use crate::{ActiveTheme, Collapsible, h_flex, sidebar::SidebarItem, v_flex};
 use gpui::{
-    App, ElementId, InteractiveElement as _, IntoElement, ParentElement, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _,
+    AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement, Role,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _,
 };
-use gpui_base::TestSupportExt as _;
+use gpui_base::{LogicalStyledExt as _, TestSupportExt as _};
 
 /// A group of items in the [`super::Sidebar`].
 #[derive(Clone)]
 pub struct SidebarGroup<E: SidebarItem + 'static> {
     label: SharedString,
     show_label: bool,
+    suffix: Option<Rc<dyn Fn(&mut Window, &mut App) -> AnyElement + 'static>>,
     collapsed: bool,
     children: Vec<E>,
 }
@@ -20,16 +23,32 @@ impl<E: SidebarItem> SidebarGroup<E> {
         Self {
             label: label.into(),
             show_label: true,
+            suffix: None,
             collapsed: false,
             children: Vec::new(),
         }
     }
 
-    /// Set whether the label is shown as a heading above the items, default is `true`.
+    /// Whether the heading row shows the label. Hidden, the group is still named by it for
+    /// assistive technology. The default is `true`.
+    pub fn show_label(mut self, show: bool) -> Self {
+        self.show_label = show;
+        self
+    }
+
+    /// Set content to show at the end of the group's header, such as a button
+    /// that adds an item to the group.
     ///
-    /// A hidden label still names the group for accessibility clients.
-    pub fn show_label(mut self, show_label: bool) -> Self {
-        self.show_label = show_label;
+    /// The label shortens to make room for it. Like the label, it is hidden
+    /// while the sidebar is collapsed.
+    pub fn suffix<F, S>(mut self, builder: F) -> Self
+    where
+        F: Fn(&mut Window, &mut App) -> S + 'static,
+        S: IntoElement,
+    {
+        self.suffix = Some(Rc::new(move |window, cx| {
+            builder(window, cx).into_any_element()
+        }));
         self
     }
 
@@ -71,19 +90,42 @@ impl<E: SidebarItem> SidebarItem for SidebarGroup<E> {
         v_flex()
             .id(id.clone())
             .test_support()
+            // Names the menus inside for assistive technology, also while
+            // the collapsed sidebar hides the visible label.
             .role(Role::Group)
             .aria_label(self.label.clone())
             .relative()
-            .when(self.show_label && !self.collapsed, |this| {
+            .when(!self.collapsed && self.show_label, |this| {
                 this.child(
                     h_flex()
+                        .flex_row_dir(cx)
                         .flex_shrink_0()
                         .px_2()
                         .rounded(cx.theme().radius)
                         .text_xs()
                         .text_color(cx.theme().sidebar_foreground.opacity(0.7))
                         .h_8()
-                        .child(self.label),
+                        .map(|this| match self.suffix {
+                            Some(suffix) => this
+                                .gap_2()
+                                .justify_between()
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .text_ellipsis()
+                                        .child(self.label),
+                                )
+                                .child(
+                                    h_flex()
+                                        .flex_shrink_0()
+                                        .items_center()
+                                        .child(suffix(window, cx)),
+                                ),
+                            None => this.child(self.label),
+                        }),
                 )
             })
             .child(
@@ -102,39 +144,67 @@ impl<E: SidebarItem> SidebarItem for SidebarGroup<E> {
 
 #[cfg(test)]
 mod tests {
+    use gpui::{Context, Render, TestAppContext, px};
+
     use super::*;
-    use crate::sidebar::SidebarMenuItem;
-    use gpui::{Context, Element as _, Render, TestAppContext, accesskit};
-    use std::{cell::RefCell, rc::Rc};
+    use crate::sidebar::SidebarMenu;
 
-    struct Probe(Rc<RefCell<Option<(Option<Role>, Option<String>)>>>);
+    struct GroupHarness {
+        collapsed: bool,
+    }
 
-    impl Render for Probe {
+    impl Render for GroupHarness {
         fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            let element = SidebarGroup::new("Navigation")
-                .show_label(false)
-                .child(SidebarMenuItem::new("Prompts"))
-                .render("group-0", window, cx)
-                .into_element();
-            let mut node = accesskit::Node::new(Role::Unknown);
-            element.write_a11y_info(&mut node);
-            *self.0.borrow_mut() = Some((element.a11y_role(), node.label().map(Into::into)));
-            element
+            div().w(px(240.)).child(
+                SidebarGroup::<SidebarMenu>::new("A project name long enough to shorten")
+                    .suffix(|_, _| div().debug_selector(|| "group-suffix".into()).size(px(16.)))
+                    .collapsed(self.collapsed)
+                    .render("group", window, cx),
+            )
         }
     }
 
     #[gpui::test]
-    fn a_group_is_named_by_its_label_even_when_hidden(cx: &mut TestAppContext) {
+    fn the_suffix_sits_at_the_end_of_the_header(cx: &mut TestAppContext) {
         cx.update(crate::init);
-        let facts = Rc::new(RefCell::new(None));
-        let (_, cx) = cx.add_window_view({
-            let facts = facts.clone();
-            move |_, _| Probe(facts)
-        });
+        let (_, cx) = cx.add_window_view(|_, _| GroupHarness { collapsed: false });
         cx.update(|window, cx| window.draw(cx).clear(cx));
-        assert_eq!(
-            facts.borrow_mut().take(),
-            Some((Some(Role::Group), Some("Navigation".to_owned())))
+
+        let suffix = cx
+            .debug_bounds("group-suffix")
+            .expect("the suffix is drawn in the header");
+        assert_eq!(suffix.size.width, px(16.));
+        assert!(
+            suffix.right() <= px(240.) && suffix.right() > px(220.),
+            "a long label leaves the suffix at the end of the header: {suffix:?}"
         );
+    }
+
+    #[gpui::test]
+    fn a_collapsed_group_hides_the_suffix(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let (_, cx) = cx.add_window_view(|_, _| GroupHarness { collapsed: true });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        assert!(cx.debug_bounds("group-suffix").is_none());
+    }
+
+    /// The group label names the menus inside it, also when the collapsed
+    /// sidebar hides the label (#2968).
+    #[cfg(feature = "test-support")]
+    #[gpui::test]
+    fn the_group_label_names_its_menus(cx: &mut TestAppContext) {
+        use gpui_base::test_support::find;
+
+        cx.update(crate::init);
+        for collapsed in [false, true] {
+            let (_, cx) = cx.add_window_view(|_, _| GroupHarness { collapsed });
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.update(|window, _| {
+                let group = find(window, &[], &"group".into()).expect("group is drawn");
+                assert_eq!(group.role(), Some(Role::Group));
+                assert_eq!(group.label(), Some("A project name long enough to shorten"));
+            });
+        }
     }
 }

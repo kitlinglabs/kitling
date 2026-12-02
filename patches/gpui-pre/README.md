@@ -10,8 +10,8 @@ focus from the frame as drawn (so a control inside a cached view reports it too)
 `WindowOptions::constrain_to_screen`, which lets verify's offscreen windows keep their size on a
 display smaller than them:
 
-- [gpui-pre/](./gpui-pre): `gpui-pre` 0.3.6
-- [gpui-pre-macos/](./gpui-pre-macos): `gpui-pre-macos` 0.3.6
+- [gpui-pre/](./gpui-pre): `gpui-pre` 0.3.15
+- [gpui-pre-macos/](./gpui-pre-macos): `gpui-pre-macos` 0.3.15
 
 The `[patch.crates-io]` table in the root [Cargo.toml](../../Cargo.toml) points both crates at
 these directories, so everything in the graph uses them. They are listed in `[workspace] exclude`,
@@ -97,7 +97,7 @@ T=$(mktemp -d)
 mkdir -p "$T/crates" "$T/assets/fonts/ibm-plex-sans" "$T/assets/fonts/lilex"
 cp -R patches/gpui-pre/gpui-pre patches/gpui-pre/gpui-pre-macos "$T/crates/"
 cp Cargo.lock rust-toolchain.toml "$T/"
-Z=https://raw.githubusercontent.com/zed-industries/zed/bcf6582ce3500df93a8a39366640173e6786cea6/assets/fonts
+Z=https://raw.githubusercontent.com/zed-industries/zed/a36d4850f3c087bfef8a3552e2e15d72d97efdf4/assets/fonts
 curl -sSfL "$Z/ibm-plex-sans/IBMPlexSans-Regular.ttf" -o "$T/assets/fonts/ibm-plex-sans/IBMPlexSans-Regular.ttf"
 curl -sSfL "$Z/lilex/Lilex-Regular.ttf" -o "$T/assets/fonts/lilex/Lilex-Regular.ttf"
 cat > "$T/Cargo.toml" <<'EOF'
@@ -109,8 +109,22 @@ members = ["crates/gpui-pre", "crates/gpui-pre-macos"]
 gpui-pre = { path = "crates/gpui-pre" }
 gpui-pre-macos = { path = "crates/gpui-pre-macos" }
 EOF
+# The published crate's tests import `util_macros::perf` without declaring it; stand in for it.
+mkdir -p "$T/crates/util_macros/src"
+printf '[package]\nname = "util_macros"\nversion = "0.1.0"\nedition = "2024"\n\n[lib]\nproc-macro = true\n' > "$T/crates/util_macros/Cargo.toml"
+cat > "$T/crates/util_macros/src/lib.rs" <<'RS'
+use proc_macro::TokenStream;
+
+#[proc_macro_attribute]
+pub fn perf(_: TokenStream, item: TokenStream) -> TokenStream {
+    let mut out: TokenStream = "#[test]".parse().expect("valid attribute");
+    out.extend(item);
+    out
+}
+RS
+printf '\n[dev-dependencies.util_macros]\npath = "../util_macros"\n' >> "$T/crates/gpui-pre/Cargo.toml"
 cd "$T"
-cargo test -p gpui-pre --lib --features test-support sidebar
+cargo test -p gpui-pre --lib --features test-support
 cargo test -p gpui-pre-macos --lib --features test-support,runtime_shaders
 cd "$REPO"
 ```

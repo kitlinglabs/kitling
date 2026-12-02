@@ -704,6 +704,7 @@ impl SetupView {
         let primary = session.primary_action();
         let setup_focus = self.route.focus_handle(cx);
         let continue_key = binding_keystroke(&ContinueSetup, SETUP_CONTEXT, cx);
+        let os = cx.platform_info().os;
         let (label, enabled) = footer_primary(step, primary, finds_none);
         let retry = step == SetupStep::Ready && primary == Some(SetupAction::Retry);
         let back = plan.previous(step).filter(|_| !retry);
@@ -790,7 +791,7 @@ impl SetupView {
                         .disabled(!enabled || self.saving.is_some())
                         .when_some(continue_key.filter(|_| enabled), |button, keystroke| {
                             button
-                                .aria_keyshortcuts(keystroke.unparse())
+                                .aria_keyshortcuts(keystroke.unparse(os))
                                 .child(Kbd::new(keystroke).appearance(false))
                         })
                         .on_click(cx.listener(

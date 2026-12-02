@@ -390,8 +390,7 @@ impl ReadInstall {
                         .iter()
                         .find(|previewed| previewed.upstream_path == member.upstream_path)
                         .and_then(|previewed| previewed.preview.as_ref().ok())
-                        .map(|preview| preview.name.clone())
-                        .unwrap_or_default(),
+                        .map_or_default(|preview| preview.name.clone()),
                     before: None,
                     installed: None,
                 }),

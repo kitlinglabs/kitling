@@ -1597,7 +1597,7 @@ pub(crate) const RESOURCE_CONTENT_VERTICAL_PADDING_PX: f32 = 16.;
 pub(crate) const RESOURCE_CONTENT_PARAGRAPH_GAP_REM: f32 = 1.;
 pub(crate) const RESOURCE_CONTENT_MAX_WIDTH: f32 = 640.;
 pub(crate) const RESOURCE_DETAIL_READER_MAX_WIDTH: f32 =
-    RESOURCE_CONTENT_MAX_WIDTH + RESOURCE_CONTENT_HORIZONTAL_PADDING_PX * 2.;
+    RESOURCE_CONTENT_HORIZONTAL_PADDING_PX.mul_add(2., RESOURCE_CONTENT_MAX_WIDTH);
 /// Heading sizes in Preview: H1 matches the pane title (`text_lg`) and never outranks it.
 pub(crate) const fn resource_content_heading_font_size_px(level: u8) -> f32 {
     match level {

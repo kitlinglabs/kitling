@@ -1,3 +1,4 @@
+use gpui_base::LogicalStyledExt as _;
 use std::rc::Rc;
 
 use gpui::{
@@ -213,6 +214,7 @@ impl RenderOnce for Alert {
         let a11y_label = self.a11y_label(cx);
 
         h_flex()
+            .flex_row_dir(cx)
             .id(self.id)
             .test_support()
             .role(Role::Alert)
@@ -231,7 +233,7 @@ impl RenderOnce for Alert {
             .refine_style(&self.style)
             .child(
                 div()
-                    .flex()
+                    .flex_row_dir(cx)
                     .flex_1()
                     .when(self.banner, |this| this.items_center())
                     .overflow_hidden()

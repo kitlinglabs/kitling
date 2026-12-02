@@ -98,8 +98,7 @@ pub fn parse(bytes: &[u8]) -> Result<Workspace> {
                 .manifest_path
                 .parent()
                 .and_then(|directory| directory.strip_prefix(&metadata.workspace_root).ok())
-                .map(|directory| directory.to_string_lossy().into_owned())
-                .unwrap_or_default();
+                .map_or_default(|directory| directory.to_string_lossy().into_owned());
             Package {
                 name: package.name.clone(),
                 dir: if directory.is_empty() {

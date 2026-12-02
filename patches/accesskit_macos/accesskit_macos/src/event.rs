@@ -4,7 +4,7 @@
 // the LICENSE-MIT file), at your option.
 
 use accesskit::{Live, Role};
-use accesskit_consumer::{FilterResult, Node, NodeId, TreeChangeHandler};
+use accesskit_consumer::{FilterResult, FullNodeId, NodeRef, TreeChangeHandler};
 use hashbrown::HashSet;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2_app_kit::*;
@@ -21,34 +21,21 @@ use crate::{
 // and send to the main thread. This ability isn't yet used though.
 pub(crate) enum QueuedEvent {
     Generic {
-        node_id: NodeId,
+        node_id: FullNodeId,
         notification: &'static NSAccessibilityNotificationName,
     },
-    NodeDestroyed(NodeId),
+    NodeDestroyed(FullNodeId),
     Announcement {
         text: String,
         priority: NSAccessibilityPriorityLevel,
     },
 }
 
-/// What a live region says when it appears or changes: its value, or, for an alert or status
-/// node without one, its label (Kitling's toasts and status lines carry their text as a label).
-fn live_region_text(node: &Node) -> Option<String> {
-    if node.live() == Live::Off {
-        return None;
-    }
-    node.value().or_else(|| {
-        matches!(node.role(), Role::Alert | Role::Status)
-            .then(|| node.label())
-            .flatten()
-    })
-}
-
 impl QueuedEvent {
-    fn live_region_announcement(node: &Node, text: String) -> Self {
+    fn live_region_announcement(text: String, live: Live) -> Self {
         Self::Announcement {
             text,
-            priority: if node.live() == Live::Assertive {
+            priority: if live == Live::Assertive {
                 NSAccessibilityPriorityLevel::NSAccessibilityPriorityHigh
             } else {
                 NSAccessibilityPriorityLevel::NSAccessibilityPriorityMedium
@@ -143,7 +130,7 @@ impl QueuedEvents {
     }
 }
 
-pub(crate) fn focus_event(node_id: NodeId) -> QueuedEvent {
+pub(crate) fn focus_event(node_id: FullNodeId) -> QueuedEvent {
     QueuedEvent::Generic {
         node_id,
         notification: unsafe { NSAccessibilityFocusedUIElementChangedNotification },
@@ -153,8 +140,8 @@ pub(crate) fn focus_event(node_id: NodeId) -> QueuedEvent {
 pub(crate) struct EventGenerator {
     context: Rc<Context>,
     events: Vec<QueuedEvent>,
-    text_changed: HashSet<NodeId>,
-    selected_rows_changed: HashSet<NodeId>,
+    text_changed: HashSet<FullNodeId>,
+    selected_rows_changed: HashSet<FullNodeId>,
 }
 
 impl EventGenerator {
@@ -171,7 +158,7 @@ impl EventGenerator {
         QueuedEvents::new(self.context, self.events)
     }
 
-    fn remove_subtree(&mut self, node: &Node) {
+    fn remove_subtree(&mut self, node: &NodeRef) {
         let mut to_remove = VecDeque::new();
         to_remove.push_back(*node);
 
@@ -184,7 +171,7 @@ impl EventGenerator {
         }
     }
 
-    fn insert_text_change_if_needed_parent(&mut self, node: Node) {
+    fn insert_text_change_if_needed_parent(&mut self, node: NodeRef) {
         if !node.supports_text_ranges() {
             return;
         }
@@ -205,7 +192,7 @@ impl EventGenerator {
         self.text_changed.insert(id);
     }
 
-    fn insert_text_change_if_needed(&mut self, node: &Node) {
+    fn insert_text_change_if_needed(&mut self, node: &NodeRef) {
         if node.role() != Role::TextRun {
             return;
         }
@@ -214,7 +201,7 @@ impl EventGenerator {
         }
     }
 
-    fn enqueue_selected_rows_change_if_needed_parent(&mut self, node: Node) {
+    fn enqueue_selected_rows_change_if_needed_parent(&mut self, node: NodeRef) {
         let id = node.id();
         if self.selected_rows_changed.contains(&id) {
             return;
@@ -226,7 +213,7 @@ impl EventGenerator {
         self.selected_rows_changed.insert(id);
     }
 
-    fn enqueue_selected_rows_change_if_needed(&mut self, node: &Node) {
+    fn enqueue_selected_rows_change_if_needed(&mut self, node: &NodeRef) {
         let wrapper = NodeWrapper(node);
         if !wrapper.is_item_like() {
             return;
@@ -238,7 +225,7 @@ impl EventGenerator {
 }
 
 impl TreeChangeHandler for EventGenerator {
-    fn node_added(&mut self, node: &Node) {
+    fn node_added(&mut self, node: &NodeRef) {
         self.insert_text_change_if_needed(node);
         if filter(node) != FilterResult::Include {
             return;
@@ -246,13 +233,15 @@ impl TreeChangeHandler for EventGenerator {
         if let Some(true) = node.is_selected() {
             self.enqueue_selected_rows_change_if_needed(node);
         }
-        if let Some(text) = live_region_text(node) {
-            self.events
-                .push(QueuedEvent::live_region_announcement(node, text));
+        if let Some(label) = NodeWrapper(node).label() {
+            if node.live() != Live::Off {
+                self.events
+                    .push(QueuedEvent::live_region_announcement(label, node.live()));
+            }
         }
     }
 
-    fn node_updated(&mut self, old_node: &Node, new_node: &Node) {
+    fn node_updated(&mut self, old_node: &NodeRef, new_node: &NodeRef) {
         if old_node.raw_value() != new_node.raw_value() {
             self.insert_text_change_if_needed(new_node);
         }
@@ -308,13 +297,17 @@ impl TreeChangeHandler for EventGenerator {
                 notification: unsafe { NSAccessibilitySelectedTextChangedNotification },
             });
         }
-        if let Some(text) = live_region_text(new_node)
-            && (Some(&text) != live_region_text(old_node).as_ref()
-                || new_node.live() != old_node.live()
-                || old_filter_result != FilterResult::Include)
-        {
-            self.events
-                .push(QueuedEvent::live_region_announcement(new_node, text));
+        if let Some(new_label) = new_wrapper.label() {
+            if new_node.live() != Live::Off
+                && (Some(&new_label) != old_wrapper.label().as_ref()
+                    || new_node.live() != old_node.live()
+                    || old_filter_result != FilterResult::Include)
+            {
+                self.events.push(QueuedEvent::live_region_announcement(
+                    new_label,
+                    new_node.live(),
+                ));
+            }
         }
         if new_node.is_selected() != old_node.is_selected()
             || (old_filter_result != FilterResult::Include && new_node.is_selected() == Some(true))
@@ -323,7 +316,7 @@ impl TreeChangeHandler for EventGenerator {
         }
     }
 
-    fn focus_moved(&mut self, _old_node: Option<&Node>, new_node: Option<&Node>) {
+    fn focus_moved(&mut self, _old_node: Option<&NodeRef>, new_node: Option<&NodeRef>) {
         if let Some(new_node) = new_node {
             if filter(new_node) != FilterResult::Include {
                 return;
@@ -332,7 +325,7 @@ impl TreeChangeHandler for EventGenerator {
         }
     }
 
-    fn node_removed(&mut self, node: &Node) {
+    fn node_removed(&mut self, node: &NodeRef) {
         self.insert_text_change_if_needed(node);
         if let Some(true) = node.is_selected() {
             self.enqueue_selected_rows_change_if_needed(node);

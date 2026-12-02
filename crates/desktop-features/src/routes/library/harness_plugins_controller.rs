@@ -277,11 +277,7 @@ impl PluginQueue {
 
     /// The current plugin could not be read, for the reason `line`.
     fn read_failed(&mut self, line: &str) {
-        let plugin = self
-            .current
-            .as_ref()
-            .map(QueuePlugin::name)
-            .unwrap_or_default();
+        let plugin = self.current.as_ref().map_or_default(QueuePlugin::name);
         self.ended(&plugin, InstallEnd::Failed(line.to_owned()));
     }
 
@@ -1595,13 +1591,7 @@ mod tests {
 
     /// How many notifications the window shows.
     fn notices(cx: &mut gpui::VisualTestContext) -> usize {
-        cx.update(|window, cx| {
-            gpui_component::Root::read(window, cx)
-                .notification
-                .read(cx)
-                .notifications()
-                .len()
-        })
+        cx.update(|window, cx| gpui_component::WindowExt::notifications(window, cx).len())
     }
 
     fn click(cx: &mut gpui::VisualTestContext, id: impl Into<gpui::ElementId>) {
@@ -2094,16 +2084,13 @@ mod tests {
             view.library.read(cx).harness_plugins().clone()
         });
         let replaced = plugins.read_with(cx, |plugins, _| {
-            plugins
-                .summary()
-                .map(|summary| {
-                    summary
-                        .replaced
-                        .iter()
-                        .map(|skill| skill.resource_id.clone())
-                        .collect::<Vec<_>>()
-                })
-                .unwrap_or_default()
+            plugins.summary().map_or_default(|summary| {
+                summary
+                    .replaced
+                    .iter()
+                    .map(|skill| skill.resource_id.clone())
+                    .collect::<Vec<_>>()
+            })
         });
         assert_eq!(replaced, std::slice::from_ref(&mine));
         assert_eq!(

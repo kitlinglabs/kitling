@@ -10,6 +10,7 @@ use crate::test_harness::{TempLibrary, open_library, settle_library};
 use desktop_app::resource_edit_session::authoring::ResourceAuthoringIntent;
 use domain::resource::ResourceKind;
 use gpui::{Entity, VisualTestContext};
+use gpui_component::WindowExt as _;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -22,13 +23,7 @@ fn check(result: TestResult) {
 
 /// How many notices the window shows.
 fn notice_count(cx: &mut VisualTestContext) -> usize {
-    cx.update(|window, cx| {
-        gpui_component::Root::read(window, cx)
-            .notification
-            .read(cx)
-            .notifications()
-            .len()
-    })
+    cx.update(|window, cx| window.notifications(cx).len())
 }
 
 fn editor(

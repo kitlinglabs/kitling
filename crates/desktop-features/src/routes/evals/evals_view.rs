@@ -785,8 +785,7 @@ impl EvalsView {
         let stats = self
             .overview
             .as_ref()
-            .map(|overview| overview.trial_stats.clone())
-            .unwrap_or_default();
+            .map_or_default(|overview| overview.trial_stats.clone());
         if runs.update(cx, |runs, cx| runs.start(start, stats, cx)) {
             self.notice = None;
             self.refused = None;
@@ -907,8 +906,7 @@ impl EvalsView {
         let stats = self
             .overview
             .as_deref()
-            .map(|overview| overview.trial_stats.clone())
-            .unwrap_or_default();
+            .map_or_default(|overview| overview.trial_stats.clone());
         let probed = Rc::clone(&self.probed);
         let sheet =
             cx.new(|cx| EvalSheet::new(target, library, handle, stats, &probed, window, cx));
@@ -1020,8 +1018,7 @@ impl EvalsView {
         let stats = self
             .overview
             .as_ref()
-            .map(|overview| overview.trial_stats.clone())
-            .unwrap_or_default();
+            .map_or_default(|overview| overview.trial_stats.clone());
         if runs.update(cx, |runs, cx| runs.start(start, stats, cx)) {
             self.notice = None;
             self.refused = None;

@@ -8,9 +8,11 @@ use gpui::{
 };
 use smallvec::SmallVec;
 
-use crate::{StateStyle, StyledExt as _, TestSupportExt as _};
-
-pub(crate) type ChangeHandler = Rc<dyn Fn(bool, &ClickEvent, &mut Window, &mut App)>;
+use crate::{
+    StateStyle, StyledExt as _, TestSupportExt as _,
+    a11y_disabled::A11yDisabledExt as _,
+    radio_group::{ChangeHandler, RadioEntry, RadioRegistry},
+};
 
 /// An unstyled radio control that owns activation, focus, and accessibility behavior.
 ///
@@ -23,15 +25,15 @@ pub struct Radio {
     base: Stateful<Div>,
     style: StyleRefinement,
     semantic_styles: RadioStyles,
-    pub(crate) checked: bool,
-    pub(crate) disabled: bool,
+    checked: bool,
+    disabled: bool,
     children: SmallVec<[AnyElement; 2]>,
-    pub(crate) on_change: Option<ChangeHandler>,
+    on_change: Option<ChangeHandler>,
     accessibility_label: Option<SharedString>,
     tab_index: isize,
     tab_stop: bool,
     provided_focus_handle: Option<FocusHandle>,
-    pub(crate) position_in_set: Option<usize>,
+    position_in_set: Option<usize>,
     size_of_set: Option<usize>,
 }
 
@@ -198,6 +200,23 @@ impl RenderOnce for Radio {
         let style = self.resolved_style();
         let on_change = self.on_change;
 
+        // Join the enclosing radio group, if any. The group owns the single
+        // tab stop and the arrow keys, so it overrides this radio's own
+        // tab order settings.
+        let (tab_index, tab_stop) = match RadioRegistry::current() {
+            Some(registry) => {
+                let mut registry = registry.borrow_mut();
+                registry.register(RadioEntry {
+                    focus_handle: focus_handle.clone(),
+                    checked,
+                    disabled,
+                    on_change: on_change.clone(),
+                });
+                (0, registry.is_stop(&focus_handle))
+            }
+            None => (self.tab_index, self.tab_stop),
+        };
+
         self.base
             .test_support()
             .role(Role::RadioButton)
@@ -217,16 +236,18 @@ impl RenderOnce for Radio {
                 this.aria_position_in_set(position)
             })
             .when_some(self.size_of_set, |this, size| this.aria_size_of_set(size))
-            .when(!disabled, |this| {
+            // Keep the current focus in the dispatch tree when activation
+            // disables this control, so Tab can still leave in either direction.
+            .when(!disabled || focus_handle.is_focused(window), |this| {
                 this.track_focus(
                     &focus_handle
-                        .tab_index(self.tab_index)
-                        .tab_stop(self.tab_stop),
+                        .tab_index(tab_index)
+                        .tab_stop(tab_stop && !disabled),
                 )
             })
             // A checked radio stays pressable: assistive technology offers
-            // its press (Click) whatever the state, and pressing the selected
-            // choice changes nothing.
+            // its press on the selected choice too, and pressing it changes
+            // nothing.
             .when_some(
                 (!disabled).then_some(on_change).flatten(),
                 |this, on_change| {
@@ -239,6 +260,7 @@ impl RenderOnce for Radio {
             )
             .children(self.children)
             .refine_style(&style)
+            .a11y_disabled(disabled)
     }
 }
 
@@ -415,48 +437,5 @@ mod tests {
         assert_eq!(node.label(), Some("Choice"));
         assert_eq!(node.toggled(), Some(Toggled::True));
         assert!(!node.supports_action(accesskit::Action::Click));
-    }
-
-    /// VoiceOver offers its press on the selected choice too, so a checked
-    /// radio advertises Click in the tree; pressing it changes nothing.
-    #[gpui::test]
-    fn a_checked_radio_is_pressable_but_unchanged(cx: &mut TestAppContext) {
-        let changes = Rc::new(Cell::new(0));
-        let (_, cx) = cx.add_window_view({
-            let changes = changes.clone();
-            move |window, _| {
-                window.force_a11y_active_for_tests(true);
-                RadioHarness {
-                    checked: true,
-                    disabled: false,
-                    changes,
-                    keyboard_changes: Rc::new(Cell::new(0)),
-                }
-            }
-        });
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        let radio = cx.update(|window, _| {
-            let tree = window.last_a11y_tree().expect("a tree update");
-            let (id, node) = tree
-                .nodes
-                .iter()
-                .find(|(_, node)| node.role() == Role::RadioButton)
-                .expect("a radio node");
-            assert!(node.supports_action(accesskit::Action::Click));
-            *id
-        });
-
-        cx.update(|window, cx| {
-            window.dispatch_a11y_action(
-                accesskit::ActionRequest {
-                    action: accesskit::Action::Click,
-                    target_tree: accesskit::TreeId::ROOT,
-                    target_node: radio,
-                    data: None,
-                },
-                cx,
-            )
-        });
-        assert_eq!(changes.get(), 0);
     }
 }

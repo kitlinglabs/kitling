@@ -2,12 +2,12 @@
 
 | Crate | Upstream | Directory |
 | --- | --- | --- |
-| `gpui-component` | 0.6.6, `crates/component` of `longbridge/gpui-component` tag `v0.6.6` (`9765ae2c9a5eccfa13891248a445991e6f6a09d8`) | [gpui-component/](./gpui-component) |
-| `gpui-base` | 0.6.6, `crates/base` of the same revision | [gpui-base/](./gpui-base) |
+| `gpui-component` | 0.12.0, `crates/component` of `longbridge/gpui-kit` tag `v0.12.0` (`7fa360ad951364126c9d76b4842e2765b054c19f`) | [gpui-component/](./gpui-component) |
+| `gpui-base` | 0.12.0, `crates/base` of the same revision | [gpui-base/](./gpui-base) |
 
 Each directory is the upstream crate directory at that revision, unchanged apart from the files
-below. The package names and versions stay `0.6.6`, so the root
-`[patch."https://github.com/longbridge/gpui-component"]` table replaces the git crates for every
+below. The package names and versions stay `0.12.0`, so the root
+`[patch."https://github.com/longbridge/gpui-kit"]` table replaces the git crates for every
 consumer (Kitling and the other crates of the repository). `gpui-kit-assets`,
 `gpui-component-macros`, and `gpui-fps` are not modified and still come from the git source at the
 same revision.
@@ -24,176 +24,77 @@ upstream's apart from the `theme-watch` feature (see [Features](#features)).
 pristine crates (`a/` is pristine, `b/` is vendored; apply with `-p1`). Every widget change comes
 with unit tests in the same file or module.
 
+Upstream v0.12 ships much of what earlier versions of this patch added, so those parts are no
+longer patched: disabled controls marked for assistive technology (`A11yDisabled`), roving focus in
+`RadioGroup`, `Tabs` and `Toolbar`, named dialogs, alert dialogs, clipboards, popup menus and
+command-palette rows, the sidebar as a tree, `FocusTrapContainer` forwarding the wrapped element's
+accessibility, Focus on an input's field, measured command rows kept across re-renders, and
+descriptions in `test_support` snapshots.
+
 `gpui-base`:
 
-- `src/roving_focus.rs` (new), `src/lib.rs`: `RovingFocus`, the shared single-Tab-stop keyboard
-  model for composite controls. The selected (or first enabled) item is the Tab stop; the arrow
-  keys of the group's axis, Home, and End move focus, wrapping and skipping disabled items.
+- `src/roving_focus.rs` (new), `src/lib.rs`: `RovingFocus`, a single-Tab-stop keyboard model for
+  composite controls Kitling builds itself (the version history list).
 - `src/button.rs`, `src/lib.rs`: `Button::claim_activation_keys(bool)`. A claiming button gets the
-  `ButtonActivation` key context, where `init` binds Enter and Space to `NoAction`. That outranks
-  ancestor bindings for those keys, so the press reaches the button's native keyboard click.
-  Default `false`, so an ancestor such as a dialog keeps Enter. A disabled button is also marked
-  `aria_disabled` (from the patched `gpui-pre`), so assistive technology hears that it cannot act.
-- `src/switch.rs`, `src/checkbox.rs`: a disabled switch or checkbox is marked `aria_disabled`, as
-  a disabled button is.
-- `src/dialog.rs`, `src/alert_dialog.rs`: `Dialog::accessibility_label` and
-  `AlertDialog::accessibility_label` name the dialog node (`aria_label` on the host), so
-  assistive technology announces which dialog opened. Unnamed by default.
-- `src/radio_group.rs`, `src/radio.rs`: `RadioGroup::accessibility_label`, and `radio`/`radios`
-  for radios that share roving focus; the arrow keys move focus and request the selection. Radios
-  get their position in the set. `Radio`'s state fields become `pub(crate)` for the group.
-- `src/toggle_group.rs`, `src/toggle.rs`: `ToggleGroup::accessibility_label`, and
-  `toggle`/`toggles` with roving focus along the group's axis (focus only, no toggling).
-  `Toggle::disabled` becomes `pub(crate)` for the group.
-- `src/tabs.rs`: `Tab::track_focus` and `Tab::tab_stop`, so a compound tab list can make tabs
-  focusable. The upstream TODO now names `Tabs` itself.
-- The group roots register with `test_support()`, like the other base controls.
-- `src/test_support.rs`: `snapshots` leaves out an element hidden from assistive technology
-  (`aria_hidden`) and everything inside it, as the accessibility tree does, so a verify frame
-  lists only what a screen reader can reach.
-- `src/test_support.rs`: `ElementSnapshot::description`, so tests can assert the accessibility
-  description (such as a form field's helper text and error) alongside the label; and
-  `ElementSnapshot::try_focused` with `FocusBindingMissed`, the non-panicking `focused`, so a
-  tool such as `gpui-verify` can report a missed focus binding instead of crashing on it. Each
-  registration keeps a weak handle to its observed focus binding, and `find` and `snapshots`
-  read focus from it when the snapshot is taken (through the patched `gpui-pre`'s
-  `Window::focus_within`), not while painting: painting sees the previous frame, and a cached
-  view replays its elements without painting them again, so a focus fact recorded then went
-  stale.
-- `src/text/inline_flow.rs`: line breaking measures bold and italic spans in their own weight and
-  style, word by word, instead of in the body face. A line that opened with bold text (a
-  `**Label:** text` Markdown bullet) was shaped wider than it wrapped, so its end was clipped by
-  the list item's `overflow_hidden` column.
-- `src/toast.rs`: a collapsed `ToastStack` gives every older layer the newest toast's height and
-  clips it to that (as Sonner does), so only a `collapsed_peek`-tall edge of each shows. A taller
-  older toast used to stick out far behind the newest one, showing its text. Each item's natural
-  height is still measured (on an unclipped inner wrapper) for the expanded layout, which is
-  unchanged.
+  `ButtonActivation` key context, where `init` binds Enter and Space to `NoAction`, so the press
+  reaches the button's keyboard click instead of an ancestor binding.
+- `src/radio_group.rs`: `RadioGroup::accessibility_label`, `radio` and `radios`, forwarding to
+  `aria_label`, `child` and `children`; upstream's group gives the radios their keyboard behavior.
+- `src/dialog.rs`: `DialogTitle::accessibility_label` makes the title a named level 2 heading; the
+  title is observed by `test_support`. A test checks the dialog is a named node holding focus.
 - `src/popover.rs`, `src/lib.rs`: the trigger builder gets a `PopoverToggle`;
   `accessible_popup_trigger` and `Popover::accessible_trigger` mark a trigger has-popup and
-  expanded and open it on accessibility Click. `Popover::content_role` (a `Role::Dialog` by
-  default, `None` for content that is its own control) and `Popover::accessibility_label` name
-  the open surface, which is observed by `test_support` so its focus is seen.
-- `src/dialog.rs`: `DialogTitle::accessibility_label` makes the title a named level 2 heading;
-  the title is observed by `test_support`.
-- `src/focus_trap.rs`: `FocusTrapContainer` forwards the wrapped element's accessibility role,
-  properties and synthetic children. It takes the element's place and id, so a dialog host's
-  node (role, name, focus) was missing from the tree.
-- `src/radio.rs`: an enabled radio with `on_change` stays pressable when checked (pressing it
-  changes nothing), so assistive technology can press the selected choice.
-- `src/toast.rs`: the `ToastStack` is a `Role::Region` named "Notifications", so a screen reader
-  can find the toasts, and focus inside it lands on a node.
-- `src/sheet.rs`: the sheet host, which holds the sheet's focus, is a `Role::Dialog`, so a screen
-  reader lands in a modal dialog when the sheet opens.
-- `src/table.rs`: `TableHead::accessibility_label` and `TableCell::accessibility_label` name a
-  header or data cell whose children don't say it alone (a number that needs its unit). One test.
+  expanded and open it on accessibility Click. `Popover::content_role` and
+  `Popover::accessibility_label` name the open surface.
+- `src/test_support.rs`: snapshots leave out elements hidden from assistive technology
+  (`aria_hidden`) and everything inside them; `ElementSnapshot::try_focused` with
+  `FocusBindingMissed`; and focus is read when the snapshot is taken, through the patched
+  `gpui-pre`'s `Window::focus_within` (from the semantic owner's binding when there is one), so a
+  cached view's replayed elements report current focus.
+- `src/text/inline_flow.rs`: a span that changes only weight or style (bold, italic) enters line
+  breaking word by word, measured in its own face, so a `**Label:** text` line is not clipped.
+- `src/toast.rs`, `src/sheet.rs`, `src/tooltip.rs`, `src/table.rs`: the collapsed `ToastStack`
+  clips older toasts to the newest one's height and is a `Role::Region` named "Notifications"; the
+  sheet host is a `Role::Dialog`; `TooltipOverlay::is_open`; `TableHead` and `TableCell`
+  `accessibility_label`.
 
 `gpui-component`:
 
+- `src/button/button.rs`: `Button::claim_activation_keys`, `impl StatefulInteractiveElement for
+  Button` (so GPUI's `aria_*` builders work on it), and a trigger's tooltip is dismissed while its
+  popover or menu is open.
 - `src/menu/dropdown_menu.rs`: a `Button` dropdown trigger is a menu button (has-popup Menu,
-  expanded, Click opens it). `src/menu/popup_menu.rs`, `src/menu/menu_item.rs`: submenu items
-  advertise has-popup and expanded, and a click (or accessibility Click) opens and focuses the
-  submenu. `src/input/input.rs`: accessibility Focus and Click focus the input state's handle.
-  `src/dialog/title.rs`, `src/dialog/dialog.rs`: the dialog title is a heading named by the
-  dialog's `accessibility_label`. `src/popover.rs`: `Popover::content_role` and
-  `Popover::accessibility_label` forward to `gpui-base`; a dropdown menu's popover has no role,
-  since the menu inside it is the control.
-- `src/tag.rs`: `Tag::id`, `Tag::role` (default `Role::Status`), and `Tag::accessibility_label`.
-  The root always has an element ID (`"tag"` by default, as `GroupBox` does); only a tag given an
-  ID is exposed to accessibility clients.
-- `src/dialog/alert_dialog.rs`: `AlertDialog::accessibility_label` names the alert dialog, as
-  `Dialog::accessibility_label` does.
-- `src/alert.rs`: the alert is named by its title and message (a banner by its message only);
-  `Alert::accessibility_label` overrides it.
-- `src/spinner.rs`: `Spinner::accessibility_label` exposes a named `Role::ProgressIndicator`. The
-  root gets the element ID `"spinner"`.
-- `src/skeleton.rs`: `Skeleton` holds still under `App::reduce_motion` instead of pulsing, and
-  requests no animation frame (tested like the Spinner's).
-- `src/empty.rs`: `Empty::id`, `Empty::role` (default `Role::Status`), and
-  `Empty::accessibility_label`. One test import line changes, because the module's new
-  `InteractiveElement` import reaches the tests through `use super::*`.
-- `src/group_box.rs`: `GroupBox::role` and `GroupBox::accessibility_label` (a labelled box
-  defaults to `Role::Group`).
-- `src/form/field.rs`, `src/form/tests.rs`: `Field::id` (kept over the form index),
-  `Field::error` (a `Role::Alert` row below the field), `accessibility_label`, and
-  `accessibility_description`. A field with a string label is a `Role::Group` named by it and
-  described by its description and error.
-- `src/clipboard.rs`: `Clipboard::accessibility_label`, defaulting to the tooltip text.
-- `src/notification.rs`: a toast's icon-only close button is named "Dismiss notification", and
-  the toast's alert is named by its title, else its message (a message under a title is its
-  description). `Notification::close_button_inline` puts that close button beside the action,
-  always visible, instead of in the corner on hover, for a toast that stays until dismissed.
-- `src/title_bar.rs`: a fullscreen window keeps no left padding for the traffic lights it hides.
-- `src/command/state.rs`, `src/command/item.rs`: a palette row is named by its item's label
-  (`aria_label`), so a row drawn by a custom child is still announced. Reinstalling a model whose
-  entries draw the same rows (`CommandEntry::draws_same_as`: same labels and state, and the same
-  custom child by identity) keeps the measured row sizes instead of laying out every row on each
-  host render.
-- `src/button/button.rs`: `Button::claim_activation_keys` (forwards to `gpui-base`), and
-  `impl StatefulInteractiveElement for Button`, so GPUI's `aria_*` builders (for example
-  `aria_keyshortcuts`) work on it, and `Button::track_focus`, so a view can focus a button it
-  owns the handle of (the first control of a detail that opens, or the control that opened it).
-- `src/button/button.rs`, `src/menu/dropdown_menu.rs`: a `Button` made a `dropdown_menu`
-  trigger drops its tooltip while its menu is open (the popover marks the trigger `selected`
-  then) and dismisses one already shown or pending, so the tooltip never covers the menu.
-- `src/root.rs` (and `gpui-base`'s `src/tooltip.rs`): `Root::open_dialog` and
-  `Root::open_sheet_at` hide the window's tooltip, so one shown when a modal opens without a
-  pointer move (a shortcut, an accessibility press, a dialog opened later by a queue) never
-  stays above it; the covered trigger then reads as not hovered, so it doesn't come back while
-  the modal is open. `gpui-base`'s `TooltipOverlay::is_open` (showing or waiting out its delay)
-  lets the two `root.rs` tests check it, for a dialog and a sheet.
-- `src/dialog/dialog.rs`: `Dialog::accessibility_label`, forwarded to the `gpui-base` dialog
-  (or alert dialog) it renders, and kept by a dialog opened from a trigger. The title is any
-  element, so the dialog cannot take its name from it; callers pass the title's text.
-- `src/sidebar/menu.rs`: `SidebarMenuItem::id` and `SidebarMenuItem::accessibility_label`. The item
-  is a `Role::Button` named by its label, `selected` when active, `expanded` for an open submenu,
-  a Tab stop, and activates on Enter and Space through its click handler. Pointer presses don't
-  focus it. The item clips its overflow, which hid the framework's outside focus ring, so a
-  focused item draws a 2 px `ring` border inside its own bounds (debug selector
-  `sidebar-item-focus-ring`).
-- `src/menu/menu_item.rs`, `src/menu/popup_menu.rs`: `MenuItemElement::role`, default
-  `Role::MenuItem`; a `PopupMenu` separator is a `Role::Splitter`, not an unnamed menu item.
-- `src/sidebar/group.rs`: `SidebarGroup::show_label(bool)`. The group is a `Role::Group` named by
-  its label, whether or not the heading row is shown.
-- `src/tab/tab_bar.rs`, `src/tab/tab.rs`: `TabBar::accessibility_label`, and roving focus through
-  `RovingFocus`: the selected tab is the Tab stop, Left, Right, Home, and End move focus and select,
-  and Enter and Space activate the focused tab. A focused tab draws the focus ring.
-- `src/setting/section.rs` (new), `src/setting/group.rs`, `src/setting/item.rs`,
-  `src/setting/mod.rs`: `SettingSection` and `SettingRow`, the public presentation of a setting
-  group and a setting row, for settings outside a `Settings` page. `SettingGroup` and `SettingItem`
-  now render through them with the same styling. Sections are named groups with a level 2
-  heading; rows are groups named by their title and described by their description.
-- `src/input/state.rs`: `AnyInputState::set_value` and `AnyInputState::set_placeholder`, so code
-  that holds any input kind sets its text or placeholder without matching on the variant.
-  `set_value` leaves an input that already holds the value untouched (caret, selection, and undo
-  history); a one-time-code input has no placeholder.
-- `src/breadcrumb.rs`: `Breadcrumb::id` (default `"breadcrumb"`, scoping the items' positional
-  IDs) and `Breadcrumb::accessibility_label` (default `"Breadcrumb"`). The breadcrumb is a named
-  `Role::List`, so its `Role::ListItem` items have a container.
-- `src/menu/popup_menu.rs`, `src/menu/menu_item.rs`: `PopupMenuItem::description` (a secondary
-  line under an item's label, announced as its description), `PopupMenuItem::tooltip`, and
-  `PopupMenuItem::accessibility_label` for element items. An item given a checked state
-  (`PopupMenuItem::checked`, or a `menu_with_check*` builder) is a check item: a
-  `Role::MenuItemCheckBox` that reports `toggled` true or false, so an unchecked one is announced
-  as not checked rather than as a plain item. The `Item` and `ElementItem` variants gain fields
-  (`description`, `tooltip` and `checkable`, plus `label` on `ElementItem`), which breaks code that builds those variants with struct literals.
-  Down from an unselected menu, and its wrap from the last item, select the first item that can
-  be confirmed (as Up already selects the last), so a menu that starts with a label or a disabled
-  header item does not land Enter on it.
-- `src/root.rs`, `src/window_ext.rs`: `Root::close_dialog_by_focus` and `Root::is_top_dialog`,
-  with `WindowExt` helpers of the same names. A dialog is named by its focus handle (the one
-  focused when it opens). Closing the top dialog works as `close_dialog`; closing a dialog under
-  another one leaves focus where it is, and the dialog right above it, if it would have returned
-  focus into the closed one, returns it where the closed one would have. `close_dialog` can only
-  close the top dialog, so an app with several dialogs open could close the wrong one.
-- `src/checkbox.rs`: `Checkbox::track_focus`, so a view can focus a checkbox it owns the handle
-  of (the first choice of a step that opens).
-- `src/menu/popup_menu.rs`, `src/menu/dropdown_menu.rs`, `src/button/button.rs`:
-  `PopupMenu::accessibility_label` names the menu; a dropdown menu without one takes its
-  trigger's accessible name (its accessibility label, else its label), so "More actions" opens
-  a menu named "More actions". One test.
-- `src/table/table.rs`: `TableHead::accessibility_label` and `TableCell::accessibility_label`,
-  forwarded to `gpui-base`.
+  expanded, Click opens it); the menu's popover has no role of its own.
+- `src/popover.rs`: `Popover::accessible_trigger`, `content_role` and `accessibility_label`,
+  forwarding to `gpui-base`.
+- `src/dialog/dialog.rs`, `src/dialog/alert_dialog.rs`, `src/dialog/title.rs`:
+  `Dialog::accessibility_label` and `AlertDialog::accessibility_label` name a dialog whose title
+  is an element; an element title no longer clears that name. The title is a heading of that name.
+- `src/root.rs`, `src/window_ext.rs`: `WindowState::close_dialog_by_focus` and
+  `WindowState::is_top_dialog`, with `WindowExt` helpers of the same names, for apps with several
+  dialogs open (a dialog playing its exit transition counts as closed). Opening a dialog or a
+  sheet hides the window's tooltip. One test.
+- `src/dialog/dialog.rs`: a top-anchored dialog's height is capped to the space below its top
+  offset (`margin_top`, a tenth of the window by default), as in v0.6.6, so a tall dialog scrolls its
+  body under the toolbar row instead of being moved up over it. Centered dialogs keep upstream's
+  edge margins.
+- `src/notification.rs`: `Notification::close_button_inline`, and the close button is named
+  "Dismiss notification".
+- `src/sidebar/menu.rs`, `src/sidebar/group.rs`: `SidebarMenuItem::id` (a stable element ID in
+  place of the positional one) and `SidebarGroup::show_label(bool)`.
+- `src/tab/tab_bar.rs`: `TabBar::accessibility_label` names the tab list.
+- `src/table/table.rs`: `TableHead::accessibility_label` and `TableCell::accessibility_label`.
+- `src/setting/section.rs` (new), `src/setting/mod.rs`: `SettingPanel` and `SettingRow`, the
+  presentation of a setting group and row for settings outside a `Settings` page. (Upstream's own
+  `SettingSection` is a navigation section of pages, hence the name.)
+- `src/form/field.rs`, `src/form/tests.rs`: `Field::id`, `Field::error` (a `Role::Alert` row),
+  `accessibility_label` and `accessibility_description`.
+- `src/alert.rs`, `src/breadcrumb.rs`, `src/tag.rs`, `src/empty.rs`, `src/group_box.rs`,
+  `src/spinner.rs`, `src/skeleton.rs`, `src/checkbox.rs`, `src/input/state.rs`: accessible names
+  and roles (`Alert`, a `Role::List` breadcrumb, `Tag`/`Empty` roles, a named `Spinner`, `GroupBox`
+  role and label), `Skeleton` holding still under reduced motion, `Checkbox::track_focus`, and
+  `AnyInputState::set_value`/`set_placeholder`.
+- `src/title_bar.rs`: a fullscreen macOS window keeps no left padding for the traffic lights.
 - `Cargo.toml`, `src/theme/registry.rs`: the `theme-watch` feature (see [Features](#features)).
 
 ## Features
@@ -202,7 +103,7 @@ with unit tests in the same file or module.
   enables the file watcher behind `ThemeRegistry::watch_dir`. Without it, `watch_dir` keeps its
   signature, sets the themes directory, and loads the themes once, but does not reload them when a
   file changes. Kitling doesn't hot-reload themes and depends on `notify` 8 itself, so leaving the
-  feature off compiles one `notify` instead of two (upstream pins 7).
+  feature off compiles one `notify` instead of two (upstream pins 9).
 
 Not gated: `lsp-types`. `gpui-base`'s input core uses it, not just the code editor:
 `InputState::cursor_position` and `set_cursor_position` take and return `lsp_types::Position` (also

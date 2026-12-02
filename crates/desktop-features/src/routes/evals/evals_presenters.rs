@@ -1032,17 +1032,15 @@ pub(super) fn estimate(
         .previous
         .as_ref()
         .filter(|_| planned.start.baseline.is_some())
-        .map(|(_, number)| {
+        .map_or_default(|(_, number)| {
             if planned.baseline_reused() {
                 format!(", with v{number} to compare (its results reused)")
             } else {
                 format!(", with v{number} to compare")
             }
-        })
-        .unwrap_or_default();
+        });
     let more = more_where_results_disagree(estimate.confirm_up_to)
-        .map(|more| format!(", and {more}"))
-        .unwrap_or_default();
+        .map_or_default(|more| format!(", and {more}"));
     lines.push(FooterLine::whole(format!(
         "In {names}{compared}{more}. Uses your own logins and plan limits."
     )));
@@ -1296,8 +1294,7 @@ fn sentence(text: &str) -> String {
     let mut characters = text.chars();
     let mut sentence: String = characters
         .next()
-        .map(|first| first.to_uppercase().chain(characters).collect())
-        .unwrap_or_default();
+        .map_or_default(|first| first.to_uppercase().chain(characters).collect());
     if !sentence.ends_with('.') {
         sentence.push('.');
     }
@@ -1383,8 +1380,7 @@ pub(super) fn compare_options(
                 .history
                 .iter()
                 .find(|(version, _)| version == number)
-                .map(|(_, score)| format!(" · {score}"))
-                .unwrap_or_default();
+                .map_or_default(|(_, score)| format!(" · {score}"));
             (revision_id.clone(), format!("v{number}{score}"))
         })
         .collect()
@@ -1395,10 +1391,7 @@ pub(super) fn repository_lines(card: &EvalSkillCard) -> Vec<String> {
     card.repository
         .iter()
         .map(|result| {
-            let score = result
-                .score
-                .map(|score| format!(": {score}"))
-                .unwrap_or_default();
+            let score = result.score.map_or_default(|score| format!(": {score}"));
             format!(
                 "v{} ran in the repository on {} {} · {}{score} ({})",
                 result.version,
@@ -1463,7 +1456,7 @@ pub(super) fn harness_grid(card: &EvalSkillCard) -> Option<HarnessGrid> {
         }
         let cells: Vec<String> = ran
             .iter()
-            .map(|counts| counts.map(result_words).unwrap_or_default())
+            .map(|counts| counts.map_or_default(result_words))
             .collect();
         let name = case_name(case_id);
         let label = format!(
@@ -1515,12 +1508,10 @@ pub(super) fn finish_notification(card: &EvalSkillCard) -> (String, String) {
     let on = card
         .head
         .as_ref()
-        .map(|(_, number)| format!(" on v{number}"))
-        .unwrap_or_default();
+        .map_or_default(|(_, number)| format!(" on v{number}"));
     let took = card
         .took
-        .map(|run_took| format!(" Took {}.", took_time(run_took)))
-        .unwrap_or_default();
+        .map_or_default(|run_took| format!(" Took {}.", took_time(run_took)));
     if is_quick_check(card) {
         let counts = quick_check_counts(card, ", ");
         let mut chars = counts.chars();
@@ -1854,9 +1845,9 @@ pub(super) fn callout(card: &EvalSkillCard) -> Option<Callout> {
     // headline already says the verdict, so only the two buttons show (E10).
     Some(Callout {
         alert: None,
-        actions: go_back_and_keep(card)
-            .map(|(back, keep)| vec![CalloutAction::GoBack(back), CalloutAction::Keep(keep)])
-            .unwrap_or_default(),
+        actions: go_back_and_keep(card).map_or_default(|(back, keep)| {
+            vec![CalloutAction::GoBack(back), CalloutAction::Keep(keep)]
+        }),
         details: None,
     })
 }

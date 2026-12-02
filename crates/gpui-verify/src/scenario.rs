@@ -3,6 +3,10 @@
 //! An app names its routes, seeds, and faults with its own types ([`Route`], and any serde type
 //! for the seed and the faults), so a scenario reads the same in Rust (beside the route it
 //! covers) and in an ad hoc JSON file. Both executors run them through [`crate::driver::check`].
+#![expect(
+    clippy::empty_enums,
+    reason = "`NoFault` is an uninhabited serde type, and `!` cannot derive `Deserialize`"
+)]
 
 use crate::query::Query;
 use gpui::{Pixels, Size, px, size};
@@ -246,7 +250,7 @@ impl TryFrom<String> for KeySequence {
         }
         if let Some(bad) = value
             .split_whitespace()
-            .find(|part| gpui::Keystroke::parse(part).is_err())
+            .find(|part| gpui::Keystroke::parse_with_os(part, gpui::OperatingSystem::Mac).is_err())
         {
             return Err(InvalidKeySequence::Keystroke(bad.to_owned()));
         }
@@ -266,7 +270,9 @@ impl KeySequence {
     pub fn keystrokes(&self) -> Vec<gpui::Keystroke> {
         self.0
             .split_whitespace()
-            .filter_map(|part| gpui::Keystroke::parse(part).ok())
+            .filter_map(|part| {
+                gpui::Keystroke::parse_with_os(part, gpui::OperatingSystem::Mac).ok()
+            })
             .collect()
     }
 
@@ -703,8 +709,7 @@ mod tests {
                           "faults":[{"read":"page","answer":"busy"}]}"#;
         let error = serde_json::from_str::<Scenario<TestRoute, TestSeed, TestFault>>(unknown)
             .err()
-            .map(|error| error.to_string())
-            .unwrap_or_default();
+            .map_or_default(|error| error.to_string());
         assert!(error.contains("unknown field `answer`"), "{error}");
         Ok(())
     }
@@ -714,8 +719,7 @@ mod tests {
         let error = |json: &str| {
             serde_json::from_str::<TestScenario>(json)
                 .err()
-                .map(|error| error.to_string())
-                .unwrap_or_default()
+                .map_or_default(|error| error.to_string())
         };
         let base = r#""id":"x/y","route":"resources","seed":"empty""#;
         assert!(error(&format!("{{{base},\"expects\":[]}}")).contains("unknown field `expects`"));

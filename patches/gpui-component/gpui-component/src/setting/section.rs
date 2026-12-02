@@ -21,7 +21,7 @@ use crate::{
 /// accessibility clients as a group named by its title, with the title as a
 /// level 2 heading.
 #[derive(IntoElement)]
-pub struct SettingSection {
+pub struct SettingPanel {
     id: ElementId,
     style: StyleRefinement,
     variant: GroupBoxVariant,
@@ -30,7 +30,7 @@ pub struct SettingSection {
     children: Vec<AnyElement>,
 }
 
-impl SettingSection {
+impl SettingPanel {
     /// Create a new setting section.
     pub fn new(id: impl Into<ElementId>) -> Self {
         Self {
@@ -56,26 +56,26 @@ impl SettingSection {
     }
 }
 
-impl GroupBoxVariants for SettingSection {
+impl GroupBoxVariants for SettingPanel {
     fn with_variant(mut self, variant: GroupBoxVariant) -> Self {
         self.variant = variant;
         self
     }
 }
 
-impl ParentElement for SettingSection {
+impl ParentElement for SettingPanel {
     fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
         self.children.extend(elements);
     }
 }
 
-impl Styled for SettingSection {
+impl Styled for SettingPanel {
     fn style(&mut self) -> &mut StyleRefinement {
         &mut self.style
     }
 }
 
-impl SettingSection {
+impl SettingPanel {
     fn group_box(self, cx: &App) -> GroupBox {
         GroupBox::new()
             .id(self.id)
@@ -107,7 +107,7 @@ impl SettingSection {
     }
 }
 
-impl RenderOnce for SettingSection {
+impl RenderOnce for SettingPanel {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         self.group_box(cx)
     }
@@ -244,7 +244,7 @@ mod tests {
         let window = cx.add_empty_window();
         window.update(|window, cx| {
             crate::init(cx);
-            let section = SettingSection::new("theme")
+            let section = SettingPanel::new("theme")
                 .title("Theme")
                 .description("Follow macOS or keep a fixed appearance.")
                 .group_box(cx)

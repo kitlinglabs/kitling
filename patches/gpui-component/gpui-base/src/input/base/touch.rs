@@ -263,8 +263,7 @@ impl<M: InputModeKind> InputBaseState<M> {
         // Input's ScrollHandle uses negative-y-is-down; negate the positive-towards-bottom delta.
         let scroll_delta = delta.map(|delta| -delta);
         self.auto_scroll.set(scroll_delta, cx, |delta, state, cx| {
-            let current = state.scroll_handle.offset();
-            state.update_scroll_offset(Some(point(current.x, current.y + delta)), cx);
+            state.scroll_by_y_f64(f64::from(f32::from(delta)), cx);
             if let Some(position) = state.auto_scroll.last_drag_position {
                 state.extend_edge_drag_to(position, cx);
             }
@@ -465,8 +464,9 @@ mod tests {
     #[gpui::test]
     fn long_press_on_empty_input_places_caret_with_menu(cx: &mut TestAppContext) {
         let (input, cx) = open_input(cx, "");
-        long_press(cx, TouchPhase::Started, (20., 10.), (20., 10.));
-        long_press(cx, TouchPhase::Ended, (20., 10.), (20., 10.));
+        let caret = caret_at(&input, cx, 0);
+        long_press(cx, TouchPhase::Started, caret, caret);
+        long_press(cx, TouchPhase::Ended, caret, caret);
         input.read_with(cx, |state, _| {
             assert_eq!(state.selected_range(), 0..0);
             let snapshot = state.touch_selection().expect("caret still gets a menu");

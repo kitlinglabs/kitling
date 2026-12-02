@@ -131,20 +131,27 @@ impl CommandItem {
         self.label.as_ref()
     }
 
-    /// Whether `other` draws the same row: the same label, keywords, and state, and the same
-    /// custom child by identity (a clone of this item shares it). An item with an icon or an
-    /// Action is never the same as another, since neither can be compared.
-    pub(crate) fn draws_same_as(&self, other: &Self) -> bool {
-        self.label == other.label
+    /// Whether `other` filters and measures exactly like this item, so a
+    /// palette can keep its rows and row sizes when a host re-render rebuilds
+    /// an unchanged model.
+    ///
+    /// An item with a custom child never counts as unchanged, even when it is
+    /// a clone sharing the same closure: the child can read state outside the
+    /// item, so only laying it out again tells whether its height changed.
+    pub(crate) fn same_layout(&self, other: &Self) -> bool {
+        self.content.is_none()
+            && other.content.is_none()
+            && self.label == other.label
             && self.keywords == other.keywords
+            && match (&self.icon, &other.icon) {
+                (Some(icon), Some(other)) => icon.same_layout(other),
+                (None, None) => true,
+                _ => false,
+            }
             && self.checked == other.checked
             && self.disabled == other.disabled
-            && self.icon.is_none()
-            && other.icon.is_none()
-            && self.action.is_none()
-            && other.action.is_none()
-            && match (&self.content, &other.content) {
-                (Some(current), Some(next)) => Rc::ptr_eq(current, next),
+            && match (&self.action, &other.action) {
+                (Some(action), Some(other)) => action.partial_eq(other.as_ref()),
                 (None, None) => true,
                 _ => false,
             }
@@ -214,6 +221,16 @@ impl CommandGroup {
     pub fn heading(&self) -> Option<&SharedString> {
         self.heading.as_ref()
     }
+
+    fn same_layout(&self, other: &Self) -> bool {
+        self.heading == other.heading
+            && self.items.len() == other.items.len()
+            && self
+                .items
+                .iter()
+                .zip(&other.items)
+                .all(|(item, other)| item.same_layout(other))
+    }
 }
 
 /// A top-level entry in a [`crate::command::Command`].
@@ -230,19 +247,12 @@ pub enum CommandEntry {
 }
 
 impl CommandEntry {
-    /// Whether `other` draws the same rows: see [`CommandItem::draws_same_as`].
-    pub(crate) fn draws_same_as(&self, other: &Self) -> bool {
+    /// Whether `other` produces the same rows and row sizes as this entry for
+    /// any query. See [`CommandItem::same_layout`].
+    pub(crate) fn same_layout(&self, other: &Self) -> bool {
         match (self, other) {
-            (Self::Item(current), Self::Item(next)) => current.draws_same_as(next),
-            (Self::Group(current), Self::Group(next)) => {
-                current.heading == next.heading
-                    && current.items.len() == next.items.len()
-                    && current
-                        .items
-                        .iter()
-                        .zip(&next.items)
-                        .all(|(current, next)| current.draws_same_as(next))
-            }
+            (Self::Item(item), Self::Item(other)) => item.same_layout(other),
+            (Self::Group(group), Self::Group(other)) => group.same_layout(other),
             (Self::Separator, Self::Separator) => true,
             _ => false,
         }
@@ -305,6 +315,7 @@ mod tests {
             ),
         );
         let cloned = entry.clone();
+        drop(entry);
         let CommandEntry::Group(group) = cloned else {
             panic!("the cloned entry should remain a group");
         };

@@ -27,7 +27,7 @@ fn click(suffix: &[gpui::ElementId], cx: &mut gpui::VisualTestContext) {
 
 /// The sidebar's first tag item.
 fn first_sidebar_tag() -> [gpui::ElementId; 2] {
-    [("primary-nav-tag", 0usize).into(), "item".into()]
+    [("primary-nav-tag", 0usize).into(), "sidebar-item".into()]
 }
 
 fn tag_page(view: &gpui::Entity<KitlingDesktop>, cx: &gpui::VisualTestContext) -> Option<String> {

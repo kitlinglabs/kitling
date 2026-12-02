@@ -1,7 +1,8 @@
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     App, ClickEvent, FocusHandle, InteractiveElement as _, IntoElement, MouseButton, ParentElement,
-    Pixels, RenderOnce, Role, SharedString, StatefulInteractiveElement as _, StyleRefinement,
-    Styled, Window, div,
+    Pixels, RenderOnce, Role, SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window,
+    div,
 };
 use smallvec::SmallVec;
 
@@ -10,6 +11,9 @@ use crate::{Dialog, DialogChangeReason, DialogHandle};
 
 macro_rules! alert_part {
     ($name:ident, $id:literal) => {
+        alert_part!($name, $id, false);
+    };
+    ($name:ident, $id:literal, $occlude:literal) => {
         #[derive(IntoElement)]
         pub struct $name {
             style: StyleRefinement,
@@ -42,6 +46,8 @@ macro_rules! alert_part {
             fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
                 div()
                     .id($id)
+                    // Presses on the popup stay off the backdrop behind it.
+                    .when($occlude, |this| this.occlude())
                     .children(self.children)
                     .refine_style(&self.style)
             }
@@ -50,7 +56,7 @@ macro_rules! alert_part {
 }
 
 alert_part!(AlertDialogBackdrop, "alert-dialog-backdrop");
-alert_part!(AlertDialogPopup, "alert-dialog-popup");
+alert_part!(AlertDialogPopup, "alert-dialog-popup", true);
 alert_part!(AlertDialogTitle, "alert-dialog-title");
 alert_part!(AlertDialogDescription, "alert-dialog-description");
 
@@ -225,11 +231,6 @@ impl AlertDialog {
         self.0 = self.0.dismiss_below_y(value);
         self
     }
-    /// See [`Dialog::accessibility_label`].
-    pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
-        self.0 = self.0.accessibility_label(label);
-        self
-    }
     pub fn on_ok(
         mut self,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) -> bool + 'static,
@@ -257,6 +258,16 @@ impl AlertDialog {
         self
     }
     #[doc(hidden)]
+    pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.0 = self.0.accessibility_label(label);
+        self
+    }
+    #[doc(hidden)]
+    pub fn accessibility_description(mut self, description: impl Into<SharedString>) -> Self {
+        self.0 = self.0.accessibility_description(description);
+        self
+    }
+    #[doc(hidden)]
     pub fn focus_handle(mut self, value: FocusHandle) -> Self {
         self.0 = self.0.focus_handle(value);
         self
@@ -271,6 +282,11 @@ impl AlertDialog {
     }
 }
 
+impl Styled for AlertDialog {
+    fn style(&mut self) -> &mut StyleRefinement {
+        self.0.style()
+    }
+}
 impl ParentElement for AlertDialog {
     fn extend(&mut self, elements: impl IntoIterator<Item = gpui::AnyElement>) {
         self.0.extend(elements);
@@ -315,5 +331,32 @@ mod tests {
         cx.simulate_click(point(px(20.), px(20.)), Default::default());
 
         assert!(!close_requested.get());
+    }
+
+    /// The host centers its popup by default; styling the alert dialog
+    /// replaces that layout just as it does for a plain dialog.
+    #[gpui::test]
+    fn host_style_positions_the_popup(cx: &mut gpui::TestAppContext) {
+        use gpui::{Bounds, canvas};
+
+        struct TopLeft(Rc<Cell<Bounds<Pixels>>>);
+        impl Render for TopLeft {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let bounds = self.0.clone();
+                AlertDialog::new(cx).items_start().justify_start().popup(
+                    canvas(move |popup, _, _| bounds.set(popup), |_, _, _, _| {}).size(px(100.)),
+                )
+            }
+        }
+
+        cx.update(crate::init);
+        let bounds = Rc::new(Cell::new(Bounds::default()));
+        let (_, cx) = cx.add_window_view({
+            let bounds = bounds.clone();
+            move |_, _| TopLeft(bounds)
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        assert_eq!(bounds.get().origin, point(px(0.), px(0.)));
     }
 }

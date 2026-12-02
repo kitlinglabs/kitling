@@ -536,7 +536,7 @@ fn item(id: &str, is_current: bool) -> VersionHistoryItem {
 fn attempt(id: &str, parent: &str, verdict: Option<ChangeVerdict>) -> VersionHistoryItem {
     VersionHistoryItem {
         label: "Tried 4m ago".into(),
-        when: verdict.map(verdict_words).unwrap_or_default().to_owned(),
+        when: verdict.map_or_default(verdict_words).to_owned(),
         attempt: Some(Attempt {
             parent: revision(parent),
             agent: "Claude".into(),

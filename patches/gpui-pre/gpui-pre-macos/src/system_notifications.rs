@@ -4,19 +4,24 @@
 //! so nothing can trigger the authorization prompt or the framework's
 //! not-in-a-bundle abort) until the application posts a notification or
 //! registers a response callback.
+//!
+//! Notification-center calls can synchronously wait for the macOS service.
+//! A single worker owns the center so those waits never block the UI, while
+//! preserving the order of posting and dismissing notifications.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::mpsc::{Sender, channel};
 
 use block2::RcBlock;
 use futures::StreamExt as _;
-use futures::channel::mpsc;
+use futures::channel::{mpsc, oneshot};
 use gpui::{
-    ForegroundExecutor, SharedString, SystemNotification, SystemNotificationAction,
-    SystemNotificationResponse, Task,
+    BackgroundExecutor, ForegroundExecutor, SharedString, SystemNotification,
+    SystemNotificationAction, SystemNotificationResponse, Task,
 };
-use objc2::rc::Retained;
+use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::{Bool, ProtocolObject};
 use objc2::{AnyThread, DefinedClass, define_class, msg_send};
 use objc2_foundation::{NSArray, NSBundle, NSError, NSObject, NSObjectProtocol, NSSet, NSString};
@@ -30,21 +35,34 @@ use objc2_user_notifications::{
 
 type Callback<T> = Rc<RefCell<Option<Box<dyn FnMut(T)>>>>;
 
-/// What the main-thread task handles: responses from the delegate and the
-/// authorization answer (both on an arbitrary thread), and notifications that
-/// can't be delivered (deferred so the callback never runs inside `show`).
+type CommandSender = Sender<(NotificationCommand, oneshot::Sender<()>)>;
+
+#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
+pub(crate) enum NotificationCommand {
+    Show(SystemNotification),
+    Dismiss(SharedString),
+    /// The authorization answer, sent by the completion handler (on an
+    /// arbitrary thread) to the worker that owns the center.
+    Authorized(bool),
+}
+
+/// What the main-thread task handles: responses from the delegate (on an
+/// arbitrary thread), and notifications that can't be delivered (sent by the
+/// worker, or deferred so the callback never runs inside `send`).
 enum CenterEvent {
     Response(SystemNotificationResponse),
-    Authorized(bool),
     Undeliverable(SystemNotification),
 }
 
 pub(crate) struct SystemNotificationState {
     initialized: bool,
-    center: Option<Rc<NotificationCenter>>,
-    sender: Option<mpsc::UnboundedSender<CenterEvent>>,
+    commands: Option<CommandSender>,
+    events: Option<mpsc::UnboundedSender<CenterEvent>>,
     response_callback: Callback<SystemNotificationResponse>,
     undeliverable_callback: Callback<SystemNotification>,
+    /// The center's `delegate` property is weak; keeping the delegate retained
+    /// here keeps response handling alive for the app's lifetime.
+    _delegate: Option<Retained<NotificationResponseDelegate>>,
     _event_task: Option<Task<()>>,
 }
 
@@ -52,30 +70,46 @@ impl SystemNotificationState {
     pub(crate) fn new() -> Self {
         Self {
             initialized: false,
-            center: None,
-            sender: None,
+            commands: None,
+            events: None,
             response_callback: Rc::new(RefCell::new(None)),
             undeliverable_callback: Rc::new(RefCell::new(None)),
+            _delegate: None,
             _event_task: None,
         }
     }
 
-    pub(crate) fn show(&mut self, executor: &ForegroundExecutor, notification: SystemNotification) {
-        self.initialize(executor);
-        if let Some(center) = &self.center {
-            center.show(notification);
-        } else if let Some(sender) = &self.sender {
-            sender
-                .unbounded_send(CenterEvent::Undeliverable(notification))
-                .ok();
+    pub(crate) fn send(
+        &mut self,
+        foreground_executor: &ForegroundExecutor,
+        background_executor: &BackgroundExecutor,
+        command: NotificationCommand,
+    ) -> Task<()> {
+        self.initialize(foreground_executor);
+        let Some(commands) = &self.commands else {
+            // No notification center (not an app bundle, or the worker didn't
+            // start): a notification posted now can't be delivered.
+            if let (NotificationCommand::Show(notification), Some(events)) =
+                (command, &self.events)
+            {
+                events
+                    .unbounded_send(CenterEvent::Undeliverable(notification))
+                    .ok();
+            }
+            return Task::ready(());
+        };
+        let (completed, completion) = oneshot::channel();
+        if let Err(error) = commands.send((command, completed)) {
+            log::error!("system notification worker disconnected: {error}");
+            return Task::ready(());
         }
-    }
-
-    pub(crate) fn dismiss(&mut self, executor: &ForegroundExecutor, tag: &str) {
-        self.initialize(executor);
-        if let Some(center) = &self.center {
-            center.dismiss(tag);
-        }
+        background_executor.spawn(async move {
+            if let Err(error) = completion.await {
+                log::error!(
+                    "system notification worker stopped before completing a command: {error}"
+                );
+            }
+        })
     }
 
     pub(crate) fn on_response(
@@ -87,6 +121,10 @@ impl SystemNotificationState {
         *self.response_callback.borrow_mut() = Some(callback);
     }
 
+    /// Registers the callback that receives each notification that can't be
+    /// delivered: outside an app bundle, or once authorization was denied or
+    /// failed (unsigned and ad-hoc signed builds). It runs on the main thread,
+    /// never inside the call that posted the notification.
     pub(crate) fn on_undeliverable(&mut self, callback: Box<dyn FnMut(SystemNotification)>) {
         *self.undeliverable_callback.borrow_mut() = Some(callback);
     }
@@ -97,34 +135,64 @@ impl SystemNotificationState {
         }
         self.initialized = true;
 
-        let (sender, mut receiver) = mpsc::unbounded();
-        self.center = NotificationCenter::new(sender.clone()).map(Rc::new);
-        self.sender = Some(sender);
-
-        // Events arrive from the delegate and the authorization completion
-        // handler on an arbitrary thread; this task handles them on the main
-        // thread.
-        let center = self.center.clone();
+        // Events arrive from the delegate and the worker on arbitrary threads;
+        // this task hands them to the registered callbacks on the main thread.
+        let (events, mut receiver) = mpsc::unbounded();
         let response_callback = self.response_callback.clone();
         let undeliverable_callback = self.undeliverable_callback.clone();
         self._event_task = Some(executor.spawn(async move {
             while let Some(event) = receiver.next().await {
                 match event {
                     CenterEvent::Response(response) => call(&response_callback, response),
-                    CenterEvent::Authorized(granted) => {
-                        let Some(center) = &center else {
-                            continue;
-                        };
-                        for notification in center.answered(granted) {
-                            call(&undeliverable_callback, notification);
-                        }
-                    }
                     CenterEvent::Undeliverable(notification) => {
                         call(&undeliverable_callback, notification);
                     }
                 }
             }
         }));
+        self.events = Some(events.clone());
+
+        // UserNotifications aborts outside an app bundle. Checking the bundle
+        // does not contact the notification service.
+        if NSBundle::mainBundle().bundleIdentifier().is_none() {
+            log::info!("system notifications disabled: not running from an app bundle");
+            return;
+        }
+
+        // Install the delegate before returning so a response delivered right
+        // after registration (e.g. the click that launched the app) has
+        // somewhere to go. Setting the delegate doesn't wait on the
+        // notification service, unlike the calls handled by the worker.
+        let delegate = autoreleasepool(|_| {
+            let delegate = NotificationResponseDelegate::new(events.clone());
+            UNUserNotificationCenter::currentNotificationCenter()
+                .setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+            delegate
+        });
+        self._delegate = Some(delegate);
+
+        let (commands, pending_commands) = channel::<(NotificationCommand, oneshot::Sender<()>)>();
+        let worker_commands = commands.clone();
+        let worker = std::thread::Builder::new()
+            .name("system-notifications".into())
+            .spawn(move || {
+                let mut center =
+                    autoreleasepool(|_| NotificationCenter::new(worker_commands, events));
+                for (command, completed) in pending_commands {
+                    autoreleasepool(|_| match command {
+                        NotificationCommand::Show(notification) => center.show(notification),
+                        NotificationCommand::Dismiss(tag) => center.dismiss(&tag),
+                        NotificationCommand::Authorized(granted) => center.answered(granted),
+                    });
+                    // The caller may stop waiting without cancelling the operation.
+                    _ = completed.send(());
+                }
+            });
+        if let Err(error) = worker {
+            log::error!("failed to start system notification worker: {error}");
+            return;
+        }
+        self.commands = Some(commands);
     }
 }
 
@@ -141,46 +209,30 @@ fn call<T>(callback: &Callback<T>, value: T) {
 
 struct NotificationCenter {
     center: Retained<UNUserNotificationCenter>,
-    /// The center's `delegate` property is weak; keeping the delegate retained
-    /// here keeps response handling alive for the app's lifetime.
-    _delegate: Retained<NotificationResponseDelegate>,
     /// The union of every action set registered so far. Categories are shared
     /// by notifications with identical actions because macOS replaces the
     /// entire registered set whenever a category is added.
-    categories: RefCell<
+    categories:
         HashMap<Vec<SystemNotificationAction>, (SharedString, Retained<UNNotificationCategory>)>,
-    >,
-    authorization: RefCell<Authorization>,
-    sender: mpsc::UnboundedSender<CenterEvent>,
+    authorization: Authorization,
+    /// The worker's own command channel, for the authorization answer.
+    commands: CommandSender,
+    events: mpsc::UnboundedSender<CenterEvent>,
 }
 
 impl NotificationCenter {
-    fn new(sender: mpsc::UnboundedSender<CenterEvent>) -> Option<Self> {
-        // `UNUserNotificationCenter` raises `NSInternalInconsistencyException`
-        // ("bundleProxyForCurrentProcess is nil"), aborting the process, when
-        // the binary isn't part of an app bundle — which is how dev builds run
-        // via `cargo run`. A bundle identifier is only present when launched
-        // from a real `.app`, so use it as the guard.
-        if NSBundle::mainBundle().bundleIdentifier().is_none() {
-            log::info!("system notifications disabled: not running from an app bundle");
-            return None;
+    fn new(commands: CommandSender, events: mpsc::UnboundedSender<CenterEvent>) -> Self {
+        Self {
+            center: UNUserNotificationCenter::currentNotificationCenter(),
+            categories: HashMap::new(),
+            authorization: Authorization::default(),
+            commands,
+            events,
         }
-
-        let center = UNUserNotificationCenter::currentNotificationCenter();
-        let delegate = NotificationResponseDelegate::new(sender.clone());
-        center.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
-
-        Some(Self {
-            center,
-            _delegate: delegate,
-            categories: RefCell::new(HashMap::new()),
-            authorization: RefCell::new(Authorization::default()),
-            sender,
-        })
     }
 
     fn request_authorization(&self) {
-        let sender = self.sender.clone();
+        let commands = self.commands.clone();
         // Runs once, on an arbitrary thread.
         let completion = RcBlock::new(move |granted: Bool, error: *mut NSError| {
             // SAFETY: when non-null, `error` is a valid `NSError` for the
@@ -203,8 +255,10 @@ impl NotificationCenter {
                     ),
                 }
             }
-            sender
-                .unbounded_send(CenterEvent::Authorized(granted))
+            // Nobody waits for this command to complete.
+            let (completed, _) = oneshot::channel();
+            commands
+                .send((NotificationCommand::Authorized(granted), completed))
                 .ok();
         });
         self.center
@@ -214,34 +268,34 @@ impl NotificationCenter {
             );
     }
 
-    fn show(&self, notification: SystemNotification) {
-        let route = self.authorization.borrow_mut().post(notification);
-        match route {
+    fn show(&mut self, notification: SystemNotification) {
+        match self.authorization.post(notification) {
             Route::RequestAuthorization => self.request_authorization(),
             Route::Wait => {}
             Route::Post(notification) => self.post(notification),
-            Route::Undeliverable(notification) => {
-                self.sender
-                    .unbounded_send(CenterEvent::Undeliverable(notification))
-                    .ok();
-            }
+            Route::Undeliverable(notification) => self.undeliverable(notification),
         }
     }
 
     /// Records the authorization answer: posts the notifications that waited
-    /// for it when granted, and returns them when not.
-    fn answered(&self, granted: bool) -> Vec<SystemNotification> {
-        let waiting = self.authorization.borrow_mut().answer(granted);
-        if !granted {
-            return waiting;
+    /// for it when granted, and reports them undeliverable when not.
+    fn answered(&mut self, granted: bool) {
+        for notification in self.authorization.answer(granted) {
+            if granted {
+                self.post(notification);
+            } else {
+                self.undeliverable(notification);
+            }
         }
-        for notification in waiting {
-            self.post(notification);
-        }
-        Vec::new()
     }
 
-    fn post(&self, notification: SystemNotification) {
+    fn undeliverable(&self, notification: SystemNotification) {
+        self.events
+            .unbounded_send(CenterEvent::Undeliverable(notification))
+            .ok();
+    }
+
+    fn post(&mut self, notification: SystemNotification) {
         let content = UNMutableNotificationContent::new();
         content.setTitle(&NSString::from_str(&notification.title));
         content.setBody(&NSString::from_str(&notification.body));
@@ -272,14 +326,15 @@ impl NotificationCenter {
             .addNotificationRequest_withCompletionHandler(&request, Some(&completion));
     }
 
-    fn register_category(&self, actions: &[SystemNotificationAction]) -> SharedString {
-        let mut categories = self.categories.borrow_mut();
-        if let Some((identifier, _category)) = categories.get(actions) {
+    fn register_category(&mut self, actions: &[SystemNotificationAction]) -> SharedString {
+        if let Some((identifier, _category)) = self.categories.get(actions) {
             return identifier.clone();
         }
 
-        let identifier =
-            SharedString::from(format!("gpui-system-notification-{}", categories.len()));
+        let identifier = SharedString::from(format!(
+            "gpui-system-notification-{}",
+            self.categories.len()
+        ));
         let platform_actions: Vec<Retained<UNNotificationAction>> = actions
             .iter()
             .map(|action| {
@@ -298,8 +353,10 @@ impl NotificationCenter {
                 UNNotificationCategoryOptions::empty(),
             );
 
-        categories.insert(actions.to_vec(), (identifier.clone(), category));
-        let all: Vec<Retained<UNNotificationCategory>> = categories
+        self.categories
+            .insert(actions.to_vec(), (identifier.clone(), category));
+        let all: Vec<Retained<UNNotificationCategory>> = self
+            .categories
             .values()
             .map(|(_identifier, category)| category.clone())
             .collect();
@@ -308,8 +365,8 @@ impl NotificationCenter {
         identifier
     }
 
-    fn dismiss(&self, tag: &str) {
-        self.authorization.borrow_mut().dismiss(tag);
+    fn dismiss(&mut self, tag: &str) {
+        self.authorization.dismiss(tag);
         let identifiers = NSArray::from_retained_slice(&[NSString::from_str(tag)]);
         self.center
             .removePendingNotificationRequestsWithIdentifiers(&identifiers);
@@ -318,8 +375,8 @@ impl NotificationCenter {
     }
 }
 
-/// Where notification authorization stands. Main thread only: the
-/// completion handler sends its answer through the event channel.
+/// Where notification authorization stands. Owned by the worker: the
+/// completion handler sends its answer through the command channel.
 #[derive(Default)]
 enum Authorization {
     #[default]
@@ -455,8 +512,65 @@ impl NotificationResponseDelegate {
 
 #[cfg(test)]
 mod tests {
-    use super::{Authorization, Route};
-    use gpui::SystemNotification;
+    use super::*;
+    use futures::FutureExt as _;
+
+    #[gpui::test]
+    async fn test_notification_commands_do_not_wait_for_the_service(cx: &mut gpui::TestAppContext) {
+        let (sender, receiver) = channel();
+        let mut state = SystemNotificationState {
+            initialized: true,
+            commands: Some(sender),
+            ..SystemNotificationState::new()
+        };
+        let notification = SystemNotification {
+            tag: "thread".into(),
+            title: "Finished".into(),
+            body: "Ready for input".into(),
+            actions: vec![],
+        };
+
+        // No service consumes commands until after every UI call has returned.
+        let mut tasks = [
+            state.send(
+                &cx.foreground_executor,
+                &cx.background_executor,
+                NotificationCommand::Show(notification.clone()),
+            ),
+            state.send(
+                &cx.foreground_executor,
+                &cx.background_executor,
+                NotificationCommand::Dismiss("thread".into()),
+            ),
+            state.send(
+                &cx.foreground_executor,
+                &cx.background_executor,
+                NotificationCommand::Show(notification.clone()),
+            ),
+        ];
+        for task in &mut tasks {
+            assert!(task.now_or_never().is_none());
+        }
+
+        let (commands, completions): (Vec<_>, Vec<_>) = receiver.try_iter().unzip();
+        assert_eq!(
+            commands,
+            vec![
+                NotificationCommand::Show(notification.clone()),
+                NotificationCommand::Dismiss("thread".into()),
+                NotificationCommand::Show(notification),
+            ]
+        );
+        for completed in completions {
+            completed
+                .send(())
+                .expect("caller is waiting for completion");
+        }
+        for task in tasks {
+            task.await;
+        }
+    }
+
 
     fn notification(tag: &str, title: &str) -> SystemNotification {
         SystemNotification {
@@ -521,5 +635,31 @@ mod tests {
             authorization.post(notification("d", "Fourth")),
             Route::Undeliverable(notification("d", "Fourth"))
         );
+    }
+
+    #[gpui::test]
+    async fn test_notifications_without_a_center_are_undeliverable(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let mut state = SystemNotificationState::new();
+        let undeliverable = Rc::new(RefCell::new(Vec::new()));
+        state.on_undeliverable(Box::new({
+            let undeliverable = undeliverable.clone();
+            move |notification| undeliverable.borrow_mut().push(notification)
+        }));
+        // Test binaries don't run from an app bundle: no center is created.
+        state
+            .send(
+                &cx.foreground_executor,
+                &cx.background_executor,
+                NotificationCommand::Show(notification("a", "First")),
+            )
+            .await;
+        assert!(
+            undeliverable.borrow().is_empty(),
+            "the callback never runs inside the call that posted"
+        );
+        cx.run_until_parked();
+        assert_eq!(*undeliverable.borrow(), [notification("a", "First")]);
     }
 }

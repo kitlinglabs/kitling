@@ -147,17 +147,13 @@ fn one_click_submits_the_previewed_commit_with_permissions_declined() {
     assert_eq!(reviewed.commit, commit);
     assert_eq!(reviewed.project_id.as_deref(), Some("project-a"));
     for (member, previewed) in reviewed.members.iter().zip(&install.git.preview.members) {
-        let asked = previewed
-            .preview
-            .as_ref()
-            .map(|preview| {
-                preview
-                    .decisions
-                    .iter()
-                    .filter_map(engine::install_preview::InstallDecision::permissions_approval)
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
+        let asked = previewed.preview.as_ref().map_or_default(|preview| {
+            preview
+                .decisions
+                .iter()
+                .filter_map(engine::install_preview::InstallDecision::permissions_approval)
+                .collect::<Vec<_>>()
+        });
         assert!(member.review.allowed.is_empty());
         assert!(!asked.is_empty(), "the skill asks for a permission");
         assert_eq!(member.review.declined, asked);
@@ -521,13 +517,7 @@ mod asking {
 
     /// How many notifications the window shows.
     fn notices(cx: &mut VisualTestContext) -> usize {
-        cx.update(|window, cx| {
-            gpui_component::Root::read(window, cx)
-                .notification
-                .read(cx)
-                .notifications()
-                .len()
-        })
+        cx.update(|window, cx| gpui_component::WindowExt::notifications(window, cx).len())
     }
 
     fn resources(

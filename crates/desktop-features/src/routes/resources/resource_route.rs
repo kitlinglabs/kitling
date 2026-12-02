@@ -1007,15 +1007,14 @@ impl ResourceRoute {
         if self.selection.read(cx).many().is_some() {
             let shown = project_library_route_resources(self.library_route.read(cx))
                 .page
-                .map(|page| {
+                .map_or_default(|page| {
                     page.entries
                         .iter()
                         .filter_map(
                             crate::routes::resources::selection::SelectedResource::from_entry,
                         )
                         .collect::<Vec<_>>()
-                })
-                .unwrap_or_default();
+                });
             self.selection
                 .update(cx, |selection, cx| selection.remember_shown(shown, cx));
         }

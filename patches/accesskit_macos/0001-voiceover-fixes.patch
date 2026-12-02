@@ -1,64 +1,8 @@
 diff --git a/accesskit_macos/src/event.rs b/accesskit_macos/src/event.rs
-index 5a1cdc4..fb115ab 100644
+index 445419c..8b00abf 100644
 --- a/accesskit_macos/src/event.rs
 +++ b/accesskit_macos/src/event.rs
-@@ -31,10 +31,23 @@ pub(crate) enum QueuedEvent {
-     },
- }
- 
-+/// What a live region says when it appears or changes: its value, or, for an alert or status
-+/// node without one, its label (Kitling's toasts and status lines carry their text as a label).
-+fn live_region_text(node: &Node) -> Option<String> {
-+    if node.live() == Live::Off {
-+        return None;
-+    }
-+    node.value().or_else(|| {
-+        matches!(node.role(), Role::Alert | Role::Status)
-+            .then(|| node.label())
-+            .flatten()
-+    })
-+}
-+
- impl QueuedEvent {
--    fn live_region_announcement(node: &Node) -> Self {
-+    fn live_region_announcement(node: &Node, text: String) -> Self {
-         Self::Announcement {
--            text: node.value().unwrap(),
-+            text,
-             priority: if node.live() == Live::Assertive {
-                 NSAccessibilityPriorityLevel::NSAccessibilityPriorityHigh
-             } else {
-@@ -233,9 +246,9 @@ impl TreeChangeHandler for EventGenerator {
-         if let Some(true) = node.is_selected() {
-             self.enqueue_selected_rows_change_if_needed(node);
-         }
--        if node.value().is_some() && node.live() != Live::Off {
-+        if let Some(text) = live_region_text(node) {
-             self.events
--                .push(QueuedEvent::live_region_announcement(node));
-+                .push(QueuedEvent::live_region_announcement(node, text));
-         }
-     }
- 
-@@ -295,14 +308,13 @@ impl TreeChangeHandler for EventGenerator {
-                 notification: unsafe { NSAccessibilitySelectedTextChangedNotification },
-             });
-         }
--        if new_node.value().is_some()
--            && new_node.live() != Live::Off
--            && (new_node.value() != old_node.value()
-+        if let Some(text) = live_region_text(new_node)
-+            && (Some(&text) != live_region_text(old_node).as_ref()
-                 || new_node.live() != old_node.live()
-                 || old_filter_result != FilterResult::Include)
-         {
-             self.events
--                .push(QueuedEvent::live_region_announcement(new_node));
-+                .push(QueuedEvent::live_region_announcement(new_node, text));
-         }
-         if new_node.is_selected() != old_node.is_selected()
-             || (old_filter_result != FilterResult::Include && new_node.is_selected() == Some(true))
-@@ -328,3 +340,93 @@ impl TreeChangeHandler for EventGenerator {
+@@ -333,3 +333,93 @@ impl TreeChangeHandler for EventGenerator {
          self.events.push(QueuedEvent::NodeDestroyed(node.id()));
      }
  }
@@ -153,10 +97,10 @@ index 5a1cdc4..fb115ab 100644
 +    }
 +}
 diff --git a/accesskit_macos/src/node.rs b/accesskit_macos/src/node.rs
-index 16314b5..3d57dd3 100644
+index 7be2e59..2d902bb 100644
 --- a/accesskit_macos/src/node.rs
 +++ b/accesskit_macos/src/node.rs
-@@ -122,7 +122,7 @@ fn ns_role(node: &Node) -> &'static NSAccessibilityRole {
+@@ -122,7 +122,7 @@ fn ns_role(node: &NodeRef) -> &'static NSAccessibilityRole {
              Role::Grid => NSAccessibilityTableRole,
              Role::Group => NSAccessibilityGroupRole,
              Role::Header => NSAccessibilityGroupRole,
@@ -165,7 +109,7 @@ index 16314b5..3d57dd3 100644
              Role::Iframe => NSAccessibilityGroupRole,
              Role::IframePresentational => NSAccessibilityGroupRole,
              Role::ImeCandidate => NSAccessibilityUnknownRole,
-@@ -1336,3 +1336,30 @@ impl PlatformNode {
+@@ -1365,3 +1365,30 @@ impl PlatformNode {
          })
      }
  }

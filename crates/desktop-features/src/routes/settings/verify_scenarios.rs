@@ -30,6 +30,11 @@ fn button(name: &str) -> Query {
     Query::role(RoleName::Button).named(name)
 }
 
+/// A sidebar navigation item: the sidebar is a tree.
+fn tree_item(name: &str) -> Query {
+    Query::role(RoleName::Native(gpui::Role::TreeItem)).named(name)
+}
+
 fn heading(name: &str) -> Query {
     Query::role(RoleName::Heading).named(name)
 }
@@ -44,7 +49,7 @@ fn continue_setup() -> Act {
 
 /// A scenario on the Settings page named `page`, opened from the Settings sidebar.
 fn page(state: &str, page: &str) -> Result<Scenario, InvalidScenarioId> {
-    Ok(Scenario::new(ScenarioRoute::Settings, state, fixture())?.act(Act::Click(button(page))))
+    Ok(Scenario::new(ScenarioRoute::Settings, state, fixture())?.act(Act::Click(tree_item(page))))
 }
 
 /// Add and Skip on the seeded source's two new skills, by their names.
@@ -120,7 +125,7 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
             .expect(Expectation::Present(heading("General")))
             .expect(Expectation::Present(heading("Library")))
             .expect(Expectation::Present(heading("Startup")))
-            .expect(Expectation::Selected(button("General"))),
+            .expect(Expectation::Selected(tree_item("General"))),
         // Setup run again from Settings can be left before anything is saved: Cancel, where a
         // first run offers Set up later. The sandbox has no harness, so its first step says so.
         Scenario::new(ScenarioRoute::Settings, "setup-again", fixture())?
@@ -134,10 +139,10 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         Scenario::new(ScenarioRoute::Settings, "setup-again-cancel", fixture())?
             .act(Act::Click(button("Run setup again")))
             .act(Act::Click(button("Cancel")))
-            .expect(Expectation::Selected(button("General")))
+            .expect(Expectation::Selected(tree_item("General")))
             .expect(Expectation::Present(button("Run setup again")))
             // Settings still leaves for where it was opened from, not for Setup.
-            .expect(Expectation::Present(button(
+            .expect(Expectation::Present(tree_item(
                 "Back to Library from Settings",
             ))),
         // Opened again with a detected harness, Setup asks for sources: one address field with its
@@ -163,7 +168,7 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
             "move-summary",
             Seed::ClaudeCodePlugins,
         )?
-        .act(Act::Click(button("Harnesses")))
+        .act(Act::Click(tree_item("Harnesses")))
         .act(Act::Click(button("Move into Kitling")))
         .act(Act::Click(Query {
             id: Some("plugin-picker-add".to_owned()),
@@ -208,7 +213,7 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
             "harnesses-broken-links",
             Seed::BrokenLinks,
         )?
-        .act(Act::Click(button("Harnesses")))
+        .act(Act::Click(tree_item("Harnesses")))
         .expect(Expectation::Present(Query::name(
             "1 broken link in ~/.pi/agent/skills",
         )))
@@ -224,7 +229,7 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
             .expect(Expectation::Present(heading("Harnesses")))
             .expect(Expectation::Absent(heading(ON_THIS_MAC)))
             .expect(Expectation::Present(heading(NOT_INSTALLED)))
-            .expect(Expectation::Selected(button("Harnesses")))
+            .expect(Expectation::Selected(tree_item("Harnesses")))
             .expect(Expectation::Absent(
                 Query::role(RoleName::Switch).named("Use Claude Code"),
             ))
@@ -304,7 +309,7 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
             "agents-connected",
             Seed::AgentConnected,
         )?
-        .act(Act::Click(button("Agent access")))
+        .act(Act::Click(tree_item("Agent access")))
         .expect(Expectation::Absent(Query::name("Run this in Terminal:")))
         .expect(Expectation::Absent(button("Copy command")))
         .expect(Expectation::Present(button(SHOW_SETUP_COMMAND))),
@@ -347,7 +352,7 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
             })),
         // Under the budget, what agents' eval runs spent today against the daily budget.
         Scenario::new(ScenarioRoute::Settings, "agents-spend", Seed::AgentEvals)?
-            .act(Act::Click(button("Agent access")))
+            .act(Act::Click(tree_item("Agent access")))
             .act(Act::Click(
                 Query::role(RoleName::Switch).named(AGENT_EVALS_LABEL),
             ))
@@ -418,7 +423,7 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
             "sources-new-skills",
             Seed::Marketplace(crate::verify::scenario::MarketplaceSeed::NewSkills),
         )?
-        .act(Act::Click(button("Sources")))
+        .act(Act::Click(tree_item("Sources")))
         .expect(Expectation::Present(button(NEW_SKILLS_ADD)))
         .expect(Expectation::Present(button(NEW_SKILLS_SKIP)))
         // Another source can be added beside the ones listed.
@@ -431,7 +436,7 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
             "sources-new-skills-skipped",
             Seed::Marketplace(crate::verify::scenario::MarketplaceSeed::NewSkills),
         )?
-        .act(Act::Click(button("Sources")))
+        .act(Act::Click(tree_item("Sources")))
         .act(Act::Click(button(NEW_SKILLS_SKIP)))
         .expect(Expectation::Absent(button(NEW_SKILLS_ADD)))
         .expect(Expectation::Absent(button(NEW_SKILLS_SKIP))),
@@ -466,7 +471,7 @@ fn help() -> Result<Vec<Scenario>, InvalidScenarioId> {
     let about = |state: &str| -> Result<Scenario, InvalidScenarioId> {
         Ok(
             Scenario::new(ScenarioRoute::Settings, state, Seed::Help(HelpSeed::Logs))?
-                .act(Act::Click(button("About"))),
+                .act(Act::Click(tree_item("About"))),
         )
     };
     let sheet = || Query::role(RoleName::Native(gpui::Role::Dialog)).named(REPORT_A_PROBLEM);
@@ -526,7 +531,10 @@ fn help() -> Result<Vec<Scenario>, InvalidScenarioId> {
 
 /// The Harnesses page on a Mac with Gemini CLI and GitHub Copilot installed.
 fn harnesses_page(state: &str, seed: Seed) -> Result<Scenario, InvalidScenarioId> {
-    Ok(Scenario::new(ScenarioRoute::Settings, state, seed)?.act(Act::Click(button("Harnesses"))))
+    Ok(
+        Scenario::new(ScenarioRoute::Settings, state, seed)?
+            .act(Act::Click(tree_item("Harnesses"))),
+    )
 }
 
 /// A field of the Add a harness sheet, by its label.

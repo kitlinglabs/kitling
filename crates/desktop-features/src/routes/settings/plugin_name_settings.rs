@@ -132,8 +132,7 @@ impl PluginNameSettingsView {
     fn typed(&self, cx: &Context<Self>) -> String {
         self.input
             .as_ref()
-            .map(|input| input.read(cx).value().to_string())
-            .unwrap_or_default()
+            .map_or_default(|input| input.read(cx).value().to_string())
     }
 
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {

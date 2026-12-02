@@ -359,6 +359,7 @@ impl PromptView {
             && self.title.read(cx).value().trim().is_empty()
             && !self.body.read(cx).value().is_empty();
         let save_shortcut = binding_keystroke(&SaveResource, "Kitling", cx);
+        let os = cx.platform_info().os;
         let actions = h_flex()
             .flex_none()
             .gap_1()
@@ -379,7 +380,7 @@ impl PromptView {
                         .disabled(!can_save)
                         .when_some(save_shortcut, |button, keystroke| {
                             button
-                                .aria_keyshortcuts(keystroke.unparse())
+                                .aria_keyshortcuts(keystroke.unparse(os))
                                 .child(Kbd::new(keystroke).appearance(false))
                         })
                         .when(needs_name, |button| {

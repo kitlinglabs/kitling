@@ -20,7 +20,7 @@ test-support = [
 [dependencies]
 # The accessibility tree as macOS's adapter reads it (computed names, clickability); the same
 # version `accesskit_macos` uses, already in the lockfile.
-accesskit_consumer = "0.38.0"
+accesskit_consumer = "0.39.2"
 anyhow.workspace = true
 futures.workspace = true
 gpui.workspace = true

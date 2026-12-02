@@ -116,7 +116,7 @@ pub(crate) fn with_export_extension(path: PathBuf) -> PathBuf {
     {
         return path;
     }
-    let mut name = path.file_name().map(ToOwned::to_owned).unwrap_or_default();
+    let mut name = path.file_name().map_or_default(ToOwned::to_owned);
     name.push(format!(".{extension}"));
     path.with_file_name(name)
 }
@@ -481,8 +481,7 @@ impl ShareSheet {
             rows.push(MarketplaceRow {
                 name: path
                     .file_name()
-                    .map(|name| name.to_string_lossy().into_owned())
-                    .unwrap_or_default(),
+                    .map_or_default(|name| name.to_string_lossy().into_owned()),
                 path,
                 status,
                 chosen: true,

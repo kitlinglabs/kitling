@@ -202,7 +202,9 @@ fn a_focused_sidebar_item_draws_its_ring_inside_itself(cx: &mut gpui::TestAppCon
         window.draw(cx).clear(cx);
         gpui_base::test_support::snapshots(window)
             .into_iter()
-            .find(|node| node.role() == Some(gpui::Role::Button) && node.label() == Some("Prompts"))
+            .find(|node| {
+                node.role() == Some(gpui::Role::TreeItem) && node.label() == Some("Prompts")
+            })
             .unwrap_or_else(|| panic!("the sidebar shows Prompts"))
     });
     for _ in 0..32 {

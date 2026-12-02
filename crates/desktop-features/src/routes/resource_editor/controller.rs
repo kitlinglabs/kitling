@@ -55,8 +55,12 @@ fn resource_editor_scrollbar_gutter() -> gpui::Pixels {
 /// out at its host's content size rather than measured; the body therefore scrolls within the
 /// view instead of growing the host's own scroll area.
 pub(super) fn resource_editor_scroll_host(child: impl IntoElement) -> impl IntoElement {
+    use gpui_base::TestSupportExt as _;
     gpui::div()
         .id("resource-create-scroll")
+        .test_support()
+        // A scroll area, so verification knows a field below the fold is scrolled to, not lost.
+        .role(gpui::Role::ScrollView)
         .size_full()
         .flex()
         .flex_col()
@@ -409,8 +413,7 @@ impl ResourceEditorController {
             .resource_route
             .read(cx)
             .selected_detail()
-            .map(|detail| detail.resource.sources.clone())
-            .unwrap_or_default();
+            .map_or_default(|detail| detail.resource.sources.clone());
         self.edit_resource(window, cx);
         if matches!(self.intent(cx), Some(ResourceAuthoringIntent::Update { resource_id: id, .. }) if id == resource_id)
         {

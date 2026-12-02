@@ -1,9 +1,9 @@
 # Vendored accesskit_macos with VoiceOver fixes
 
 GPUI exposes its accessibility tree on macOS through AccessKit's `accesskit_macos` adapter. Kitling
-vendors it with one patch so VoiceOver reads headings and announces alerts and status lines:
+vendors it with one patch so VoiceOver reads headings as headings:
 
-- [accesskit_macos/](./accesskit_macos): `accesskit_macos` 0.26.3
+- [accesskit_macos/](./accesskit_macos): `accesskit_macos` 0.27.2
 
 The `[patch.crates-io]` table in the root [Cargo.toml](../../Cargo.toml) points the crate at this
 directory, so `gpui-pre-macos` uses it. `patches/` is in `[workspace] exclude`, so `cargo fmt`,

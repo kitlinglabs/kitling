@@ -91,8 +91,7 @@ impl SheetSource {
         let entrypoint = files
             .iter()
             .find(|(path, _)| *path == revision.revision.entrypoint_path)
-            .map(|(_, bytes)| String::from_utf8_lossy(bytes).into_owned())
-            .unwrap_or_default();
+            .map_or_default(|(_, bytes)| String::from_utf8_lossy(bytes).into_owned());
         let suite = read_suite(&suite_inputs(&files)).map_err(|error| error.to_string());
         Self {
             draft: DraftSource::of_revision(&revision.revision, &entrypoint),
@@ -517,10 +516,7 @@ impl EvalSheet {
         let choice = match self.model.models.chosen() {
             Ok(choice) => choice,
             Err(problems) => {
-                return Some(Err(problems
-                    .first()
-                    .map(SetupProblem::message)
-                    .unwrap_or_default()));
+                return Some(Err(problems.first().map_or_default(SetupProblem::message)));
             }
         };
         Some(

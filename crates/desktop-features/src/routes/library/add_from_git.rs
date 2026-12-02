@@ -617,14 +617,12 @@ impl AddFromGitSheet {
                     .source
                     .reference
                     .as_ref()
-                    .map(|reference| reference.as_str().to_owned())
-                    .unwrap_or_default(),
+                    .map_or_default(|reference| reference.as_str().to_owned()),
                 path: request
                     .source
                     .path
                     .as_ref()
-                    .map(|path| path.as_str().to_owned())
-                    .unwrap_or_default(),
+                    .map_or_default(|path| path.as_str().to_owned()),
             });
             self.error = None;
             self.details_open = false;

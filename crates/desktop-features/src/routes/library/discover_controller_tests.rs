@@ -286,18 +286,11 @@ fn a_plugin_of_a_discovered_marketplace_is_fetched_anonymously() {
 /// spelling or folder of it included); another URL drops both.
 #[gpui::test]
 fn add_from_git_filled_in_from_a_result_keeps_its_flags(cx: &mut TestAppContext) {
-    /// Draws the window's open dialog, as the app window does.
+    /// The window's content; its `Root` draws the open dialog over it.
     struct Dialogs;
     impl gpui::Render for Dialogs {
-        fn render(
-            &mut self,
-            window: &mut Window,
-            cx: &mut Context<Self>,
-        ) -> impl gpui::IntoElement {
-            gpui::ParentElement::children(
-                gpui::div(),
-                gpui_component::Root::render_dialog_layer(window, cx),
-            )
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl gpui::IntoElement {
+            gpui::div()
         }
     }
     cx.update(gpui_component::init);

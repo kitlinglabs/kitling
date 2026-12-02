@@ -1,13 +1,13 @@
 # Vendored gpui-component with accessibility hooks
 
-Kitling uses `gpui-component` (GPUI Kit) v0.6.6. Two of its crates are vendored here with the
+Kitling uses `gpui-component` (GPUI Kit) v0.12.0. Two of its crates are vendored here with the
 accessibility and keyboard hooks Kitling's views need, so the views use the library widgets
 directly instead of wrapping them:
 
-- [gpui-component/](./gpui-component): `gpui-component` 0.6.6 (styled components)
-- [gpui-base/](./gpui-base): `gpui-base` 0.6.6 (unstyled behavior primitives)
+- [gpui-component/](./gpui-component): `gpui-component` 0.12.0 (styled components)
+- [gpui-base/](./gpui-base): `gpui-base` 0.12.0 (unstyled behavior primitives)
 
-The `[patch."https://github.com/longbridge/gpui-component"]` table in the root
+The `[patch."https://github.com/longbridge/gpui-kit"]` table in the root
 [Cargo.toml](../../Cargo.toml) points both crates at these directories. `patches/` is in
 `[workspace] exclude`, so `cargo fmt`, clippy, and workspace tests skip them; the
 [Cargo.toml](./Cargo.toml) here is only the workspace root they inherit `edition`, dependencies,
@@ -46,9 +46,9 @@ cargo check --manifest-path patches/gpui-component/gpui-component/Cargo.toml --a
 1. Check out the new tag outside the repository and copy the pristine crates twice:
 
    ```sh
-   TAG=v0.6.7
+   TAG=v0.12.1
    WORK=$(mktemp -d)
-   git clone --depth 1 --branch "$TAG" https://github.com/longbridge/gpui-component "$WORK/src"
+   git clone --depth 1 --branch "$TAG" https://github.com/longbridge/gpui-kit "$WORK/src"
    git -C "$WORK/src" rev-parse HEAD            # the new rev
    mkdir -p "$WORK/a"
    cp -R "$WORK/src/crates/component" "$WORK/a/gpui-component"
@@ -96,9 +96,9 @@ Run them from a throwaway workspace that mirrors the upstream layout:
 
 ```sh
 REPO=$PWD
-REV=9765ae2c9a5eccfa13891248a445991e6f6a09d8
+REV=7fa360ad951364126c9d76b4842e2765b054c19f
 T=$(mktemp -d)
-git clone --quiet https://github.com/longbridge/gpui-component "$T/upstream"
+git clone --quiet https://github.com/longbridge/gpui-kit "$T/upstream"
 git -C "$T/upstream" checkout --quiet "$REV"
 mkdir -p "$T/crates/assets/assets" "$T/themes" "$T/examples/fixtures"
 cp -R patches/gpui-component/gpui-component "$T/crates/component"

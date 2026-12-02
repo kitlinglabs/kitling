@@ -1730,8 +1730,7 @@ impl DiscoverView {
                 None if searching => self.results_content(results, cx),
                 None if bundle.is_some() => bundle
                     .as_ref()
-                    .map(|bundle| self.bundle_content(bundle, results, cx))
-                    .unwrap_or_default(),
+                    .map_or_default(|bundle| self.bundle_content(bundle, results, cx)),
                 None if listing => self.popular_content(results, cx),
                 None => self.landing(cx),
             },
