@@ -17,8 +17,8 @@ use domain::trust::visible_text;
 use engine::plugin_provision::InstalledPlugin;
 use engine::upstream::UpstreamSourceStatus;
 use gpui::{
-    App, Context, Entity, FocusHandle, Focusable, Role, SharedString, WeakEntity, Window,
-    prelude::*, px,
+    App, Context, Entity, FocusHandle, Focusable, Role, SharedString, Subscription, WeakEntity,
+    Window, prelude::*, px,
 };
 use gpui_base::TestSupportExt as _;
 use gpui_component::{Disableable as _, checkbox::Checkbox, h_flex, v_flex};
@@ -410,12 +410,13 @@ impl PluginPicker {
 pub(crate) struct PluginPickerView {
     picker: Entity<PluginPicker>,
     focus: FocusHandle,
+    _picker_changed: Subscription,
 }
 
 impl PluginPickerView {
     pub(crate) fn new(picker: Entity<PluginPicker>, cx: &mut Context<Self>) -> Self {
-        cx.observe(&picker, |_, _, cx| cx.notify()).detach();
         Self {
+            _picker_changed: cx.observe(&picker, |_, _, cx| cx.notify()),
             picker,
             focus: cx.focus_handle(),
         }
@@ -507,6 +508,7 @@ impl Render for PluginPickerView {
 pub(crate) struct PluginPickerFooter {
     picker: Entity<PluginPicker>,
     controller: WeakEntity<LibrarySessionController>,
+    _picker_changed: Subscription,
 }
 
 impl PluginPickerFooter {
@@ -515,8 +517,11 @@ impl PluginPickerFooter {
         controller: WeakEntity<LibrarySessionController>,
         cx: &mut Context<Self>,
     ) -> Self {
-        cx.observe(&picker, |_, _, cx| cx.notify()).detach();
-        Self { picker, controller }
+        Self {
+            _picker_changed: cx.observe(&picker, |_, _, cx| cx.notify()),
+            picker,
+            controller,
+        }
     }
 }
 

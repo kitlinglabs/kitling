@@ -3,8 +3,9 @@ use std::time::Duration;
 
 use anyhow::Result;
 use gpui::{
-    App, AppContext as _, Bounds, Context, Entity, IntoElement, Pixels, Render, Size, Window,
-    WindowBackgroundAppearance, WindowBounds, WindowOptions, div, point, prelude::*, px, size,
+    App, AppContext as _, Bounds, Context, Entity, IntoElement, Pixels, Render, Size, Subscription,
+    Window, WindowBackgroundAppearance, WindowBounds, WindowOptions, div, point, prelude::*, px,
+    size,
 };
 use gpui_base::TestSupportExt as _;
 use gpui_component::{ActiveTheme, Root, WindowExt as _};
@@ -97,6 +98,8 @@ use sidebar_surface_policy::SidebarSurfaceMode;
 pub(crate) struct AppFrame {
     content: Entity<KitlingDesktop>,
     mutation_progress: Entity<MutationProgressView>,
+    /// Remembers a moved or resized window once it settles; set when the window is built.
+    _window_bounds: Option<Subscription>,
 }
 
 impl AppFrame {
@@ -105,8 +108,20 @@ impl AppFrame {
         Self {
             content,
             mutation_progress,
+            _window_bounds: None,
         }
     }
+}
+
+/// Remembers the window's frame once a move or resize settles, for as long as the frame shows.
+fn save_window_frame_on_move(window: &mut Window, cx: &Context<AppFrame>) -> Subscription {
+    let mut debounce = Debounced::default();
+    cx.observe_window_bounds(window, move |_, window, cx| {
+        let frame = window_frame_of(window);
+        debounce.schedule(WINDOW_FRAME_SAVE_DELAY, cx, move |_, cx| {
+            desktop_app::preference_writer::save_window_frame(frame, cx);
+        });
+    })
 }
 
 impl Render for AppFrame {
@@ -190,18 +205,10 @@ pub fn open_main_window(
                 KitlingDesktop::new(data_root, fresh_library, sidebar_surface_mode, window, cx)
             });
             crate::shell::editor_lifecycle::register_window(&view, window, cx);
-            // A moved or resized window is remembered once it settles.
-            view.update(cx, |_, cx| {
-                let mut debounce = Debounced::default();
-                cx.observe_window_bounds(window, move |_, window, cx| {
-                    let frame = window_frame_of(window);
-                    debounce.schedule(WINDOW_FRAME_SAVE_DELAY, cx, move |_, cx| {
-                        desktop_app::preference_writer::save_window_frame(frame, cx);
-                    });
-                })
-                .detach();
+            let frame = cx.new(|cx| AppFrame {
+                _window_bounds: Some(save_window_frame_on_move(window, cx)),
+                ..AppFrame::new(view, cx)
             });
-            let frame = cx.new(|cx| AppFrame::new(view, cx));
             // The first window since an update shows what changed, once its root is in place.
             crate::routes::settings::whats_new::show_after_update(window, cx);
             diagnostics::event(Milestone::WindowRootCreated);

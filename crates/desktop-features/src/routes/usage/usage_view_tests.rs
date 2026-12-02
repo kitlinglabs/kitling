@@ -1264,3 +1264,47 @@ fn busy() -> CommandFailure {
         detail: "library job admission is full at 3 jobs".to_owned(),
     }
 }
+
+/// A return to Usage within a minute shows the overview it has; one after a Library change
+/// made while the page was away, or a minute later, reads it again.
+#[gpui::test]
+fn a_return_reads_again_only_once_the_overview_is_stale(cx: &mut gpui::TestAppContext) {
+    use crate::features::relative_time::PinnedClock;
+    let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+    let (shell, cx) = open_library(cx, &library);
+    let start = 1_767_484_800_000;
+    cx.update(|_, cx| cx.set_global(PinnedClock(start)));
+    show_usage(&shell, cx);
+    settle_library(cx);
+    let view = usage_view(&shell, cx);
+    let reads = |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.read.generation);
+    let away_and_back = |cx: &mut VisualTestContext| {
+        shell.update_in(cx, |shell, window, cx| {
+            shell.show_resources(&ShowResources, window, cx);
+        });
+        settle(cx);
+        show_usage(&shell, cx);
+        settle_library(cx);
+    };
+    let first = reads(cx);
+
+    away_and_back(cx);
+    assert_eq!(reads(cx), first, "a return within a minute reads nothing");
+
+    shell.update_in(cx, |shell, window, cx| {
+        shell.show_resources(&ShowResources, window, cx);
+    });
+    settle(cx);
+    view.update(cx, UsageView::refresh_if_shown);
+    show_usage(&shell, cx);
+    settle_library(cx);
+    assert_eq!(
+        reads(cx),
+        first + 1,
+        "a Library change while away reads again"
+    );
+
+    cx.update(|_, cx| cx.set_global(PinnedClock(start + OVERVIEW_FRESH_MS)));
+    away_and_back(cx);
+    assert_eq!(reads(cx), first + 2, "a minute later reads again");
+}
