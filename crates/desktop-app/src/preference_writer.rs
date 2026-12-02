@@ -755,7 +755,12 @@ pub enum SetupPreferenceChange {
     Resumed,
     Completed,
     AutomaticSourceChecks(bool),
-    Harnesses { confirmed: bool, enabled_mask: u16 },
+    /// Bring the plugins the harnesses installed into the Library on their own.
+    AdoptHarnessPlugins(bool),
+    Harnesses {
+        confirmed: bool,
+        enabled_mask: u16,
+    },
     LaunchAtLogin(bool),
 }
 
@@ -769,6 +774,7 @@ impl SetupPreferenceChange {
             Self::AutomaticSourceChecks(enabled) => {
                 preferences.set_automatic_source_checks(enabled);
             }
+            Self::AdoptHarnessPlugins(enabled) => preferences.set_adopt_harness_plugins(enabled),
             Self::Harnesses {
                 confirmed,
                 enabled_mask,
@@ -875,6 +881,7 @@ fn apply_setup_side_effects(change: SetupPreferenceChange, cx: &mut App) {
         SetupPreferenceChange::AutomaticSourceChecks(enabled) => {
             handle.set_automatic_source_checks(enabled, cx);
         }
+        SetupPreferenceChange::AdoptHarnessPlugins(true) => handle.adopt_harness_plugins(),
         SetupPreferenceChange::Harnesses {
             confirmed,
             enabled_mask,

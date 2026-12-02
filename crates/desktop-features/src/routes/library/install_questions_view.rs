@@ -1,5 +1,5 @@
 //! The one dialog adding opens when it has something to decide, for one source or a batch of
-//! plugins (a move into Kitling, Setup's chosen plugins).
+//! plugins (a team's plugins, Setup's chosen plugins).
 //!
 //! One source: under the title, a line says where it comes from and how much it adds. "Tool
 //! access" names the tools its members want to run without asking (the first few, Show all for
@@ -16,7 +16,7 @@
 //! Cancel installs nothing; Add installs with the answers. Return adds and Escape cancels, as in
 //! the app's other dialogs. The questions scroll; Cancel and Add stay below them.
 //!
-//! A batch the person just chose (Move into Kitling) opens this dialog before its plugins are
+//! A batch the person just chose (a team's plugins) opens this dialog before its plugins are
 //! read ([`ReviewSheet`]): it says "Reading 7 of 19 plugins…" with Add busy and Cancel live,
 //! then shows the questions in place.
 

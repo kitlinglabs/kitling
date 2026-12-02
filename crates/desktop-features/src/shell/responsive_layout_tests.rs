@@ -238,13 +238,19 @@ fn a_focused_sidebar_item_draws_its_ring_inside_itself(cx: &mut gpui::TestAppCon
     );
 }
 
-/// The Harnesses page's plugin-name field and Save fit a 720 px window.
+/// The Harnesses page's plugin-name field and Save, under Advanced, fit a 720 px window.
 #[gpui::test]
 fn the_plugin_name_save_button_fits_a_narrow_window(cx: &mut gpui::TestAppContext) {
     let (view, _, cx) = mount(cx, Route::Resources, 0, ShellFrame::cached);
     view.update_in(cx, |view, window, cx| {
         view.show_settings(&ShowSettings, window, cx);
         view.set_settings_page(SettingsPage::Harnesses, window, cx);
+        if let Some(settings) = view.settings_view.clone() {
+            settings.update(cx, |settings, cx| {
+                settings.open_advanced();
+                cx.notify();
+            });
+        }
     });
     settle(cx);
     resize(cx, COMPACT);

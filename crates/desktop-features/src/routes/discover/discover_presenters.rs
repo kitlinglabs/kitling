@@ -7,8 +7,8 @@ use domain::harness::HarnessId;
 use domain::trust::visible_text;
 use domain::upstream::{ProposedSource, UpstreamSourceKind};
 use engine::marketplace::NotImported;
+use engine::marketplace::TeamPlugin;
 use engine::marketplace::{CatalogFlag, CatalogPlugin, PluginSource, plugin_location};
-use engine::plugin_provision::InstalledPlugin;
 use engine::upstream::UpstreamSourceStatus;
 use runtime::discovery::{Bundle, DirectoryEntry, EntryKind, PopularSort};
 use runtime::harness_catalog::display_name;
@@ -259,19 +259,19 @@ impl PluginFit {
     }
 }
 
+/// A part Kitling does not bring, in running text: "hooks", "MCP servers".
+pub(crate) fn part_word(part: NotImported) -> String {
+    let label = part.label();
+    if label.starts_with("MCP") {
+        label.to_owned()
+    } else {
+        label.to_lowercase()
+    }
+}
+
 /// `parts` in running text, the last joined by `conjunction`: "hooks and MCP servers".
 pub(crate) fn parts_in_words(parts: &[NotImported], conjunction: &str) -> String {
-    let words: Vec<String> = parts
-        .iter()
-        .map(|part| {
-            let label = part.label();
-            if label.starts_with("MCP") {
-                label.to_owned()
-            } else {
-                label.to_lowercase()
-            }
-        })
-        .collect();
+    let words: Vec<String> = parts.iter().copied().map(part_word).collect();
     match words.split_last() {
         None => String::new(),
         Some((last, [])) => last.clone(),
@@ -311,53 +311,39 @@ pub(crate) fn plugin_fit(marketplace: &Marketplace, plugin: &CatalogPlugin) -> P
 /// A plugin's marketplace no longer lists it, or its address can't be read.
 pub(crate) const PLUGIN_UNAVAILABLE: &str = "Couldn't find this plugin";
 
-/// A plugin in some of this user's harnesses that Kitling could bring to the rest.
+/// A team plugin that Kitling could bring to the user's other harnesses.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct PluginOffer {
     pub(crate) plugin: String,
     pub(crate) repository: String,
-    pub(crate) has: Vec<HarnessId>,
     pub(crate) missing: Vec<HarnessId>,
-    /// The id each harness that installed it knows it by, for its uninstall once the plugin
-    /// moved into Kitling; none for a team plugin, which is the repository's.
-    pub(crate) ids: Vec<(HarnessId, String)>,
-    /// Claude Code's installed copy, which a move installs from when the plugin's marketplace
-    /// no longer lists it; none for a team plugin.
-    pub(crate) installed_copy: Option<std::path::PathBuf>,
 }
 
 impl PluginOffer {
-    /// Names `installed`'s offer, or none when every active harness has it or the Library
-    /// already follows it.
-    ///
-    /// `moving` offers it even when every active harness has it: moving it into Kitling is
-    /// worth it on its own.
+    /// Names `team`'s offer to the `active` harnesses other than Claude Code (whose committed
+    /// settings enable it), or none when there are none or the Library already follows it.
     fn new(
-        installed: &InstalledPlugin,
+        team: &TeamPlugin,
         active: &[HarnessId],
         sources: &[UpstreamSourceStatus],
-        moving: bool,
     ) -> Option<Self> {
         let followed = sources.iter().any(|status| {
             matches!(
                 &status.source.kind,
                 UpstreamSourceKind::Marketplace { catalog, plugin, .. }
-                    if plugin.as_str() == installed.plugin
-                        && catalog.url.identity().eq_ignore_ascii_case(&installed.repository)
+                    if plugin.as_str() == team.plugin
+                        && catalog.url.identity().eq_ignore_ascii_case(&team.repository)
             )
         });
         let missing: Vec<HarnessId> = active
             .iter()
             .copied()
-            .filter(|harness| !installed.harnesses.contains(harness))
+            .filter(|harness| *harness != HarnessId::ClaudeCode)
             .collect();
-        (!followed && (moving || !missing.is_empty())).then(|| Self {
-            plugin: installed.plugin.clone(),
-            repository: installed.repository.clone(),
-            has: installed.harnesses.clone(),
+        (!followed && !missing.is_empty()).then(|| Self {
+            plugin: team.plugin.clone(),
+            repository: team.repository.clone(),
             missing,
-            ids: installed.ids.clone(),
-            installed_copy: installed.claude_folder.clone(),
         })
     }
 
@@ -385,28 +371,14 @@ pub(crate) fn harness_names(harnesses: &[HarnessId]) -> String {
     }
 }
 
-/// The plugins this user could bring to more of their harnesses.
-pub(crate) fn plugin_offers(
-    installed: &[InstalledPlugin],
+/// The team plugins this user could bring to their other harnesses.
+pub(crate) fn team_offers(
+    team: &[TeamPlugin],
     active: &[HarnessId],
     sources: &[UpstreamSourceStatus],
 ) -> Vec<PluginOffer> {
-    installed
-        .iter()
-        .filter_map(|plugin| PluginOffer::new(plugin, active, sources, false))
-        .collect()
-}
-
-/// Every plugin a harness installed that the Library does not follow yet, to move into
-/// Kitling.
-pub(crate) fn move_offers(
-    installed: &[InstalledPlugin],
-    active: &[HarnessId],
-    sources: &[UpstreamSourceStatus],
-) -> Vec<PluginOffer> {
-    installed
-        .iter()
-        .filter_map(|plugin| PluginOffer::new(plugin, active, sources, true))
+    team.iter()
+        .filter_map(|plugin| PluginOffer::new(plugin, active, sources))
         .collect()
 }
 

@@ -3469,29 +3469,6 @@ fn revealing_discover_keeps_the_marketplace_it_opened(cx: &mut gpui::TestAppCont
     assert!(picks.read_with(cx, |picks, _| picks.marketplace().is_some()));
 }
 
-/// Harnesses chosen during Setup are not offered plugins: the Sources step already shows Move
-/// into Kitling as a row the user can choose, so no picker opens on its own.
-#[test]
-fn harnesses_added_during_setup_are_not_offered_plugins() {
-    use domain::harness::HarnessId;
-    let seen = [HarnessId::ClaudeCode];
-    let active = vec![HarnessId::ClaudeCode, HarnessId::Codex];
-    assert!(harnesses_to_offer_plugins(Route::Setup, &seen, active).is_empty());
-}
-
-/// A harness added once Setup is done (enabled in Settings, or newly detected) is offered the
-/// plugins the others have.
-#[test]
-fn a_harness_added_after_setup_is_offered_plugins() {
-    use domain::harness::HarnessId;
-    let seen = [HarnessId::ClaudeCode];
-    let active = vec![HarnessId::ClaudeCode, HarnessId::Codex];
-    assert_eq!(
-        harnesses_to_offer_plugins(Route::Resources, &seen, active),
-        vec![HarnessId::Codex]
-    );
-}
-
 /// A change in a Project's git is announced once, in plain words; what already waited when the
 /// Library's first status arrived is not announced at all.
 #[gpui::test]

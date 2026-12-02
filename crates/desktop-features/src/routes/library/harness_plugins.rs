@@ -1,11 +1,10 @@
-//! Plugins installed directly in a harness, which Kitling can move into the Library and give to
-//! every harness, and a Project's team plugins. They
-//! are not Library Resources: a harness scan never imports a harness's plugins. Settings ›
-//! Harnesses offers the move, and so does the moment a harness is added; the picker chooses
-//! which, and each then installs in one click in turn, its permissions asked once in the dialog
-//! adding opens, as any install's are.
+//! The plugins the harnesses load at user scope, as the Library sees them (Kitling brings them
+//! in on its own: `library_backend`'s `plugin_adoption`), and a Project's team plugins, which
+//! the picker offers to the user's other harnesses. A team plugin is chosen in the picker, then
+//! each installs in one click in turn, its permissions asked once in the sheet adding opens, as
+//! any install's are.
 
-use crate::routes::discover::discover_presenters::{PluginOffer, harness_names, move_offers};
+use crate::routes::discover::discover_presenters::{PluginOffer, harness_names};
 use crate::routes::library::library_session_controller::LibrarySessionController;
 use crate::routes::library::library_session_controller::one_click::{
     Replaced, UNDO_REPLACE, UndoReplace, replaced_words, say_undo_refused, undo_words,
@@ -13,15 +12,16 @@ use crate::routes::library::library_session_controller::one_click::{
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
 use desktop_ui::primitives::status::{muted_line, text_line};
 use domain::harness::HarnessId;
+use domain::identifiers::UpstreamSourceId;
 use domain::trust::visible_text;
-use engine::plugin_provision::InstalledPlugin;
-use engine::upstream::UpstreamSourceStatus;
+use engine::plugin_provision::HarnessPluginsReport;
 use gpui::{
     App, Context, Entity, FocusHandle, Focusable, Role, SharedString, Subscription, WeakEntity,
     Window, prelude::*, px,
 };
 use gpui_base::TestSupportExt as _;
 use gpui_component::{Disableable as _, checkbox::Checkbox, h_flex, v_flex};
+use runtime::sources::harness_plugins::HarnessPluginSource;
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
@@ -30,103 +30,48 @@ pub(crate) const ADD_PLUGINS_TITLE: &str = "Add plugins to your other harnesses"
 /// What the picker says each choice leads to, when they go to different harnesses.
 const EACH_REVIEWED: &str = "Anything to decide is asked once, before any of them install.";
 const CANCEL: &str = "Cancel";
-/// Settings' action, and the picker's title, for moving plugins into Kitling.
-pub(crate) const MOVE_INTO_KITLING: &str = "Move into Kitling";
-pub(crate) const MOVE_TITLE: &str = "Move plugins into Kitling";
-/// Settings' line under the plugins, what moving gives: "Kitling can give it to all your
-/// harnesses." for one plugin, "them" for several.
-pub(crate) const fn move_detail(count: usize) -> &'static str {
-    if count == 1 {
-        "Kitling can give it to all your harnesses."
-    } else {
-        "Kitling can give them to all your harnesses."
-    }
-}
-/// What moving does, in one sentence.
-const MOVE_INTRO: &str =
-    "Kitling installs each for all your harnesses, after one review of anything to decide.";
 
-/// The plugins a harness has and the harnesses this user has now, as last read, what a running
-/// queue is doing, and how the last queue Setup started ended, which Setup's Move into Kitling
-/// row says in place, with where its Undo replace stands.
+/// What Kitling did with the plugins the harnesses load at user scope (`None` until the first
+/// read lands), and what each plugin it brought in left out, as last read.
 #[derive(Default)]
 pub(crate) struct HarnessPlugins {
-    installed: Vec<InstalledPlugin>,
-    harnesses: Vec<HarnessId>,
-    progress: Option<String>,
-    summary: Option<QueueSummary>,
-    undo: UndoReplace,
+    report: Option<HarnessPluginsReport>,
+    sources: Vec<HarnessPluginSource>,
+    /// The read in flight; a newer read replaces it.
+    pub(crate) read_task: Option<gpui::Task<()>>,
 }
 
 impl HarnessPlugins {
     pub(crate) fn receive(
         &mut self,
-        installed: Vec<InstalledPlugin>,
-        harnesses: Vec<HarnessId>,
+        report: HarnessPluginsReport,
+        sources: Vec<HarnessPluginSource>,
         cx: &mut Context<Self>,
     ) {
-        self.installed = installed;
-        self.harnesses = harnesses;
-        cx.notify();
-    }
-
-    /// Each plugin a harness installed that the Library does not follow yet.
-    pub(crate) fn move_offers(&self, sources: &[UpstreamSourceStatus]) -> Vec<PluginOffer> {
-        move_offers(&self.installed, &self.harnesses, sources)
-    }
-
-    /// What a running queue is doing ([`queue_progress`]), while it reads or installs.
-    pub(crate) fn progress(&self) -> Option<&str> {
-        self.progress.as_deref()
-    }
-
-    pub(crate) fn set_progress(&mut self, progress: Option<String>, cx: &mut Context<Self>) {
-        if self.progress != progress {
-            self.progress = progress;
+        if self.report.as_ref() != Some(&report) || self.sources != sources {
+            self.report = Some(report);
+            self.sources = sources;
             cx.notify();
         }
     }
 
-    /// How the last queue said in place ended, until another starts.
-    pub(crate) const fn summary(&self) -> Option<&QueueSummary> {
-        self.summary.as_ref()
+    pub(crate) const fn report(&self) -> Option<&HarnessPluginsReport> {
+        self.report.as_ref()
     }
 
-    /// Says `summary` in place; its Undo replace starts offered.
-    pub(crate) fn set_summary(&mut self, summary: Option<QueueSummary>, cx: &mut Context<Self>) {
-        self.summary = summary;
-        self.undo = UndoReplace::Offered;
-        cx.notify();
+    /// What the plugin `source_id` brought in left out, when it left something out.
+    pub(crate) fn source(&self, source_id: &UpstreamSourceId) -> Option<&HarnessPluginSource> {
+        self.sources
+            .iter()
+            .find(|source| &source.source_id == source_id)
     }
-
-    /// Where Undo replace of the summary said in place stands.
-    pub(crate) const fn undo(&self) -> UndoReplace {
-        self.undo
-    }
-
-    pub(crate) fn set_undo(&mut self, undo: UndoReplace, cx: &mut Context<Self>) {
-        self.undo = undo;
-        cx.notify();
-    }
-}
-
-/// What a running queue says it is doing: "Reading 19 plugins…" while it reads them, then
-/// "Moving 12 plugins…" (or "Adding", outside a move) while it `installs`.
-pub(crate) fn queue_progress(installs: bool, moving: bool, count: usize) -> String {
-    let verb = match (installs, moving) {
-        (false, _) => "Reading",
-        (true, true) => "Moving",
-        (true, false) => "Adding",
-    };
-    let noun = if count == 1 { "plugin" } else { "plugins" };
-    format!("{verb} {count} {noun}…")
 }
 
 /// What the review sheet says while the chosen plugins are read: "Reading 7 of 19 plugins…",
 /// or "Reading 1 plugin…" for one.
 pub(crate) fn reading_progress(current: usize, total: usize) -> String {
     if total == 1 {
-        queue_progress(false, false, 1)
+        "Reading 1 plugin…".to_owned()
     } else {
         format!("Reading {current} of {total} plugins…")
     }
@@ -146,32 +91,6 @@ fn receiving(offers: &[PluginOffer]) -> Vec<HarnessId> {
     harnesses
 }
 
-/// The line Settings shows above Move into Kitling: "3 plugins are installed by Claude Code",
-/// or "release-tools is installed by Claude Code".
-pub(crate) fn move_line(offers: &[PluginOffer]) -> Option<String> {
-    let first = offers.first()?;
-    let mut has = Vec::new();
-    for harness in offers.iter().flat_map(|offer| offer.has.iter().copied()) {
-        if !has.contains(&harness) {
-            has.push(harness);
-        }
-    }
-    let subject = match offers.len() {
-        1 => format!("{} is", visible_text(&first.plugin)),
-        many => format!("{many} plugins are"),
-    };
-    Some(format!("{subject} installed by {}", harness_names(&has)))
-}
-
-/// Where a queue of plugins says how it went once it ends.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum SummaryPlace {
-    /// On the row that started it (Setup's Move into Kitling row).
-    InPlace,
-    /// In one summary sheet (Settings, the Library).
-    Sheet,
-}
-
 /// A plugin the queue could not bring over, and why, in plain words.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct QueueFailure {
@@ -182,7 +101,7 @@ pub(crate) struct QueueFailure {
 /// A plugin the queue brought over: `whole` when it left nothing behind and every member
 /// works, otherwise only in part.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct QueueMoved {
+pub(crate) struct QueueAdded {
     /// Its name. Untrusted text.
     pub(crate) plugin: String,
     pub(crate) whole: bool,
@@ -191,12 +110,10 @@ pub(crate) struct QueueMoved {
 /// How a queue of plugins ended, said once rather than once per plugin.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct QueueSummary {
-    /// Moving into Kitling, rather than adding to other harnesses.
-    pub(crate) moving: bool,
     /// How many plugins were chosen (a Try again keeps the first queue's count).
     pub(crate) total: usize,
     /// The ones that installed, whole or in part, in the order chosen.
-    pub(crate) moved: Vec<QueueMoved>,
+    pub(crate) added: Vec<QueueAdded>,
     /// How many the person kept their own of, so nothing was added.
     pub(crate) kept: usize,
     /// The ones that could not, in the order chosen.
@@ -207,36 +124,27 @@ pub(crate) struct QueueSummary {
 }
 
 impl QueueSummary {
-    const fn words(&self) -> (&'static str, &'static str) {
-        if self.moving {
-            ("Moved", "couldn't move")
-        } else {
-            ("Added", "couldn't be added")
-        }
-    }
-
     /// How many installed, whole or in part.
     pub(crate) const fn added(&self) -> usize {
-        self.moved.len()
+        self.added.len()
     }
 
     /// How many installed only in part.
-    pub(crate) fn partial(&self) -> usize {
-        self.moved.iter().filter(|moved| !moved.whole).count()
+    fn partial(&self) -> usize {
+        self.added.iter().filter(|added| !added.whole).count()
     }
 
-    /// "Moved 13 of 19 (2 in part) · 2 kept yours · 4 couldn't move", "Moved 3 plugins", or
-    /// "Moved 2 of 3" when the rest were closed.
+    /// "Added 13 of 19 (2 in part) · 2 kept yours · 4 couldn't be added", "Added 3 plugins",
+    /// or "Added 2 of 3" when the rest were closed.
     fn counts(&self) -> String {
-        let (verb, couldnt) = self.words();
         let added = self.added();
         let mut counts = if self.failed.is_empty() && self.kept == 0 && added == self.total {
             match added {
-                1 => format!("{verb} 1 plugin"),
-                many => format!("{verb} {many} plugins"),
+                1 => "Added 1 plugin".to_owned(),
+                many => format!("Added {many} plugins"),
             }
         } else {
-            format!("{verb} {added} of {}", self.total)
+            format!("Added {added} of {}", self.total)
         };
         let partial = self.partial();
         if partial > 0 {
@@ -246,12 +154,12 @@ impl QueueSummary {
             let _ = write!(counts, " · {} kept yours", self.kept);
         }
         if !self.failed.is_empty() {
-            let _ = write!(counts, " · {} {couldnt}", self.failed.len());
+            let _ = write!(counts, " · {} couldn't be added", self.failed.len());
         }
         counts
     }
 
-    /// [`Self::counts`], then which of the person's own Replace replaced: "Moved 3 plugins ·
+    /// [`Self::counts`], then which of the person's own Replace replaced: "Added 3 plugins ·
     /// study replaced".
     pub(crate) fn line(&self) -> String {
         let counts = self.counts();
@@ -261,34 +169,20 @@ impl QueueSummary {
         }
     }
 
-    /// The line said in place, once Undo replace stands at `undo`: "Putting your study back…",
-    /// "Moved 3 plugins · your study is back", or that it couldn't.
-    pub(crate) fn line_after(&self, undo: UndoReplace) -> String {
-        if self.replaced.is_empty() {
-            return self.line();
-        }
-        match (undo, undo_words(&self.replaced, undo)) {
-            (UndoReplace::Done, Some(words)) => format!("{} · {words}", self.counts()),
-            (_, Some(words)) => words,
-            (_, None) => self.line(),
-        }
-    }
-
     /// Whether Undo replace is offered at `undo`: Replace replaced some of the person's own,
     /// and they are not back yet.
     pub(crate) const fn undoable(&self, undo: UndoReplace) -> bool {
         !self.replaced.is_empty() && undo.pending()
     }
 
-    /// Each plugin that came over: "deslop: Moved", or "release-tools: Moved in part" when
+    /// Each plugin that came over: "deslop: Added", or "release-tools: Added in part" when
     /// some of it could not come over.
-    pub(crate) fn moved_lines(&self) -> Vec<String> {
-        let verb = self.words().0;
-        self.moved
+    pub(crate) fn added_lines(&self) -> Vec<String> {
+        self.added
             .iter()
-            .map(|moved| {
-                let part = if moved.whole { "" } else { " in part" };
-                format!("{}: {verb}{part}", visible_text(&moved.plugin))
+            .map(|added| {
+                let part = if added.whole { "" } else { " in part" };
+                format!("{}: Added{part}", visible_text(&added.plugin))
             })
             .collect()
     }
@@ -309,22 +203,9 @@ impl QueueSummary {
             .collect()
     }
 
-    /// Try again's accessible name: "Try the 7 that couldn't move again".
+    /// Try again's accessible name: "Try the 7 that couldn't be added again".
     pub(crate) fn retry_label(&self) -> String {
-        format!(
-            "Try the {} that {} again",
-            self.failed.len(),
-            self.words().1
-        )
-    }
-}
-
-/// "Move 3 plugins", or "Move 1 plugin".
-fn move_label(count: usize) -> String {
-    if count == 1 {
-        "Move 1 plugin".to_owned()
-    } else {
-        format!("Move {count} plugins")
+        format!("Try the {} that couldn't be added again", self.failed.len())
     }
 }
 
@@ -341,43 +222,23 @@ fn add_label(count: usize) -> String {
 pub(crate) struct PluginPicker {
     offers: Vec<PluginOffer>,
     chosen: BTreeSet<String>,
-    /// The harnesses just added, when the picker opened because of them.
-    added: Vec<HarnessId>,
-    /// Moving the plugins into Kitling (Settings), rather than adding them to other harnesses.
-    moving: bool,
-    /// Where the queue the picker starts says how it went.
-    place: SummaryPlace,
+    /// The harnesses the title names as where they go (a team's plugins go to every other
+    /// agent); none for the plain title.
+    to: Vec<HarnessId>,
 }
 
 impl PluginPicker {
-    pub(crate) fn new(offers: Vec<PluginOffer>, added: Vec<HarnessId>) -> Self {
+    pub(crate) fn new(offers: Vec<PluginOffer>, to: Vec<HarnessId>) -> Self {
         let chosen = offers.iter().map(PluginOffer::key).collect();
-        Self {
-            offers,
-            chosen,
-            added,
-            moving: false,
-            place: SummaryPlace::Sheet,
-        }
+        Self { offers, chosen, to }
     }
 
-    /// A picker that moves the plugins into Kitling, its queue's summary said at `place`.
-    pub(crate) fn moving(offers: Vec<PluginOffer>, place: SummaryPlace) -> Self {
-        Self {
-            moving: true,
-            place,
-            ..Self::new(offers, Vec::new())
-        }
-    }
-
-    /// "Bring your plugins to Cursor?" after Cursor was added; otherwise [`ADD_PLUGINS_TITLE`].
+    /// "Bring your plugins to Cursor?"; [`ADD_PLUGINS_TITLE`] when it names no harness.
     pub(crate) fn title(&self) -> String {
-        if self.moving {
-            MOVE_TITLE.to_owned()
-        } else if self.added.is_empty() {
+        if self.to.is_empty() {
             ADD_PLUGINS_TITLE.to_owned()
         } else {
-            format!("Bring your plugins to {}?", harness_names(&self.added))
+            format!("Bring your plugins to {}?", harness_names(&self.to))
         }
     }
 
@@ -400,9 +261,6 @@ impl PluginPicker {
     /// One sentence: where they go, when every plugin goes to the same harnesses, and that each
     /// is reviewed.
     fn intro(&self) -> String {
-        if self.moving {
-            return MOVE_INTRO.to_owned();
-        }
         let receiving = receiving(&self.offers);
         if self.offers.iter().all(|offer| offer.missing == receiving) {
             format!(
@@ -439,16 +297,13 @@ impl PluginPickerView {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let (chosen, moving, place) = {
-            let picker = picker.read(cx);
-            (picker.chosen(), picker.moving, picker.place)
-        };
+        let chosen = picker.read(cx).chosen();
         if chosen.is_empty() {
             return;
         }
         let _ = controller.update(cx, |controller, cx| {
             controller.close_sheet(super::sheet_dialogs::Sheet::PluginPicker, window, cx);
-            controller.start_plugin_queue(chosen, moving, place, window, cx);
+            controller.start_plugin_queue(chosen, window, cx);
         });
     }
 }
@@ -462,8 +317,7 @@ impl Focusable for PluginPickerView {
 impl Render for PluginPickerView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let picker = self.picker.read(cx);
-        let mixed = !picker.moving
-            && receiving(&picker.offers).len() > 1
+        let mixed = receiving(&picker.offers).len() > 1
             && picker
                 .offers
                 .iter()
@@ -539,11 +393,7 @@ impl Render for PluginPickerFooter {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let picker = self.picker.read(cx);
         let count = picker.chosen.len();
-        let label = if picker.moving {
-            move_label(count)
-        } else {
-            add_label(count)
-        };
+        let label = add_label(count);
         let add_picker = self.picker.clone();
         let controller = self.controller.clone();
         let cancel = self.controller.clone();
@@ -610,7 +460,7 @@ impl Render for QueueSummaryView {
                 .enumerate()
                 .map(move |(index, line)| text_line((id, index), line).text_sm())
         };
-        let moved = self.summary.moved_lines();
+        let added = self.summary.added_lines();
         v_flex()
             .id("queue-summary")
             .track_focus(&self.focus)
@@ -625,15 +475,15 @@ impl Render for QueueSummaryView {
                     .gap_2()
                     .children(lines("queue-summary-failure", self.summary.failure_lines())),
             )
-            .when(!moved.is_empty(), |this| {
+            .when(!added.is_empty(), |this| {
                 this.child(
                     v_flex()
-                        .id("queue-summary-moved")
+                        .id("queue-summary-added")
                         .test_support()
                         .role(Role::Group)
                         .aria_label("Came over")
                         .gap_2()
-                        .children(lines("queue-summary-moved-plugin", moved)),
+                        .children(lines("queue-summary-added-plugin", added)),
                 )
             })
     }
@@ -753,13 +603,7 @@ impl Render for QueueSummaryFooter {
                                     window,
                                     cx,
                                 );
-                                controller.retry_plugin_queue(
-                                    &summary,
-                                    undo,
-                                    SummaryPlace::Sheet,
-                                    window,
-                                    cx,
-                                );
+                                controller.retry_plugin_queue(&summary, undo, window, cx);
                             });
                         }),
                 )
@@ -775,46 +619,11 @@ mod tests {
         PluginOffer {
             plugin: plugin.to_owned(),
             repository: "github.com/acme/tools".to_owned(),
-            has: vec![HarnessId::ClaudeCode],
             missing: missing.to_vec(),
-            ids: vec![(HarnessId::ClaudeCode, format!("{plugin}@acme"))],
-            installed_copy: None,
         }
     }
 
-    /// Settings says how many plugins a harness installed, and names a lone one.
-    #[test]
-    fn the_settings_line_counts_the_plugins_to_move() {
-        assert_eq!(
-            move_line(&[offer("a", &[]), offer("b", &[HarnessId::Codex])]).as_deref(),
-            Some("2 plugins are installed by Claude Code")
-        );
-        assert_eq!(
-            move_line(&[offer("deslop", &[])]).as_deref(),
-            Some("deslop is installed by Claude Code")
-        );
-        assert_eq!(move_line(&[]), None);
-        assert_eq!(move_detail(1), "Kitling can give it to all your harnesses.");
-        assert_eq!(
-            move_detail(2),
-            "Kitling can give them to all your harnesses."
-        );
-    }
-
-    /// Moving says what it does and counts the moves.
-    #[gpui::test]
-    fn the_move_picker_says_what_moving_does(cx: &mut gpui::TestAppContext) {
-        let picker = cx.new(|_| PluginPicker::moving(vec![offer("a", &[])], SummaryPlace::InPlace));
-        picker.update(cx, |picker, _| {
-            assert_eq!(picker.title(), "Move plugins into Kitling");
-            assert_eq!(picker.intro(), MOVE_INTRO);
-            assert_eq!(picker.chosen().len(), 1);
-        });
-        assert_eq!(move_label(1), "Move 1 plugin");
-        assert_eq!(move_label(3), "Move 3 plugins");
-    }
-
-    /// Everything starts chosen; the title names what was just added.
+    /// Everything starts chosen; the title names where they go.
     #[gpui::test]
     fn the_picker_starts_with_everything_chosen(cx: &mut gpui::TestAppContext) {
         let picker = cx.new(|_| {
@@ -848,29 +657,28 @@ mod tests {
     }
 
     /// `count` plugins that came over whole.
-    fn moved(count: usize) -> Vec<QueueMoved> {
+    fn added(count: usize) -> Vec<QueueAdded> {
         (0..count)
-            .map(|index| QueueMoved {
+            .map(|index| QueueAdded {
                 plugin: format!("m{index}"),
                 whole: true,
             })
             .collect()
     }
 
-    /// A queue's one summary counts what moved of what was chosen and how many couldn't, and
-    /// says each failure with its reason; Try again brings over only the failed ones.
+    /// A queue's one summary counts what came over of what was chosen and how many couldn't,
+    /// and says each failure with its reason; Try again brings over only the failed ones.
     #[test]
-    fn the_queue_summary_counts_moves_and_names_each_failure() {
+    fn the_queue_summary_counts_and_names_each_failure() {
         let summary = QueueSummary {
-            moving: true,
             total: 19,
-            moved: moved(12),
+            added: added(12),
             failed: (0..7)
                 .map(|index| failure(&format!("p{index}"), "Couldn't install. Nothing changed."))
                 .collect(),
             ..QueueSummary::default()
         };
-        assert_eq!(summary.line(), "Moved 12 of 19 · 7 couldn't move");
+        assert_eq!(summary.line(), "Added 12 of 19 · 7 couldn't be added");
         assert_eq!(
             summary.failure_lines()[0],
             "p0: Couldn't install. Nothing changed."
@@ -883,52 +691,41 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["p0", "p1", "p2", "p3", "p4", "p5", "p6"]
         );
-        assert_eq!(summary.retry_label(), "Try the 7 that couldn't move again");
+        assert_eq!(
+            summary.retry_label(),
+            "Try the 7 that couldn't be added again"
+        );
         let all = QueueSummary {
-            moving: true,
             total: 3,
-            moved: moved(3),
+            added: added(3),
             ..QueueSummary::default()
         };
-        assert_eq!(all.line(), "Moved 3 plugins");
+        assert_eq!(all.line(), "Added 3 plugins");
         let one = QueueSummary {
             total: 1,
-            moved: moved(1),
+            added: added(1),
             ..all.clone()
         };
-        assert_eq!(one.line(), "Moved 1 plugin");
+        assert_eq!(one.line(), "Added 1 plugin");
         let closed = QueueSummary {
             total: 3,
-            moved: moved(2),
+            added: added(2),
             ..all
         };
-        assert_eq!(closed.line(), "Moved 2 of 3");
-        let adding = QueueSummary {
-            moving: false,
-            total: 2,
-            moved: moved(1),
-            failed: vec![failure("b", "Couldn't find this plugin")],
-            ..QueueSummary::default()
-        };
-        assert_eq!(adding.line(), "Added 1 of 2 · 1 couldn't be added");
-        assert_eq!(
-            adding.retry_label(),
-            "Try the 1 that couldn't be added again"
-        );
+        assert_eq!(closed.line(), "Added 2 of 3");
     }
 
     /// The summary counts the plugins the person kept their own of and those that came over
     /// only in part, and its details list every plugin that came over.
     #[test]
-    fn counts_say_kept_and_partial_moves() {
-        let mut came_over = moved(13);
-        for moved in came_over.iter_mut().take(3) {
-            moved.whole = false;
+    fn counts_say_kept_and_partial_installs() {
+        let mut came_over = added(13);
+        for added in came_over.iter_mut().take(3) {
+            added.whole = false;
         }
         let summary = QueueSummary {
-            moving: true,
             total: 19,
-            moved: came_over,
+            added: came_over,
             kept: 2,
             failed: (0..4)
                 .map(|index| failure(&format!("p{index}"), "Couldn't find this plugin"))
@@ -937,18 +734,10 @@ mod tests {
         };
         assert_eq!(
             summary.line(),
-            "Moved 13 of 19 (3 in part) · 2 kept yours · 4 couldn't move"
+            "Added 13 of 19 (3 in part) · 2 kept yours · 4 couldn't be added"
         );
-        assert_eq!(summary.moved_lines()[0], "m0: Moved in part");
-        assert_eq!(summary.moved_lines()[12], "m12: Moved");
-        let kept = QueueSummary {
-            moving: true,
-            total: 3,
-            moved: moved(2),
-            kept: 1,
-            ..QueueSummary::default()
-        };
-        assert_eq!(kept.line(), "Moved 2 of 3 · 1 kept yours");
+        assert_eq!(summary.added_lines()[0], "m0: Added in part");
+        assert_eq!(summary.added_lines()[12], "m12: Added");
     }
 
     fn replaced(name: &str) -> Replaced {
@@ -960,34 +749,23 @@ mod tests {
         }
     }
 
-    /// A summary names the person's own Replace replaced, and in place says where Undo replace
-    /// stands; it is offered until they are back.
+    /// A summary names the person's own Replace replaced; Undo replace is offered until they
+    /// are back.
     #[test]
-    fn the_queue_summary_says_what_replace_replaced_and_where_undo_stands() {
+    fn the_queue_summary_says_what_replace_replaced() {
         let summary = QueueSummary {
-            moving: true,
             total: 3,
-            moved: moved(3),
+            added: added(3),
             replaced: vec![replaced("study")],
             ..QueueSummary::default()
         };
-        assert_eq!(summary.line(), "Moved 3 plugins · study replaced");
-        let cases = [
-            (
-                UndoReplace::Offered,
-                "Moved 3 plugins · study replaced",
-                true,
-            ),
-            (UndoReplace::Undoing, "Putting your study back…", false),
-            (
-                UndoReplace::Done,
-                "Moved 3 plugins · your study is back",
-                false,
-            ),
-            (UndoReplace::Failed, "Couldn't undo the replace.", true),
-        ];
-        for (undo, line, undoable) in cases {
-            assert_eq!(summary.line_after(undo), line, "{undo:?}");
+        assert_eq!(summary.line(), "Added 3 plugins · study replaced");
+        for (undo, undoable) in [
+            (UndoReplace::Offered, true),
+            (UndoReplace::Undoing, false),
+            (UndoReplace::Done, false),
+            (UndoReplace::Failed, true),
+        ] {
             assert_eq!(summary.undoable(undo), undoable, "{undo:?}");
         }
         let nothing_replaced = QueueSummary {
@@ -995,9 +773,5 @@ mod tests {
             ..summary
         };
         assert!(!nothing_replaced.undoable(UndoReplace::Offered));
-        assert_eq!(
-            nothing_replaced.line_after(UndoReplace::Done),
-            "Moved 3 plugins"
-        );
     }
 }

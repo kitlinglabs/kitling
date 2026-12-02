@@ -48,6 +48,7 @@ use std::path::PathBuf;
 
 use super::{SqliteLibraryBackend, SqliteLibraryBackendError};
 use domain::harness::HarnessId;
+use domain::identifiers::UpstreamSourceId;
 use domain::resource::Scope;
 use domain::upstream::{ProposedSource, UpstreamName, UpstreamSnapshot, UpstreamSourceKind};
 use engine::applications::OperationResult;
@@ -500,6 +501,44 @@ impl SqliteLibraryBackend {
             harnesses: harnesses.into_iter().collect(),
             awaiting_check,
         })
+    }
+
+    /// The harness's installed copy of each plugin Kitling brought in, by its source, while the
+    /// harness still loads it at user scope at the commit the source is pinned to. Reads no
+    /// harness file.
+    pub(super) fn harness_plugin_copies(
+        &self,
+    ) -> Result<Vec<(UpstreamSourceId, AdoptionCandidate)>, SqliteLibraryBackendError> {
+        let plugins = user_plugins(&self.plugins.peek());
+        if plugins.is_empty() {
+            return Ok(Vec::new());
+        }
+        let rows = self.with_projection_index_store(LibraryStore::harness_plugin_adoptions)?;
+        let mut copies: Vec<(UpstreamSourceId, AdoptionCandidate)> = Vec::new();
+        for row in rows {
+            let Some(source_id) = &row.source_id else {
+                continue;
+            };
+            if copies.iter().any(|(id, _)| id.as_str() == source_id) {
+                continue;
+            }
+            let Some(candidate) = plugins
+                .iter()
+                .find(|plugin| plugin.harness == row.harness && plugin.id() == row.plugin_id)
+                .and_then(UserPlugin::local)
+            else {
+                continue;
+            };
+            let Some(stored) =
+                self.with_projection_index_store(|store| store.upstream_source(source_id))?
+            else {
+                continue;
+            };
+            if stored.pin.commit == candidate.commit {
+                copies.push((stored.id, candidate));
+            }
+        }
+        Ok(copies)
     }
 }
 

@@ -718,126 +718,15 @@ pub fn read_harness_plugins(shell: &Entity<KitlingDesktop>, window: &mut Window,
     let library = shell.read(cx).library.clone();
     if library.read(cx).request_handle().is_some() {
         library.update(cx, |library, cx| {
-            library.read_harness_plugins(None, window, cx);
+            library.read_harness_plugins(cx);
         });
         return;
     }
     window
-        .subscribe(&library, cx, |library, event, window, cx| {
+        .subscribe(&library, cx, |library, event, _, cx| {
             if let LibrarySessionEvent::Attached(_) = event {
                 library.update(cx, |library, cx| {
-                    library.read_harness_plugins(None, window, cx);
-                });
-            }
-        })
-        .detach();
-}
-
-/// Ends a move into Kitling that replaced the person's own skill, once `shell`'s Library attaches.
-///
-/// The skill `resource_id` (`name`) went from version `before` to `installed`; the end is said
-/// on Setup's Move into Kitling row, or in the summary sheet when `sheet`. The sandbox has no
-/// git, so the queue's end is set directly; Undo replace really puts `before` back.
-pub fn show_finished_move(
-    shell: &Entity<KitlingDesktop>,
-    resource_id: ResourceId,
-    name: String,
-    (before, installed): (
-        domain::identifiers::RevisionId,
-        domain::identifiers::RevisionId,
-    ),
-    sheet: bool,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    use crate::routes::library::harness_plugins::SummaryPlace;
-    use crate::routes::library::library_session_controller::LibrarySessionEvent;
-    use crate::routes::library::library_session_controller::one_click::Replaced;
-    let replaced = Replaced {
-        resource_id,
-        name,
-        before: Some(before),
-        installed: Some(installed),
-    };
-    let place = if sheet {
-        SummaryPlace::Sheet
-    } else {
-        SummaryPlace::InPlace
-    };
-    let library = shell.read(cx).library.clone();
-    // Said in place, the end is the row's own state: no attached Library is needed until Undo
-    // replace is clicked.
-    if place == SummaryPlace::InPlace || library.read(cx).request_handle().is_some() {
-        library.update(cx, |library, cx| {
-            library.show_finished_move(replaced, place, window, cx);
-        });
-        return;
-    }
-    let mut pending = Some(replaced);
-    window
-        .subscribe(&library, cx, move |library, event, window, cx| {
-            if let LibrarySessionEvent::Attached(_) = event
-                && let Some(replaced) = pending.take()
-            {
-                library.update(cx, |library, cx| {
-                    library.show_finished_move(replaced, place, window, cx);
-                });
-            }
-        })
-        .detach();
-}
-
-/// Opens the one review of a move of eight plugins into Kitling (`show_batched_review` on the
-/// Library session) once the Library is attached.
-///
-/// Waiting for the attach keeps it from closing the sheet. The sandbox has no git, so the
-/// plugins are read as samples.
-pub fn show_batched_review(shell: &Entity<KitlingDesktop>, window: &mut Window, cx: &mut App) {
-    use crate::routes::library::library_session_controller::LibrarySessionEvent;
-    let library = shell.read(cx).library.clone();
-    if library.read(cx).request_handle().is_some() {
-        library.update(cx, |library, cx| library.show_batched_review(window, cx));
-        return;
-    }
-    let mut pending = true;
-    window
-        .subscribe(&library, cx, move |library, event, window, cx| {
-            if let LibrarySessionEvent::Attached(_) = event
-                && std::mem::take(&mut pending)
-            {
-                library.update(cx, |library, cx| library.show_batched_review(window, cx));
-            }
-        })
-        .detach();
-}
-
-/// Holds a move of 19 plugins into Kitling at the read of its seventh (`show_reading_move` on
-/// the Library session) once the Library is attached, with its review sheet open when `sheet`.
-///
-/// Waiting for the attach keeps it from closing the sheet. The sandbox has no git, so the read
-/// is held rather than run.
-pub fn show_reading_move(
-    shell: &Entity<KitlingDesktop>,
-    sheet: bool,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    use crate::routes::library::library_session_controller::LibrarySessionEvent;
-    let library = shell.read(cx).library.clone();
-    if library.read(cx).request_handle().is_some() {
-        library.update(cx, |library, cx| {
-            library.show_reading_move(sheet, window, cx);
-        });
-        return;
-    }
-    let mut pending = true;
-    window
-        .subscribe(&library, cx, move |library, event, window, cx| {
-            if let LibrarySessionEvent::Attached(_) = event
-                && std::mem::take(&mut pending)
-            {
-                library.update(cx, |library, cx| {
-                    library.show_reading_move(sheet, window, cx);
+                    library.read_harness_plugins(cx);
                 });
             }
         })

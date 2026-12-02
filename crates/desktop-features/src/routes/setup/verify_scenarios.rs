@@ -3,8 +3,6 @@
 //! with Continue. The sandbox has no AI harness installed.
 
 use crate::features::library_file::EXPORT_HINT;
-use crate::routes::library::harness_plugins::MOVE_INTO_KITLING;
-use crate::routes::library::library_session_controller::one_click::UNDO_REPLACE;
 use crate::routes::setup::setup_sources::{FIELD_LABEL, remove_label};
 use crate::routes::setup::setup_view::{
     CHOICES_SAVED, CONTINUE_WITHOUT_ONE, NO_HARNESS_YET, NONE_FOUND_HEADING,
@@ -147,59 +145,18 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         })
         .act(Act::Click(button("Add")))
         .expect(Expectation::Present(button(&remove_label("acme/missing")))),
-        // Moving Claude Code's plugins into Kitling, when one couldn't move (the sandbox has no
-        // git), says so on the Move into Kitling row, with each failure behind Show details and
-        // Try again for it.
+        // Claude Code's plugins come into the Library on their own, so the sources step has
+        // nothing to move: only the address field and its suggestions.
         Scenario::new(
             ScenarioRoute::Setup,
-            "move-summary",
+            "sources-harness-plugins",
             Seed::ClaudeCodePlugins,
         )?
         .act(continue_setup())
-        .act(Act::Click(button(MOVE_INTO_KITLING)))
-        .act(Act::Click(Query {
-            id: Some("plugin-picker-add".to_owned()),
-            ..Query::role(RoleName::Button)
-        }))
-        .act(Act::Click(button("Show details")))
-        .expect(Expectation::Present(
-            Query::role(RoleName::Native(gpui::Role::Group)).named("Couldn't move"),
+        .expect(Expectation::Focused(
+            Query::role(RoleName::Textbox).named(FIELD_LABEL),
         ))
-        .expect(Expectation::Present(button(
-            "Try the 1 that couldn't move again",
-        ))),
-        // A move that replaced one of the person's own skills offers Undo replace as the Move
-        // into Kitling row's action; undoing puts the skill back, and the row says so in place
-        // of the button.
-        Scenario::new(
-            ScenarioRoute::Setup,
-            "move-undo-replace",
-            Seed::MoveReplacedSkill,
-        )?
-        .act(continue_setup())
-        .act(Act::Click(button(UNDO_REPLACE)))
-        .expect(Expectation::Present(Query::name(
-            "Moved 1 plugin · your Code Review is back",
-        )))
-        .expect(Expectation::Absent(button(UNDO_REPLACE))),
-        // A move of eight plugins asks everything once: one sheet with a section per plugin
-        // that asks (headed by its name), the skill two plugins bring asked once, and one line
-        // for the four that ask nothing, at the end. The sections scroll; Cancel and Add stay
-        // below them.
-        Scenario::new(
-            ScenarioRoute::Setup,
-            "move-batched-review",
-            Seed::MoveBatchedReview,
-        )?
-        .expect(Expectation::Present(Query::name("Add 8 plugins")))
-        .expect(Expectation::Present(Query::name(
-            "More than one plugin brings this name",
-        )))
-        .expect(Expectation::Present(
-            Query::role(RoleName::Native(gpui::Role::Heading)).named("review-kit"),
-        ))
-        .expect(Expectation::Present(button("Cancel")))
-        .expect(Expectation::Present(button("Add"))),
+        .expect(Expectation::Absent(button("Move into Kitling"))),
         // When the CLI binary is not bundled (as in the sandbox build), Setup skips the Agents
         // step instead of showing a dead-end screen and lands directly on Ready.
         Scenario::new(

@@ -1536,6 +1536,21 @@ fn details_and_views() -> Result<Vec<Scenario>, InvalidScenarioId> {
         .expect(Expectation::Absent(button(
             crate::routes::resources::resource_presenters::USE_KITLINGS_VERSION,
         ))),
+        // A plugin brought in from Claude Code, then turned off there: its skill stays in the
+        // Library and on every other harness, and its details say it is not sent to Claude Code,
+        // with Send to send Kitling's copy there after all.
+        Scenario::new(
+            ScenarioRoute::Resources,
+            "plugin-not-sent",
+            Seed::ClaudeCodePluginTurnedOff,
+        )?
+        .act(Act::WaitMs(3_000))
+        .act(Act::Click(row(
+            "changelog, Skill in the Library, From plugin release-tools",
+        )))
+        .act(Act::WaitMs(500))
+        // Send shows only beside a Target the Resource is not sent to.
+        .expect(Expectation::Present(button("Send"))),
         // Copies an older Kitling made by mistake are offered once, after the Library opens:
         // each listed, with Keep and Remove 2 extra copies.
         Scenario::new(

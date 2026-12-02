@@ -1,5 +1,5 @@
-//! Bringing a harness's plugins to the user's other harnesses: reading which plugins a harness
-//! has, the picker, and the queue that brings each chosen plugin over.
+//! Reading what Kitling did with the harnesses' plugins, a Project's team plugins in the
+//! picker, and the queue that brings each chosen plugin over.
 //!
 //! The queue works in three steps: it reads every chosen plugin (its marketplace, then its
 //! files), asks once about all of them in one sheet, then installs each with its answers. A
@@ -11,22 +11,19 @@ use super::LibrarySessionController;
 use super::one_click::{InstallEnd, ReadInstall, Replaced, UndoReplace, UnreadPlugin};
 use super::open_sheet_dialog;
 use super::setup_sources::SetupInstallDone;
-use crate::routes::discover::discover_presenters::{PLUGIN_UNAVAILABLE, PluginOffer};
+use crate::routes::discover::discover_presenters::{PLUGIN_UNAVAILABLE, PluginOffer, team_offers};
 use crate::routes::library::git_sheet_preview::PluginRef;
 use crate::routes::library::harness_plugins::{
-    ADD_PLUGINS_TITLE, HarnessPlugins, MOVE_TITLE, PluginPicker, PluginPickerFooter,
-    PluginPickerView, QueueFailure, QueueMoved, QueueSummary, QueueSummaryFooter, QueueSummaryView,
-    SummaryPlace, queue_progress, reading_progress,
+    ADD_PLUGINS_TITLE, HarnessPlugins, PluginPicker, PluginPickerFooter, PluginPickerView,
+    QueueAdded, QueueFailure, QueueSummary, QueueSummaryFooter, QueueSummaryView, reading_progress,
 };
 use crate::routes::library::install_questions_presenters::plugins_title;
 use crate::routes::library::install_questions_view::{
     CancelAction, ReviewSheet, ReviewSheetFooter,
 };
-use desktop_app::agent_setup::AgentSetup;
 use desktop_app::supervisor::ApplicationSupervisor;
 use desktop_app::supervisor::sources::GitService;
 use domain::harness::HarnessId;
-use domain::trust::visible_text;
 use engine::one_click::InstallChoices;
 use gpui::{AppContext as _, Context, Entity, Focusable as _, Window};
 use gpui_component::{WindowExt as _, notification::Notification};
@@ -35,15 +32,10 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// What to do once the plugins are read.
-pub(super) type AfterRead = Box<
-    dyn FnOnce(&mut LibrarySessionController, &mut Window, &mut Context<LibrarySessionController>),
->;
-
 /// One plugin a queue brings over.
 #[derive(Clone)]
 pub(crate) enum QueuePlugin {
-    /// One a harness or a team has: its marketplace is read first.
+    /// A team's plugin: its marketplace is read first.
     Offered(PluginOffer),
     /// One of a marketplace already read (Setup's sources step).
     Listed(PluginRef),
@@ -84,9 +76,8 @@ enum QueueStep {
 
 /// Who hears how the queue went, once it ends.
 enum QueueReport {
-    /// The queue's one summary, said at `place`; plugins Claude Code had that moved whole are
-    /// then offered for removal from it.
-    Summary { moving: bool, place: SummaryPlace },
+    /// The queue's one summary: a notification, or one sheet when some couldn't come over.
+    Summary,
     /// Setup's source row, which says how each plugin ended in place.
     Setup(SetupInstallDone),
 }
@@ -110,9 +101,6 @@ pub(crate) struct PluginQueue {
     ends: Vec<(QueuePlugin, InstallEnd)>,
     /// The plugin the queue is reading or installing.
     current: Option<QueuePlugin>,
-    /// The plugins installed whole (nothing left behind, every skill working), which the
-    /// harness that installed them can now let go of.
-    moved: Vec<PluginOffer>,
     /// What an earlier queue's Replace replaced and was not undone, when this is its Try
     /// again: still offered for Undo replace when this one ends.
     carried: Vec<Replaced>,
@@ -130,15 +118,10 @@ pub(crate) struct PluginQueue {
 }
 
 impl PluginQueue {
-    fn new(
-        chosen: Vec<PluginOffer>,
-        moving: bool,
-        place: SummaryPlace,
-        carried: Vec<Replaced>,
-    ) -> Self {
+    fn new(chosen: Vec<PluginOffer>, carried: Vec<Replaced>) -> Self {
         Self::of(
             chosen.into_iter().map(QueuePlugin::Offered).collect(),
-            QueueReport::Summary { moving, place },
+            QueueReport::Summary,
             carried,
         )
     }
@@ -163,7 +146,6 @@ impl PluginQueue {
             installing: 0,
             ends: Vec::new(),
             current: None,
-            moved: Vec::new(),
             carried,
             earlier: QueueSummary::default(),
             marketplaces: HashMap::new(),
@@ -172,10 +154,9 @@ impl PluginQueue {
         }
     }
 
-    /// Try again on `summary`: only its failed plugins, said at `place`, counted with the
-    /// plugins that came over or were kept before. `carried` is what it replaced and was not
-    /// undone.
-    fn retrying(summary: &QueueSummary, place: SummaryPlace, carried: Vec<Replaced>) -> Self {
+    /// Try again on `summary`: only its failed plugins, counted with the plugins that came
+    /// over or were kept before. `carried` is what it replaced and was not undone.
+    fn retrying(summary: &QueueSummary, carried: Vec<Replaced>) -> Self {
         Self {
             total: summary.total,
             earlier: QueueSummary {
@@ -183,7 +164,7 @@ impl PluginQueue {
                 replaced: Vec::new(),
                 ..summary.clone()
             },
-            ..Self::new(summary.failed_offers(), summary.moving, place, carried)
+            ..Self::new(summary.failed_offers(), carried)
         }
     }
 
@@ -241,15 +222,15 @@ impl PluginQueue {
 
     /// Takes the next reviewed plugin to install, with its turn; `None` while a step runs or
     /// none waits.
-    fn begin_install(&mut self) -> Option<(QueuePlugin, ReadInstall, InstallChoices, QueueTurn)> {
+    fn begin_install(&mut self) -> Option<(ReadInstall, InstallChoices, QueueTurn)> {
         if !matches!(self.step, QueueStep::Waiting) {
             return None;
         }
         let (plugin, install, choices) = self.answered.pop_front()?;
-        self.current = Some(plugin.clone());
+        self.current = Some(plugin);
         let turn = QueueTurn(Arc::default());
         self.step = QueueStep::Installing(turn.clone());
-        Some((plugin, install, choices, turn))
+        Some((install, choices, turn))
     }
 
     /// Whether `turn` is the step the queue waits on.
@@ -271,30 +252,17 @@ impl PluginQueue {
     }
 
     /// The current plugin's install ended as `end`, for the summary; the queue waits for the
-    /// next. An install that moved `plugin` (the current one) whole, when Claude Code
-    /// installed it, lets Claude Code then let go of it.
-    pub(crate) fn ended(&mut self, plugin: &str, end: InstallEnd) {
+    /// next.
+    pub(crate) fn ended(&mut self, end: InstallEnd) {
         self.step = QueueStep::Waiting;
-        let Some(current) = self.current.take() else {
-            return;
-        };
-        if let Some(offer) = current.offer()
-            && end.installed() == Some(true)
-            && offer.plugin == plugin
-            && offer
-                .ids
-                .iter()
-                .any(|(harness, _)| *harness == HarnessId::ClaudeCode)
-        {
-            self.moved.push(offer.clone());
+        if let Some(current) = self.current.take() {
+            self.ends.push((current, end));
         }
-        self.ends.push((current, end));
     }
 
     /// The current plugin could not be read, for the reason `line`.
     fn read_failed(&mut self, line: &str) {
-        let plugin = self.current.as_ref().map_or_default(QueuePlugin::name);
-        self.ended(&plugin, InstallEnd::Failed(line.to_owned()));
+        self.ended(InstallEnd::Failed(line.to_owned()));
     }
 
     /// What the review sheet says while the plugins are read: "Reading 7 of 19 plugins…".
@@ -308,19 +276,6 @@ impl PluginQueue {
         plugins_title(self.total, first.map(QueuePlugin::name).as_deref())
     }
 
-    /// What the queue's place says while it runs: "Reading 19 plugins…", then "Moving 12
-    /// plugins…"; `None` for Setup's plugins, whose row says it, or while the sheet asks.
-    fn progress(&self) -> Option<String> {
-        let QueueReport::Summary { moving, .. } = self.report else {
-            return None;
-        };
-        match self.step {
-            QueueStep::Reading(_) => Some(queue_progress(false, moving, self.total)),
-            QueueStep::Installing(_) => Some(queue_progress(true, moving, self.installing)),
-            QueueStep::Waiting | QueueStep::Reviewing(_) => None,
-        }
-    }
-
     /// How the queue went: what installed of what was chosen (with a Try again's earlier
     /// ends), what the person kept, each failure with why, and every skill of the person's
     /// that Replace replaced, for Undo replace.
@@ -331,15 +286,14 @@ impl PluginQueue {
                 .filter_map(|(plugin, end)| plugin.offer().map(|offer| (offer, end)))
         };
         QueueSummary {
-            moving: matches!(self.report, QueueReport::Summary { moving: true, .. }),
             total: self.total,
-            moved: self
+            added: self
                 .earlier
-                .moved
+                .added
                 .iter()
                 .cloned()
                 .chain(offered().filter_map(|(offer, end)| {
-                    end.installed().map(|whole| QueueMoved {
+                    end.installed().map(|whole| QueueAdded {
                         plugin: offer.plugin.clone(),
                         whole,
                     })
@@ -386,57 +340,35 @@ impl LibrarySessionController {
         &self.harness_plugins
     }
 
-    /// Reads which plugins the user has installed in a harness, from the last observation; no
-    /// harness file is read. Then `then`, if given. A read in flight is replaced, and what it
-    /// would have done after runs once this one lands.
-    pub(crate) fn read_harness_plugins(
-        &mut self,
-        then: Option<AfterRead>,
-        window: &Window,
-        cx: &Context<Self>,
-    ) {
+    /// Reads what Kitling did with the plugins the harnesses load, from the last observation,
+    /// and what each plugin it brought in left out, from the harnesses' installed copies. A
+    /// read in flight is replaced.
+    pub(crate) fn read_harness_plugins(&self, cx: &mut Context<Self>) {
         let (Some(library), Some(supervisor)) =
             (self.library_id(), cx.try_global::<ApplicationSupervisor>())
         else {
             return;
         };
-        self.pending_after_read.extend(then);
-        let harnesses = supervisor.active_harnesses(cx);
-        let read = supervisor.handle().read_installed_plugins(&library, cx);
+        let handle = supervisor.handle();
+        let report = handle.read_harness_plugins(&library, cx);
+        let sources = handle.read_harness_plugin_sources(&library, cx);
         let plugins = self.harness_plugins.clone();
-        self.harness_plugins_read = Some(cx.spawn_in(window, async move |this, cx| {
-            let read = read.await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                let after = std::mem::take(&mut this.pending_after_read);
-                match read {
-                    Ok(installed) => {
-                        plugins.update(cx, |plugins, cx| plugins.receive(installed, harnesses, cx));
-                        for then in after {
-                            then(this, window, cx);
-                        }
-                    }
-                    Err(error) => tracing::warn!(%error, "could not read the installed plugins"),
+        let task = cx.spawn(async move |_, cx| {
+            let report = match report.await {
+                Ok(report) => report,
+                Err(error) => {
+                    tracing::warn!(%error, "could not read the harnesses' plugins");
+                    return;
                 }
+            };
+            let sources = sources.await.unwrap_or_else(|error| {
+                tracing::warn!(%error, "could not read what brought-in plugins left out");
+                Vec::new()
             });
-        }));
-    }
-
-    /// Harnesses were added: once the plugins are read, offers to move into Kitling the ones
-    /// they lack, which Kitling then gives them. Nothing shows when there are none, or while
-    /// another sheet is open.
-    pub(crate) fn offer_plugins_to(
-        &mut self,
-        added: Vec<HarnessId>,
-        window: &Window,
-        cx: &Context<Self>,
-    ) {
-        self.read_harness_plugins(
-            Some(Box::new(move |this, window, cx| {
-                this.open_move_picker(&added, SummaryPlace::Sheet, window, cx);
-            })),
-            window,
-            cx,
-        );
+            plugins.update(cx, |plugins, cx| plugins.receive(report, sources, cx));
+        });
+        self.harness_plugins
+            .update(cx, |plugins, _| plugins.read_task = Some(task));
     }
 
     /// Offers the plugins the selected Project's committed Claude Code settings enable to the
@@ -486,47 +418,15 @@ impl LibrarySessionController {
         summary.trusted.then(|| summary.path.clone())
     }
 
-    /// Opens the picker's dialog over `offers`.
+    /// Opens the picker's dialog over `offers`, which go `to` the named harnesses.
     fn show_plugin_picker(
         &self,
         offers: Vec<PluginOffer>,
-        added: Vec<HarnessId>,
+        to: Vec<HarnessId>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.show_picker(PluginPicker::new(offers, added), window, cx);
-    }
-
-    /// Move into Kitling: the picker with every plugin a harness installed that the Library does
-    /// not follow yet, or, when harnesses were just
-    /// `added`, only those one of them lacks. Its queue says how it went at `place`.
-    pub(crate) fn open_move_picker(
-        &self,
-        added: &[HarnessId],
-        place: SummaryPlace,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.sheet_open(cx) || window.has_active_dialog(cx) || self.plugin_queue.is_some() {
-            return;
-        }
-        let offers = self
-            .harness_plugins
-            .read(cx)
-            .move_offers(self.sources.read(cx).statuses())
-            .into_iter()
-            .filter(|offer| {
-                added.is_empty() || offer.missing.iter().any(|harness| added.contains(harness))
-            })
-            .collect::<Vec<_>>();
-        if !offers.is_empty() {
-            self.show_picker(PluginPicker::moving(offers, place), window, cx);
-        }
-    }
-
-    /// Opens the picker's dialog.
-    fn show_picker(&self, picker: PluginPicker, window: &mut Window, cx: &mut Context<Self>) {
-        let picker = cx.new(|_| picker);
+        let picker = cx.new(|_| PluginPicker::new(offers, to));
         let controller = cx.entity().downgrade();
         let body = cx.new(|cx| PluginPickerView::new(picker.clone(), cx));
         let footer = cx.new(|cx| PluginPickerFooter::new(picker.clone(), controller.clone(), cx));
@@ -551,30 +451,27 @@ impl LibrarySessionController {
 
     /// Starts bringing `chosen` over: each plugin's marketplace is read and the plugin installed
     /// in one click; the next follows once it ends, installed or not. Once all have ended, the
-    /// queue says how it went once, at `place`; a summary said in place before is cleared.
+    /// queue says how it went once.
     pub(crate) fn start_plugin_queue(
         &mut self,
         chosen: Vec<PluginOffer>,
-        moving: bool,
-        place: SummaryPlace,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let queue = PluginQueue {
             opens_sheet: true,
-            ..PluginQueue::new(chosen, moving, place, Vec::new())
+            ..PluginQueue::new(chosen, Vec::new())
         };
         self.begin_plugin_queue(queue, window, cx);
     }
 
-    /// Try again on a queue's `summary`: brings over only the plugins that failed, at `place`.
-    /// What it replaced and was not undone (Undo replace at `undo`) stays offered for Undo
-    /// replace when the new queue ends.
+    /// Try again on a queue's `summary`: brings over only the plugins that failed. What it
+    /// replaced and was not undone (Undo replace at `undo`) stays offered for Undo replace when
+    /// the new queue ends.
     pub(crate) fn retry_plugin_queue(
         &mut self,
         summary: &QueueSummary,
         undo: UndoReplace,
-        place: SummaryPlace,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -583,7 +480,7 @@ impl LibrarySessionController {
         } else {
             Vec::new()
         };
-        let queue = PluginQueue::retrying(summary, place, carried);
+        let queue = PluginQueue::retrying(summary, carried);
         self.begin_plugin_queue(queue, window, cx);
     }
 
@@ -597,10 +494,6 @@ impl LibrarySessionController {
         if self.plugin_queue.is_some() {
             self.later_plugin_queues.push_back(queue);
             return;
-        }
-        if matches!(queue.report, QueueReport::Summary { .. }) {
-            self.harness_plugins
-                .update(cx, |plugins, cx| plugins.set_summary(None, cx));
         }
         self.plugin_queue = Some(queue);
         self.open_review_sheet(window, cx);
@@ -660,38 +553,10 @@ impl LibrarySessionController {
         if let Some(queue) = self.plugin_queue.take() {
             queue.end();
         }
-        self.harness_plugins
-            .update(cx, |plugins, cx| plugins.set_progress(None, cx));
         self.collect_git_cache(cx);
         if let Some(next) = self.later_plugin_queues.pop_front() {
             self.begin_plugin_queue(next, window, cx);
         }
-    }
-
-    /// Undo replace on Setup's Move into Kitling row: the person's own that the queue said in
-    /// place replaced go back (their updates paused), said on the row.
-    pub(crate) fn undo_queue_replace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let replaced = self.harness_plugins.update(cx, |plugins, cx| {
-            let replaced = plugins
-                .summary()
-                .filter(|summary| summary.undoable(plugins.undo()))
-                .map(|summary| summary.replaced.clone())?;
-            plugins.set_undo(UndoReplace::Undoing, cx);
-            Some(replaced)
-        });
-        let Some(replaced) = replaced else {
-            return;
-        };
-        self.undo_replace(
-            replaced,
-            Box::new(|this, result, _, cx| {
-                this.harness_plugins.update(cx, |plugins, cx| {
-                    plugins.set_undo(UndoReplace::after(&result), cx);
-                });
-            }),
-            window,
-            cx,
-        );
     }
 
     /// Ends every queue, the one running and those waiting for it, without a word: the window
@@ -742,13 +607,13 @@ impl LibrarySessionController {
             );
             return;
         }
-        if let Some((plugin, install, choices, turn)) = queue.begin_install() {
+        if let Some((install, choices, turn)) = queue.begin_install() {
             self.show_queue_progress(cx);
             self.install_with_choices(
                 install,
                 &choices,
                 None,
-                queue_install_ended(plugin.name(), turn),
+                queue_install_ended(turn),
                 window,
                 cx,
             );
@@ -759,24 +624,21 @@ impl LibrarySessionController {
         }
     }
 
-    /// What the Move into Kitling row, and the review sheet while the plugins are read, say
-    /// while the queue runs.
+    /// What the review sheet says while the plugins are read.
     fn show_queue_progress(&self, cx: &mut Context<Self>) {
-        let Some(queue) = self.plugin_queue.as_ref() else {
+        let Some((sheet, reading)) = self.plugin_queue.as_ref().and_then(|queue| {
+            queue
+                .sheet
+                .as_ref()
+                .map(|sheet| (sheet.clone(), queue.reading()))
+        }) else {
             return;
         };
-        if let Some(sheet) = &queue.sheet {
-            let reading = queue.reading();
-            sheet.update(cx, |sheet, cx| sheet.set_reading(reading, cx));
-        }
-        let progress = queue.progress();
-        self.harness_plugins
-            .update(cx, |plugins, cx| plugins.set_progress(progress, cx));
+        sheet.update(cx, |sheet, cx| sheet.set_reading(reading, cx));
     }
 
-    /// The queue ended: it says once how it went (in place, in one sheet, or on Setup's row),
-    /// then offers to let Claude Code go of the plugins that moved whole. A queue waiting for
-    /// it starts.
+    /// The queue ended: it says once how it went (in one notification or sheet, or on Setup's
+    /// row). A queue waiting for it starts.
     fn finish_plugin_queue(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(mut queue) = self.plugin_queue.take() else {
             return;
@@ -790,17 +652,8 @@ impl LibrarySessionController {
             );
         }
         let summary = queue.summary();
-        let moved = std::mem::take(&mut queue.moved);
         match queue.report {
-            QueueReport::Summary { place, .. } => {
-                self.harness_plugins
-                    .update(cx, |plugins, cx| plugins.set_progress(None, cx));
-                let partial = summary.partial();
-                self.say_queue_ended(summary, place, window, cx);
-                if !moved.is_empty() {
-                    Self::offer_uninstall(self.library_id(), moved, partial, window, cx);
-                }
-            }
+            QueueReport::Summary => self.say_queue_ended(summary, window, cx),
             QueueReport::Setup(done) => {
                 done(queue.ends.into_iter().map(|(_, end)| end).collect(), cx);
             }
@@ -810,8 +663,8 @@ impl LibrarySessionController {
         }
     }
 
-    /// Reads `plugin` for the queue (its marketplace first, when a harness or team has it);
-    /// only an answer to `turn` moves the queue.
+    /// Reads `plugin` for the queue (its marketplace first, for a team's); only an answer to
+    /// `turn` moves the queue.
     fn read_queue_plugin(
         &mut self,
         plugin: QueuePlugin,
@@ -830,7 +683,6 @@ impl LibrarySessionController {
             self.plugin_failed(PLUGIN_UNAVAILABLE, window, cx);
             return;
         };
-        let installed_copy = offer.installed_copy.clone();
         let repository = offer.repository;
         if let Some(read) = self
             .plugin_queue
@@ -838,7 +690,7 @@ impl LibrarySessionController {
             .and_then(|queue| queue.marketplaces.get(&repository))
             .cloned()
         {
-            self.read_offered_plugin(read, plugin, installed_copy, turn, window, cx);
+            self.read_offered_plugin(read, plugin, turn, window, cx);
             return;
         }
         let url = format!("https://{repository}");
@@ -879,19 +731,17 @@ impl LibrarySessionController {
                     .ok()
                     .map(Arc::new);
                 queue.marketplaces.insert(repository, read.clone());
-                this.read_offered_plugin(read, plugin, installed_copy, turn, window, cx);
+                this.read_offered_plugin(read, plugin, turn, window, cx);
             });
         })
         .detach();
     }
 
-    /// Reads `plugin` from its marketplace `read` (`None`: it couldn't be read) for the queue,
-    /// or, when the marketplace dropped or renamed it, Claude Code's `installed_copy`.
+    /// Reads `plugin` from its marketplace `read` (`None`: it couldn't be read) for the queue.
     fn read_offered_plugin(
         &mut self,
         read: Option<Arc<runtime::sources::Marketplace>>,
         plugin: domain::upstream::UpstreamName,
-        installed_copy: Option<std::path::PathBuf>,
         turn: QueueTurn,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -901,102 +751,25 @@ impl LibrarySessionController {
             self.plugin_failed(COULDNT_READ_MARKETPLACE, window, cx);
             return;
         };
-        let flags = marketplace
+        let Some(flags) = marketplace
             .catalog
             .plugin(&plugin)
-            .map(|entry| entry.flags.clone());
-        match (flags, installed_copy) {
-            (Some(flags), _) => {
-                self.read_plugin(
-                    PluginRef {
-                        marketplace,
-                        plugin,
-                        flags,
-                    },
-                    queue_plugin_read(turn),
-                    window,
-                    cx,
-                );
-            }
-            // The marketplace dropped or renamed it: Claude Code's installed copy moves
-            // instead, still recorded as the marketplace's plugin.
-            (None, Some(folder)) => {
-                self.read_installed_plugin(
-                    PluginRef {
-                        marketplace,
-                        plugin,
-                        flags: Vec::new(),
-                    },
-                    folder,
-                    queue_plugin_read(turn),
-                    window,
-                    cx,
-                );
-            }
-            (None, None) => {
-                self.collect_git_cache(cx);
-                self.plugin_failed(NO_LONGER_LISTED, window, cx);
-            }
-        }
-    }
-
-    /// Asks once whether Claude Code should let go of the plugins that moved whole into
-    /// Kitling, then runs Claude Code's own uninstall for each. The `partial` that moved only
-    /// in part are not offered, and the prompt says they stay.
-    /// Kitling never edits Claude Code's settings itself. Until they are removed,
-    /// "Provided by plugin" keeps each from loading twice.
-    fn offer_uninstall(
-        library: Option<engine::ids::LibraryId>,
-        moved: Vec<PluginOffer>,
-        partial: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let names: Vec<String> = moved.iter().map(|offer| offer.plugin.clone()).collect();
-        let setup = desktop_app::host::Host::get(cx).agent_setup;
-        let detail = uninstall_detail(names.len(), partial);
-        let confirmation = window.prompt(
-            gpui::PromptLevel::Info,
-            &uninstall_title(&names),
-            Some(&detail),
-            &[
-                gpui::PromptButton::cancel(KEEP_BOTH),
-                gpui::PromptButton::ok(REMOVE_FROM_CLAUDE),
-            ],
+            .map(|entry| entry.flags.clone())
+        else {
+            self.collect_git_cache(cx);
+            self.plugin_failed(NO_LONGER_LISTED, window, cx);
+            return;
+        };
+        self.read_plugin(
+            PluginRef {
+                marketplace,
+                plugin,
+                flags,
+            },
+            queue_plugin_read(turn),
+            window,
             cx,
         );
-        cx.spawn_in(window, async move |_, cx| {
-            if !matches!(confirmation.await, Ok(1)) {
-                return;
-            }
-            let ids: Vec<(String, String)> = moved
-                .iter()
-                .filter_map(|offer| {
-                    offer
-                        .ids
-                        .iter()
-                        .find(|(harness, _)| *harness == HarnessId::ClaudeCode)
-                        .map(|(_, id)| (offer.plugin.clone(), id.clone()))
-                })
-                .collect();
-            let removed = cx
-                .background_spawn(async move { uninstall_from_claude(&ids, setup.as_ref()) })
-                .await;
-            let _ = cx.update(|window, cx| {
-                // Claude Code changed its records: read them now, so Kitling's copies reach it.
-                if let (Some(library), Some(supervisor)) =
-                    (&library, cx.try_global::<ApplicationSupervisor>())
-                {
-                    supervisor.handle().observe_plugins(library);
-                }
-                let notification = match removed {
-                    Ok(count) => Notification::success(removed_message(count)),
-                    Err(failure) => Notification::warning(failure),
-                };
-                window.push_notification(notification, cx);
-            });
-        })
-        .detach();
     }
 
     /// A plugin could not be read, for the reason `line`: noted for the summary, and the queue
@@ -1009,33 +782,19 @@ impl LibrarySessionController {
         self.next_plugin(window, cx);
     }
 
-    /// The queue ended as `summary` says, said once at `place`: on Setup's Move into Kitling
-    /// row, or (outside Setup) in one sheet when some plugins couldn't come over, otherwise in
-    /// one notification.
-    fn say_queue_ended(
-        &self,
-        summary: QueueSummary,
-        place: SummaryPlace,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        match place {
-            SummaryPlace::InPlace => {
-                self.harness_plugins
-                    .update(cx, |plugins, cx| plugins.set_summary(Some(summary), cx));
-            }
-            SummaryPlace::Sheet if summary.failed.is_empty() => {
-                if summary.added() > 0 || !summary.replaced.is_empty() {
-                    let notification = Notification::success(summary.line());
-                    let notification = if summary.replaced.is_empty() {
-                        notification
-                    } else {
-                        Self::with_undo_replace(notification, summary.replaced, cx)
-                    };
-                    window.push_notification(notification, cx);
-                }
-            }
-            SummaryPlace::Sheet => self.show_queue_summary(summary, window, cx),
+    /// The queue ended as `summary` says, said once: in one sheet when some plugins couldn't
+    /// come over, otherwise in one notification.
+    fn say_queue_ended(&self, summary: QueueSummary, window: &mut Window, cx: &mut Context<Self>) {
+        if !summary.failed.is_empty() {
+            self.show_queue_summary(summary, window, cx);
+        } else if summary.added() > 0 || !summary.replaced.is_empty() {
+            let notification = Notification::success(summary.line());
+            let notification = if summary.replaced.is_empty() {
+                notification
+            } else {
+                Self::with_undo_replace(notification, summary.replaced, cx)
+            };
+            window.push_notification(notification, cx);
         }
     }
 
@@ -1047,11 +806,6 @@ impl LibrarySessionController {
         cx: &mut Context<Self>,
     ) {
         let controller = cx.entity().downgrade();
-        let title = if summary.moving {
-            MOVE_TITLE
-        } else {
-            ADD_PLUGINS_TITLE
-        };
         let body = cx.new(|cx| QueueSummaryView::new(summary.clone(), cx));
         let footer = cx.new(|_| QueueSummaryFooter::new(summary, controller.clone()));
         let focus = body.read(cx).focus_handle(cx);
@@ -1062,7 +816,7 @@ impl LibrarySessionController {
             cx,
             body,
             footer.into(),
-            move |_| title.into(),
+            move |_| ADD_PLUGINS_TITLE.into(),
             move |window, cx| {
                 let _ = controller.update(cx, |this, cx| {
                     this.close_sheet(super::super::sheet_dialogs::Sheet::QueueSummary, window, cx);
@@ -1073,153 +827,6 @@ impl LibrarySessionController {
         );
         focus.focus(window, cx);
     }
-
-    /// Ends a move into Kitling that replaced the person's own `replaced`, said at `place`.
-    ///
-    /// As a queue's end says it: on Setup's Move into Kitling row (the one plugin moved), or in
-    /// the summary sheet (one moved, `release-tools` couldn't). For verify scenarios: the
-    /// sandbox has no git, so no real move replaces anything.
-    #[cfg(any(test, feature = "test-support", feature = "verify"))]
-    pub(crate) fn show_finished_move(
-        &self,
-        replaced: Replaced,
-        place: SummaryPlace,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let failed = match place {
-            SummaryPlace::InPlace => Vec::new(),
-            SummaryPlace::Sheet => vec![QueueFailure {
-                offer: PluginOffer {
-                    plugin: "release-tools".to_owned(),
-                    repository: "github.com/acme/plugins".to_owned(),
-                    has: vec![HarnessId::ClaudeCode],
-                    missing: Vec::new(),
-                    ids: vec![(HarnessId::ClaudeCode, "release-tools@acme".to_owned())],
-                    installed_copy: None,
-                },
-                line: PLUGIN_UNAVAILABLE.to_owned(),
-            }],
-        };
-        let summary = QueueSummary {
-            moving: true,
-            total: 1 + failed.len(),
-            moved: vec![QueueMoved {
-                plugin: "deslop".to_owned(),
-                whole: true,
-            }],
-            kept: 0,
-            failed,
-            replaced: vec![replaced],
-        };
-        match place {
-            SummaryPlace::InPlace => self.say_queue_ended(summary, place, window, cx),
-            SummaryPlace::Sheet => self.show_queue_summary(summary, window, cx),
-        }
-    }
-
-    /// A move of 19 plugins into Kitling, just chosen in the picker, held at the read of its
-    /// seventh: its review sheet says so (when `sheet`), and so does the Move into Kitling row.
-    /// For verify scenarios: the sandbox has no git, so the read is held rather than run.
-    #[cfg(any(test, feature = "test-support", feature = "verify"))]
-    pub(crate) fn show_reading_move(
-        &mut self,
-        sheet: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let offers = (1..=19)
-            .map(|index| PluginOffer {
-                plugin: format!("plugin-{index}"),
-                repository: "github.com/acme/plugins".to_owned(),
-                has: vec![HarnessId::ClaudeCode],
-                missing: Vec::new(),
-                ids: vec![(HarnessId::ClaudeCode, format!("plugin-{index}@acme"))],
-                installed_copy: None,
-            })
-            .collect();
-        let mut queue = PluginQueue {
-            opens_sheet: sheet,
-            ..PluginQueue::new(offers, true, SummaryPlace::Sheet, Vec::new())
-        };
-        // Six read before; the seventh's read is never answered.
-        for _ in 0..6 {
-            if queue.begin_read().is_some() {
-                queue.step = QueueStep::Waiting;
-            }
-        }
-        let _ = queue.begin_read();
-        self.plugin_queue = Some(queue);
-        self.open_review_sheet(window, cx);
-        self.show_queue_progress(cx);
-    }
-
-    /// A move of eight plugins into Kitling, all read, whose one review is open: review-kit
-    /// asks about two taken names and tool access, release-tools about tool access,
-    /// review-tools and lint-kit both bring `lint` (asked once), and four ask nothing. For
-    /// verify scenarios: the sandbox has no git, so the plugins are read as samples.
-    #[cfg(any(test, feature = "test-support", feature = "verify"))]
-    pub(crate) fn show_batched_review(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // Each plugin's skills: name, whether the name is taken, and the tools it asks for.
-        type SampleSkill = (&'static str, bool, &'static [&'static str]);
-        let plugins: [(&str, &[SampleSkill]); 8] = [
-            (
-                "review-kit",
-                &[
-                    (
-                        "code-review",
-                        true,
-                        &["Read", "Grep", "Glob", "Bash(git diff:*)"],
-                    ),
-                    ("study", true, &[]),
-                ],
-            ),
-            (
-                "release-tools",
-                &[("release-notes", false, &["Bash(git push:*)"])],
-            ),
-            (
-                "review-tools",
-                &[("lint", false, &[]), ("format", false, &[])],
-            ),
-            ("lint-kit", &[("lint", false, &[])]),
-            ("deploy-kit", &[("deploy", false, &[])]),
-            ("standup", &[("standup-notes", false, &[])]),
-            ("docs-helper", &[("docs", false, &[])]),
-            ("pdf-tools", &[("pdf", false, &[])]),
-        ];
-        let mut queue = PluginQueue::new(
-            plugins
-                .iter()
-                .map(|(plugin, _)| PluginOffer {
-                    plugin: (*plugin).to_owned(),
-                    repository: "github.com/acme/plugins".to_owned(),
-                    has: vec![HarnessId::ClaudeCode],
-                    missing: Vec::new(),
-                    ids: vec![(HarnessId::ClaudeCode, format!("{plugin}@acme"))],
-                    installed_copy: None,
-                })
-                .collect(),
-            true,
-            SummaryPlace::InPlace,
-            Vec::new(),
-        );
-        for (plugin, members) in plugins {
-            let members = members
-                .iter()
-                .filter_map(|(name, taken, tools)| sample_member(name, *taken, tools))
-                .collect();
-            match ReadInstall::sample(plugin, members) {
-                Ok(install) if queue.begin_read().is_some() => queue.read_done(install),
-                Ok(_) => return,
-                Err(error) => {
-                    tracing::warn!(%error, "the sample plugin could not be read");
-                    return;
-                }
-            }
-        }
-        self.begin_plugin_queue(queue, window, cx);
-    }
 }
 
 /// Why a plugin's marketplace could not be read, in the queue's summary.
@@ -1227,11 +834,10 @@ const COULDNT_READ_MARKETPLACE: &str = "Couldn't read its marketplace";
 /// Why a plugin was not found in a marketplace that was read: the catalog dropped or renamed it.
 const NO_LONGER_LISTED: &str = "Its marketplace no longer lists it";
 
-/// What runs once the queue's install of the plugin `name` ends: how it ended is recorded for
-/// the queue's one summary (no notification of its own), an install that moved it whole for
-/// the uninstall offer, and the next plugin follows. Only the install the queue waits on moves
-/// it.
-fn queue_install_ended(name: String, turn: QueueTurn) -> super::one_click::Ended {
+/// What runs once the queue's install of a plugin ends: how it ended is recorded for the
+/// queue's one summary (no notification of its own), and the next plugin follows. Only the
+/// install the queue waits on moves it.
+fn queue_install_ended(turn: QueueTurn) -> super::one_click::Ended {
     super::one_click::Ended::inline(move |this, end, window, cx| {
         let Some(queue) = this
             .plugin_queue
@@ -1240,7 +846,7 @@ fn queue_install_ended(name: String, turn: QueueTurn) -> super::one_click::Ended
         else {
             return;
         };
-        queue.ended(&name, end.clone());
+        queue.ended(end.clone());
         this.next_plugin(window, cx);
     })
 }
@@ -1270,196 +876,24 @@ fn queue_plugin_read(turn: QueueTurn) -> super::one_click::PluginRead {
     )
 }
 
-/// A skill a sample plugin brings: its name, whether the person has one by that name (which
-/// Replace may replace), and the tools it asks to run without asking.
-#[cfg(any(test, feature = "test-support", feature = "verify"))]
-fn sample_member(
-    name: &str,
-    taken: bool,
-    tools: &[&str],
-) -> Option<engine::install_preview::InstallPreview> {
-    use engine::install_preview::{InstallDecision, InstallPreview, Permission, PermissionsAsk};
-    let mine = domain::identifiers::ResourceId::try_new(format!("sample-{name}")).ok()?;
-    Some(InstallPreview {
-        address: format!("github.com/acme/plugins/skills/{name}"),
-        commit: Some("a".repeat(40)),
-        kind: domain::resource::ResourceKind::Skill,
-        name: name.to_owned(),
-        description: String::new(),
-        name_taken: taken,
-        linkable: None,
-        replaceable: taken.then_some(Ok(mine)),
-        same_files: false,
-        keep_both_slug: None,
-        bundle_digest: domain::identifiers::BundleDigest::try_from(format!(
-            "sha256:{}",
-            "a".repeat(64)
-        ))
-        .ok()?,
-        files: Vec::new(),
-        skipped: Vec::new(),
-        targets: Vec::new(),
-        project_name: None,
-        project_id: None,
-        flags: Vec::new(),
-        decisions: vec![InstallDecision {
-            path: "SKILL.md".to_owned(),
-            digest: "sample".to_owned(),
-            permissions: (!tools.is_empty()).then(|| {
-                PermissionsAsk::Fields(vec![Permission {
-                    field: "allowed-tools".to_owned(),
-                    value: tools.join(", "),
-                    entries: tools.iter().map(|tool| (*tool).to_owned()).collect(),
-                }])
-            }),
-        }],
-        licence: None,
-    })
-}
-
-/// The uninstall confirmation's buttons and detail.
-pub(crate) const KEEP_BOTH: &str = "Keep both";
-pub(crate) const REMOVE_FROM_CLAUDE: &str = "Remove from Claude Code";
-/// What the removal prompt says happens: Kitling gives the `count` plugins that moved whole to
-/// Claude Code now, and Claude Code removes its own copy of each; the `partial` ones stay.
-pub(crate) fn uninstall_detail(count: usize, partial: usize) -> String {
-    let whole = if count == 1 {
-        "Kitling now gives it to Claude Code. Claude Code removes its own copy."
-    } else {
-        "Kitling now gives them to Claude Code. Claude Code removes its own copies."
-    };
-    match partial {
-        0 => whole.to_owned(),
-        1 => format!("{whole} 1 plugin moved only in part and stays in Claude Code."),
-        many => format!("{whole} {many} plugins moved only in part and stay in Claude Code."),
-    }
-}
-
-/// "Remove release-tools from Claude Code?" or "Remove 3 plugins from Claude Code?".
-pub(crate) fn uninstall_title(names: &[String]) -> String {
-    match names {
-        [one] => format!("Remove {} from Claude Code?", visible_text(one)),
-        many => format!("Remove {} plugins from Claude Code?", many.len()),
-    }
-}
-
-/// "Removed 1 plugin from Claude Code" or "Removed 3 plugins from Claude Code".
-pub(crate) fn removed_message(count: usize) -> String {
-    if count == 1 {
-        "Removed 1 plugin from Claude Code".to_owned()
-    } else {
-        format!("Removed {count} plugins from Claude Code")
-    }
-}
-
-/// Runs Claude Code's uninstall for each `(name, id)`, stopping at the first failure, which
-/// names the plugin, why, and the command to run instead. An inert or sandboxed `setup` runs
-/// nothing and reports every plugin removed.
-fn uninstall_from_claude(
-    ids: &[(String, String)],
-    setup: &dyn AgentSetup,
-) -> Result<usize, String> {
-    for (index, (name, id)) in ids.iter().enumerate() {
-        if let Err(error) = setup.uninstall_claude_plugin(id) {
-            tracing::warn!(%error, "could not uninstall a plugin from Claude Code");
-            let command = if runtime::harness_cli::plain_plugin_id(id) {
-                format!(" Run: claude plugin uninstall {id}")
-            } else {
-                String::new()
-            };
-            let done = if index == 0 {
-                String::new()
-            } else {
-                format!("{}. ", removed_message(index))
-            };
-            return Err(format!(
-                "{done}Couldn't remove {} from Claude Code: {error}.{command}",
-                visible_text(name)
-            ));
-        }
-    }
-    Ok(ids.len())
-}
-
 /// What Your team's plugins says when the repository's settings enable none.
 pub(crate) const NO_TEAM_PLUGINS: &str =
     "This repository's Claude Code settings enable no plugins from a marketplace it names.";
 
-/// One offer per team plugin some other active agent lacks, unless the Library already follows
-/// it: the same rule as a harness's own plugins, with Claude Code as the one that has it.
-fn team_offers(
-    team: &[engine::marketplace::TeamPlugin],
-    active: &[HarnessId],
-    followed: &[engine::upstream::UpstreamSourceStatus],
-) -> Vec<PluginOffer> {
-    let installed = team
-        .iter()
-        .map(|plugin| engine::plugin_provision::InstalledPlugin {
-            plugin: plugin.plugin.clone(),
-            repository: plugin.repository.clone(),
-            harnesses: vec![HarnessId::ClaudeCode],
-            members: 0,
-            // A team plugin is the repository's: nothing offers to uninstall it.
-            ids: Vec::new(),
-            claude_folder: None,
-        })
-        .collect::<Vec<_>>();
-    crate::routes::discover::discover_presenters::plugin_offers(&installed, active, followed)
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{
-        InstallEnd, PluginQueue, SummaryPlace, removed_message, uninstall_detail, uninstall_title,
-    };
+    use super::{InstallEnd, PluginQueue};
     use crate::routes::discover::discover_presenters::{PLUGIN_UNAVAILABLE, PluginOffer};
     use crate::routes::library::install_questions_view::ReviewSheet;
 
     use crate::test_harness::{TempLibrary, open_library, settle_library};
     use domain::harness::HarnessId;
 
-    #[test]
-    fn a_team_plugin_is_offered_to_the_other_active_agents() {
-        let team = [engine::marketplace::TeamPlugin {
-            plugin: "review-kit".to_owned(),
-            repository: "github.com/acme/agent-plugins".to_owned(),
-        }];
-        let active = [
-            domain::harness::HarnessId::ClaudeCode,
-            domain::harness::HarnessId::Codex,
-            domain::harness::HarnessId::Cursor,
-        ];
-        let offers = super::team_offers(&team, &active, &[]);
-        assert_eq!(offers.len(), 1);
-        assert_eq!(offers[0].plugin, "review-kit");
-        assert_eq!(
-            offers[0].missing,
-            [
-                domain::harness::HarnessId::Codex,
-                domain::harness::HarnessId::Cursor
-            ]
-        );
-        assert!(
-            super::team_offers(&team, &[domain::harness::HarnessId::ClaudeCode], &[]).is_empty(),
-            "nothing to offer when Claude Code is the only agent"
-        );
-    }
-
     fn offer(plugin: &str) -> PluginOffer {
         PluginOffer {
-            ids: Vec::new(),
             plugin: plugin.into(),
             repository: "kitling.invalid/acme/plugins".into(),
-            has: vec![HarnessId::ClaudeCode],
             missing: vec![HarnessId::Codex],
-            installed_copy: None,
-        }
-    }
-
-    fn claude_offer(plugin: &str) -> PluginOffer {
-        PluginOffer {
-            ids: vec![(HarnessId::ClaudeCode, format!("{plugin}@acme"))],
-            ..offer(plugin)
         }
     }
 
@@ -1471,24 +905,18 @@ mod tests {
         }
     }
 
-    /// Only a plugin Claude Code installed that installed whole, and is the one the queue
-    /// opened, is offered for removal from Claude Code; a team plugin (no id) never is. Every
-    /// plugin's end is recorded for the one summary: a failed install and an unread marketplace
-    /// each with its reason, a closed dialog as neither.
+    /// Every plugin's end is recorded for the one summary: a failed install and an unread
+    /// marketplace each with its reason, a closed dialog as neither.
     #[test]
-    fn only_whole_claude_code_installs_are_offered_for_removal() {
+    fn every_end_is_recorded_for_the_summary() {
         let mut queue = PluginQueue::new(
             vec![
-                claude_offer("whole"),
-                claude_offer("with-hooks"),
-                offer("team"),
-                claude_offer("skipped"),
-                claude_offer("changed"),
-                claude_offer("unread"),
-                claude_offer("renamed"),
+                offer("whole"),
+                offer("with-hooks"),
+                offer("skipped"),
+                offer("changed"),
+                offer("unread"),
             ],
-            true,
-            SummaryPlace::InPlace,
             Vec::new(),
         );
         let next = |queue: &mut PluginQueue| {
@@ -1498,32 +926,22 @@ mod tests {
             assert!(queue.is_turn(&read));
         };
         next(&mut queue);
-        queue.ended("whole", installed(true));
+        queue.ended(installed(true));
         next(&mut queue);
-        queue.ended("with-hooks", installed(false));
+        queue.ended(installed(false));
         next(&mut queue);
-        queue.ended("team", installed(true));
+        queue.ended(InstallEnd::Cancelled);
         next(&mut queue);
-        queue.ended("skipped", InstallEnd::Cancelled);
-        next(&mut queue);
-        let changed = "A copy of review in Claude Code changed while moving. Nothing installed.";
-        queue.ended("changed", InstallEnd::Failed(changed.to_owned()));
+        let changed = "A copy of review in Claude Code changed while adding. Nothing installed.";
+        queue.ended(InstallEnd::Failed(changed.to_owned()));
         next(&mut queue);
         queue.read_failed(super::COULDNT_READ_MARKETPLACE);
-        next(&mut queue);
-        // Another plugin than the one opened installed: it is never offered for removal.
-        queue.ended("another-name", installed(true));
         assert!(queue.begin_read().is_none(), "every plugin was read");
-        assert_eq!(
-            queue
-                .moved
-                .iter()
-                .map(|offer| offer.plugin.as_str())
-                .collect::<Vec<_>>(),
-            ["whole"]
-        );
         let summary = queue.summary();
-        assert_eq!(summary.line(), "Moved 4 of 7 (1 in part) · 2 couldn't move");
+        assert_eq!(
+            summary.line(),
+            "Added 2 of 5 (1 in part) · 2 couldn't be added"
+        );
         assert_eq!(
             summary.failure_lines(),
             [
@@ -1534,85 +952,40 @@ mod tests {
     }
 
     /// Try again brings over only the failed plugins, but its summary keeps the earlier
-    /// queue's ends: what moved and what the person kept count against the first total.
+    /// queue's ends: what came over and what the person kept count against the first total.
     #[test]
     fn a_retry_keeps_earlier_successes_in_its_summary() {
         let mut queue = PluginQueue::new(
-            vec![
-                claude_offer("moved"),
-                claude_offer("kept"),
-                claude_offer("failed"),
-            ],
-            true,
-            SummaryPlace::InPlace,
+            vec![offer("added"), offer("kept"), offer("failed")],
             Vec::new(),
         );
-        for (plugin, end) in [
-            ("moved", installed(true)),
-            ("kept", InstallEnd::KeptYours),
-            (
-                "failed",
-                InstallEnd::Failed("Couldn't find this plugin".to_owned()),
-            ),
+        for end in [
+            installed(true),
+            InstallEnd::KeptYours,
+            InstallEnd::Failed("Couldn't find this plugin".to_owned()),
         ] {
             assert!(queue.begin_read().is_some());
-            queue.ended(plugin, end);
+            queue.ended(end);
         }
         let first = queue.summary();
         assert_eq!(
             first.line(),
-            "Moved 1 of 3 · 1 kept yours · 1 couldn't move"
+            "Added 1 of 3 · 1 kept yours · 1 couldn't be added"
         );
 
-        let mut retry = PluginQueue::retrying(&first, SummaryPlace::InPlace, Vec::new());
+        let mut retry = PluginQueue::retrying(&first, Vec::new());
         let (offer, _) = retry
             .begin_read()
             .unwrap_or_else(|| panic!("the failed plugin waits"));
         assert_eq!(offer.name(), "failed");
-        retry.ended("failed", installed(false));
+        retry.ended(installed(false));
         assert!(retry.begin_read().is_none(), "only the failed one is tried");
         let summary = retry.summary();
-        assert_eq!(summary.line(), "Moved 2 of 3 (1 in part) · 1 kept yours");
+        assert_eq!(summary.line(), "Added 2 of 3 (1 in part) · 1 kept yours");
         assert_eq!(
-            summary.moved_lines(),
-            ["moved: Moved", "failed: Moved in part"]
+            summary.added_lines(),
+            ["added: Added", "failed: Added in part"]
         );
-    }
-
-    /// The removal prompt names the plugins that moved whole and says why the ones that moved
-    /// only in part stay in Claude Code.
-    #[test]
-    fn the_removal_prompt_explains_partial_moves() {
-        assert_eq!(
-            uninstall_detail(2, 0),
-            "Kitling now gives them to Claude Code. Claude Code removes its own copies."
-        );
-        assert_eq!(
-            uninstall_detail(1, 3),
-            "Kitling now gives it to Claude Code. Claude Code removes its own copy. \
-             3 plugins moved only in part and stay in Claude Code."
-        );
-        assert_eq!(
-            uninstall_detail(2, 1),
-            "Kitling now gives them to Claude Code. Claude Code removes its own copies. \
-             1 plugin moved only in part and stays in Claude Code."
-        );
-    }
-
-    #[test]
-    fn the_removal_prompt_names_one_plugin_or_counts_them() {
-        assert_eq!(
-            uninstall_title(&["release-tools".to_owned()]),
-            "Remove release-tools from Claude Code?"
-        );
-        assert_eq!(
-            uninstall_title(&["a".to_owned(), "b".to_owned()]),
-            "Remove 2 plugins from Claude Code?"
-        );
-        assert_eq!(removed_message(1), "Removed 1 plugin from Claude Code");
-        assert!(uninstall_detail(1, 0).contains("gives it to"));
-        assert!(uninstall_detail(2, 0).contains("gives them to"));
-        assert_eq!(removed_message(2), "Removed 2 plugins from Claude Code");
     }
 
     /// Plugins of a marketplace the queue already read go straight to their own files (here
@@ -1635,8 +1008,6 @@ mod tests {
                         acme("gone"),
                         offer("elsewhere"),
                     ],
-                    true,
-                    SummaryPlace::InPlace,
                     Vec::new(),
                 );
                 queue.marketplaces.insert(
@@ -1649,39 +1020,26 @@ mod tests {
             });
         });
         settle_library(cx);
-        let failed = view.read_with(cx, |view, cx| {
-            view.library
-                .read(cx)
-                .harness_plugins()
-                .read(cx)
-                .summary()
-                .map(|summary| {
-                    summary
-                        .failed
-                        .iter()
-                        .map(|failure| (failure.offer.plugin.clone(), failure.line.clone()))
-                        .collect::<Vec<_>>()
-                })
-        });
+        // Nothing came over, so the one summary sheet names each and why.
+        let failed = (0..4usize)
+            .map(|index| label(cx, ("queue-summary-failure", index)))
+            .collect::<Vec<_>>();
         let needs_git = crate::routes::library::install_sheet_presenters::NEEDS_GIT;
         assert_eq!(
             failed,
-            Some(
-                [
-                    ("tool-0", needs_git),
-                    ("tool-1", needs_git),
-                    ("gone", super::NO_LONGER_LISTED),
-                    ("elsewhere", PLUGIN_UNAVAILABLE),
-                ]
-                .map(|(plugin, line)| (plugin.to_owned(), line.to_owned()))
-                .to_vec()
-            )
+            [
+                ("tool-0", needs_git),
+                ("tool-1", needs_git),
+                ("gone", super::NO_LONGER_LISTED),
+                ("elsewhere", PLUGIN_UNAVAILABLE),
+            ]
+            .map(|(plugin, line)| Some(format!("{plugin}: {line}")))
         );
     }
 
-    /// Move opens the review sheet at once, saying how the reading goes with Add busy; Cancel
-    /// there stops the queue: the read in flight answers nothing, nothing is added or said,
-    /// and the Move into Kitling row is no longer busy.
+    /// The picker's queue opens the review sheet at once, saying how the reading goes with Add
+    /// busy; Cancel there stops the queue: the read in flight answers nothing, and nothing is
+    /// added or said.
     #[gpui::test]
     fn cancel_while_reading_stops_the_queue(cx: &mut gpui::TestAppContext) {
         use crate::test_harness::dialog_layers;
@@ -1693,13 +1051,7 @@ mod tests {
         });
         view.update_in(cx, |view, window, cx| {
             view.library.update(cx, |library, cx| {
-                library.start_plugin_queue(
-                    vec![offer("one"), offer("two")],
-                    true,
-                    SummaryPlace::Sheet,
-                    window,
-                    cx,
-                );
+                library.start_plugin_queue(vec![offer("one"), offer("two")], window, cx);
             });
         });
         // Before the read answers: the sheet is open, reading the first plugin.
@@ -1707,17 +1059,6 @@ mod tests {
         assert_eq!(
             label(cx, "review-sheet-reading").as_deref(),
             Some("Reading 1 of 2 plugins…")
-        );
-        assert_eq!(
-            view.read_with(cx, |view, cx| view
-                .library
-                .read(cx)
-                .harness_plugins()
-                .read(cx)
-                .progress()
-                .map(str::to_owned)),
-            Some("Reading 2 plugins…".to_owned()),
-            "Settings' row says it too"
         );
         let sheet = view.read_with(cx, |view, cx| {
             view.library
@@ -1731,13 +1072,10 @@ mod tests {
         settle_library(cx);
         assert_eq!(dialog_layers(cx), 0, "Cancel closed the sheet");
         assert_eq!(notices(cx), 0, "a cancelled queue says nothing");
-        view.read_with(cx, |view, cx| {
-            let library = view.library.read(cx);
-            assert!(library.plugin_queue.is_none(), "the queue stopped");
-            let plugins = library.harness_plugins().read(cx);
-            assert_eq!(plugins.progress(), None, "the row is no longer busy");
-            assert!(plugins.summary().is_none(), "no summary");
-        });
+        assert!(
+            view.read_with(cx, |view, cx| view.library.read(cx).plugin_queue.is_none()),
+            "the queue stopped"
+        );
     }
 
     /// Once every plugin is read, the sheet that said so asks the questions in place: one
@@ -1755,14 +1093,7 @@ mod tests {
             plugin_with("review-kit", &[("skills/review/SKILL.md", THEIRS, false)]),
         )];
         let (view, cx) = open_library(cx, &library);
-        queue_from(
-            &view,
-            previews,
-            vec![offer("review-kit")],
-            SummaryPlace::InPlace,
-            true,
-            cx,
-        );
+        queue_from(&view, previews, vec![offer("review-kit")], true, cx);
         assert_eq!(dialog_layers(cx), 1, "one sheet, reading then asking");
         assert!(asking(&view, cx), "the questions ask");
         let reading = cx.update(|window, cx| {
@@ -1797,13 +1128,7 @@ mod tests {
         });
         view.update_in(cx, |view, window, cx| {
             view.library.update(cx, |library, cx| {
-                library.start_plugin_queue(
-                    vec![offer("one"), offer("two")],
-                    true,
-                    SummaryPlace::Sheet,
-                    window,
-                    cx,
-                );
+                library.start_plugin_queue(vec![offer("one"), offer("two")], window, cx);
                 assert!(library.plugin_queue.is_some(), "the queue did not start");
             });
         });
@@ -1869,38 +1194,25 @@ mod tests {
         settle_library(cx);
     }
 
-    /// Starts a queue of `offers` said at `place` whose first plugin, release-tools, reads as
-    /// `library`'s own preview; the rest read as a queue does.
+    /// Starts a queue of `offers` whose first plugin, release-tools, reads as `library`'s own
+    /// preview; the rest read as a queue does.
     fn queue_with_release_tools(
         view: &gpui::Entity<crate::shell::desktop_shell::KitlingDesktop>,
         library: &TempLibrary,
         offers: Vec<PluginOffer>,
-        place: SummaryPlace,
         cx: &mut gpui::VisualTestContext,
     ) {
         let preview = super::super::one_click::tests::plugin_preview(library, "release-tools");
-        queue_with(view, vec![preview], offers, place, cx);
+        queue_from(view, vec![preview], offers, false, cx);
     }
 
-    /// Starts a queue of `offers` said at `place` whose first plugins read as `previews`, in
-    /// order (the sandbox has no git); the rest read as a queue does.
-    fn queue_with(
-        view: &gpui::Entity<crate::shell::desktop_shell::KitlingDesktop>,
-        previews: Vec<runtime::sources::GitPreview>,
-        offers: Vec<PluginOffer>,
-        place: SummaryPlace,
-        cx: &mut gpui::VisualTestContext,
-    ) {
-        queue_from(view, previews, offers, place, false, cx);
-    }
-
-    /// [`queue_with`], whose review sheet opens as the queue starts when `opens_sheet`, as the
-    /// picker's does.
+    /// Starts a queue of `offers` whose first plugins read as `previews`, in order (the sandbox
+    /// has no git); the rest read as a queue does. Its review sheet opens as the queue starts
+    /// when `opens_sheet`, as the picker's does.
     fn queue_from(
         view: &gpui::Entity<crate::shell::desktop_shell::KitlingDesktop>,
         previews: Vec<runtime::sources::GitPreview>,
         offers: Vec<PluginOffer>,
-        place: SummaryPlace,
         opens_sheet: bool,
         cx: &mut gpui::VisualTestContext,
     ) {
@@ -1908,7 +1220,7 @@ mod tests {
             view.library.update(cx, |library, cx| {
                 let mut queue = PluginQueue {
                     opens_sheet,
-                    ..PluginQueue::new(offers, true, place, Vec::new())
+                    ..PluginQueue::new(offers, Vec::new())
                 };
                 for git in previews {
                     let (plugin, _) = queue
@@ -1961,21 +1273,14 @@ mod tests {
         })
     }
 
-    /// Move into Kitling asks about a plugin's permission once, in the dialog adding opens, and
-    /// waits for it; Return adds with Allow off, so the field is declined rather than left
-    /// waiting on the skill. Once the queue ends it says so once, in place, with no
-    /// notification, and the plugins that moved whole are offered for removal from Claude Code.
+    /// A queue asks about a plugin's permission once, in the dialog adding opens, and waits
+    /// for it; Return adds with Allow off, so the field is declined rather than left waiting on
+    /// the skill. Once the queue ends it says so once, in one notification.
     #[gpui::test]
-    fn the_queue_asks_once_then_offers_the_uninstall(cx: &mut gpui::TestAppContext) {
+    fn the_queue_asks_once_then_says_how_it_went(cx: &mut gpui::TestAppContext) {
         let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
         let (view, cx) = open_library(cx, &library);
-        queue_with_release_tools(
-            &view,
-            &library,
-            vec![claude_offer("release-tools")],
-            SummaryPlace::InPlace,
-            cx,
-        );
+        queue_with_release_tools(&view, &library, vec![offer("release-tools")], cx);
         assert!(
             view.read_with(cx, |view, cx| view.library.read(cx).plugin_queue.is_some()),
             "the queue waits for the answer"
@@ -2005,24 +1310,8 @@ mod tests {
             !waiting,
             "the plugin's permission field is declined, so nothing waits on it"
         );
-        assert_eq!(notices(cx), 0, "a queue's install says nothing on its own");
-        assert_eq!(
-            view.read_with(cx, |view, cx| view
-                .library
-                .read(cx)
-                .harness_plugins()
-                .read(cx)
-                .summary()
-                .map(super::QueueSummary::line)),
-            Some("Moved 1 plugin".to_owned()),
-            "the queue says how it went in place"
-        );
-        assert!(
-            cx.has_pending_prompt(),
-            "the plugin moved whole, so Claude Code may let it go"
-        );
-        cx.simulate_prompt_answer(super::KEEP_BOTH);
-        settle_library(cx);
+        assert_eq!(notices(cx), 1, "the queue says how it went once");
+        assert!(!cx.has_pending_prompt(), "nothing asks to uninstall");
     }
 
     /// A queue of two where one plugin can't come over says so once, in one summary sheet
@@ -2038,8 +1327,7 @@ mod tests {
         queue_with_release_tools(
             &view,
             &library,
-            vec![claude_offer("release-tools"), claude_offer("missing")],
-            SummaryPlace::Sheet,
+            vec![offer("release-tools"), offer("missing")],
             cx,
         );
         cx.simulate_keystrokes("enter");
@@ -2059,12 +1347,10 @@ mod tests {
                 .is_some()),
             "one summary sheet opens"
         );
-        assert!(cx.has_pending_prompt(), "release-tools moved whole");
-        cx.simulate_prompt_answer(super::KEEP_BOTH);
-        settle_library(cx);
+        assert!(!cx.has_pending_prompt(), "nothing asks to uninstall");
         assert_eq!(
             label(cx, "queue-summary-line").as_deref(),
-            Some("Moved 1 of 2 · 1 couldn't move")
+            Some("Added 1 of 2 · 1 couldn't be added")
         );
         assert_eq!(
             label(cx, ("queue-summary-failure", 0usize)).as_deref(),
@@ -2072,14 +1358,14 @@ mod tests {
         );
         click(cx, "queue-summary-retry");
         // Only the failed plugin is tried again; it fails again at once, and the summary still
-        // counts the one that moved before.
+        // counts the one that came over before.
         assert_eq!(
             label(cx, "queue-summary-line").as_deref(),
-            Some("Moved 1 of 2 · 1 couldn't move")
+            Some("Added 1 of 2 · 1 couldn't be added")
         );
         assert_eq!(
-            label(cx, ("queue-summary-moved-plugin", 0usize)).as_deref(),
-            Some("release-tools: Moved")
+            label(cx, ("queue-summary-added-plugin", 0usize)).as_deref(),
+            Some("release-tools: Added")
         );
         assert_eq!(notices(cx), 0);
         click(cx, "queue-summary-close");
@@ -2093,11 +1379,10 @@ mod tests {
     const THEIRS: &str = "---\nname: review\ndescription: Theirs.\n---\n# Theirs\n";
 
     /// A Library with the person's own `review`, and a queue of review-kit (which brings
-    /// another `review`, answered Replace) and a plugin whose marketplace can't be read,
-    /// said at `place`. Returns the person's `review`.
+    /// another `review`, answered Replace) and a plugin whose marketplace can't be read.
+    /// Returns the person's `review`.
     fn queue_replacing_mine<'a>(
         library: &TempLibrary,
-        place: SummaryPlace,
         cx: &'a mut gpui::TestAppContext,
     ) -> (
         domain::identifiers::ResourceId,
@@ -2113,11 +1398,11 @@ mod tests {
             plugin_with("review-kit", &[("skills/review/SKILL.md", THEIRS, false)]),
         );
         let (view, cx) = open_library(cx, library);
-        queue_with(
+        queue_from(
             &view,
             vec![preview],
             vec![offer("review-kit"), offer("missing")],
-            place,
+            false,
             cx,
         );
         click(cx, ("install-questions-clash-option", 1usize));
@@ -2141,7 +1426,7 @@ mod tests {
     }
 
     /// A Library with the person's own `review` and `notes`, and a queue of review-kit and
-    /// notes-kit, each bringing another of one of them, said in place.
+    /// notes-kit, each bringing another of one of them.
     fn queue_of_two_clashing<'a>(
         library: &TempLibrary,
         cx: &'a mut gpui::TestAppContext,
@@ -2167,11 +1452,11 @@ mod tests {
             ),
         ];
         let (view, cx) = open_library(cx, library);
-        queue_with(
+        queue_from(
             &view,
             previews,
             vec![offer("review-kit"), offer("notes-kit")],
-            SummaryPlace::InPlace,
+            false,
             cx,
         );
         (view, cx)
@@ -2192,8 +1477,7 @@ mod tests {
     }
 
     /// Two plugins that each ask about a taken name ask in one sheet, a section each, before
-    /// either installs; Add installs both with their answers, and the summary offers Undo
-    /// replace for everything the batch replaced.
+    /// either installs; Add installs both with their answers, and the queue says so once.
     #[gpui::test]
     fn a_queue_asks_every_plugins_questions_in_one_sheet(cx: &mut gpui::TestAppContext) {
         use crate::test_harness::dialog_layers;
@@ -2224,20 +1508,7 @@ mod tests {
             let content = content_of(&library, name).unwrap_or_default();
             assert!(content.contains("Theirs"), "{name}: {content}");
         }
-        let summary = view.read_with(cx, |view, cx| {
-            view.library
-                .read(cx)
-                .harness_plugins()
-                .read(cx)
-                .summary()
-                .cloned()
-        });
-        let summary = summary.unwrap_or_else(|| panic!("the queue says how it went"));
-        assert_eq!(
-            summary.line(),
-            "Moved 2 plugins · review and notes replaced"
-        );
-        assert_eq!(summary.replaced.len(), 2, "Undo replace puts both back");
+        assert_eq!(notices(cx), 1, "the queue says how it went once");
     }
 
     /// Two plugins of a batch that bring the same skill ask once which one adds it; the other
@@ -2266,11 +1537,11 @@ mod tests {
             ),
         ];
         let (view, cx) = open_library(cx, &library);
-        queue_with(
+        queue_from(
             &view,
             previews,
             vec![offer("review-kit"), offer("review-tools")],
-            SummaryPlace::InPlace,
+            false,
             cx,
         );
         assert_eq!(dialog_layers(cx), 1, "one sheet asks");
@@ -2306,15 +1577,7 @@ mod tests {
             content_of(&library, "lint").is_some(),
             "review-tools adds the rest"
         );
-        let summary = view.read_with(cx, |view, cx| {
-            view.library
-                .read(cx)
-                .harness_plugins()
-                .read(cx)
-                .summary()
-                .map(super::QueueSummary::line)
-        });
-        assert_eq!(summary.as_deref(), Some("Moved 1 of 2 · 1 kept yours"));
+        assert_eq!(notices(cx), 1, "the queue says how it went once");
     }
 
     /// Cancel in the one sheet installs none of the plugins, and the queue ends.
@@ -2344,43 +1607,7 @@ mod tests {
                 .is_empty()),
             "no plugin was added"
         );
-        let moved = view.read_with(cx, |view, cx| {
-            view.library
-                .read(cx)
-                .harness_plugins()
-                .read(cx)
-                .summary()
-                .map(|summary| summary.moved.len())
-        });
-        assert_eq!(moved, Some(0));
         assert_eq!(notices(cx), 0);
-    }
-
-    /// The verify scenario's sample move opens its one review: the plugins that ask get a
-    /// section, the skill two of them bring is asked once, and the rest are one line.
-    #[gpui::test]
-    fn the_sample_move_opens_one_review(cx: &mut gpui::TestAppContext) {
-        let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
-        let (view, cx) = open_library(cx, &library);
-        view.update_in(cx, |view, window, cx| {
-            view.library
-                .update(cx, |library, cx| library.show_batched_review(window, cx));
-        });
-        settle_library(cx);
-        assert!(asking(&view, cx), "the one review is open");
-        assert_eq!(
-            label(cx, ("install-questions-shared", 0usize)).as_deref(),
-            Some("lint")
-        );
-        assert_eq!(
-            label(cx, "install-questions-quiet-line").as_deref(),
-            Some("4 more plugins ask nothing")
-        );
-        click(cx, "install-questions-cancel");
-        assert!(
-            view.read_with(cx, |view, cx| view.library.read(cx).plugin_queue.is_none()),
-            "Cancel ends the move"
-        );
     }
 
     /// The person's `mine` is their own version again, and its updates are paused.
@@ -2418,54 +1645,15 @@ mod tests {
         );
     }
 
-    /// A queue whose Replace replaced the person's own keeps it for Undo replace, said in
-    /// place: Undo replace (Setup's Move into Kitling row runs it) puts their version back and
-    /// pauses its updates.
-    #[gpui::test]
-    fn a_queue_said_in_place_keeps_what_replace_replaced_for_undo(cx: &mut gpui::TestAppContext) {
-        let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
-        let (mine, view, cx) = queue_replacing_mine(&library, SummaryPlace::InPlace, cx);
-        let plugins = view.read_with(cx, |view, cx| {
-            view.library.read(cx).harness_plugins().clone()
-        });
-        let replaced = plugins.read_with(cx, |plugins, _| {
-            plugins.summary().map_or_default(|summary| {
-                summary
-                    .replaced
-                    .iter()
-                    .map(|skill| skill.resource_id.clone())
-                    .collect::<Vec<_>>()
-            })
-        });
-        assert_eq!(replaced, std::slice::from_ref(&mine));
-        assert_eq!(
-            plugins.read_with(cx, |plugins, _| plugins
-                .summary()
-                .map(super::QueueSummary::line)),
-            Some("Moved 1 of 2 · 1 couldn't move · review replaced".to_owned())
-        );
-
-        view.update_in(cx, |view, window, cx| {
-            view.library
-                .update(cx, |library, cx| library.undo_queue_replace(window, cx));
-        });
-        settle_library(cx);
-        assert_eq!(
-            plugins.read_with(cx, |plugins, _| plugins.undo()),
-            super::UndoReplace::Done
-        );
-        assert_mine_is_back(&library, &mine, &view, cx);
-    }
-
     /// A queue whose summary opens in a sheet offers Undo replace in its footer, which puts the
     /// person's version back, pauses its updates, and says so where the button was.
     #[gpui::test]
     fn the_summary_sheet_offers_undo_replace(cx: &mut gpui::TestAppContext) {
         let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
-        let (mine, view, cx) = queue_replacing_mine(&library, SummaryPlace::Sheet, cx);
+        let (mine, view, cx) = queue_replacing_mine(&library, cx);
         assert_eq!(
             label(cx, "queue-summary-line").as_deref(),
-            Some("Moved 1 of 2 · 1 couldn't move · review replaced")
+            Some("Added 1 of 2 · 1 couldn't be added · review replaced")
         );
         assert_eq!(
             label(cx, "queue-summary-undo-replace").as_deref(),

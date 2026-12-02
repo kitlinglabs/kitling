@@ -1,4 +1,4 @@
-//! One-click install: a Discover plugin, pick or repository, Add from Git, Move into Kitling and
+//! One-click install: a Discover plugin, pick or repository, Add from Git, and
 //! a team's plugins read the source, then install it to the default Targets (every active
 //! harness, the scope the preview was read for), bound to the previewed commit and digest.
 //!
@@ -263,64 +263,6 @@ impl ReadInstall {
         engine::one_click::install_questions(&self.preview)
     }
 
-    /// The plugin `plugin` of `github.com/acme/plugins` read as `members` (each a skill at
-    /// `skills/<name>`), with no files fetched. For verify scenarios: the sandbox has no git.
-    ///
-    /// # Errors
-    ///
-    /// A plugin name or commit the sample cannot parse.
-    #[cfg(any(test, feature = "test-support", feature = "verify"))]
-    pub(crate) fn sample(
-        plugin: &str,
-        members: Vec<engine::install_preview::InstallPreview>,
-    ) -> Result<Self, Box<dyn std::error::Error>> {
-        let source = |path: Option<&str>| {
-            domain::upstream::ProposedSource::parse("https://github.com/acme/plugins", None, path)
-        };
-        let kind = UpstreamSourceKind::Marketplace {
-            catalog: source(None)?,
-            plugin: domain::upstream::UpstreamName::parse(plugin)?,
-            location: source(Some(&format!("plugins/{plugin}")))?,
-            definition: None,
-        };
-        let snapshot = UpstreamSnapshot::new(
-            domain::upstream::CommitId::parse(&"a".repeat(40))?,
-            vec![domain::upstream::UpstreamFile {
-                path: ".claude-plugin/plugin.json".to_owned(),
-                content: format!(r#"{{"name": "{plugin}"}}"#).into_bytes(),
-                executable: false,
-            }],
-        )?;
-        let preview = UpstreamInstallPreview {
-            kind: kind.clone(),
-            pin: UpstreamPin {
-                commit: snapshot.commit.clone(),
-                upstream_digest: snapshot.upstream_digest.clone(),
-            },
-            members: members
-                .into_iter()
-                .map(|member| UpstreamMemberPreview {
-                    upstream_path: UpstreamPath::parse(&format!("skills/{}", member.name)).ok(),
-                    preview: Ok(member),
-                })
-                .collect(),
-            yours: Vec::new(),
-        };
-        Ok(Self {
-            name: plugin.to_owned(),
-            kind,
-            snapshot: Arc::new(snapshot),
-            preview,
-            request_id: None,
-            finish: InstallKind {
-                answers_request: false,
-                git: true,
-                whole: true,
-            },
-            left_out: BTreeSet::new(),
-        })
-    }
-
     /// The dialog's line under its title: the repository, the plugin, and how many items.
     fn subtitle(&self) -> String {
         let (source, plugins) = match &self.kind {
@@ -508,40 +450,6 @@ impl LibrarySessionController {
                 project_id,
                 // Never the user's credentials for a marketplace discovery found.
                 FetchControls::new(plugin.authority()),
-                cx,
-            );
-        self.answer_plugin_read(plugin, read, then, window, cx);
-    }
-
-    /// Reads a plugin its marketplace no longer lists from the harness's installed copy at
-    /// `folder`, for install as the marketplace's plugin; `then` hears the install, ready for
-    /// the person's choices, or why not. Nothing answers once the window switched Library.
-    pub(crate) fn read_installed_plugin(
-        &mut self,
-        plugin: PluginRef,
-        folder: std::path::PathBuf,
-        then: PluginRead,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(library) = self.library_id() else {
-            let unread = UnreadPlugin {
-                line: "The Library isn't open".to_owned(),
-                retryable: true,
-            };
-            then(self, Err(unread), window, cx);
-            return;
-        };
-        let project_id = self.install_project_id(cx);
-        let read = cx
-            .global::<ApplicationSupervisor>()
-            .handle()
-            .preview_installed_plugin(
-                &library,
-                Arc::clone(&plugin.marketplace),
-                plugin.plugin.clone(),
-                folder,
-                project_id,
                 cx,
             );
         self.answer_plugin_read(plugin, read, then, window, cx);

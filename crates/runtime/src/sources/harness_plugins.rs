@@ -1,5 +1,5 @@
-//! Harness plugins as the Library sees them (auto-adoption), and the ones an update check
-//! brings in.
+//! Harness plugins as the Library sees them (auto-adoption), what each one brought in left
+//! out, and the ones an update check brings in.
 //!
 //! The adoption run (`library_backend`'s `plugin_adoption`) brings a plugin in from its
 //! harness's own files when the harness records the commit it installed. A plugin from a git
@@ -7,8 +7,12 @@
 //! Codex plugin) is brought in here instead, from its marketplace, once per check pass, and only
 //! with Harness checks on: it is the one part of adoption that reaches the network.
 
+use domain::identifiers::UpstreamSourceId;
 use domain::trust::remote_text;
-use domain::upstream::{ProposedSource, UpstreamName};
+use domain::upstream::{
+    PluginDefinition, ProposedSource, UpstreamName, UpstreamSnapshot, UpstreamSourceKind,
+};
+use engine::marketplace::NotImported;
 use engine::mutations::{LibraryMutation, MutationOutcome};
 use engine::one_click::{InstallChoices, one_click_members};
 use engine::plugin_provision::{AwaitingPlugin, HarnessPluginsReport};
@@ -17,7 +21,8 @@ use engine::upstream::{
 };
 
 use super::{
-    Catalogs, SourceError, preview_plugin, read_upstream, record_update_check, unexpected,
+    Catalogs, SourceError, preview_plugin, read_upstream, record_update_check, source_status,
+    unexpected,
 };
 use crate::errors::CommandFailure;
 use crate::git::sources::{Caller, GitSources};
@@ -154,4 +159,93 @@ fn adopt(
         },
     )?;
     Ok(true)
+}
+
+/// What a plugin Kitling brought in from a harness left out, as its source's row in Settings ›
+/// Sources says it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct HarnessPluginSource {
+    pub source_id: UpstreamSourceId,
+    /// The plugin's members whose name a Resource of the user's already has with other content,
+    /// by name: the user's was kept and the member left out. Untrusted text.
+    pub kept: Vec<String>,
+    /// The parts of the plugin Kitling does not bring (hooks, MCP servers, …), which stay with
+    /// the harness.
+    pub not_imported: Vec<NotImported>,
+}
+
+/// What each plugin Kitling brought in from a harness left out.
+///
+/// Each is read from the harness's own installed copy while it is the version the source
+/// holds; a source that left nothing out is not listed. Reads only those local copies, never
+/// the network.
+///
+/// # Errors
+///
+/// Returns the Library's failure.
+pub fn harness_plugin_sources(
+    runtime: &LibraryRuntime,
+) -> Result<Vec<HarnessPluginSource>, CommandFailure> {
+    let UpstreamAnswer::HarnessPluginCopies(copies) =
+        read_upstream(runtime, UpstreamQuery::HarnessPluginCopies)?
+    else {
+        return Err(unexpected("the harness plugin copies"));
+    };
+    let mut sources = Vec::new();
+    for (source_id, copy) in copies {
+        let status = source_status(runtime, &source_id)?;
+        let UpstreamSourceKind::Marketplace { definition, .. } = &status.source.kind else {
+            continue;
+        };
+        let read = match harnesses::folder_import::read_installed_plugin(
+            &copy.folder,
+            definition.as_ref().map(PluginDefinition::as_str),
+        ) {
+            Ok(read) => read,
+            Err(error) => {
+                tracing::info!(%error, "could not read a brought-in plugin's installed copy");
+                continue;
+            }
+        };
+        let Ok(snapshot) = UpstreamSnapshot::new(copy.commit, read.files) else {
+            continue;
+        };
+        // Only the files the source holds say what it left out.
+        if snapshot.upstream_digest != status.source.pin.upstream_digest {
+            continue;
+        }
+        let UpstreamAnswer::PreviewInstall(preview) = read_upstream(
+            runtime,
+            UpstreamQuery::PreviewInstall {
+                kind: status.source.kind.clone(),
+                snapshot: Box::new(snapshot),
+                project_id: None,
+            },
+        )?
+        else {
+            return Err(unexpected("a preview"));
+        };
+        let kept = preview
+            .members
+            .iter()
+            .filter(|member| {
+                !status
+                    .members
+                    .iter()
+                    .any(|followed| followed.upstream_path == member.upstream_path)
+            })
+            .filter_map(|member| member.preview.as_ref().ok())
+            .filter(|member| member.name_taken && !member.same_files)
+            .map(|member| member.name.clone())
+            .collect::<Vec<_>>();
+        let not_imported = read.contents.not_imported;
+        if !kept.is_empty() || !not_imported.is_empty() {
+            sources.push(HarnessPluginSource {
+                source_id,
+                kept,
+                not_imported,
+            });
+        }
+    }
+    Ok(sources)
 }

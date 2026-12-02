@@ -11,7 +11,6 @@ use crate::actions::{ContinueSetup, SkipSetup};
 use crate::features::harness_icons::icon as harness_icon;
 use crate::features::harness_install::install_link;
 use crate::features::library_file::{LibraryFileView, Placement as LibraryFilePlacement};
-use crate::routes::library::harness_plugins::QueueSummary;
 use crate::routes::library::library_session_controller::LibrarySessionController;
 use crate::routes::settings::plugin_name_settings::{DEFAULT_PLUGIN_NAME, current_name};
 use crate::routes::setup::setup_agents_view::SetupAgentsView;
@@ -20,7 +19,7 @@ use crate::routes::setup::setup_presenters::{
     setup_action_label, try_it_command,
 };
 use crate::routes::setup::setup_route::{SetupRoute, SetupStep, StepPlan, ToolChoices};
-use crate::routes::setup::setup_sources_view::{MovePlugins, SetupSourcesView};
+use crate::routes::setup::setup_sources_view::SetupSourcesView;
 use crate::shell::shell_state::ShellState;
 use desktop_app::navigation::Route;
 use desktop_app::setup::{SetupAction, SetupAdoptionProgress, SetupState};
@@ -75,8 +74,6 @@ pub(crate) enum SetupEvent {
     ReturnToLibrary,
     /// The harnesses and plugin name are saved: add what the scan found.
     ChoicesConfirmed,
-    /// Open the picker that moves a harness's plugins into Kitling.
-    AddPlugins,
     /// Setup opened again is left: back to where it was opened.
     Leave,
 }
@@ -157,8 +154,6 @@ impl SetupView {
         // The ready line counts the Library from its status.
         let library_route = library.read(cx).library_route().clone();
         subscriptions.push(cx.observe(&library_route, |_, _, cx| cx.notify()));
-        let plugins = library.read(cx).harness_plugins().clone();
-        subscriptions.push(cx.observe(&plugins, |_, _, cx| cx.notify()));
         let mut shown = shell_state.read(cx).route() == Route::Setup;
         subscriptions.push(cx.observe(shell_state, move |view, shell_state, cx| {
             let now_shown = shell_state.read(cx).route() == Route::Setup;
@@ -179,9 +174,6 @@ impl SetupView {
         let sources = cx.new(|cx| SetupSourcesView::new(library.clone(), cx));
         let library_file =
             cx.new(|cx| LibraryFileView::new(library.clone(), LibraryFilePlacement::Setup, cx));
-        subscriptions.push(cx.subscribe(&sources, |_, _, _: &MovePlugins, cx| {
-            cx.emit(SetupEvent::AddPlugins);
-        }));
         let mut view = Self {
             route,
             library,
@@ -649,7 +641,6 @@ impl SetupView {
         // Done with no harness sharing the Library: say when it will.
         let no_harness =
             matches!(state, SetupState::Complete | SetupState::Skipped) && shared.is_empty();
-        let unmoved = ready_move_line(library.harness_plugins().read(cx).summary());
         v_flex()
             .w_full()
             .child(
@@ -684,15 +675,6 @@ impl SetupView {
                         .child(gpui_component::Icon::new(IconName::Info).size_4())
                         .child(NO_HARNESS_YET),
                 )
-            })
-            .when_some(unmoved, |this, line| {
-                this.child(div().mt_8().child(status_line(
-                    "setup-ready-unmoved",
-                    line,
-                    Tone::Warning,
-                    IconName::TriangleAlert,
-                    cx,
-                )))
             })
             .into_any_element()
     }
@@ -812,23 +794,6 @@ impl SetupView {
                     ),
             )
             .into_any_element()
-    }
-}
-
-/// The ready step's line when a move into Kitling left plugins behind: "2 plugins couldn't
-/// move into Kitling. They stay where they were."
-fn ready_move_line(summary: Option<&QueueSummary>) -> Option<String> {
-    let summary = summary.filter(|summary| summary.moving)?;
-    match summary.failed.as_slice() {
-        [] => None,
-        [one] => Some(format!(
-            "{} couldn't move into Kitling. It stays where it was.",
-            domain::trust::visible_text(&one.offer.plugin)
-        )),
-        many => Some(format!(
-            "{} plugins couldn't move into Kitling. They stay where they were.",
-            many.len()
-        )),
     }
 }
 
@@ -1281,42 +1246,6 @@ pub(crate) fn apply_plugin_name(name: Option<String>, cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// The ready step says when a move into Kitling left plugins behind, naming a lone one.
-    #[test]
-    fn the_ready_step_says_plugins_that_couldnt_move() {
-        use crate::routes::discover::discover_presenters::PluginOffer;
-        use crate::routes::library::harness_plugins::QueueFailure;
-        let failure = |plugin: &str| QueueFailure {
-            offer: PluginOffer {
-                plugin: plugin.to_owned(),
-                repository: "github.com/acme/plugins".to_owned(),
-                has: vec![HarnessId::ClaudeCode],
-                missing: Vec::new(),
-                ids: Vec::new(),
-                installed_copy: None,
-            },
-            line: "Couldn't find this plugin".to_owned(),
-        };
-        let mut summary = QueueSummary {
-            moving: true,
-            total: 3,
-            failed: vec![failure("release-tools")],
-            ..QueueSummary::default()
-        };
-        assert_eq!(
-            ready_move_line(Some(&summary)).as_deref(),
-            Some("release-tools couldn't move into Kitling. It stays where it was.")
-        );
-        summary.failed.push(failure("deslop"));
-        assert_eq!(
-            ready_move_line(Some(&summary)).as_deref(),
-            Some("2 plugins couldn't move into Kitling. They stay where they were.")
-        );
-        summary.failed.clear();
-        assert_eq!(ready_move_line(Some(&summary)), None);
-        assert_eq!(ready_move_line(None), None);
-    }
 
     #[test]
     fn footer_primary_matches_the_step() {

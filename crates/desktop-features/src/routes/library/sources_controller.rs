@@ -97,6 +97,8 @@ impl LibrarySessionController {
         self.sources
             .update(cx, |sources, _| sources.read_task = Some(task));
         self.refresh_library_skills(cx);
+        // A source added or removed changes what each harness's plugins came to.
+        self.read_harness_plugins(cx);
     }
 
     /// Reads the Library's Skills by name again, for Discover's "In your Library": whenever the

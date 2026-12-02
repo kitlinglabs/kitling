@@ -34,7 +34,6 @@ pub mod evals;
 pub mod execution;
 pub mod git;
 pub mod harness_catalog;
-pub mod harness_cli;
 pub mod harness_host;
 pub mod host;
 pub mod ipc;

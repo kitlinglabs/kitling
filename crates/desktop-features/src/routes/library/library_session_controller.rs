@@ -288,10 +288,6 @@ pub(crate) struct LibrarySessionController {
     in_use_attempts: u32,
     /// The next open of a Library owned elsewhere, waiting out its backoff.
     in_use_retry: Option<gpui::Task<()>>,
-    /// The harness plugins read in flight; a newer read replaces it.
-    harness_plugins_read: Option<gpui::Task<()>>,
-    /// What each read asked for since the last one finished, run once the newest finishes.
-    pending_after_read: Vec<harness_plugins_queue::AfterRead>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -430,8 +426,6 @@ impl LibrarySessionController {
             retrying_screen: None,
             in_use_attempts: 0,
             in_use_retry: None,
-            harness_plugins_read: None,
-            pending_after_read: Vec::new(),
             _subscriptions: vec![global_search_subscription, discover_subscription],
         }
     }

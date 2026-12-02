@@ -51,7 +51,7 @@ use gpui_component::{
     ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, StyledExt as _,
     WindowExt as _,
     alert::Alert,
-    button::Button,
+    button::{Button, ButtonVariants as _},
     clipboard::Clipboard,
     group_box::{GroupBox, GroupBoxVariants as _},
     h_flex,
@@ -540,8 +540,6 @@ pub(crate) enum SettingsEvent {
     /// Open a harness's instruction page, which the Resource editor runs; the shell builds the
     /// editor on first use.
     OpenInstructions(HarnessId),
-    /// Open the picker that brings a harness's plugins to the others.
-    AddPlugins,
 }
 
 const fn watch_error(status: &LibraryWatchStatus) -> Option<&'static str> {
@@ -617,8 +615,10 @@ pub(crate) struct SettingsView {
     account: Entity<AccountView>,
     harnesses: Entity<HarnessesView>,
     sources: Entity<super::sources_settings::SourcesSettingsView>,
-    /// The Library panel's "Plugin name" row.
+    /// Settings › Harnesses' "Plugin name", under Advanced.
     plugin_name: Entity<super::plugin_name_settings::PluginNameSettingsView>,
+    /// Whether Settings › Harnesses' Advanced is open.
+    advanced_open: bool,
     /// The Library panel's Export Library and Import Library row.
     library_file: Entity<LibraryFileView>,
     /// The command-line tool and MCP setup sections of General.
@@ -671,7 +671,6 @@ impl SettingsView {
                 &library,
                 settings_route.clone(),
                 library.read(cx).harness_plugins().clone(),
-                library.read(cx).sources().clone(),
                 catalog,
                 cx,
             )
@@ -739,7 +738,6 @@ impl SettingsView {
                 HarnessesEvent::OpenInstructions(harness) => {
                     cx.emit(SettingsEvent::OpenInstructions(harness));
                 }
-                HarnessesEvent::AddPlugins => cx.emit(SettingsEvent::AddPlugins),
             }),
         ];
         let shown_page = settings_route.read(cx).page();
@@ -761,6 +759,7 @@ impl SettingsView {
             harnesses,
             sources,
             plugin_name,
+            advanced_open: false,
             library_file,
             agent_setup,
             agent_eval_budget,
@@ -870,6 +869,12 @@ impl SettingsView {
         self.instruction_editor.is_some()
     }
 
+    /// Opens Settings › Harnesses' Advanced, as its button does.
+    #[cfg(test)]
+    pub(crate) const fn open_advanced(&mut self) {
+        self.advanced_open = true;
+    }
+
     fn mutation_busy(&self, cx: &App) -> bool {
         self.mutation_state.read(cx).is_busy()
     }
@@ -911,6 +916,23 @@ impl SettingsView {
         }
         drop(self.change_setup(
             preference_writer::SetupPreferenceChange::AutomaticSourceChecks(enabled),
+            cx,
+        ));
+    }
+
+    fn set_adopt_harness_plugins(&self, enabled: bool, cx: &mut Context<Self>) {
+        if self
+            .settings_route
+            .read(cx)
+            .preferences()
+            .setup
+            .adopt_harness_plugins
+            == enabled
+        {
+            return;
+        }
+        drop(self.change_setup(
+            preference_writer::SetupPreferenceChange::AdoptHarnessPlugins(enabled),
             cx,
         ));
     }
@@ -1075,6 +1097,59 @@ impl SettingsView {
             ))
             .child(settings_divider())
             .child(self.render_data_refresh_status(refresh_available, cx))
+    }
+
+    /// The kill switch for bringing the harnesses' plugins into the Library: on unless the
+    /// person turns it off.
+    fn render_harness_plugins_settings(&self, cx: &Context<Self>) -> SettingsGroup {
+        use super::harness_presenters::{BRING_IN_PLUGINS, BRING_IN_PLUGINS_DETAIL};
+        settings_panel("Plugins", None).child(settings_row(
+            "adopt-harness-plugins-group",
+            BRING_IN_PLUGINS,
+            BRING_IN_PLUGINS_DETAIL,
+            Switch::new("adopt-harness-plugins")
+                .checked(
+                    self.settings_route
+                        .read(cx)
+                        .preferences()
+                        .setup
+                        .adopt_harness_plugins,
+                )
+                .accessibility_label(BRING_IN_PLUGINS)
+                .tooltip("Toggle bringing in plugins")
+                .on_click(cx.listener(|this, enabled: &bool, _, cx| {
+                    this.set_adopt_harness_plugins(*enabled, cx);
+                })),
+        ))
+    }
+
+    /// Advanced, folded at the bottom of Settings › Harnesses: the name of Kitling's own Claude
+    /// Code plugin, set once and rarely again.
+    fn render_harness_advanced(&self, cx: &Context<Self>) -> impl IntoElement {
+        use super::harness_presenters::ADVANCED;
+        let open = self.advanced_open;
+        gpui_component::collapsible::Collapsible::new()
+            .open(open)
+            .gap(px(12.))
+            .child(
+                h_flex().child(
+                    Button::new("settings-advanced")
+                        .ghost()
+                        .small()
+                        .icon(if open {
+                            IconName::ChevronDown
+                        } else {
+                            IconName::ChevronRight
+                        })
+                        .label(ADVANCED)
+                        .aria_expanded(open)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.advanced_open = !this.advanced_open;
+                            cx.notify();
+                        })),
+                ),
+            )
+            .content(settings_panel("Claude Code plugin", None).child(self.plugin_name.clone()))
     }
 
     fn render_launch_at_login_settings(&self, cx: &Context<Self>) -> SettingsGroup {
@@ -1586,8 +1661,9 @@ impl Render for SettingsView {
             SettingsPage::Harnesses => v_flex()
                 .gap_6()
                 .child(self.harnesses.clone())
-                .child(settings_panel("Claude Code plugin", None).child(self.plugin_name.clone()))
+                .child(self.render_harness_plugins_settings(cx))
                 .child(self.render_harness_checks_settings(cx))
+                .child(self.render_harness_advanced(cx))
                 .into_any_element(),
             SettingsPage::Agents => v_flex()
                 .gap_6()
