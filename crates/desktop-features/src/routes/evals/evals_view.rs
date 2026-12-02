@@ -6,7 +6,7 @@
 //! progress, and reads the overview again when one ends. A run updates the row and the inspector
 //! in place and never blocks the window.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use crate::busy_backoff::BusyRetry;
@@ -22,6 +22,7 @@ use desktop_app::navigation::Route;
 use desktop_app::supervisor::LibraryRequestHandle;
 use desktop_app::supervisor::SupervisorRequestError;
 use domain::eval_run::EvalTrigger;
+use domain::eval_suite::CaseId;
 use domain::harness::HarnessId;
 use domain::identifiers::{ResourceId, RevisionId};
 use engine::errors::FailureClass;
@@ -97,7 +98,9 @@ pub(crate) enum EvalsViewEvent {
     reason = "each disclosure opens and closes on its own; no state combines them"
 )]
 pub(super) struct Disclosures {
-    pub(super) how: bool,
+    /// The versions line, opened to each measure against the baseline.
+    pub(super) versions: bool,
+    /// All, rather than Failed, beside What failed.
     pub(super) tests: bool,
     /// The unreadable eval's raw error, under its callout.
     pub(super) details: bool,
@@ -153,6 +156,8 @@ pub(crate) struct EvalsView {
     pub(super) viewer_focus: FocusHandle,
     /// The inspector's disclosures the person opened.
     pub(super) open: Disclosures,
+    /// The failing cases whose judge reasoning shows in full, past its two lines.
+    pub(super) more: BTreeSet<CaseId>,
     /// The Add eval sheet, while open, and the page's subscription to it.
     sheet: Option<(Entity<EvalSheet>, Subscription)>,
     /// The sheet's dialog, which closes by identity once Save lands.
@@ -256,6 +261,7 @@ impl EvalsView {
             list_scroll: ScrollHandle::new(),
             inspector_scroll: ScrollHandle::new(),
             open: Disclosures::default(),
+            more: BTreeSet::new(),
             viewer: None,
             viewer_focus: cx.focus_handle(),
             baselines: BTreeMap::new(),
@@ -931,7 +937,13 @@ impl EvalsView {
                 .close_button(false)
                 .overlay_closable(false)
                 .child(body.clone())
-                .footer(EvalSheet::footer(&body, cx))
+                .footer(
+                    gpui_component::v_flex()
+                        .w_full()
+                        .gap_3()
+                        .children(super::evals_render::automatic_runs(&view, cx))
+                        .child(EvalSheet::footer(&body, cx)),
+                )
                 // Return in a field never saves: Save takes a click.
                 .on_ok(|_, _, _| false)
                 .on_cancel(move |_, _, cx| view.update(cx, Self::sheet_cancelled).unwrap_or(true))
@@ -970,7 +982,7 @@ impl EvalsView {
     fn sheet_saved(
         &mut self,
         resource_id: ResourceId,
-        (version, cases): (u32, usize),
+        (version, _): (u32, usize),
         then: AfterSave,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -982,7 +994,7 @@ impl EvalsView {
         self.sheet_from_library = false;
         self.viewer = None;
         self.selected = Some(resource_id.clone());
-        self.notice = Some(saved_notice(version, cases).into());
+        self.notice = Some(saved_notice(version).into());
         self.quick_check_after_save =
             (then == AfterSave::RunQuickCheck).then_some((resource_id, version));
         self.refresh(cx);

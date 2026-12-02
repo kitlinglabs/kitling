@@ -25,7 +25,7 @@ use crate::actions::ConfirmRunPopover;
 /// The popover's width.
 const POPOVER_WIDTH: f32 = 440.;
 /// The label column of its rows.
-const ROW_LABEL_WIDTH: f32 = 72.;
+const ROW_LABEL_WIDTH: f32 = 100.;
 
 impl EvalsView {
     /// Run eval: the button that opens the Run popover, or the disabled button while nothing
@@ -176,7 +176,16 @@ fn popover_content(
             cx,
         ));
     }
-    if !model.harnesses.is_empty() {
+    if let [only] = model.harnesses.as_slice()
+        && only.picker.is_some()
+    {
+        // One harness to run in: its model picker alone, no checkbox to untick.
+        body = body.child(row(
+            run_popover::RUN_IN_ROW,
+            single_harness(only, view, cx),
+            cx,
+        ));
+    } else if !model.harnesses.is_empty() {
         let harnesses = v_flex().gap_1().children(
             model
                 .harnesses
@@ -223,6 +232,8 @@ fn depth_choices(model: &RunPopover, view: &WeakEntity<EvalsView>, cx: &App) -> 
                 false,
                 cx,
             )
+            // Selected by its active background, not a brand-colored outline (DESIGN.md).
+            .border_color(cx.theme().border)
             .px_2()
             .py_1()
             .child(option.label.clone())
@@ -250,6 +261,7 @@ fn case_choices(model: &RunPopover, view: &WeakEntity<EvalsView>, cx: &App) -> A
                 false,
                 cx,
             )
+            .border_color(cx.theme().border)
             .px_2()
             .py_1()
             .child(option.label.clone())
@@ -259,6 +271,55 @@ fn case_choices(model: &RunPopover, view: &WeakEntity<EvalsView>, cx: &App) -> A
                 });
             })
         }))
+        .into_any_element()
+}
+
+/// The only harness a run can go in: its mark and name, then its model picker, whose button says
+/// where the model comes from ("Haiku 5.5 · Medium (default)").
+fn single_harness(row: &HarnessRow, view: &WeakEntity<EvalsView>, cx: &App) -> AnyElement {
+    let harness = row.harness;
+    let wire = harness.wire_value();
+    let picker = row.picker.clone().map(|picker| {
+        let (chosen, opened) = (view.clone(), view.clone());
+        let label = picker.single_label();
+        ModelPicker::new(
+            SharedString::from(format!("evals-run-popover-model-{wire}")),
+            harness,
+            picker.catalog,
+            picker.value,
+            Rc::new(move |value, _, cx| {
+                let _ = chosen.update(cx, |view, cx| {
+                    view.choose_run_model(harness, &value, cx);
+                });
+            }),
+        )
+        .label(label)
+        .without_other()
+        .anchor(gpui::Anchor::TopLeft)
+        .small()
+        .on_open_change(Rc::new(move |open, _, cx| {
+            let _ = opened.update(cx, |view, cx| view.set_run_picker_open(open, cx));
+        }))
+    });
+    h_flex()
+        .id(SharedString::from(format!(
+            "evals-run-popover-harness-{wire}"
+        )))
+        .gap_2()
+        .items_center()
+        .flex_wrap()
+        .child(
+            h_flex()
+                .gap_1()
+                .pt_0p5()
+                .child(crate::features::harness_icons::icon_with_size(
+                    harness,
+                    cx.theme().mode.is_dark(),
+                    px(14.),
+                ))
+                .child(row.name.clone()),
+        )
+        .children(picker)
         .into_any_element()
 }
 

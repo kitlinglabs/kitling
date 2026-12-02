@@ -20,7 +20,6 @@ use gpui::SharedString;
 
 use super::eval_setup::ModelPick;
 use super::evals_presenters::tests::{card, case, setup, summary};
-use super::evals_presenters::{FooterLine, estimate};
 use super::model_picker::ModelValue;
 use super::run_popover::{
     CaseChoice, Depth, PopoverAction, QueueAhead, RunChoices, model_refused, run_popover, stale,
@@ -113,10 +112,6 @@ fn should_load(id: &str) -> EvalCase {
     )
 }
 
-fn texts(lines: &[FooterLine]) -> Vec<&str> {
-    lines.iter().map(|line| line.text.as_ref()).collect()
-}
-
 fn strings(lines: &[SharedString]) -> Vec<&str> {
     lines.iter().map(AsRef::as_ref).collect()
 }
@@ -204,7 +199,7 @@ fn the_popover_reads_its_rows_and_runs_what_they_say() {
     assert_eq!(popover.compare.as_deref(), Some("v5"));
     assert_eq!(
         popover.estimate.as_deref(),
-        Some("About 25–35 min · about 360k–540k tokens")
+        Some("First run: rough estimate · about 25–35 min · about 360k–540k tokens")
     );
     assert_eq!(
         strings(&popover.details),
@@ -398,10 +393,6 @@ fn nothing_to_run_is_up_to_date_with_run_again() {
         }
     );
     assert_eq!(popover.estimate, None);
-    assert_eq!(
-        texts(&estimate(&tested, &models, &TrialStats::default())),
-        ["Up to date: every case ran on v6 in Claude Code 2.1.330."]
-    );
     let again = RunChoices {
         stored: StoredResults::RunAgain,
         ..choices
@@ -472,7 +463,7 @@ fn a_long_run_names_the_quicker_option() {
     let popover = run_popover(&tested, &choices, &models, &TrialStats::default(), None);
     assert_eq!(
         popover.estimate.as_deref(),
-        Some("About 1 h 30 min–2 h 30 min · about 2.9M–4.3M tokens")
+        Some("First run: rough estimate · about 1 h 30 min–2 h 30 min · about 2.9M–4.3M tokens")
     );
     assert_eq!(
         popover.details[0].as_ref(),

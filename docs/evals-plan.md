@@ -25,6 +25,15 @@ updates apply; and Settings › Evals.
 
 Changed from the plan:
 
+- The inspector was simplified on 2026-12-02 (same capabilities): one state-driven headline (a run
+  going is the headline, with the last result in one muted line), what a result ran on (models by
+  name) and took said once beside its version, a four-item stat bar (Triggers, Task, Quality,
+  Security) with Quality's checks inline, How the score works as an ⓘ popover, a versions line
+  ("v1 68 → v2 68 · Same") whose disclosure holds the comparison, and What failed grouped by
+  reason beside All, each case named by its prompt and opening its trials. Automatic runs moved
+  from the page footer into Edit eval ("Run automatically", with an "Auto: after save" pill on the
+  result); the page's "Next run" estimate moved to the Run popover alone; a running skill lists
+  under Running.
 - Storage changed `schema.sql` in place (no migration before the first release).
 - Claude Code trials keep the user's configuration folder and isolate by flags, because its
   Keychain login is keyed by that folder. The no-skill arm runs task cases only.

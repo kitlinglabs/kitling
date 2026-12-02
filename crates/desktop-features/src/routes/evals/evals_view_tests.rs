@@ -51,6 +51,7 @@ fn tries(id: &str, harness: HarnessId) -> TryComparison {
         case_id: case_id(id),
         harness,
         prompt: None,
+        criterion: None,
         current: vec![failed_try(), failed_try()],
         baseline: Vec::new(),
     }
@@ -170,7 +171,7 @@ fn see_a_try_opens_the_failing_harness_s_tries(cx: &mut gpui::TestAppContext) {
     cx.update(|window, _| {
         assert_eq!(
             rendered_node(window, "evals-try-viewer").label(),
-            Some("asks · Codex")
+            Some("Trials in Codex")
         );
     });
 }
@@ -804,7 +805,7 @@ fn see_a_trial_opens_a_failure_while_the_run_goes(cx: &mut gpui::TestAppContext)
     cx.update(|window, _| {
         assert_eq!(
             rendered_node(window, "evals-try-viewer").label(),
-            Some("follows conventional commits · Claude Code")
+            Some("Trials in Claude Code")
         );
     });
 }

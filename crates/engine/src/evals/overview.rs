@@ -163,6 +163,9 @@ pub struct EvalSkillCard {
     pub repository: Vec<RepositoryResult>,
     /// The head Revision's cases, as a run plans them.
     pub cases: Vec<CaseShape>,
+    /// Each of the head Revision's cases with its prompt, in case order, so the page names a
+    /// case by what it asks rather than by its id.
+    pub prompts: Vec<(CaseId, String)>,
     /// The models the head's eval names per harness (`evals/config.toml`).
     pub models: ModelPins,
     /// Why the suite can't be read, when it can't.
@@ -268,6 +271,9 @@ pub struct TryComparison {
     pub harness: HarnessId,
     /// The test's prompt, when the suite could be read.
     pub prompt: Option<String>,
+    /// What the test passes on, in words ("Passes when the skill loads."), when the suite
+    /// could be read.
+    pub criterion: Option<String>,
     pub current: Vec<TryView>,
     pub baseline: Vec<TryView>,
 }
@@ -1068,6 +1074,13 @@ fn card(
         cases: suite.map_or_else(Vec::new, |suite| {
             suite.cases().iter().map(CaseShape::of).collect()
         }),
+        prompts: suite.map_or_else(Vec::new, |suite| {
+            suite
+                .cases()
+                .iter()
+                .map(|case| (case.id.clone(), case.prompt.clone()))
+                .collect()
+        }),
         models: suite.map_or_else(ModelPins::default, |suite| suite.pins().clone()),
         suite_error,
         from_source: skill.from_source,
@@ -1120,6 +1133,39 @@ fn repository_results(
         .collect()
 }
 
+/// What `case` passes on, in words.
+///
+/// "Passes when the skill loads." for a trigger case, and each grader for a task, a model judge
+/// by its own criterion ("Passes when: `report.md` exists; The reply names the trade-off.").
+#[must_use]
+pub fn case_criterion(case: &domain::eval_suite::EvalCase) -> String {
+    use domain::eval_suite::{CaseKind, Grader, TriggerExpectation};
+    let mut line = match &case.kind {
+        CaseKind::Trigger {
+            expect: TriggerExpectation::ShouldLoad,
+        } => "Passes when the skill loads".to_owned(),
+        CaseKind::Trigger {
+            expect: TriggerExpectation::ShouldNotLoad,
+        } => "Passes when the skill doesn't load".to_owned(),
+        CaseKind::Task { graders } => format!(
+            "Passes when: {}",
+            graders
+                .iter()
+                .map(|grader| match grader {
+                    Grader::Judge { criterion } =>
+                        criterion.trim().trim_end_matches('.').to_owned(),
+                    other => other.describe(),
+                })
+                .collect::<Vec<_>>()
+                .join("; ")
+        ),
+    };
+    if !line.ends_with('.') {
+        line.push('.');
+    }
+    line
+}
+
 /// The tries of every test that failed at least once in `arm`, in test order, with the
 /// baseline's.
 fn try_comparisons(
@@ -1153,6 +1199,9 @@ fn try_comparisons(
             prompt: suite
                 .and_then(|suite| suite.case(case_id))
                 .map(|case| case.prompt.clone()),
+            criterion: suite
+                .and_then(|suite| suite.case(case_id))
+                .map(case_criterion),
             current: views(arm, case_id),
             baseline: baseline.map_or_default(|arm| views(arm, case_id)),
         })
