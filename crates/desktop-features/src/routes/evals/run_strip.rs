@@ -24,13 +24,32 @@ use runtime::evals::FinishedTrial;
 use runtime::harness_catalog::display_name;
 
 use super::evals_presenters::{
-    FailureGroup, RUNNING, STARTING, TryModel, case_name, failure_reason, try_column,
+    FailureGroup, RUNNING, STARTING, TryModel, case_prompt, case_tag, failure_reason,
+    result_in_short, try_column, try_title,
 };
 use crate::features::relative_time::{AgoStyle, ago};
 use crate::routes::usage::usage_presenters::short_count;
 
 /// Said instead of a time left once a run is past 1.5 times its estimate.
 pub(super) const LONGER_THAN_USUAL: &str = "Taking longer than usual.";
+/// The strip's time while a first run has nothing measured to count down from.
+pub(super) const ROUGH_TIME: &str = "First run: time is a rough guess";
+
+/// Whether `run`'s time left is only a guess: nothing like it was measured before, and none of
+/// its trials has finished yet.
+fn rough(run: &EvalRun) -> bool {
+    run.live.as_ref().is_some_and(|live| {
+        live.finished.is_empty()
+            && engine::eval_estimate::estimate(
+                &live.planned,
+                &live.stats,
+                &run.resource_id,
+                live.parallelism,
+            )
+            .measured
+                == engine::eval_estimate::Measured::None
+    })
+}
 /// The failures heading while a run goes.
 pub(super) const FAILED_SO_FAR: &str = "Failed so far";
 
@@ -230,6 +249,7 @@ pub(super) fn running_strip(
                 .then(|| run.time_left(now_ms))
                 .flatten()
                 .map(|left| match left {
+                    TimeLeft::About(_) if rough(run) => ROUGH_TIME.into(),
                     TimeLeft::About(left) => format!("about {} left", short_time(left)).into(),
                     TimeLeft::LongerThanUsual => LONGER_THAN_USUAL.into(),
                 }),
@@ -279,6 +299,7 @@ pub(super) fn running_row(
         },
     );
     match run.time_left(now_ms) {
+        Some(TimeLeft::About(_)) if rough(run) => format!("{doing} · first run"),
         Some(TimeLeft::About(left)) => format!("{doing} · {} left", short_time(left)),
         Some(TimeLeft::LongerThanUsual) => format!("{doing} · taking longer than usual"),
         None => alone,
@@ -308,15 +329,19 @@ pub(super) fn starts_after(after: &str, wait: Option<Duration>) -> String {
     )
 }
 
-/// Above the previous result while a run goes, dimmed with it: "Last result · v2, 3 days ago";
+/// Under the run going, the previous result in one muted line: "Last result 3 days ago: 68 Needs
+/// work · Triggers 14/20 · Task 4/6";
 /// `None` when the head has no result yet.
 pub(super) fn last_result(card: &EvalSkillCard, now_ms: i64) -> Option<String> {
     let ran_at = card.ran_at_ms.filter(|_| card.head_tested)?;
-    let (_, version) = card.head.as_ref()?;
-    Some(format!(
-        "Last result · v{version}, {}",
-        ago(ran_at, now_ms, AgoStyle::Words)
-    ))
+    card.head.as_ref()?;
+    let age = ago(ran_at, now_ms, AgoStyle::Words);
+    let result = result_in_short(card);
+    Some(if result.is_empty() {
+        format!("Last result {age}")
+    } else {
+        format!("Last result {age}: {result}")
+    })
 }
 
 /// The sidebar's Evals item while a run goes, off the Evals page.
@@ -445,7 +470,8 @@ fn failures(
             }
             groups.push(FailureGroup {
                 case_id: (*case_id).clone(),
-                name: case_name(case_id),
+                name: case_prompt(card, case_id),
+                tag: case_tag(card, case_id),
                 reasons: unique,
                 try_index: Some(tries_before + index),
             });
@@ -454,12 +480,13 @@ fn failures(
     let tries = cells
         .iter()
         .map(|(case_id, harness, trials)| TryModel {
-            title: format!("{} · {}", case_name(case_id), display_name(*harness)).into(),
-            prompt: card
+            title: try_title(*harness).into(),
+            prompt: Some(case_prompt(card, case_id).into()),
+            criterion: card
                 .tries
                 .iter()
                 .find(|tries| &tries.case_id == *case_id)
-                .and_then(|tries| tries.prompt.clone())
+                .and_then(|tries| tries.criterion.clone())
                 .map(SharedString::from),
             current: trials
                 .iter()

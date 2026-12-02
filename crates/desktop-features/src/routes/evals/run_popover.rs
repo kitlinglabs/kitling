@@ -27,7 +27,7 @@ use super::eval_sheet::capitalised;
 use super::evals_presenters::{about_duration, token_range, trials};
 use super::model_picker::{ModelCatalog, ModelCatalogs, ModelValue, with_effort};
 
-pub(super) const TRIALS_ROW: &str = "Trials";
+pub(super) const TRIALS_ROW: &str = "How thorough";
 pub(super) const CASES_ROW: &str = "Cases";
 pub(super) const RUN_IN_ROW: &str = "Run in";
 pub(super) const COMPARE_ROW: &str = "Compare";
@@ -282,9 +282,6 @@ pub(super) struct PlannedRun {
     pub(super) start: EvalRunStart,
     pub(super) to_run: BTreeSet<EvalCell>,
     pub(super) estimate: RunEstimate,
-    /// The model and effort each harness runs on: this run's, else the eval's, else Set up
-    /// evals'.
-    pub(super) models: BTreeMap<HarnessId, ModelChoice>,
 }
 
 /// Plans `start` on `card` as the runtime will: only the cells nothing stored fills, each
@@ -315,7 +312,6 @@ pub(super) fn plan(
         start,
         to_run,
         estimate,
-        models,
     }
 }
 
@@ -333,8 +329,16 @@ impl PlannedRun {
         })
     }
 
-    /// "About 10–15 min · about 480k–680k tokens".
+    /// "About 10–15 min · about 480k–680k tokens"; with nothing measured to go on, "First run:
+    /// rough estimate · about 10–15 min · about 480k–680k tokens".
     fn time_and_tokens(&self) -> String {
+        if self.estimate.measured == eval_estimate::Measured::None {
+            return format!(
+                "First run: rough estimate · {} · about {} tokens",
+                about_duration(self.estimate.duration.low, self.estimate.duration.high),
+                token_range(self.estimate.tokens.low, self.estimate.tokens.high)
+            );
+        }
         format!(
             "{} · about {} tokens",
             capitalised(&about_duration(
@@ -423,6 +427,18 @@ pub(super) struct RunPicker {
     /// Beside it, where that choice comes from when this run picked none: "the eval's model",
     /// "your default".
     pub(super) source: Option<&'static str>,
+}
+
+impl RunPicker {
+    /// The button on a popover with one harness, which needs no checkbox: the model and where
+    /// it comes from, "Haiku 5.5 · Medium (default)".
+    pub(super) fn single_label(&self) -> SharedString {
+        match self.source {
+            Some("your default") => format!("{} (default)", self.label).into(),
+            Some(source) => format!("{} ({source})", self.label).into(),
+            None => self.label.clone(),
+        }
+    }
 }
 
 /// The popover's buttons.

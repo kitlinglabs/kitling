@@ -4,8 +4,9 @@
 
 use super::evals_presenters::{
     self as copy, Callout, CalloutAction, CheckKind, EvalRow, EvalsPage, FailureGroup, FooterLine,
-    HarnessGrid, Inspector, Picker, PickerRow, QueuedLine, RowGroup, RowRunMark, ScoreTile,
-    SheetAction, StatusKind, StoppedStrip, Tests, TryColumn, TryModel, matching_rows,
+    HarnessGrid, Inspector, Picker, PickerRow, QueuedLine, ReasonGroup, RowGroup, RowRunMark,
+    ScoreTile, SheetAction, Stat, StatusKind, StepLine, StepStyle, StoppedStrip, Tests, TryColumn,
+    TryModel, matching_rows,
 };
 use super::evals_view::{EVALS_CONTEXT, EvalsView, TRY_VIEWER_CONTEXT};
 use super::run_strip::{self, RunningStrip};
@@ -15,7 +16,9 @@ use crate::actions::{
 };
 use crate::features::harness_icons::icon_with_size;
 use crate::routes::paged_query_collection::{REFRESH_FAILED, TRY_AGAIN};
-use desktop_ui::primitives::button::{ButtonRole, button as app_button, toolbar_button};
+use desktop_ui::primitives::button::{
+    ButtonRole, button as app_button, icon_button, toolbar_button,
+};
 use desktop_ui::primitives::empty_state::EmptyState;
 use desktop_ui::primitives::feedback::loading_panel;
 use desktop_ui::primitives::refresh_status::RefreshStatus;
@@ -31,7 +34,6 @@ use gpui::{
     Role, SharedString, WeakEntity, Window, div, prelude::*, px,
 };
 use gpui_base::TestSupportExt as _;
-use gpui_component::Sizable as _;
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Icon, IconName,
     alert::Alert,
@@ -40,24 +42,31 @@ use gpui_component::{
     collapsible::Collapsible,
     h_flex,
     input::{Input, InputState},
-    menu::{DropdownMenu as _, PopupMenuItem},
     popover::Popover,
     progress::Progress,
     scroll::ScrollableElement as _,
+    tab::{Tab, TabBar},
     v_flex,
 };
+use gpui_component::{Selectable as _, Sizable as _};
 use runtime::harness_catalog::display_name;
 
 /// The list pane's width.
 const LIST_WIDTH: f32 = 320.;
+/// A stat of the stat bar, at its narrowest.
+const STAT_MIN_WIDTH: f32 = 96.;
+/// The score's popover.
+const HOW_WIDTH: f32 = 340.;
+/// Judge reasoning longer than this is clamped to two lines, with More.
+const LONG_REASON: usize = 160;
+/// A case's row under What failed and All.
+const CASE_ROW_HEIGHT: f32 = 32.;
 /// A list row: the name over its status.
 const ROW_HEIGHT: f32 = 52.;
 /// The inspector column's widest extent.
 const INSPECTOR_MAX_WIDTH: f32 = 680.;
 /// A harness column of the By harness grid.
 const GRID_CELL_WIDTH: f32 = 96.;
-/// The label column of the inspector's label/value rows.
-const LABEL_WIDTH: f32 = 112.;
 /// The picker's width, in the empty page and the header's popover.
 const PICKER_WIDTH: f32 = 400.;
 /// A picker row: the skill's name over its usage line.
@@ -241,27 +250,77 @@ fn score_tile(
         .into_any_element()
 }
 
-/// A label/value row of the inspector.
-fn label_row(id: &'static str, label: &'static str, value: AnyElement, cx: &App) -> AnyElement {
-    h_flex()
-        .id(id)
+/// One item of the stat bar: its label over its value, and a note under it. `value` is the
+/// value as drawn (Quality's opens its checks).
+fn stat_item(stat: &Stat, value: AnyElement, cx: &App) -> AnyElement {
+    v_flex()
+        .id(stat.id)
         .test_support()
         .role(Role::Group)
-        .aria_label(label)
+        .aria_label(stat.spoken.clone())
+        .min_w(px(STAT_MIN_WIDTH))
+        // Its value keeps its own width: a link never stretches across the column.
         .items_start()
-        .gap_3()
-        .py_2()
-        .border_b_1()
-        .border_color(cx.theme().border)
+        .gap_0p5()
         .child(
             div()
-                .w(px(LABEL_WIDTH))
-                .flex_none()
+                .text_xs()
                 .text_color(cx.theme().muted_foreground)
-                .child(label),
+                .child(stat.label),
         )
-        .child(div().flex_1().min_w_0().child(value))
+        .child(value)
+        .children(stat.note.clone().map(|note| {
+            div()
+                .text_xs()
+                .text_color(cx.theme().muted_foreground)
+                .child(note)
+        }))
         .into_any_element()
+}
+
+/// A stat's value at the bar's size, its mark beside it when it is news.
+fn stat_value(stat: &Stat, cx: &App) -> AnyElement {
+    let value = div()
+        .text_base()
+        .font_weight(FontWeight::MEDIUM)
+        .child(stat.value.clone());
+    if stat.kind == StatusKind::Neutral {
+        return value.into_any_element();
+    }
+    let (icon, tone) = status_icon(stat.kind);
+    let color = match tone {
+        Tone::Success => cx.theme().success,
+        Tone::Error => cx.theme().danger,
+        _ => cx.theme().warning,
+    };
+    h_flex()
+        .gap_1()
+        .items_center()
+        .child(Icon::new(icon).size_3p5().text_color(color))
+        .child(value)
+        .into_any_element()
+}
+
+/// A small tag beside a case ("Trigger", "Task") or a result's metadata ("Auto: after save").
+fn tag(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>, cx: &App) -> AnyElement {
+    let label = label.into();
+    div()
+        .id(id)
+        .flex_none()
+        .px_1p5()
+        .rounded(cx.theme().radius)
+        .border_1()
+        .border_color(cx.theme().border)
+        .text_xs()
+        .text_color(cx.theme().muted_foreground)
+        .child(label)
+        .into_any_element()
+}
+
+/// An inline link: persimmon at rest, as every link is (DESIGN.md, Persimmon accent).
+fn link(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>) -> Button {
+    // No padding, so the link lines up with the text it sits among.
+    Button::new(id).label(label.into()).link().px_0().h_auto()
 }
 
 /// A titled section of the inspector.
@@ -322,7 +381,8 @@ const ASK_WIDTH: f32 = 400.;
 
 /// One of the skill's automatic runs, as a checkbox: `enabled` is false while the eval it runs
 /// can't be read. Unticking switches it off at once; ticking asks first, in a popover over the
-/// footer, what each run does and costs (E11), and only Turn on switches it on.
+/// Edit eval sheet's footer, what each run does and costs (E11), and only Turn on switches it
+/// on.
 fn check_box(
     id: &'static str,
     label: &'static str,
@@ -330,9 +390,8 @@ fn check_box(
     enabled: bool,
     check: CheckKind,
     view: &EvalsView,
-    cx: &Context<EvalsView>,
+    weak: WeakEntity<EvalsView>,
 ) -> AnyElement {
-    let weak = cx.weak_entity();
     let checkbox = Checkbox::new(id)
         .label(label)
         .checked(checked)
@@ -428,6 +487,112 @@ fn ask_content(
         .into_any_element()
 }
 
+/// One step of a trial: a plain line; what the harness said, under a muted "Said"; or a command
+/// it ran, under "Ran", as code.
+fn render_step(id: &str, index: usize, step: &StepLine, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    let id = SharedString::from(format!("{id}-step-{index}"));
+    match step.style {
+        StepStyle::Line => text_line(id, step.text.clone()).into_any_element(),
+        StepStyle::Said | StepStyle::Ran => {
+            let body = div()
+                .id(SharedString::from(format!("{id}-text")))
+                .test_support()
+                .role(Role::Label)
+                .aria_label(format!("{}: {}", step.label, step.text))
+                .text_sm();
+            let body = if step.style == StepStyle::Ran {
+                body.px_2()
+                    .py_1p5()
+                    .rounded(theme.radius)
+                    .bg(theme.secondary)
+                    .border_1()
+                    .border_color(theme.border)
+                    .font_family(theme.mono_font_family.clone())
+                    .text_xs()
+            } else {
+                body.pl_2().border_l_2().border_color(theme.border)
+            };
+            v_flex()
+                .id(id)
+                .gap_0p5()
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child(step.label),
+                )
+                .child(body.child(step.text.clone()))
+                .into_any_element()
+        }
+    }
+}
+
+/// Edit eval's Run automatically: the selected skill's automatic runs, ticked on or off at once
+/// (switching one on asks first), and the "Auto: …" pill on its result says which are on. None
+/// while the sheet drafts a first eval.
+pub(super) fn automatic_runs(view: &WeakEntity<EvalsView>, cx: &App) -> Option<AnyElement> {
+    let entity = view.upgrade()?;
+    let this = entity.read(cx);
+    let inspector = this.page.as_ref()?.inspector.as_ref()?;
+    if inspector.sheet_action != Some(SheetAction::Edit) {
+        return None;
+    }
+    let checks = inspector.checks;
+    let enabled = checks.blocked.is_none();
+    Some(
+        h_flex()
+            .id("evals-checks")
+            .test_support()
+            .role(Role::Group)
+            .aria_label(copy::RUN_AUTOMATICALLY)
+            .w_full()
+            .items_start()
+            .gap_4()
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(copy::RUN_AUTOMATICALLY),
+            )
+            // A narrow sheet wraps the second check under the first, not under the label.
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_1()
+                    .child(
+                        h_flex()
+                            .flex_wrap()
+                            .gap_x_4()
+                            .gap_y_1()
+                            .child(check_box(
+                                "evals-check-on-save",
+                                copy::CHECK_ON_SAVE,
+                                checks.on_save,
+                                enabled,
+                                CheckKind::OnSave,
+                                this,
+                                view.clone(),
+                            ))
+                            .child(check_box(
+                                "evals-check-before-update",
+                                copy::CHECK_BEFORE_UPDATE,
+                                checks.before_update,
+                                enabled,
+                                CheckKind::BeforeUpdate,
+                                this,
+                                view.clone(),
+                            )),
+                    )
+                    .when_some(checks.blocked, |this, reason| {
+                        this.child(muted_line("evals-checks-blocked", reason, cx))
+                    }),
+            )
+            .into_any_element(),
+    )
+}
+
 /// A harness mark beside its name, at the size of a line of small text.
 fn small_harness_icon(harness: domain::harness::HarnessId, cx: &App) -> AnyElement {
     icon_with_size(harness, cx.theme().mode.is_dark(), px(12.))
@@ -439,10 +604,6 @@ fn harness_name(harness: domain::harness::HarnessId, cx: &App) -> gpui::Div {
         .gap_1()
         .child(small_harness_icon(harness, cx))
         .child(display_name(harness))
-}
-
-fn text(value: impl Into<SharedString>) -> AnyElement {
-    div().child(value.into()).into_any_element()
 }
 
 /// The picker: a search field over the skills an eval can be added to whose name matches it,
@@ -892,11 +1053,11 @@ impl EvalsView {
             if let Some(stopped) = &inspector.stopped {
                 return Some(self.render_stopped(stopped, cx));
             }
-            // A finished run's "Took …" is already the line under its result.
+            // A finished run's "Took …" is said once, in the result's metadata.
             return self
                 .notice
                 .clone()
-                .filter(|notice| inspector.took.as_ref() != Some(&notice.message))
+                .filter(|notice| !(notice.took && inspector.result_label.is_some()))
                 .map(|notice| {
                     let line = self.render_notice(notice.message, cx);
                     let Some(detail) = notice.detail else {
@@ -926,7 +1087,7 @@ impl EvalsView {
                 });
         };
         if let Some(strip) = &inspector.running {
-            return Some(Self::render_running(strip, run, cx));
+            return Some(self.render_running(strip, run, cx));
         }
         Some(
             v_flex()
@@ -998,6 +1159,7 @@ impl EvalsView {
     /// start and a pause only, the count and time left (or why it waits), a progress bar, the
     /// counts so far, and each failure as it lands.
     fn render_running(
+        &self,
         strip: &RunningStrip,
         run: &desktop_app::eval_runs::EvalRun,
         cx: &Context<Self>,
@@ -1079,7 +1241,7 @@ impl EvalsView {
                         .border_color(theme.border)
                         .gap_1()
                         .children(strip.failures.iter().enumerate().map(|(index, group)| {
-                            Self::render_failure(
+                            self.render_failure(
                                 ("evals-run-failure", "evals-run-see-try", copy::SEE_A_TRY),
                                 group,
                                 index,
@@ -1118,6 +1280,8 @@ impl EvalsView {
             .into_any_element()
     }
 
+    /// The result's headline: the score tile, its eyebrow (the status, or "Quick check"), the
+    /// one sentence with the score's help beside it, and what it ran and took in one line.
     fn render_headline(inspector: &Inspector, cx: &App) -> AnyElement {
         // When the headline carries the verdict ("Worse than v2. …") it carries its mark too,
         // so the change never rests on color or on a status line that isn't there.
@@ -1129,6 +1293,22 @@ impl EvalsView {
                 StatusKind::Problem | StatusKind::Neutral => cx.theme().warning,
             };
             Icon::new(icon).size_4().text_color(color)
+        });
+        let meta = (inspector.result_label.is_some() || inspector.auto.is_some()).then(|| {
+            h_flex()
+                .id("evals-result-meta")
+                .w_full()
+                .min_w_0()
+                .gap_2()
+                .items_center()
+                .flex_wrap()
+                // A narrow inspector wraps the line, never cuts it.
+                .children(inspector.result_label.clone().map(|label| {
+                    muted_line("evals-result-label", label, cx)
+                        .min_w_0()
+                        .flex_shrink(1.)
+                }))
+                .children(inspector.auto.map(|auto| tag("evals-auto", auto, cx)))
         });
         h_flex()
             .id("evals-headline")
@@ -1153,24 +1333,26 @@ impl EvalsView {
                     .children(inspector.quick.as_ref().map(|quick| {
                         muted_line("evals-quick-check-label", quick.label.clone(), cx)
                     }))
-                    .children(
-                        inspector
-                            .result_label
-                            .clone()
-                            .map(|label| muted_line("evals-result-label", label, cx)),
-                    )
                     .child(
-                        h_flex().gap_1p5().items_center().children(mark).child(
-                            div()
-                                .id("evals-headline-text")
-                                .test_support()
-                                .role(Role::Status)
-                                .aria_label(inspector.headline.clone())
-                                .min_w_0()
-                                .text_base()
-                                .child(inspector.headline.clone()),
-                        ),
+                        h_flex()
+                            .gap_1p5()
+                            .items_center()
+                            .children(mark)
+                            .child(
+                                div()
+                                    .id("evals-headline-text")
+                                    .test_support()
+                                    .role(Role::Status)
+                                    .aria_label(inspector.headline.clone())
+                                    .min_w_0()
+                                    .text_base()
+                                    .child(inspector.headline.clone()),
+                            )
+                            .when(inspector.tile.is_some(), |this| {
+                                this.child(Self::render_how(cx))
+                            }),
                     )
+                    .children(meta)
                     .children(
                         inspector.quick.as_ref().map(|quick| {
                             muted_line("evals-quick-check-note", quick.note.clone(), cx)
@@ -1261,187 +1443,177 @@ impl EvalsView {
             .into_any_element()
     }
 
-    /// The skill's automatic runs: the inspector's footer line, below the scrolling body, so
-    /// they stay in reach however long the evidence above runs.
-    fn render_checks(&self, inspector: &Inspector, cx: &Context<Self>) -> AnyElement {
-        let enabled = inspector.checks.blocked.is_none();
-        h_flex()
-            .id("evals-checks")
-            .test_support()
-            .role(Role::Group)
-            .aria_label(copy::AUTOMATIC_RUNS)
-            .flex_none()
-            .items_start()
-            .gap_4()
-            .px_6()
-            .py_2()
-            .border_t_1()
-            .border_color(cx.theme().border)
-            .child(
-                div()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(cx.theme().muted_foreground)
-                    .child(copy::AUTOMATIC_RUNS),
-            )
-            // A narrow inspector wraps the second check under the first, not under the label.
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap_1()
-                    .child(
-                        h_flex()
-                            .flex_wrap()
-                            .gap_x_4()
-                            .gap_y_1()
-                            .child(check_box(
-                                "evals-check-on-save",
-                                copy::CHECK_ON_SAVE,
-                                inspector.checks.on_save,
-                                enabled,
-                                CheckKind::OnSave,
-                                self,
-                                cx,
-                            ))
-                            .child(check_box(
-                                "evals-check-before-update",
-                                copy::CHECK_BEFORE_UPDATE,
-                                inspector.checks.before_update,
-                                enabled,
-                                CheckKind::BeforeUpdate,
-                                self,
-                                cx,
-                            )),
-                    )
-                    .when_some(inspector.checks.blocked, |this, reason| {
-                        this.child(muted_line("evals-checks-blocked", reason, cx))
-                    }),
-            )
-            .into_any_element()
-    }
-
-    fn render_breakdown(inspector: &Inspector, cx: &Context<Self>) -> AnyElement {
+    /// The stat bar (Triggers, Task, Quality, Security), Quality's checks to fix when opened,
+    /// then the versions line, the harnesses when more than one ran, and committed results.
+    fn render_breakdown(&self, inspector: &Inspector, cx: &Context<Self>) -> AnyElement {
         let breakdown = &inspector.breakdown;
-        let mut rows = Vec::new();
-        if let Some(triggers) = &breakdown.triggers {
-            rows.push(label_row(
-                "evals-triggers",
-                copy::TRIGGERS,
-                text(triggers.clone()),
-                cx,
-            ));
-        }
-        if let Some(task) = &breakdown.task {
-            rows.push(label_row("evals-task", copy::TASK, text(task.clone()), cx));
-        }
-        // Quality is advice, its checks one click away.
-        rows.push(label_row(
-            "evals-quality",
-            copy::QUALITY,
-            h_flex()
-                .gap_3()
-                .items_center()
-                .child(text(breakdown.quality.clone()))
-                .when(breakdown.see_checks, |row| {
-                    row.child(
-                        app_button("evals-see-checks", ButtonRole::Neutral)
-                            .label(copy::SEE_CHECKS)
-                            .ghost()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.open.checks = !this.open.checks;
-                                cx.notify();
-                            })),
-                    )
-                })
-                .into_any_element(),
-            cx,
-        ));
-        rows.push(label_row(
-            "evals-security",
-            copy::SECURITY,
-            kind_status_line(
-                "evals-security-value",
-                breakdown.security,
-                breakdown.security_kind,
-                cx,
-            ),
-            cx,
-        ));
-        if breakdown.versions.is_some() || breakdown.compare.is_some() {
-            rows.push(label_row(
-                "evals-versions",
-                copy::VERSIONS,
-                h_flex()
-                    .gap_3()
-                    .children(breakdown.versions.clone().map(text))
-                    .children(Self::render_compare(inspector, cx))
-                    .into_any_element(),
-                cx,
-            ));
-        }
-        if !breakdown.committed.is_empty() {
-            rows.push(label_row(
-                "evals-repository",
-                copy::COMMITTED,
-                v_flex()
-                    .gap_1()
-                    .children(breakdown.committed.iter().cloned().map(text))
-                    .into_any_element(),
-                cx,
-            ));
-        }
-        if !breakdown.harnesses.is_empty() {
-            rows.push(label_row(
-                "evals-harnesses",
-                copy::HARNESSES,
-                h_flex()
-                    .gap_3()
-                    .children(
-                        breakdown
-                            .harnesses
-                            .iter()
-                            .map(|harness| harness_name(*harness, cx)),
-                    )
-                    .into_any_element(),
-                cx,
-            ));
-        }
+        let stats = breakdown.stats.iter().map(|stat| {
+            let value = if stat.id == "evals-quality" && breakdown.see_checks {
+                // Quality is advice, its checks one click away, under the bar.
+                link("evals-see-checks", format!("{} ›", stat.value))
+                    .accessibility_label(copy::SEE_CHECKS)
+                    .aria_expanded(self.open.checks)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.open.checks = !this.open.checks;
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            } else {
+                stat_value(stat, cx)
+            };
+            stat_item(stat, value, cx)
+        });
         v_flex()
             .id("evals-breakdown")
-            .border_t_1()
-            .border_color(cx.theme().border)
-            .children(rows)
+            .gap_3()
+            .child(
+                h_flex()
+                    .id("evals-stat-bar")
+                    .flex_wrap()
+                    .items_start()
+                    .gap_x_8()
+                    .gap_y_3()
+                    .py_3()
+                    .border_y_1()
+                    .border_color(cx.theme().border)
+                    .children(stats),
+            )
+            .when(
+                self.open.checks && !inspector.quality_fixes.is_empty(),
+                |this| this.child(Self::render_quality_fixes(&inspector.quality_fixes, cx)),
+            )
+            .children(
+                breakdown
+                    .versions
+                    .as_ref()
+                    .map(|versions| self.render_versions(inspector, versions, cx)),
+            )
+            .when(!breakdown.harnesses.is_empty(), |this| {
+                this.child(
+                    h_flex()
+                        .id("evals-harnesses")
+                        .test_support()
+                        .role(Role::Group)
+                        .aria_label(copy::HARNESSES)
+                        .gap_3()
+                        .flex_wrap()
+                        .text_sm()
+                        .child(
+                            div()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(copy::HARNESSES),
+                        )
+                        .children(
+                            breakdown
+                                .harnesses
+                                .iter()
+                                .map(|harness| harness_name(*harness, cx)),
+                        ),
+                )
+            })
+            .when(!breakdown.committed.is_empty(), |this| {
+                this.child(
+                    v_flex()
+                        .id("evals-repository")
+                        .test_support()
+                        .role(Role::Group)
+                        .aria_label(copy::COMMITTED)
+                        .gap_1()
+                        .children(breakdown.committed.iter().enumerate().map(|(index, line)| {
+                            muted_line(("evals-committed", index), line.clone(), cx)
+                        })),
+                )
+            })
             .into_any_element()
     }
 
-    /// Compare with: the baseline, and a menu of every earlier version with its score.
-    fn render_compare(inspector: &Inspector, cx: &Context<Self>) -> Option<AnyElement> {
-        let compare = inspector.breakdown.compare.as_ref()?;
-        let options = compare.options.clone();
-        let view = cx.weak_entity();
+    /// The versions line ("v1 68 → v2 68 · Same"); when it has more to say, a disclosure that
+    /// opens each measure against the baseline and, with more than one earlier version, the
+    /// versions to compare with.
+    fn render_versions(
+        &self,
+        inspector: &Inspector,
+        versions: &copy::Versions,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let line = h_flex().gap_3().items_center().child(
+            div()
+                .text_color(cx.theme().muted_foreground)
+                .child(copy::VERSIONS),
+        );
+        if !versions.opens() {
+            return line
+                .id("evals-versions")
+                .test_support()
+                .role(Role::Group)
+                .aria_label(versions.label.clone())
+                .child(div().child(versions.label.clone()))
+                .into_any_element();
+        }
+        let open = self.open.versions;
         let resource_id = inspector.resource_id.clone();
-        Some(
-            app_button("evals-compare", ButtonRole::Neutral)
-                .label(compare.label.clone())
-                .icon(IconName::ChevronDown)
-                .ghost()
-                .dropdown_menu(move |mut menu, _, _| {
-                    for (revision, label) in options.iter() {
-                        let view = view.clone();
-                        let revision = revision.clone();
-                        let resource_id = resource_id.clone();
-                        menu = menu.item(PopupMenuItem::new(label.clone()).on_click(
-                            move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-                                let _ = view.update(cx, |view, cx| {
-                                    view.choose_baseline(resource_id.clone(), revision.clone(), cx);
-                                });
-                            },
-                        ));
-                    }
-                    menu
+        v_flex()
+            .id("evals-versions")
+            .test_support()
+            .role(Role::Group)
+            .aria_label(copy::VERSIONS)
+            .gap_1()
+            .child(
+                line.child(
+                    h_flex().ml_neg_2p5().child(
+                        app_button("evals-versions-toggle", ButtonRole::Neutral)
+                            .label(versions.label.clone())
+                            .icon(if open {
+                                IconName::ChevronDown
+                            } else {
+                                IconName::ChevronRight
+                            })
+                            .ghost()
+                            .aria_expanded(open)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.open.versions = !this.open.versions;
+                                cx.notify();
+                            })),
+                    ),
+                ),
+            )
+            .when(open, |this| {
+                this.children(versions.lines.iter().enumerate().map(|(index, line)| {
+                    muted_line(("evals-version-line", index), line.clone(), cx)
+                }))
+                .when(versions.options.len() > 1, |this| {
+                    this.child(
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .flex_wrap()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(copy::COMPARE_WITH),
+                            )
+                            .children(versions.options.iter().enumerate().map(
+                                |(index, (revision, label, chosen))| {
+                                    let (revision, resource_id) =
+                                        (revision.clone(), resource_id.clone());
+                                    app_button(("evals-compare", index), ButtonRole::Neutral)
+                                        .label(label.clone())
+                                        .small()
+                                        .selected(*chosen)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.choose_baseline(
+                                                resource_id.clone(),
+                                                revision.clone(),
+                                                cx,
+                                            );
+                                        }))
+                                },
+                            )),
+                    )
                 })
-                .into_any_element(),
-        )
+            })
+            .into_any_element()
     }
 
     /// Tests × harness, offered when the harnesses disagree on a test.
@@ -1479,73 +1651,237 @@ impl EvalsView {
         )
     }
 
-    /// One failing test; `ids` name its group and its button, with the button's word ("See a
-    /// trial" while a run goes, "See trials" on a result), so the run strip's failures and the
-    /// result's never share an id.
+    /// A case's row: its prompt on one line, its tag, what's `trailing` (a result), and a
+    /// chevron when the whole row opens its trials (`open` with its accessible name).
+    fn render_case_row(
+        id: (&'static str, usize),
+        name: &SharedString,
+        kind_tag: &'static str,
+        leading: Option<AnyElement>,
+        trailing: Option<AnyElement>,
+        open: Option<(SharedString, usize)>,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        let content = h_flex()
+            .w_full()
+            .min_w_0()
+            .gap_2()
+            .items_center()
+            .children(leading)
+            .child(div().flex_1().min_w_0().truncate().child(name.clone()))
+            .when(!kind_tag.is_empty(), |this| {
+                this.child(tag(
+                    SharedString::from(format!("{}-tag-{}", id.0, id.1)),
+                    kind_tag,
+                    cx,
+                ))
+            })
+            .children(trailing);
+        let Some((label, comparison)) = open else {
+            return div()
+                .id(id)
+                .w_full()
+                .h(px(CASE_ROW_HEIGHT))
+                .flex()
+                .items_center()
+                .child(content)
+                .into_any_element();
+        };
+        // Pulled out by the button's padding, so its text lines up with the text around it.
+        div()
+            .mx_neg_2()
+            .child(
+                toolbar_button(id, cx)
+                    .w_full()
+                    .h(px(CASE_ROW_HEIGHT))
+                    .accessibility_label(label)
+                    .child(content.child(Icon::new(IconName::ChevronRight).text_color(muted)))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.open_try(comparison, window, cx);
+                    })),
+            )
+            .into_any_element()
+    }
+
+    /// What a failing case's graders saw, under its row: two lines, then More.
+    fn render_reasons(
+        &self,
+        index: usize,
+        group: &FailureGroup,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        if group.reasons.is_empty() {
+            return None;
+        }
+        let text = group.reasons.join(" ");
+        let long = text.chars().count() > LONG_REASON;
+        let expanded = self.more.contains(&group.case_id);
+        let case_id = group.case_id.clone();
+        Some(
+            v_flex()
+                .items_start()
+                .child(
+                    div()
+                        .id(("evals-failure-reason", index))
+                        .test_support()
+                        .role(Role::Note)
+                        .aria_label(text.clone())
+                        .text_sm()
+                        .text_color(cx.theme().muted_foreground)
+                        .when(long && !expanded, |this| this.line_clamp(2))
+                        .child(text),
+                )
+                .when(long, |this| {
+                    this.child(
+                        link(
+                            ("evals-failure-more", index),
+                            if expanded { copy::LESS } else { copy::MORE },
+                        )
+                        .aria_expanded(expanded)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if !this.more.remove(&case_id) {
+                                this.more.insert(case_id.clone());
+                            }
+                            cx.notify();
+                        })),
+                    )
+                })
+                .into_any_element(),
+        )
+    }
+
+    /// One failing case; `ids` name its group and its row, with the row's word ("See a trial"
+    /// while a run goes, "See trials" on a result) in its accessible name, so the run strip's
+    /// failures and the result's never share an id.
     fn render_failure(
+        &self,
         ids: (&'static str, &'static str, &'static str),
         group: &FailureGroup,
         index: usize,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let see = group.try_index.map(|comparison| {
-            app_button((ids.1, index), ButtonRole::Neutral)
-                .label(ids.2)
-                .accessibility_label(group.see_label(ids.2))
-                .ghost()
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.open_try(comparison, window, cx);
-                }))
-        });
+        let name: SharedString = group.name.clone().into();
+        let open = group
+            .try_index
+            .map(|comparison| (group.see_label(ids.2).into(), comparison));
         v_flex()
             .id((ids.0, index))
             .test_support()
             .role(Role::Group)
             .aria_label(group.label())
-            .gap_0p5()
-            .child(
-                h_flex()
-                    .gap_2()
-                    .child(
-                        div()
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(group.name.clone()),
-                    )
-                    .children(see),
-            )
-            .children(
-                group
-                    .reasons
-                    .iter()
-                    .enumerate()
-                    .map(|(reason_index, reason)| {
-                        muted_line(("evals-failure-reason", reason_index), reason.clone(), cx)
-                    }),
-            )
+            .child(Self::render_case_row(
+                (ids.1, index),
+                &name,
+                group.tag,
+                None,
+                None,
+                open,
+                cx,
+            ))
+            .children(self.render_reasons(index, group, cx))
             .into_any_element()
     }
 
-    fn render_failures(
-        heading: &'static str,
-        groups: &[FailureGroup],
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let rows = groups
-            .iter()
-            .enumerate()
-            .map(|(index, group)| {
-                Self::render_failure(
-                    ("evals-failure", "evals-see-try", copy::SEE_TRIALS),
-                    group,
-                    index,
-                    cx,
+    /// The result's cases: What failed, grouped by why, beside All, one at a time.
+    fn render_cases(&self, inspector: &Inspector, cx: &Context<Self>) -> Option<AnyElement> {
+        let failures = inspector.failures.as_ref();
+        let tests = inspector.tests.as_ref();
+        if failures.is_none() && tests.is_none() {
+            return None;
+        }
+        let failed_count: usize = failures.map_or(0, |(_, groups)| {
+            groups.iter().map(|group| group.rows.len()).sum()
+        });
+        let heading = failures.map_or(copy::WHAT_FAILED, |(heading, _)| *heading);
+        // All shows when asked for; Failed (0) says every case passed in one line.
+        let all = tests.is_some() && self.open.tests;
+        let control = tests.map(|tests| {
+            TabBar::new("evals-cases-tabs")
+                .segmented()
+                .small()
+                .selected_index(usize::from(all))
+                .child(Tab::new().label(copy::failed_tab(failed_count)))
+                .child(Tab::new().label(copy::all_tab(tests.rows.len())))
+                .on_click(cx.listener(|this, index: &usize, _, cx| {
+                    this.open.tests = *index == 1;
+                    cx.notify();
+                }))
+        });
+        let body = if all {
+            tests.map(|tests| Self::render_test_rows(tests, cx))
+        } else {
+            Some(failures.map_or_else(
+                || muted_line("evals-no-failures", copy::NO_CASE_FAILED, cx).into_any_element(),
+                |(_, groups)| self.render_reason_groups(groups, cx),
+            ))
+        };
+        Some(
+            v_flex()
+                .id("evals-failures")
+                .test_support()
+                .role(Role::Group)
+                .aria_label(heading)
+                .gap_2()
+                .child(
+                    h_flex()
+                        .gap_3()
+                        .items_center()
+                        .justify_between()
+                        .flex_wrap()
+                        .child(
+                            div()
+                                .id("evals-failures-heading")
+                                .role(Role::Heading)
+                                .aria_label(heading)
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(heading),
+                        )
+                        .children(control),
                 )
-            })
-            .collect();
-        section("evals-failures", heading.into(), rows, cx)
+                .children(body)
+                .into_any_element(),
+        )
     }
 
-    fn render_test_rows(tests: &Tests, cx: &App) -> AnyElement {
+    /// The failing cases under their reasons' titles.
+    fn render_reason_groups(&self, groups: &[ReasonGroup], cx: &Context<Self>) -> AnyElement {
+        let mut index = 0;
+        v_flex()
+            .gap_3()
+            .children(groups.iter().enumerate().map(|(group_index, group)| {
+                let rows: Vec<AnyElement> = group
+                    .rows
+                    .iter()
+                    .map(|row| {
+                        let element = self.render_failure(
+                            ("evals-failure", "evals-see-try", copy::SEE_TRIALS),
+                            row,
+                            index,
+                            cx,
+                        );
+                        index += 1;
+                        element
+                    })
+                    .collect();
+                v_flex()
+                    .id(("evals-failure-reason-group", group_index))
+                    .test_support()
+                    .role(Role::Group)
+                    .aria_label(group.title.clone())
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(cx.theme().muted_foreground)
+                            .child(group.title.clone()),
+                    )
+                    .children(rows)
+            }))
+            .into_any_element()
+    }
+
+    fn render_test_rows(tests: &Tests, cx: &Context<Self>) -> AnyElement {
         v_flex()
             .w_full()
             .when_some(tests.undecided.clone(), |this, undecided| {
@@ -1560,21 +1896,16 @@ impl EvalsView {
             })
             .children(tests.rows.iter().enumerate().map(|(index, row)| {
                 let (icon, tone) = pass_icon(row.passed);
-                h_flex()
-                    .id(("evals-test", index))
-                    .test_support()
-                    .role(Role::Group)
-                    .aria_label(row.label.clone())
+                let color = if tone == Tone::Success {
+                    cx.theme().success
+                } else {
+                    cx.theme().danger
+                };
+                let name: SharedString = row.name.clone().into();
+                let trailing = h_flex()
+                    .flex_none()
                     .gap_2()
-                    .py_1()
-                    .child(status_line(
-                        ("evals-test-mark", index),
-                        row.name.clone(),
-                        tone,
-                        icon,
-                        cx,
-                    ))
-                    .child(div().flex_1())
+                    .items_center()
                     .when(tests.marks, |this| {
                         this.child(small_harness_icon(row.harness, cx))
                     })
@@ -1584,71 +1915,89 @@ impl EvalsView {
                             .text_color(cx.theme().muted_foreground)
                             .child(row.summary.clone()),
                     )
+                    .into_any_element();
+                let open = row.try_index.map(|comparison| {
+                    (
+                        SharedString::from(format!("{}, see trials", row.label)),
+                        comparison,
+                    )
+                });
+                v_flex()
+                    .id(("evals-test", index))
+                    .test_support()
+                    .role(Role::Group)
+                    .aria_label(row.label.clone())
+                    .child(Self::render_case_row(
+                        ("evals-test-row", index),
+                        &name,
+                        row.tag,
+                        Some(
+                            Icon::new(icon)
+                                .size_3p5()
+                                .flex_none()
+                                .text_color(color)
+                                .into_any_element(),
+                        ),
+                        Some(trailing),
+                        open,
+                        cx,
+                    ))
             }))
             .into_any_element()
     }
 
-    /// All tests, behind a disclosure: the failing ones are already named above.
-    fn render_tests(&self, tests: &Tests, cx: &Context<Self>) -> AnyElement {
+    fn render_quality_fixes(fixes: &[String], cx: &App) -> AnyElement {
         v_flex()
-            .id("evals-tests")
+            .id("evals-quality-checks")
             .test_support()
             .role(Role::Group)
-            .aria_label(copy::ALL_TESTS)
-            .child(disclosure(
-                "evals-tests-toggle",
-                tests.toggle.clone(),
-                self.open.tests,
-                cx.listener(|this, _, _, cx| {
-                    this.open.tests = !this.open.tests;
-                    cx.notify();
-                }),
-                || Self::render_test_rows(tests, cx),
-            ))
+            .aria_label(copy::QUALITY_CHECKS_TO_FIX)
+            .gap_1()
+            .children(fixes.iter().enumerate().map(|(index, fix)| {
+                status_line(
+                    ("evals-check-mark", index),
+                    fix.clone(),
+                    Tone::Warning,
+                    IconName::TriangleAlert,
+                    cx,
+                )
+            }))
             .into_any_element()
     }
 
-    fn render_quality_fixes(fixes: &[(String, &'static str)], cx: &App) -> AnyElement {
-        let rows = fixes
-            .iter()
-            .enumerate()
-            .map(|(index, (label, hint))| {
+    /// How the score works: ⓘ beside the score, its three lines in a popover.
+    fn render_how(cx: &App) -> AnyElement {
+        Popover::new("evals-how")
+            .anchor(gpui::Anchor::TopLeft)
+            .trigger(
+                icon_button(
+                    "evals-how-toggle",
+                    copy::HOW_SCORE_WORKS_TITLE,
+                    IconName::Info,
+                    cx,
+                )
+                .xsmall(),
+            )
+            .content(|_, _, cx| {
                 v_flex()
-                    .id(("evals-check", index))
-                    .gap_0p5()
-                    .child(status_line(
-                        ("evals-check-mark", index),
-                        label.clone(),
-                        Tone::Warning,
-                        IconName::TriangleAlert,
-                        cx,
-                    ))
-                    .child(muted_line(("evals-check-hint", index), *hint, cx))
-                    .into_any_element()
+                    .id("evals-how-body")
+                    .test_support()
+                    .role(Role::Group)
+                    .aria_label(copy::HOW_SCORE_WORKS_TITLE)
+                    .w(px(HOW_WIDTH))
+                    .gap_1p5()
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(copy::HOW_SCORE_WORKS_TITLE),
+                    )
+                    .children(
+                        copy::how_score_works()
+                            .into_iter()
+                            .enumerate()
+                            .map(|(index, line)| muted_line(("evals-how-line", index), line, cx)),
+                    )
             })
-            .collect();
-        section(
-            "evals-quality-checks",
-            copy::QUALITY_CHECKS_TO_FIX.into(),
-            rows,
-            cx,
-        )
-    }
-
-    /// How the score works, behind a disclosure under the score it explains.
-    fn render_how(&self, cx: &Context<Self>) -> AnyElement {
-        div()
-            .id("evals-how")
-            .child(disclosure(
-                "evals-how-toggle",
-                copy::HOW_SCORE_WORKS_TITLE.into(),
-                self.open.how,
-                cx.listener(|this, _, _, cx| {
-                    this.open.how = !this.open.how;
-                    cx.notify();
-                }),
-                || muted_line("evals-how-text", copy::how_score_works(), cx).into_any_element(),
-            ))
             .into_any_element()
     }
 
@@ -1728,7 +2077,13 @@ impl EvalsView {
                         .into_any_element(),
                     );
                 }
-                lines.extend(column.steps.iter().cloned().map(text));
+                lines.extend(
+                    column
+                        .steps
+                        .iter()
+                        .enumerate()
+                        .map(|(index, step)| render_step(id, index, step, cx)),
+                );
                 lines
             },
         );
@@ -1745,7 +2100,8 @@ impl EvalsView {
             .into_any_element()
     }
 
-    /// The try viewer's toolbar: the test's title, the previous and next tries, and Close.
+    /// The trial sheet's toolbar: its title, the previous and next trials when there is more
+    /// than one, and Close.
     fn render_try_toolbar(tries: &TryModel, index: usize, cx: &Context<Self>) -> AnyElement {
         let total = tries.current.len();
         h_flex()
@@ -1766,21 +2122,23 @@ impl EvalsView {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(tries.title.clone()),
             )
-            .child(
-                app_button("evals-try-previous", ButtonRole::Neutral)
-                    .icon(IconName::ChevronLeft)
-                    .accessibility_label(copy::PREVIOUS_TRY)
-                    .disabled(index == 0)
-                    .on_click(cx.listener(|this, _, _, cx| this.move_try(-1, cx))),
-            )
-            .child(div().text_sm().child(copy::try_position(index, total)))
-            .child(
-                app_button("evals-try-next", ButtonRole::Neutral)
-                    .icon(IconName::ChevronRight)
-                    .accessibility_label(copy::NEXT_TRY)
-                    .disabled(index + 1 >= total)
-                    .on_click(cx.listener(|this, _, _, cx| this.move_try(1, cx))),
-            )
+            .when(total > 1, |this| {
+                this.child(
+                    app_button("evals-try-previous", ButtonRole::Neutral)
+                        .icon(IconName::ChevronLeft)
+                        .accessibility_label(copy::PREVIOUS_TRY)
+                        .disabled(index == 0)
+                        .on_click(cx.listener(|this, _, _, cx| this.move_try(-1, cx))),
+                )
+                .child(div().text_sm().child(copy::try_position(index, total)))
+                .child(
+                    app_button("evals-try-next", ButtonRole::Neutral)
+                        .icon(IconName::ChevronRight)
+                        .accessibility_label(copy::NEXT_TRY)
+                        .disabled(index + 1 >= total)
+                        .on_click(cx.listener(|this, _, _, cx| this.move_try(1, cx))),
+                )
+            })
             .child(
                 app_button("evals-try-close", ButtonRole::Neutral)
                     .label(copy::CLOSE)
@@ -1789,8 +2147,8 @@ impl EvalsView {
             .into_any_element()
     }
 
-    /// The try viewer's body: the test's prompt, then this version's try beside the
-    /// baseline's.
+    /// The trial sheet's body: the case's whole prompt and what it passes on, then this
+    /// version's trial beside the baseline's.
     fn render_try_body(
         inspector: &Inspector,
         tries: &TryModel,
@@ -1800,6 +2158,10 @@ impl EvalsView {
         let theme = cx.theme();
         let prompt = tries.prompt.clone().map(|prompt| {
             v_flex()
+                .id("evals-try-case")
+                .test_support()
+                .role(Role::Group)
+                .aria_label(copy::PROMPT)
                 .gap_1()
                 .child(muted_line(
                     ("evals-try-prompt-label", index),
@@ -1808,10 +2170,20 @@ impl EvalsView {
                 ))
                 .child(
                     div()
+                        .id("evals-try-prompt")
+                        .test_support()
+                        .role(Role::Label)
+                        .aria_label(prompt.clone())
                         .p_3()
                         .rounded(theme.radius)
                         .bg(theme.secondary)
                         .child(prompt),
+                )
+                .children(
+                    tries
+                        .criterion
+                        .clone()
+                        .map(|criterion| muted_line("evals-try-criterion", criterion, cx)),
                 )
         });
         let columns = h_flex()
@@ -1887,75 +2259,54 @@ impl EvalsView {
         )
     }
 
-    /// The inspector's sections, answer first: the score and what needs doing, then what the
-    /// score is made of and how it works, then the evidence.
+    /// The inspector's sections, answer first. While a run of it goes, the run is the headline
+    /// and the last result one muted line under it. Otherwise: the headline, what needs doing,
+    /// the stat bar, then what failed beside every case, and where it ran.
     fn inspector_sections(&self, inspector: &Inspector, cx: &Context<Self>) -> Vec<AnyElement> {
-        let headline = Self::render_headline(inspector, cx);
         let strip = self.render_run_strip(inspector, cx);
-        let run_standard = inspector
-            .quick
+        let callout = inspector
+            .callout
             .as_ref()
-            .and_then(|quick| quick.run_standard.clone())
-            .map(|label| self.render_run_standard(label, cx));
-        // While a run goes, it comes first; the previous result follows, its label over its
-        // dimmed headline and the rows that are its own, until the run replaces it.
+            .map(|callout| self.render_callout(callout, cx));
         let mut body = Vec::new();
-        if let Some(label) = &inspector.last_result {
+        let running_here = self
+            .current_run(cx)
+            .is_some_and(|run| run.resource_id == inspector.resource_id);
+        if running_here {
             body.extend(strip);
-            body.push(
-                v_flex()
-                    .gap_1()
-                    .child(muted_line("evals-last-result", label.clone(), cx))
-                    .child(div().opacity(0.6).child(headline))
-                    .into_any_element(),
+            body.extend(
+                inspector
+                    .last_result
+                    .clone()
+                    .map(|line| muted_line("evals-last-result", line, cx).into_any_element()),
             );
-            body.extend(run_standard);
-        } else {
-            body.push(headline);
-            body.extend(run_standard);
-            body.extend(strip);
+            body.extend(callout);
+            return body;
         }
+        body.push(Self::render_headline(inspector, cx));
+        body.extend(
+            inspector
+                .quick
+                .as_ref()
+                .and_then(|quick| quick.run_standard.clone())
+                .map(|label| self.render_run_standard(label, cx)),
+        );
+        body.extend(strip);
         body.extend(
             inspector
                 .stale
                 .as_ref()
                 .map(|stale| self.render_stale(stale, cx)),
         );
-        body.extend(
-            inspector
-                .callout
-                .as_ref()
-                .map(|callout| self.render_callout(callout, cx)),
-        );
-        body.push(Self::render_breakdown(inspector, cx));
-        body.push(self.render_how(cx));
-        body.extend(
-            inspector
-                .failures
-                .as_ref()
-                .map(|(heading, groups)| Self::render_failures(heading, groups, cx)),
-        );
-        body.extend(
-            inspector
-                .took
-                .clone()
-                .map(|took| muted_line("evals-took", took, cx).into_any_element()),
-        );
+        body.extend(callout);
+        body.push(self.render_breakdown(inspector, cx));
+        body.extend(self.render_cases(inspector, cx));
         body.extend(
             inspector
                 .grid
                 .as_ref()
                 .map(|grid| Self::render_grid(grid, cx)),
         );
-        body.extend(
-            inspector
-                .tests
-                .as_ref()
-                .map(|tests| self.render_tests(tests, cx)),
-        );
-        if self.open.checks && !inspector.quality_fixes.is_empty() {
-            body.push(Self::render_quality_fixes(&inspector.quality_fixes, cx));
-        }
         // An empty footer would leave only its rule, a stray line under the last section.
         if !inspector.footer.is_empty() {
             body.push(Self::render_footer(&inspector.footer, cx));
@@ -2005,7 +2356,6 @@ impl EvalsView {
             })
             .when(!covered, |this| {
                 this.vertical_scrollbar(&self.inspector_scroll)
-                    .child(self.render_checks(inspector, cx))
             })
             .children(viewer)
             .into_any_element()

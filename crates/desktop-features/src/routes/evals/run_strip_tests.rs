@@ -241,6 +241,7 @@ fn the_run_strip_counts_once_and_lists_each_failure_as_it_lands(cx: &mut gpui::T
                 case_id: CaseId::try_new("follows-conventional-commits")
                     .unwrap_or_else(|error| panic!("{error:?}")),
                 name: "follows conventional commits".to_owned(),
+                tag: "",
                 reasons: vec!["The subject has no type prefix.".to_owned()],
                 try_index: Some(2),
             }],
@@ -252,7 +253,7 @@ fn the_run_strip_counts_once_and_lists_each_failure_as_it_lands(cx: &mut gpui::T
             .iter()
             .map(|tries| (tries.title.as_ref(), tries.current.len()))
             .collect::<Vec<_>>(),
-        [("follows conventional commits · Claude Code", 1)]
+        [("Trials in Claude Code", 1)]
     );
 }
 
@@ -291,10 +292,7 @@ fn several_harnesses_count_each_and_name_the_harness_of_each_failure(
             .iter()
             .map(|tries| tries.title.as_ref())
             .collect::<Vec<_>>(),
-        [
-            "follows conventional commits · Claude Code",
-            "follows conventional commits · Codex"
-        ]
+        ["Trials in Claude Code", "Trials in Codex"]
     );
 }
 
@@ -330,7 +328,7 @@ fn the_last_result_says_which_version_and_when() {
     let mut card = card(summary(Some(86), None, Vec::new()), false);
     assert_eq!(
         last_result(&card, 3 * 24 * 60 * 60_000).as_deref(),
-        Some("Last result · v6, 3 days ago")
+        Some("Last result 3 days ago: 86 Good")
     );
     card.head_tested = false;
     assert_eq!(
