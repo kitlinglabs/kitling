@@ -15,6 +15,9 @@
 //! its Use this version publishes it: the same fast-forward as the agent's `publish`. A
 //! published agent change reads with the eval result of the run that compared it with the
 //! version before it ("Changed by Claude · Better on evals (86 → 93)").
+//!
+//! Harness copies saved before syncing sit directly after the published version they were saved
+//! against, ungrouped and never marked current; Use this version restores one as a new head.
 
 use crate::busy_backoff::BusyRetry;
 use crate::presenters::{display_settings_scan_timestamp, request_error_message};
@@ -405,10 +408,11 @@ pub(crate) fn version_accessible_name(item: &VersionHistoryItem) -> String {
 }
 
 /// Labels a newest-first page of revisions; the first published one is the current version.
-/// Unpublished attempts follow the published version they were tried against, grouped by the
-/// agent that tried them, newest first, each with its verdict from `comparisons`; an attempt
-/// whose version is not listed is left out. A published agent change names its comparison with
-/// the version before it, when `comparisons` holds one.
+/// Saved harness copies follow the published version they were saved against, newest first,
+/// ungrouped, and are never current. Unpublished attempts follow after them, grouped by the
+/// agent that tried them, newest first, each with its verdict from `comparisons`; a saved copy
+/// or attempt whose parent version is not listed is left out. A published agent change names its
+/// comparison with the version before it, when `comparisons` holds one.
 pub(crate) fn project_version_history(
     revisions: &[ResourceRevision],
     sources: &[NativeSourceRef],
@@ -418,15 +422,11 @@ pub(crate) fn project_version_history(
     let date_of = |revision_id: &RevisionId| restored_source(revisions, revision_id, now);
     let published: Vec<&ResourceRevision> = revisions
         .iter()
-        .filter(|revision| !revision.is_unpublished())
+        .filter(|revision| !revision.is_unpublished() && !revision.is_saved_copy())
         .collect();
     let current_entrypoint = published
         .first()
         .map_or("", |current| current.entrypoint_path.as_str());
-    let agent_of = |revision: &ResourceRevision| match revision.origin() {
-        Some(RevisionOrigin::TriedByAgent { agent }) => domain::revision::agent_display_name(agent),
-        _ => domain::revision::agent_display_name(""),
-    };
     let mut items = Vec::with_capacity(revisions.len());
     for (index, revision) in published.iter().enumerate() {
         items.push(VersionHistoryItem {
@@ -455,57 +455,103 @@ pub(crate) fn project_version_history(
             description: revision.description.clone(),
             attempt: None,
         });
-        let mut attempts: Vec<&ResourceRevision> = revisions
-            .iter()
-            .filter(|attempt| {
-                attempt.is_unpublished()
-                    && attempt.parents.as_slice().first() == Some(revision.revision_id())
-            })
-            .collect();
-        // One agent's attempts together, in the order its newest was made; newest first within.
-        let mut agents: Vec<String> = Vec::new();
-        for attempt in &attempts {
-            let agent = agent_of(attempt);
-            if !agents.contains(&agent) {
-                agents.push(agent);
-            }
-        }
-        attempts.sort_by_key(|attempt| {
-            agents
+        items.extend(
+            revisions
                 .iter()
-                .position(|agent| *agent == agent_of(attempt))
-                .unwrap_or(usize::MAX)
-        });
-        let on_current = index == 0;
-        // Numbered in the order shown, so attempts made the same minute read apart.
-        items.extend(attempts.into_iter().enumerate().map(|(number, attempt)| {
-            let verdict = comparisons
-                .get(attempt.revision_id())
-                .map(|compared| compared.verdict);
-            VersionHistoryItem {
-                use_state: if on_current {
-                    version_use(attempt.kind, current_entrypoint, &attempt.entrypoint_path)
-                } else {
-                    VersionUse::TriedOnEarlier
-                },
-                revision_id: attempt.revision_id().clone(),
-                label: format!(
-                    "Attempt {} · tried {}",
-                    number + 1,
-                    version_date_label(&attempt.created_at, now)
-                ),
-                when: verdict.map_or_default(verdict_words).to_owned(),
-                is_current: false,
-                description: attempt.description.clone(),
-                attempt: Some(Attempt {
-                    parent: revision.revision_id().clone(),
-                    agent: agent_of(attempt),
-                    verdict,
+                .filter(|saved| {
+                    saved.is_saved_copy()
+                        && saved.parents.as_slice().first() == Some(revision.revision_id())
+                })
+                .map(|saved| VersionHistoryItem {
+                    use_state: version_use(saved.kind, current_entrypoint, &saved.entrypoint_path),
+                    revision_id: saved.revision_id().clone(),
+                    label: revision_origin_label(
+                        saved.origin(),
+                        saved.parents.is_empty(),
+                        sources,
+                        date_of,
+                    ),
+                    when: version_date_label(&saved.created_at, now),
+                    is_current: false,
+                    description: saved.description.clone(),
+                    attempt: None,
                 }),
-            }
-        }));
+        );
+        project_attempts_for(
+            &mut items,
+            revisions,
+            revision.revision_id(),
+            current_entrypoint,
+            index == 0,
+            comparisons,
+            now,
+        );
     }
     items
+}
+
+/// Appends the unpublished attempts tried against `parent`, grouped by agent and newest first
+/// within each agent.
+fn project_attempts_for(
+    items: &mut Vec<VersionHistoryItem>,
+    revisions: &[ResourceRevision],
+    parent: &RevisionId,
+    current_entrypoint: &str,
+    on_current: bool,
+    comparisons: &BTreeMap<RevisionId, RunComparison>,
+    now: DateTime<Local>,
+) {
+    let agent_of = |revision: &ResourceRevision| match revision.origin() {
+        Some(RevisionOrigin::TriedByAgent { agent }) => domain::revision::agent_display_name(agent),
+        _ => domain::revision::agent_display_name(""),
+    };
+    let mut attempts: Vec<&ResourceRevision> = revisions
+        .iter()
+        .filter(|attempt| {
+            attempt.is_unpublished() && attempt.parents.as_slice().first() == Some(parent)
+        })
+        .collect();
+    // One agent's attempts together, in the order its newest was made; newest first within.
+    let mut agents: Vec<String> = Vec::new();
+    for attempt in &attempts {
+        let agent = agent_of(attempt);
+        if !agents.contains(&agent) {
+            agents.push(agent);
+        }
+    }
+    attempts.sort_by_key(|attempt| {
+        agents
+            .iter()
+            .position(|agent| *agent == agent_of(attempt))
+            .unwrap_or(usize::MAX)
+    });
+    // Numbered in the order shown, so attempts made the same minute read apart.
+    items.extend(attempts.into_iter().enumerate().map(|(number, attempt)| {
+        let verdict = comparisons
+            .get(attempt.revision_id())
+            .map(|compared| compared.verdict);
+        VersionHistoryItem {
+            use_state: if on_current {
+                version_use(attempt.kind, current_entrypoint, &attempt.entrypoint_path)
+            } else {
+                VersionUse::TriedOnEarlier
+            },
+            revision_id: attempt.revision_id().clone(),
+            label: format!(
+                "Attempt {} · tried {}",
+                number + 1,
+                version_date_label(&attempt.created_at, now)
+            ),
+            when: verdict.map_or_default(verdict_words).to_owned(),
+            is_current: false,
+            description: attempt.description.clone(),
+            attempt: Some(Attempt {
+                parent: parent.clone(),
+                agent: agent_of(attempt),
+                verdict,
+            }),
+        }
+    }));
 }
 /// The day of `revision_id` among `revisions`, and whether it was added from outside Kitling,
 /// for the label of a version restored from it.
@@ -1113,7 +1159,8 @@ impl VersionHistory {
         if self.waiting {
             return None;
         }
-        // Attempts wait in their shut group; the newest earlier published version expands.
+        // Attempts wait in their shut group; the newest non-current version (saved copy or
+        // earlier published) expands.
         self.items()
             .iter()
             .find(|item| !item.is_current && item.attempt.is_none())

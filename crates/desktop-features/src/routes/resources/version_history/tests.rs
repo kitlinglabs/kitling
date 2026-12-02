@@ -1296,3 +1296,294 @@ fn use_this_version_on_an_attempt_publishes_it(cx: &mut TestAppContext) {
         });
     });
 }
+
+/// A saved harness copy names its harness with the D11 wording and never shows its path.
+#[test]
+fn saved_copy_origin_label_names_its_harness_before_syncing() {
+    use domain::harness::HarnessId::{ClaudeCode, Codex, Cursor, Pi};
+    let label = |harness, path: &str| {
+        revision_origin_label(
+            Some(&RevisionOrigin::SavedFromHarness {
+                harness,
+                path: path.into(),
+            }),
+            false,
+            &[],
+            |_| None,
+        )
+    };
+    assert_eq!(
+        label(Cursor, "~/.cursor/skills/review"),
+        "Saved from Cursor before syncing"
+    );
+    assert_eq!(
+        label(ClaudeCode, "~/.claude/skills/review"),
+        "Saved from Claude Code before syncing"
+    );
+    assert_eq!(
+        label(Codex, "~/.agents/skills/review"),
+        "Saved from Codex before syncing"
+    );
+    assert_eq!(
+        label(Pi, "~/.pi/agent/skills/review"),
+        "Saved from Pi before syncing"
+    );
+}
+
+/// Read from the Library: a newer saved copy leaves the published head current, lists ungrouped
+/// directly after the parent version it was saved against (before attempts), and diffs cleanly
+/// against that parent revision.
+#[test]
+#[allow(clippy::too_many_lines)] // One Library lifecycle, read top to bottom.
+fn saved_copies_stay_non_current_follow_their_parent_and_diff_against_it()
+-> Result<(), Box<dyn std::error::Error>> {
+    use domain::harness::HarnessId::{Cursor, Pi};
+    use storage::authoring::{AdoptedResourceFile, SavedCopyOutcome};
+
+    let root = tempfile::tempdir()?;
+    let authoring = storage::authoring::ResourceAuthoring::default();
+    let resource = authoring.create_resource(
+        root.path(),
+        domain::inputs::CreateResourceInput {
+            name: "History".into(),
+            description: "First".into(),
+            kind: ResourceKind::Skill,
+            content: "# First\nLine one.\n".into(),
+            tags: Vec::new(),
+            invocation_policy: InvocationPolicy::default(),
+        },
+    )?;
+    let resource_id: ResourceId = desktop_app::test_id(resource.id.clone());
+    let mut store = storage::library_store::LibraryStore::open(root.path())?;
+    let head = |store: &mut storage::library_store::LibraryStore| {
+        store
+            .resource_head(&resource.id)
+            .ok()
+            .flatten()
+            .map(|head| head.revision_id)
+            .ok_or("the Resource has no head")
+    };
+    let file = |content: &str| {
+        vec![AdoptedResourceFile {
+            relative_path: "SKILL.md".into(),
+            content: content.as_bytes().to_vec(),
+            executable: false,
+            media_type: "text/markdown".into(),
+        }]
+    };
+    let first = head(&mut store)?;
+    let cursor = source(Cursor, "/Users/ada/.cursor/skills/history");
+    let pi = source(Pi, "/Users/ada/.pi/agent/skills/history");
+
+    // Save a copy against the first published version.
+    let SavedCopyOutcome::Saved(saved_on_first) = authoring.save_copy_revision(
+        root.path(),
+        &resource_id,
+        &first,
+        (&cursor, Cursor),
+        file("# First\nCursor edit on v1.\n"),
+    )?
+    else {
+        return Err("expected a saved copy on v1".into());
+    };
+
+    // Publish a second version, then save a newer harness copy and an unpublished attempt on it.
+    authoring.update_resource(
+        root.path(),
+        domain::inputs::UpdateResourceInput {
+            id: resource.id.clone(),
+            name: "History".into(),
+            description: "First".into(),
+            content: "# Second\nKitling line.\n".into(),
+            tags: Vec::new(),
+            invocation_policy: InvocationPolicy::default(),
+        },
+        &domain::lineage::Precondition::Head(first.clone()),
+    )?;
+    let second = head(&mut store)?;
+    let attempt = authoring.save_attempt(
+        root.path(),
+        domain::inputs::UpdateResourceInput {
+            id: resource.id.clone(),
+            name: "History".into(),
+            description: "First".into(),
+            content: "# Second\nClaude try.\n".into(),
+            tags: Vec::new(),
+            invocation_policy: InvocationPolicy::default(),
+        },
+        &domain::lineage::Precondition::Head(second.clone()),
+        "agent:claude-code",
+    )?;
+    let SavedCopyOutcome::Saved(saved_on_second_cursor) = authoring.save_copy_revision(
+        root.path(),
+        &resource_id,
+        &second,
+        (&cursor, Cursor),
+        file("# Second\nCursor line.\n"),
+    )?
+    else {
+        return Err("expected Cursor saved copy on v2".into());
+    };
+    let SavedCopyOutcome::Saved(saved_on_second_pi) = authoring.save_copy_revision(
+        root.path(),
+        &resource_id,
+        &second,
+        (&pi, Pi),
+        file("# Second\nPi line.\n"),
+    )?
+    else {
+        return Err("expected Pi saved copy on v2".into());
+    };
+
+    let revisions = store.resource_revision_history(resource.id.as_str(), 32)?;
+    let items = project_version_history(&revisions, &[], &BTreeMap::new(), Local::now());
+    let summary: Vec<(&RevisionId, &str, bool, bool)> = items
+        .iter()
+        .map(|item| {
+            (
+                &item.revision_id,
+                item.label.as_str(),
+                item.is_current,
+                item.attempt.is_some(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            (&second, "Edited in Kitling", true, false),
+            (
+                saved_on_second_pi.revision_id(),
+                "Saved from Pi before syncing",
+                false,
+                false,
+            ),
+            (
+                saved_on_second_cursor.revision_id(),
+                "Saved from Cursor before syncing",
+                false,
+                false,
+            ),
+            (
+                attempt.revision_id(),
+                "Attempt 1 · tried just now",
+                false,
+                true,
+            ),
+            (&first, "Edited in Kitling", false, false),
+            (
+                saved_on_first.revision_id(),
+                "Saved from Cursor before syncing",
+                false,
+                false,
+            ),
+        ]
+    );
+    // Saved copies are not grouped like attempts, and both current-parent and earlier-parent
+    // saved copies remain restorable (`VersionUse::Available`).
+    let rows = history_rows(&items, &[]);
+    assert!(matches!(rows[0], HistoryRow::Version(0)));
+    assert!(matches!(rows[1], HistoryRow::Version(1)));
+    assert!(matches!(rows[2], HistoryRow::Version(2)));
+    assert!(matches!(rows[3], HistoryRow::Attempts(_)));
+    assert!(matches!(rows[4], HistoryRow::Version(4)));
+    assert!(matches!(rows[5], HistoryRow::Version(5)));
+    assert_eq!(items[1].use_state, VersionUse::Available);
+    assert_eq!(items[2].use_state, VersionUse::Available);
+    assert_eq!(items[5].use_state, VersionUse::Available);
+    assert_eq!(
+        version_accessible_name(&items[2]),
+        "Saved from Cursor before syncing, just now"
+    );
+
+    // The diff of a saved copy compares it cleanly against its parent revision (v2).
+    let changes = store.revision_changes(&resource_id, saved_on_second_cursor.revision_id())?;
+    assert_eq!(changes.base.as_ref(), Some(&second));
+    assert_eq!(changes.files.len(), 1);
+    assert_eq!(changes.files[0].path, "SKILL.md");
+    assert_eq!(changes.files[0].presence, FilePresence::Kept);
+    let ContentChanges::Text(text) = &changes.files[0].content else {
+        return Err("expected text diff for SKILL.md".into());
+    };
+    assert_eq!((text.added, text.removed), (1, 1));
+    assert_eq!(
+        text.lines,
+        [
+            ChangedLine::Unchanged("# Second".into()),
+            ChangedLine::Removed("Kitling line.".into()),
+            ChangedLine::Added("Cursor line.".into()),
+        ]
+    );
+    Ok(())
+}
+
+/// Use this version on a saved copy (whether saved against the current head or an earlier
+/// version) sends `RestoreRevision` with the listed current head as `expected_head_revision_id`.
+#[gpui::test]
+#[expect(
+    clippy::needless_pass_by_ref_mut,
+    reason = "`#[gpui::test]` passes its context by mutable reference"
+)]
+fn use_this_version_on_a_saved_copy_restores_with_the_expected_head(cx: &mut TestAppContext) {
+    let (history, mut cx) = history_window(cx);
+    cx.update(|_, cx| {
+        history.update(cx, |history, _| {
+            let saved_on_head = VersionHistoryItem {
+                label: "Saved from Cursor before syncing".into(),
+                ..item("sha256:saved-head", false)
+            };
+            let saved_on_old = VersionHistoryItem {
+                label: "Saved from Cursor before syncing".into(),
+                ..item("sha256:saved-old", false)
+            };
+            let selected = open_with(
+                history,
+                None,
+                vec![
+                    item("sha256:head", true),
+                    saved_on_head,
+                    item("sha256:old", false),
+                    saved_on_old,
+                ],
+            );
+            // Opening expands the newest non-current version (the saved copy on the head).
+            assert_eq!(selected, Some(revision("sha256:saved-head")));
+
+            let diff = history
+                .begin_selection(revision("sha256:saved-head"))
+                .unwrap_or_else(|| panic!("saved copy is compared"));
+            assert_eq!(
+                diff.subject,
+                DiffSubject::Version(revision("sha256:saved-head"))
+            );
+            let request = history
+                .begin_restore()
+                .unwrap_or_else(|error| panic!("restore should start: {error}"));
+            assert_eq!(request.attempt_by, None);
+            assert_eq!(
+                request.mutation(),
+                LibraryMutation::RestoreRevision {
+                    resource_id: desktop_app::test_id("resource:history"),
+                    revision_id: revision("sha256:saved-head"),
+                    expected_head_revision_id: revision("sha256:head"),
+                }
+            );
+            assert!(history.restore_committed(&request));
+
+            // A saved copy against an earlier version also restores against the current head.
+            let _ = history.begin_selection(revision("sha256:saved-old"));
+            let request = history
+                .begin_restore()
+                .unwrap_or_else(|error| panic!("restore should start: {error}"));
+            assert_eq!(request.attempt_by, None);
+            assert_eq!(
+                request.mutation(),
+                LibraryMutation::RestoreRevision {
+                    resource_id: desktop_app::test_id("resource:history"),
+                    revision_id: revision("sha256:saved-old"),
+                    expected_head_revision_id: revision("sha256:head"),
+                }
+            );
+        });
+    });
+}

@@ -424,6 +424,9 @@ fn seed_data_dir(
     if frame.scenario.seed == Seed::AgentEvals {
         seed_agent_evals(frame.data_dir)?;
     }
+    if frame.scenario.seed == Seed::SavedCopy {
+        seed_saved_copy(frame.data_dir)?;
+    }
     if frame.scenario.seed == Seed::EvalsQuickCheck {
         seed_quick_check(frame.data_dir)?;
     }
@@ -568,6 +571,7 @@ fn plan(
         | Seed::EvalsHarnessUpdated
         | Seed::UnreadableEvals
         | Seed::AgentEvals
+        | Seed::SavedCopy
         | Seed::AgentEvalRunning
         | Seed::EvalsRunning
         | Seed::EvalsRunningSeveralHarnesses
@@ -1522,6 +1526,81 @@ fn release_notes_update_arrives(
             repoint: None,
         },
     )?;
+    Ok(())
+}
+
+/// What `Seed::SavedCopy` describes: Code Review updated to a second published version in
+/// Kitling, plus a differing Cursor copy saved against that head before syncing.
+fn seed_saved_copy(library: &Path) -> Result<(), HookError> {
+    use domain::harness::HarnessId;
+    use domain::lineage::Precondition;
+    use domain::resource::{
+        NativeSourceRef, RepresentationFormat, Scope, SourceOwnership, SourceStatus,
+    };
+    use storage::authoring::{AdoptedResourceFile, ResourceAuthoring, SavedCopyOutcome};
+
+    let store = storage::library_store::LibraryStore::open(library)?;
+    let (resource_id, first_head) = fixture_skill(&store, "Code Review")?;
+    let resource = store
+        .resource(resource_id.as_str())?
+        .ok_or("Code Review is not in the fixture")?;
+    drop(store);
+
+    let authoring = ResourceAuthoring::default();
+    let v2_content = resource.entrypoint_content.replace(
+        "Quote the lines you are talking about.",
+        "Quote the lines and files you are talking about.",
+    );
+    authoring.update_resource(
+        library,
+        domain::inputs::UpdateResourceInput {
+            id: resource.id.clone(),
+            name: resource.name.clone(),
+            description: resource.description.clone(),
+            content: v2_content.clone(),
+            tags: resource.tags.clone(),
+            invocation_policy: resource.invocation_policy,
+        },
+        &Precondition::Head(first_head),
+    )?;
+    let head = storage::library_store::LibraryStore::open(library)?
+        .resource_head(&resource.id)?
+        .map(|head| head.revision_id)
+        .ok_or("Code Review has no head after update")?;
+    let cursor_content = v2_content.replace(
+        "4. Point out naming or structure that will confuse the next reader.",
+        "4. Point out naming, structure, or API changes that will confuse the next reader.\n5. Check that database migrations stay backward-compatible.",
+    );
+    let source = NativeSourceRef {
+        id: "source-cursor".into(),
+        harness: HarnessId::Cursor,
+        scope: Scope::User,
+        project_id: None,
+        logical_path: "~/.cursor/skills/code-review".into(),
+        real_path: "~/.cursor/skills/code-review".into(),
+        format: RepresentationFormat::AgentSkill,
+        adopted_digest: "bundle".into(),
+        delivered_bundle_digest: None,
+        status: SourceStatus::InSync,
+        ownership: SourceOwnership::Uncommitted,
+        approved_digest: None,
+        observed_digest: None,
+    };
+    let SavedCopyOutcome::Saved(_) = authoring.save_copy_revision(
+        library,
+        &resource_id,
+        &head,
+        (&source, HarnessId::Cursor),
+        vec![AdoptedResourceFile {
+            relative_path: "SKILL.md".into(),
+            content: cursor_content.into_bytes(),
+            executable: false,
+            media_type: "text/markdown".into(),
+        }],
+    )?
+    else {
+        return Err("seeding Cursor saved copy did not record a new revision".into());
+    };
     Ok(())
 }
 

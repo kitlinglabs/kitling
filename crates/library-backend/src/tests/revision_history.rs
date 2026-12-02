@@ -671,3 +671,93 @@ fn linking_a_differing_native_copy_records_no_harness_change() -> Result<(), Box
     );
     Ok(())
 }
+
+/// Full Version history reads (`include_unpublished: true`) include saved harness copies, while
+/// published-only and `limit: 1` head reads exclude them.
+#[test]
+fn history_reads_include_saved_copies_while_published_reads_exclude_them()
+-> Result<(), Box<dyn Error>> {
+    use domain::harness::HarnessId;
+    use domain::resource::{
+        NativeSourceRef, RepresentationFormat, Scope, SourceOwnership, SourceStatus,
+    };
+    use storage::authoring::{AdoptedResourceFile, ResourceAuthoring, SavedCopyOutcome};
+
+    let fixture = restore_fixture()?;
+    let root = fixture.library.path();
+    let source = NativeSourceRef {
+        id: "source-cursor".into(),
+        harness: HarnessId::Cursor,
+        scope: Scope::User,
+        project_id: None,
+        logical_path: "~/.cursor/skills/restorable".into(),
+        real_path: "/Users/ada/.cursor/skills/restorable".into(),
+        format: RepresentationFormat::AgentSkill,
+        adopted_digest: "bundle".into(),
+        delivered_bundle_digest: None,
+        status: SourceStatus::InSync,
+        ownership: SourceOwnership::Uncommitted,
+        approved_digest: None,
+        observed_digest: None,
+    };
+    let SavedCopyOutcome::Saved(saved) = ResourceAuthoring::default().save_copy_revision(
+        root,
+        &fixture.resource_id,
+        fixture.second.revision_id(),
+        (&source, HarnessId::Cursor),
+        vec![AdoptedResourceFile {
+            relative_path: "SKILL.md".into(),
+            content: b"# Cursor's copy\n".to_vec(),
+            executable: false,
+            media_type: "text/markdown".into(),
+        }],
+    )?
+    else {
+        return Err("expected a saved copy revision".into());
+    };
+
+    let read = |limit,
+                include_unpublished|
+     -> Result<Vec<domain::revision::ResourceRevision>, Box<dyn Error>> {
+        match fixture
+            .coordinator
+            .execute(LibraryCommand::ReadResourceRevisions {
+                generation: fixture.coordinator.current_generation()?,
+                resource_id: fixture.resource_id.clone(),
+                limit,
+                include_unpublished,
+            })? {
+            CommandResult::Revisions { revisions, .. } => Ok(revisions),
+            _ => Err("revision read did not complete".into()),
+        }
+    };
+
+    // Published-only head read (`limit: 1`) and published list exclude saved copies.
+    let head_only = read(1, false)?;
+    assert_eq!(head_only.len(), 1);
+    assert_eq!(head_only[0].revision_id(), fixture.second.revision_id());
+    assert!(!head_only[0].is_saved_copy());
+
+    let published = read(32, false)?;
+    assert_eq!(
+        published
+            .iter()
+            .map(domain::revision::ResourceRevision::revision_id)
+            .collect::<Vec<_>>(),
+        [fixture.second.revision_id(), fixture.first.revision_id()]
+    );
+
+    // Full history includes the saved copy marked `is_saved_copy()`.
+    let full = read(32, true)?;
+    assert_eq!(
+        full.iter()
+            .map(|revision| (revision.revision_id(), revision.is_saved_copy()))
+            .collect::<Vec<_>>(),
+        [
+            (saved.revision_id(), true),
+            (fixture.second.revision_id(), false),
+            (fixture.first.revision_id(), false),
+        ]
+    );
+    Ok(())
+}
