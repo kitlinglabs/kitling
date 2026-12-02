@@ -453,3 +453,69 @@ fn the_sweep_removes_revision_files_left_without_a_resource()
     assert!(root.path().join(REVISIONS_DIR).join(&kept.id).is_dir());
     Ok(())
 }
+
+#[test]
+fn a_saved_copy_cannot_become_the_head_or_be_deleted_on_its_own()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = tempdir()?;
+    let resource = create_test_resource(root.path(), skill_input("Guarded", "# Guarded\n"))?;
+    let resource_id = ResourceId::try_new(resource.id.clone())?;
+    let head = crate::test_support::head_revision_id(root.path(), &resource.id)?;
+    let source = crate::test_support::source_ref(
+        "source-cursor",
+        HarnessId::Cursor,
+        "/Users/ada/.cursor/skills/guarded",
+    );
+    let crate::authoring::SavedCopyOutcome::Saved(saved) = ResourceAuthoring::default()
+        .save_copy_revision(
+            root.path(),
+            &resource_id,
+            &head,
+            (&source, HarnessId::Cursor),
+            vec![crate::authoring::AdoptedResourceFile {
+                relative_path: "SKILL.md".into(),
+                content: b"# Cursor copy\n".to_vec(),
+                executable: false,
+                media_type: "text/markdown".into(),
+            }],
+        )?
+    else {
+        return Err("expected saved copy".into());
+    };
+    let store = LibraryStore::open(root.path())?;
+    let updated = store.connection.execute(
+        "UPDATE resource_heads SET revision_id = ?1 WHERE resource_id = ?2",
+        params![saved.revision_id().as_str(), resource.id.as_str()],
+    );
+    assert!(
+        updated
+            .as_ref()
+            .is_err_and(|error| error.to_string().contains("saved copy")),
+        "UPDATE trigger must reject a saved copy as head: {updated:?}"
+    );
+    let deleted = store.connection.execute(
+        "DELETE FROM resource_revisions WHERE revision_id = ?1",
+        params![saved.revision_id().as_str()],
+    );
+    assert!(
+        deleted
+            .as_ref()
+            .is_err_and(|error| error.to_string().contains("append-only")),
+        "saved copy must not be deletable while its Resource exists: {deleted:?}"
+    );
+    store.connection.execute(
+        "DELETE FROM resource_heads WHERE resource_id = ?1",
+        params![resource.id.as_str()],
+    )?;
+    let inserted = store.connection.execute(
+        "INSERT INTO resource_heads (resource_id, revision_id) VALUES (?1, ?2)",
+        params![resource.id.as_str(), saved.revision_id().as_str()],
+    );
+    assert!(
+        inserted
+            .as_ref()
+            .is_err_and(|error| error.to_string().contains("saved copy")),
+        "INSERT trigger must reject a saved copy as head: {inserted:?}"
+    );
+    Ok(())
+}

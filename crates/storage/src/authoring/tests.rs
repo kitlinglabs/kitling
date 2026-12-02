@@ -32,6 +32,7 @@ mod projects;
 mod receipts;
 mod recovery;
 mod resource_writes;
+mod saved_copies;
 mod upstream;
 
 const CHILD_ROOT_ENV: &str = "STORAGE_LOCK_CHILD_ROOT";

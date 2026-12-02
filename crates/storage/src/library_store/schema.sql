@@ -148,6 +148,32 @@ CREATE TRIGGER resource_heads_published_update
     WHEN EXISTS (SELECT 1 FROM unpublished_revisions WHERE revision_id = NEW.revision_id)
     BEGIN SELECT RAISE(ABORT, 'an unpublished revision cannot be the head'); END;
 
+-- A harness copy Kitling saved before writing its own version over it: an ordinary immutable
+-- revision whose parent was the head when it was saved, never the head, never pruned.
+CREATE TABLE saved_copy_revisions (
+    revision_id TEXT PRIMARY KEY NOT NULL,
+    resource_id TEXT NOT NULL,
+    harness TEXT NOT NULL CHECK (length(CAST(harness AS BLOB)) BETWEEN 1 AND 512),
+    created_at_ms INTEGER NOT NULL CHECK (created_at_ms >= 0),
+    FOREIGN KEY (resource_id) REFERENCES resources(id) ON DELETE CASCADE,
+    FOREIGN KEY (revision_id, resource_id)
+        REFERENCES resource_revisions(revision_id, resource_id) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX saved_copy_revisions_resource_idx
+    ON saved_copy_revisions (resource_id, created_at_ms);
+
+-- A saved copy is never the head: restoring one appends a new head revision with its content.
+CREATE TRIGGER resource_heads_saved_copy_insert
+    BEFORE INSERT ON resource_heads
+    WHEN EXISTS (SELECT 1 FROM saved_copy_revisions WHERE revision_id = NEW.revision_id)
+    BEGIN SELECT RAISE(ABORT, 'a saved copy revision cannot be the head'); END;
+
+CREATE TRIGGER resource_heads_saved_copy_update
+    BEFORE UPDATE ON resource_heads
+    WHEN EXISTS (SELECT 1 FROM saved_copy_revisions WHERE revision_id = NEW.revision_id)
+    BEGIN SELECT RAISE(ABORT, 'a saved copy revision cannot be the head'); END;
+
 CREATE TABLE resource_drafts (
     draft_id TEXT PRIMARY KEY NOT NULL
         CHECK (length(CAST(draft_id AS BLOB)) BETWEEN 1 AND 128),

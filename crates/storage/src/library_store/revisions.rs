@@ -372,7 +372,8 @@ impl LibraryStore {
     }
 
     /// [`Self::resource_revisions`] with the unpublished attempts among them, each marked
-    /// ([`ResourceRevision::is_unpublished`]), in the same newest-first order.
+    /// ([`ResourceRevision::is_unpublished`]), in the same newest-first order. Saved copies are
+    /// excluded; use [`Self::resource_revision_history`] for the full Version history.
     ///
     /// # Errors
     ///
@@ -389,12 +390,35 @@ impl LibraryStore {
             &resource_id,
             0,
             limit,
-            resource_authority::Attempts::Included,
+            resource_authority::HistoryScope::WithUnpublished,
+        )
+    }
+
+    /// Full Version history of `resource_id`: published revisions, unpublished attempts
+    /// ([`ResourceRevision::is_unpublished`]), and saved harness copies
+    /// ([`ResourceRevision::is_saved_copy`]), in newest-first publication order.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::resource_revisions`].
+    pub fn resource_revision_history(
+        &mut self,
+        resource_id: &str,
+        limit: usize,
+    ) -> Result<Vec<ResourceRevision>, LibraryError> {
+        let resource_id = ResourceId::try_new(resource_id.to_owned())
+            .map_err(|error| LibraryError::Validation(Box::new(error)))?;
+        resource_authority::read_revision_page(
+            self,
+            &resource_id,
+            0,
+            limit,
+            resource_authority::HistoryScope::FullHistory,
         )
     }
 
     /// Returns a deterministic newest-first page of published revisions using the append-only
-    /// local publication order.
+    /// local publication order. Unpublished attempts and saved copies are excluded.
     ///
     /// # Errors
     ///
@@ -410,13 +434,14 @@ impl LibraryStore {
             resource_id,
             offset,
             limit,
-            resource_authority::Attempts::Excluded,
+            resource_authority::HistoryScope::PublishedOnly,
         )
     }
 
-    /// The bundle digests of every published revision of `resource_id` whose content the Library
-    /// still holds: a copy matching one of them can be removed, since its bytes are recoverable.
-    /// An unpublished attempt does not count: retention may prune it.
+    /// The bundle digests of every recoverable revision of `resource_id` whose content the Library
+    /// still holds (published revisions and saved harness copies): a copy matching one of them can
+    /// be removed, since its bytes are recoverable. An unpublished attempt does not count:
+    /// retention may prune it.
     ///
     /// # Errors
     ///

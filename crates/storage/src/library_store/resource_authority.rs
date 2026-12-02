@@ -135,13 +135,25 @@ pub(super) fn read_authoritative_resources(
         .collect()
 }
 
-/// Whether a history read lists unpublished attempts.
+/// Which non-head revisions a history read includes alongside published versions.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Attempts {
+pub(super) enum HistoryScope {
     /// Published revisions only: what every "newest version" read means.
-    Excluded,
-    /// Attempts too, each marked unpublished.
-    Included,
+    PublishedOnly,
+    /// Published revisions and unpublished attempts, each marked unpublished.
+    WithUnpublished,
+    /// Full version history: published revisions, unpublished attempts, and saved copies.
+    FullHistory,
+}
+
+impl HistoryScope {
+    const fn includes_unpublished(self) -> bool {
+        matches!(self, Self::WithUnpublished | Self::FullHistory)
+    }
+
+    const fn includes_saved_copies(self) -> bool {
+        matches!(self, Self::FullHistory)
+    }
 }
 
 pub(super) fn read_revision_page(
@@ -149,7 +161,7 @@ pub(super) fn read_revision_page(
     resource_id: &ResourceId,
     offset: usize,
     limit: usize,
-    attempts: Attempts,
+    scope: HistoryScope,
 ) -> Result<Vec<ResourceRevision>, LibraryError> {
     store.ensure_library_ready()?;
     let limit = limit.clamp(1, MAX_PAGE_SIZE);
@@ -157,11 +169,16 @@ pub(super) fn read_revision_page(
         .connection
         .prepare(
             "SELECT revision.payload_json, revision.origin_json,
-                    attempt.revision_id IS NOT NULL
+                    attempt.revision_id IS NOT NULL,
+                    saved.revision_id IS NOT NULL
              FROM resource_revisions AS revision
              LEFT JOIN unpublished_revisions AS attempt
                ON attempt.revision_id = revision.revision_id
-             WHERE revision.resource_id = ?1 AND (?4 OR attempt.revision_id IS NULL)
+             LEFT JOIN saved_copy_revisions AS saved
+               ON saved.revision_id = revision.revision_id
+             WHERE revision.resource_id = ?1
+               AND (?4 OR attempt.revision_id IS NULL)
+               AND (?5 OR saved.revision_id IS NULL)
              ORDER BY revision.publication_order DESC, revision.revision_id DESC
              LIMIT ?2 OFFSET ?3",
         )
@@ -172,13 +189,15 @@ pub(super) fn read_revision_page(
                 resource_id.as_str(),
                 i64::try_from(limit).unwrap_or(i64::MAX),
                 i64::try_from(offset).unwrap_or(i64::MAX),
-                attempts == Attempts::Included,
+                scope.includes_unpublished(),
+                scope.includes_saved_copies(),
             ],
             |row| {
                 Ok((
                     row.get::<_, String>(0)?,
                     row.get::<_, Option<String>>(1)?,
                     row.get::<_, bool>(2)?,
+                    row.get::<_, bool>(3)?,
                 ))
             },
         )
@@ -188,19 +207,23 @@ pub(super) fn read_revision_page(
     drop(statement);
     let mut records = Vec::with_capacity(rows.len());
     let mut labels = Vec::with_capacity(rows.len());
-    for (payload, origin, unpublished) in rows {
+    for (payload, origin, unpublished, saved_copy) in rows {
         records.push(decode_revision_payload_without_parents(&payload)?);
         labels.push((
             revision_origin(origin.as_deref(), unpublished)?,
             unpublished,
+            saved_copy,
         ));
     }
     Ok(
         hydrate_revision_page_parents(&store.connection, resource_id, records)?
             .into_iter()
             .zip(labels)
-            .map(|(revision, (origin, unpublished))| {
-                revision.with_origin(origin).with_unpublished(unpublished)
+            .map(|(revision, (origin, unpublished, saved_copy))| {
+                revision
+                    .with_origin(origin)
+                    .with_unpublished(unpublished)
+                    .with_saved_copy(saved_copy)
             })
             .collect(),
     )
@@ -210,12 +233,14 @@ pub(super) fn read_revision(
     store: &LibraryStore,
     revision_id: &RevisionId,
 ) -> Result<ResourceRevision, LibraryError> {
-    let (payload, origin, unpublished) = store
+    let (payload, origin, unpublished, saved_copy) = store
         .connection
         .query_row(
             "SELECT revision.payload_json, revision.origin_json,
                     EXISTS(SELECT 1 FROM unpublished_revisions AS attempt
-                           WHERE attempt.revision_id = revision.revision_id)
+                           WHERE attempt.revision_id = revision.revision_id),
+                    EXISTS(SELECT 1 FROM saved_copy_revisions AS saved
+                           WHERE saved.revision_id = revision.revision_id)
              FROM resource_revisions AS revision WHERE revision.revision_id = ?1",
             params![revision_id.as_str()],
             |row| {
@@ -223,6 +248,7 @@ pub(super) fn read_revision(
                     row.get::<_, String>(0)?,
                     row.get::<_, Option<String>>(1)?,
                     row.get::<_, bool>(2)?,
+                    row.get::<_, bool>(3)?,
                 ))
             },
         )
@@ -233,7 +259,8 @@ pub(super) fn read_revision(
         })?;
     Ok(decode_revision(store, &payload)?
         .with_origin(revision_origin(origin.as_deref(), unpublished)?)
-        .with_unpublished(unpublished))
+        .with_unpublished(unpublished)
+        .with_saved_copy(saved_copy))
 }
 
 /// The origin of `revision_id` as history shows it, without reading its payload.

@@ -89,6 +89,10 @@ pub(crate) fn revision_origin_label(
             "Edited in {}",
             runtime::harness_catalog::display_name(*harness)
         ),
+        Some(RevisionOrigin::SavedFromHarness { harness, .. }) => format!(
+            "Saved from {} before syncing",
+            runtime::harness_catalog::display_name(*harness)
+        ),
         Some(RevisionOrigin::Merged) => "Merged".to_owned(),
         Some(RevisionOrigin::Restored { from_revision_id }) => {
             match restored_from(from_revision_id) {

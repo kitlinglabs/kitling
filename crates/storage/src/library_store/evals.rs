@@ -917,7 +917,8 @@ impl LibraryStore {
     }
 
     /// The newest [`MAX_EVAL_VERSIONS`] published versions of each of `resources`, newest first,
-    /// numbered from 1 among the published ones: an unpublished attempt is not a version yet.
+    /// numbered from 1 among the published ones: unpublished attempts and saved copies are not
+    /// published versions.
     fn eval_versions<'a>(
         &self,
         resources: impl IntoIterator<Item = &'a str>,
@@ -938,7 +939,9 @@ impl LibraryStore {
                        FROM resource_revisions AS revision
                        WHERE revision.resource_id IN (SELECT value FROM json_each(?1))
                          AND NOT EXISTS (SELECT 1 FROM unpublished_revisions AS attempt
-                                         WHERE attempt.revision_id = revision.revision_id))
+                                         WHERE attempt.revision_id = revision.revision_id)
+                         AND NOT EXISTS (SELECT 1 FROM saved_copy_revisions AS saved
+                                         WHERE saved.revision_id = revision.revision_id))
                  WHERE newest <= ?2
                  ORDER BY resource_id, publication_order DESC",
             )

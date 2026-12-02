@@ -54,6 +54,7 @@ mod resource_index;
 mod resource_off;
 pub mod retention;
 mod revisions;
+mod saved_copies;
 mod schema;
 pub use schema::DATABASE_SCHEMA_VERSION;
 mod tags;

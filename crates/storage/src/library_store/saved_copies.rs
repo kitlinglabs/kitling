@@ -1,0 +1,133 @@
+//! Saved-copy revisions: harness copies backed up into Version history before Kitling writes its
+//! own version over them.
+//!
+//! A saved copy is an ordinary immutable revision whose parent was the head when it was saved,
+//! with a row in `saved_copy_revisions` marking it as never the head and excluded from published
+//! reads, eval versions, and portable export. Unlike an unpublished attempt, a saved copy is
+//! never pruned by retention and counts as recoverable.
+
+use super::authority_metadata::revision_summary_from_resource;
+use super::revisions::{flush_revision_publication, insert_revision, pin_revision_bytes};
+use super::{LibraryError, LibraryStore, sqlite_error};
+use crate::revision_content_from_summary;
+use domain::{
+    harness::HarnessId,
+    identifiers::{ResourceId, RevisionId},
+    library::Project,
+    lineage::RevisionParents,
+    resource::{NativeSourceRef, Resource},
+    revision::{ResourceRevision, RevisionOrigin},
+};
+use engine::canonical_bundle::CanonicalBundle;
+use rusqlite::{OptionalExtension as _, TransactionBehavior, params};
+
+impl LibraryStore {
+    /// Records `resource` (the head's Resource with a harness copy's files, never written to the
+    /// canonical bundle) as a saved-copy revision on `expected_head`, pinning `bundle` as its
+    /// files. The head, the `resources` row and the canonical bundle are untouched.
+    ///
+    /// Saving the exact same revision twice (same content, parent and time) returns the first.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LibraryError::Conflict`] when the head does not match `expected_head` or moves
+    /// while the revision is pinned, an invalid error for a Resource without a head, or a
+    /// validation, filesystem or storage error.
+    pub(crate) fn commit_saved_copy_revision(
+        &mut self,
+        projects: &[Project],
+        resource: &Resource,
+        bundle: &CanonicalBundle,
+        expected_head: &RevisionId,
+        (source, harness): (&NativeSourceRef, HarnessId),
+        created_at_ms: i64,
+    ) -> Result<ResourceRevision, LibraryError> {
+        resource
+            .validate()
+            .map_err(|error| LibraryError::Validation(Box::new(error)))?;
+        let device_id = self.device_id()?;
+        let paths = self.portable_paths(projects)?;
+        let summary = revision_summary_from_resource(resource, &paths);
+        let resource_id = ResourceId::try_new(resource.id.clone())
+            .map_err(|error| LibraryError::Validation(Box::new(error)))?;
+        let head = self
+            .resource_head(&resource_id)?
+            .map(|head| head.revision_id)
+            .ok_or_else(|| {
+                LibraryError::Invalid(format!(
+                    "Resource {resource_id} has no published version to save a copy against"
+                ))
+            })?;
+        if head != *expected_head {
+            return Err(LibraryError::Conflict(format!(
+                "Resource {resource_id} head is {head}, not the expected {expected_head}"
+            )));
+        }
+        let origin = RevisionOrigin::SavedFromHarness {
+            harness,
+            path: paths.source_path(
+                &source.real_path,
+                source.scope,
+                source.project_id.as_deref(),
+            ),
+        };
+        let revision = revision_content_from_summary(
+            &summary,
+            Some(device_id),
+            RevisionParents::ordinary(head.clone()),
+            true,
+        )
+        .and_then(ResourceRevision::seal)
+        .map_err(|error| LibraryError::Validation(Box::new(error)))?
+        .with_origin(Some(origin));
+        if self.revision_owner(revision.revision_id())?.is_some() {
+            return self.resource_revision(revision.revision_id());
+        }
+        pin_revision_bytes(&self.data_root, resource, revision.revision_id(), bundle)?;
+        flush_revision_publication(&self.data_root)?;
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|source| sqlite_error("begin saved copy revision", source))?;
+        let actual_head = transaction
+            .query_row(
+                "SELECT revision_id FROM resource_heads WHERE resource_id = ?1",
+                params![resource_id.as_str()],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|source| sqlite_error("verify saved copy head", source))?;
+        if actual_head.as_deref() != Some(head.as_str()) {
+            return Err(LibraryError::Conflict(format!(
+                "Resource {resource_id} head changed while the saved copy was pinned"
+            )));
+        }
+        insert_revision(&transaction, &revision)?;
+        transaction
+            .execute(
+                "INSERT INTO saved_copy_revisions (revision_id, resource_id, harness, created_at_ms)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![
+                    revision.revision_id().as_str(),
+                    resource_id.as_str(),
+                    harness.wire_value(),
+                    created_at_ms,
+                ],
+            )
+            .map_err(|source| sqlite_error("record saved copy revision", source))?;
+        transaction
+            .commit()
+            .map_err(|source| sqlite_error("commit saved copy revision", source))?;
+        Ok(revision.with_saved_copy(true))
+    }
+
+    /// How many saved-copy revisions are stored across every Resource.
+    #[cfg(test)]
+    pub(crate) fn saved_copy_revision_count(&self) -> Result<i64, LibraryError> {
+        self.connection
+            .query_row("SELECT COUNT(*) FROM saved_copy_revisions", [], |row| {
+                row.get(0)
+            })
+            .map_err(|source| sqlite_error("count saved copy revisions", source))
+    }
+}
