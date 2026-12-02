@@ -21,6 +21,7 @@ pub struct SettingRow {
     description: Option<AnyElement>,
     accessibility_description: Option<SharedString>,
     layout: Axis,
+    wide_description: bool,
     disabled: bool,
     field: Option<AnyElement>,
 }
@@ -35,6 +36,7 @@ impl SettingRow {
             description: None,
             accessibility_description: None,
             layout: Axis::Horizontal,
+            wide_description: false,
             disabled: false,
             field: None,
         }
@@ -58,6 +60,15 @@ impl SettingRow {
     #[must_use]
     pub const fn layout(mut self, layout: Axis) -> Self {
         self.layout = layout;
+        self
+    }
+
+    /// Let the title and description take every width the field leaves, rather than at most
+    /// three fifths of the row, default is `false`. For a description that is one long value,
+    /// such as a path, which would otherwise truncate well before the field.
+    #[must_use]
+    pub const fn wide_description(mut self, wide: bool) -> Self {
+        self.wide_description = wide;
         self
     }
 
@@ -87,6 +98,7 @@ impl Styled for SettingRow {
 impl RenderOnce for SettingRow {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let layout = self.layout;
+        let wide_description = self.wide_description;
 
         div()
             .id(self.id)
@@ -113,7 +125,9 @@ impl RenderOnce for SettingRow {
                         if layout.is_horizontal() {
                             // `min_w_0` lets the description shrink and wrap instead of
                             // pushing the field past the row's right edge.
-                            this.flex_1().min_w_0().max_w_3_5()
+                            this.flex_1()
+                                .min_w_0()
+                                .when(!wide_description, gpui::Styled::max_w_3_5)
                         } else {
                             this.w_full()
                         }

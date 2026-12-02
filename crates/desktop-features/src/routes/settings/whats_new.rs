@@ -10,7 +10,7 @@
 use desktop_app::help::{WhatsNewAtLaunch, whats_new_at_launch};
 use desktop_app::preference_writer;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
-use gpui::{App, ObjectFit, Role, SharedString, Window, div, img, prelude::*, px};
+use gpui::{App, FocusHandle, ObjectFit, Role, SharedString, Window, div, img, prelude::*, px};
 use gpui_base::TestSupportExt as _;
 use gpui_component::{
     ActiveTheme as _, Icon, IconName, Sizable as _, WindowExt as _, button::Button,
@@ -82,10 +82,18 @@ pub(crate) fn show_current(window: &mut Window, cx: &mut App) {
     }
 }
 
-/// Opens `notes` in the What's new sheet.
+/// Opens `notes` in the What's new sheet, with Done focused: the dialog would otherwise focus
+/// its first tab stop, Read all changes, whose ring then competes with Done. Tab still reaches
+/// it, Return closes, and Escape closes as before.
 fn open(notes: &'static ReleaseNotes, window: &mut Window, cx: &mut App) {
     let title = SharedString::from(whats_new_title(notes.version));
-    window.open_dialog(cx, move |dialog, _, cx| {
+    let done = cx.focus_handle();
+    let initial_focus = std::cell::Cell::new(true);
+    window.open_dialog(cx, move |dialog, window, cx| {
+        // Only on the first build: a later rebuild must not take focus back from Tab.
+        if initial_focus.replace(false) {
+            done.focus(window, cx);
+        }
         dialog
             .accessibility_label(title.clone())
             .w(px(SHEET_WIDTH))
@@ -93,7 +101,7 @@ fn open(notes: &'static ReleaseNotes, window: &mut Window, cx: &mut App) {
             .py(px(28.))
             .close_button(false)
             .child(body(notes, &title, cx))
-            .footer(footer(notes))
+            .footer(footer(notes, &done))
     });
 }
 
@@ -168,7 +176,7 @@ fn body(notes: &ReleaseNotes, title: &SharedString, cx: &App) -> impl IntoElemen
         )
 }
 
-fn footer(notes: &'static ReleaseNotes) -> impl IntoElement {
+fn footer(notes: &'static ReleaseNotes, done: &FocusHandle) -> impl IntoElement {
     let url = release_notes_url(notes.version);
     h_flex()
         .w_full()
@@ -191,6 +199,7 @@ fn footer(notes: &'static ReleaseNotes) -> impl IntoElement {
         .child(
             app_button("whats-new-done", ButtonRole::Primary)
                 .label(DONE)
+                .track_focus(done)
                 .on_click(|_, window, cx| window.close_dialog(cx)),
         )
 }

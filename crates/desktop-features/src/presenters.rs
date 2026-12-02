@@ -193,8 +193,8 @@ pub(crate) fn still_gets_skills_line(
         .then(|| {
             if reader.enabled {
                 format!(
-                    "Gets your skills from {}’s folder ({}).",
-                    writer.display_name, shared.folder
+                    "Also reads {} (shared with {}).",
+                    shared.folder, writer.display_name
                 )
             } else {
                 format!(
@@ -624,7 +624,7 @@ mod tests {
         // A skills-only reader that is on gets them there, with no copy of its own.
         assert_eq!(
             line(HarnessId::Gemini, &codex_on).as_deref(),
-            Some("Gets your skills from Codex’s folder (~/.agents/skills).")
+            Some("Also reads ~/.agents/skills (shared with Codex).")
         );
         // Nothing is written there while the writer is off.
         let codex_off = read_model(&[

@@ -199,6 +199,9 @@ pub enum Seed {
     /// skills and stay off until switched on, and `~/.hermes/skills` holding four skills of an
     /// app Kitling doesn't know (L7, L8).
     MoreHarnesses,
+    /// [`Seed::MoreHarnesses`] with Codex installed and chosen too, so Kitling writes
+    /// `~/.agents/skills`, which both skills-only harnesses also read.
+    SharedCodexFolder,
     /// [`Seed::MoreHarnesses`] where the person already added that app as Hermes in Settings ›
     /// Harnesses › Add a harness (`harnesses/hermes.toml`).
     CustomHarness,
@@ -280,6 +283,9 @@ pub enum HelpSeed {
     /// The What's new version seen is an earlier one: this launch is the first since an
     /// update, so What's new shows.
     UpdatedFromEarlier,
+    /// Kitling's release feed answers 404, as it does before the first release: the update
+    /// check finds nothing published yet.
+    ReleaseFeedNotPublished,
 }
 
 /// What [`Seed::HarnessEdit`]'s edit to a delivered copy left behind.
