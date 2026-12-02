@@ -83,7 +83,7 @@ Beyond the catalog, the Kitling directory ranks public skills and plugins Kitlin
 
 Cross-harness delivery is the point. A harness's own marketplace serves that harness, and at most the few harnesses that read its format. Kitling makes the same skills work in every other harness and says plainly how well each one carries over: exact, mapped, lossy, or unsupported. A plugin brings its skills, agents, and commands. Its hooks and servers run code and stay with the harness they were built for, and Kitling says what will not come across before anything is installed.
 
-When a resource already reaches a harness through that harness's own plugin or marketplace, Kitling shows it there and delivers it only to the other harnesses. It never installs a second copy next to the original.
+When a resource already reaches a harness through that harness's own plugin or marketplace, Kitling shows it there and delivers it only to the other harnesses. It never installs a second copy next to the original. Plugins the user already installed in Claude Code or Codex come into the Library on their own, read where it can from the files that harness already has rather than the network, and stay installed in the harness, which keeps their hooks and servers; Kitling never uninstalls them.
 
 ## Teams
 
