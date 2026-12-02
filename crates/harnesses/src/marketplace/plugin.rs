@@ -362,35 +362,15 @@ pub fn member_files(snapshot: &UpstreamSnapshot, path: Option<&UpstreamPath>) ->
     plugin_member_files(&snapshot.files, path)
 }
 
-fn plugin_member_files(files: &[UpstreamFile], path: Option<&UpstreamPath>) -> Vec<UpstreamFile> {
+/// The files of the plugin member at `path` among a plugin's `files`, relative to the member
+/// (see [`member_files`]).
+pub(crate) fn plugin_member_files(
+    files: &[UpstreamFile],
+    path: Option<&UpstreamPath>,
+) -> Vec<UpstreamFile> {
     let mut files = domain::upstream::member_files_in(files, path);
     if path.is_none() {
         files.retain(|file| !is_component(&file.path));
     }
     files
 }
-
-/// The skills an installed plugin's `files` (relative to the plugin folder) hold.
-///
-/// They are found by the same layout rule as [`plugin_contents`] (`skills/` folders, a
-/// manifest's `skills` folders, or one root `SKILL.md`), each with its member path and its own
-/// files as [`member_files`] reads them. A harness loads exactly these, so this is what an
-/// installed plugin provides.
-///
-/// # Errors
-///
-/// Refuses what [`plugin_contents`] refuses.
-pub fn skill_members(files: &[UpstreamFile]) -> Result<Vec<SkillMember>, CatalogError> {
-    Ok(plugin_contents(files, None)?
-        .members
-        .into_iter()
-        .filter(|(_, kind)| *kind == ResourceKind::Skill)
-        .map(|(path, _)| {
-            let files = plugin_member_files(files, path.as_ref());
-            (path, files)
-        })
-        .collect())
-}
-
-/// One skill of a plugin: its member path (`None` for a root skill) and its files.
-pub type SkillMember = (Option<UpstreamPath>, Vec<UpstreamFile>);

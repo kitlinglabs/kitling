@@ -2,11 +2,13 @@
 //!
 //! - `plugins/installed_plugins.json`: `{ "version": 2, "plugins": { "<name>@<marketplace>":
 //!   [ { "scope": "user" | "project" | "local" | "managed", "installPath": "…",
-//!   "projectPath": "…" } ] } }`. Any other `version`, or a file that is not that shape, is
-//!   unreadable: no plugin. A record that does not parse is skipped.
+//!   "projectPath": "…", "version": "…", "gitCommitSha": "…" } ] } }`. Any other `version`,
+//!   or a file that is not that shape, is unreadable: no plugin. A record that does not parse
+//!   is skipped; a `version` or `gitCommitSha` that is not a string is left out.
 //! - `plugins/known_marketplaces.json`: `{ "<marketplace>": { "source": { "source": "github",
-//!   "repo": "owner/repo" } | { "source": "git", "url": "…" } } }`, for the repository a
-//!   marketplace came from. Other sources name no repository.
+//!   "repo": "owner/repo" } | { "source": "git", "url": "…" }, "installLocation": "…" } }`,
+//!   for the repository a marketplace came from (other sources name no repository) and the
+//!   local clone of it (used only below `plugins/marketplaces`).
 //! - `enabledPlugins` in `settings.json`, `.claude/settings.json`,
 //!   `.claude/settings.local.json`, and the managed settings files (`managed-settings.json`, then
 //!   `managed-settings.d/*.json` in name order): `{ "<name>@<marketplace>": true | false }`. A
@@ -28,12 +30,12 @@ pub(super) fn read(plugins: &HarnessPlugins, projects: &[Project]) -> Option<Plu
     let managed_off = managed_off(plugins, enabled_plugins).ok()?;
     let records = plugins.path(plugins.spec.records.as_deref()?);
     let installs = installs(&read_record(&records).ok()??)?;
-    let marketplaces = plugins
+    let known = plugins
         .spec
         .marketplaces
         .as_deref()
         .and_then(|relative| read_record(&plugins.path(relative)).ok().flatten())
-        .map_or_default(|bytes| marketplaces(&bytes));
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
     let user = read_record(&plugins.path(&plugins.spec.user_settings))
         .ok()
         .flatten()
@@ -42,7 +44,8 @@ pub(super) fn read(plugins: &HarnessPlugins, projects: &[Project]) -> Option<Plu
     let (projects, unreadable_project) = project_enablement(plugins, projects, enabled_plugins);
     Some(PluginRecords {
         installs,
-        marketplaces,
+        marketplaces: known.as_ref().map_or_default(marketplace_repositories),
+        marketplace_clones: known.as_ref().map_or_default(marketplace_clones),
         user,
         projects,
         unreadable_project,
@@ -83,11 +86,24 @@ fn install(id: &PluginId, record: &Value) -> Option<RecordedInstall> {
         id: id.clone(),
         scope,
         install_paths: vec![PathBuf::from(text("installPath")?)],
+        commit: text("gitCommitSha").map(str::to_owned),
+        version: text("version").map(str::to_owned),
     })
 }
 
-fn marketplaces(bytes: &[u8]) -> BTreeMap<String, String> {
-    serde_json::from_slice::<Value>(bytes).map_or_default(|value| marketplace_repositories(&value))
+/// Each marketplace's local clone as `known_marketplaces.json` records it (`installLocation`),
+/// not checked yet.
+fn marketplace_clones(value: &Value) -> BTreeMap<String, PathBuf> {
+    let Value::Object(marketplaces) = value else {
+        return BTreeMap::new();
+    };
+    marketplaces
+        .iter()
+        .filter_map(|(name, entry)| {
+            let location = entry.get("installLocation")?.as_str()?;
+            Some((name.clone(), PathBuf::from(location)))
+        })
+        .collect()
 }
 
 /// Each marketplace's repository identity, from a `known_marketplaces.json` object or a

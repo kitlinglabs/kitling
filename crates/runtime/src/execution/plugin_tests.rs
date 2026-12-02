@@ -346,18 +346,29 @@ fn a_removed_plugin_restores_delivery_on_the_next_reconciliation() -> TestResult
 const DESIGN_SKILL: &str =
     "---\nname: frontend-design\ndescription: Designs frontends\n---\n\n# Design\n";
 const DESIGN_MANIFEST: &str = r#"{"name": "frontend-design", "version": "1.0.0"}"#;
+const DESIGN_FILES: [(&str, &str); 2] = [
+    (".claude-plugin/plugin.json", DESIGN_MANIFEST),
+    ("skills/frontend-design/SKILL.md", DESIGN_SKILL),
+];
+const DESIGN_AGENT: (&str, &str) = (
+    "agents/design-reviewer.md",
+    "---\nname: design-reviewer\ndescription: Reviews designs\n---\n\nReview the design.\n",
+);
+const DESIGN_COMMAND: (&str, &str) = (
+    "commands/ship-design.md",
+    "---\ndescription: Ship the design\n---\n\nShip it.\n",
+);
 
 impl PluginFixture {
     /// Claude Code installs and enables `frontend-design@claude-plugins-official` for the user,
-    /// as `claude plugin install` does: records, the marketplace's repository, and the cache.
-    fn install_official_plugin(&self) -> TestResult {
+    /// as `claude plugin install` does: records, the marketplace's repository, and the cache
+    /// holding `files`.
+    fn install_official_plugin(&self, files: &[(&str, &str)]) -> TestResult {
         let plugins = self.home.join(".claude/plugins");
         let folder = plugins.join("cache/claude-plugins-official/frontend-design/1.0.0");
-        Self::write(&folder.join(".claude-plugin/plugin.json"), DESIGN_MANIFEST)?;
-        Self::write(
-            &folder.join("skills/frontend-design/SKILL.md"),
-            DESIGN_SKILL,
-        )?;
+        for (path, text) in files {
+            Self::write(&folder.join(path), text)?;
+        }
         Self::write(
             &plugins.join("known_marketplaces.json"),
             r#"{"claude-plugins-official": {"source": {"source": "github", "repo": "anthropics/claude-plugins-official"}}}"#,
@@ -389,10 +400,18 @@ impl PluginFixture {
         )
     }
 
-    /// Installs `frontend-design` from the official marketplace as a Kitling upstream source.
+    /// Installs every member of `frontend-design`, holding `files`, from the official
+    /// marketplace as a Kitling upstream source; the Resource of each kind installed.
     fn install_official_from_marketplace(
         &self,
-    ) -> Result<domain::identifiers::ResourceId, Box<dyn std::error::Error>> {
+        files: &[(&str, &str)],
+    ) -> Result<
+        Vec<(
+            domain::resource::ResourceKind,
+            domain::identifiers::ResourceId,
+        )>,
+        Box<dyn std::error::Error>,
+    > {
         use domain::upstream::{
             CommitId, ProposedSource, UpstreamFile, UpstreamSnapshot, UpstreamSourceKind,
         };
@@ -406,17 +425,14 @@ impl PluginFixture {
         };
         let snapshot = UpstreamSnapshot::new(
             CommitId::parse(&"a".repeat(40))?,
-            [
-                (".claude-plugin/plugin.json", DESIGN_MANIFEST),
-                ("skills/frontend-design/SKILL.md", DESIGN_SKILL),
-            ]
-            .into_iter()
-            .map(|(path, content)| UpstreamFile {
-                path: path.to_owned(),
-                content: content.as_bytes().to_vec(),
-                executable: false,
-            })
-            .collect(),
+            files
+                .iter()
+                .map(|(path, content)| UpstreamFile {
+                    path: (*path).to_owned(),
+                    content: content.as_bytes().to_vec(),
+                    executable: false,
+                })
+                .collect(),
         )?;
         let CommandResult::Upstream { answer } = self
             .harness
@@ -472,12 +488,19 @@ impl PluginFixture {
         let snapshot =
             storage::library_store::LibraryStore::open(self.root.path().join("library"))?
                 .authoritative_snapshot()?;
-        snapshot
+        Ok(snapshot
             .resources
             .into_iter()
-            .find(|resource| resource.kind == domain::resource::ResourceKind::Skill)
-            .map(|resource| resource.id.clone())
-            .ok_or_else(|| "no Skill installed".into())
+            .map(|resource| (resource.kind, resource.id.clone()))
+            .collect())
+    }
+
+    fn receipt_harnesses(detail: &engine::read_models::ResourceDetail) -> Vec<HarnessId> {
+        detail
+            .installation_receipts
+            .iter()
+            .map(|receipt| receipt.harness)
+            .collect()
     }
 
     fn has_claude_design_copy(&self) -> bool {
@@ -495,9 +518,10 @@ impl PluginFixture {
 #[test]
 fn an_uninstalled_marketplace_plugin_restores_delivery_of_its_member() -> TestResult {
     let fixture = PluginFixture::new()?;
-    fixture.install_official_plugin()?;
+    fixture.install_official_plugin(&DESIGN_FILES)?;
     fixture.observe();
-    let resource_id = fixture.install_official_from_marketplace()?;
+    let installed = fixture.install_official_from_marketplace(&DESIGN_FILES)?;
+    let resource_id = installed_of(&installed, domain::resource::ResourceKind::Skill)?;
     assert!(
         !fixture.has_claude_design_copy(),
         "Claude Code loads it from the plugin"
@@ -523,6 +547,76 @@ fn an_uninstalled_marketplace_plugin_restores_delivery_of_its_member() -> TestRe
         "Kitling delivers it to Claude Code; receipts: {:?}",
         detail.installation_receipts
     );
+    Ok(())
+}
+
+/// The Resource of `kind` among those an install from upstream added.
+fn installed_of(
+    installed: &[(
+        domain::resource::ResourceKind,
+        domain::identifiers::ResourceId,
+    )],
+    kind: domain::resource::ResourceKind,
+) -> Result<domain::identifiers::ResourceId, Box<dyn std::error::Error>> {
+    installed
+        .iter()
+        .find(|(installed, _)| *installed == kind)
+        .map(|(_, id)| id.clone())
+        .ok_or_else(|| format!("no {kind:?} installed").into())
+}
+
+/// An agent and a command an enabled Claude Code plugin provides are not delivered to Claude
+/// Code again (it would load `plugin:x` and `kitling:x`), while Codex, whose plugins carry no
+/// agents or commands, still gets them. Uninstalling the plugin restores delivery.
+#[test]
+fn an_enabled_plugins_agent_and_command_are_not_delivered_to_claude_code_again() -> TestResult {
+    use domain::resource::ResourceKind;
+    let fixture = PluginFixture::new()?;
+    let files = [
+        DESIGN_FILES[0],
+        DESIGN_FILES[1],
+        DESIGN_AGENT,
+        DESIGN_COMMAND,
+    ];
+    fixture.install_official_plugin(&files)?;
+    fixture.observe();
+    let installed = fixture.install_official_from_marketplace(&files)?;
+    for kind in [ResourceKind::Agent, ResourceKind::Command] {
+        let resource_id = installed_of(&installed, kind)?;
+        let detail = fixture.plain_detail(&resource_id)?;
+        let provided = detail
+            .plugin_provided
+            .iter()
+            .map(|provided| (provided.target_id.clone(), provided.plugin.as_str()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            provided,
+            [(
+                claude_user_target(&detail).ok_or("no Claude Code target")?,
+                "frontend-design"
+            )],
+            "{kind:?}"
+        );
+        assert_eq!(
+            PluginFixture::receipt_harnesses(&detail),
+            [HarnessId::Codex],
+            "{kind:?}: Codex only"
+        );
+    }
+
+    fixture.uninstall_official_plugin()?;
+    fixture.observe();
+    for kind in [ResourceKind::Agent, ResourceKind::Command] {
+        let detail = fixture.plain_detail(&installed_of(&installed, kind)?)?;
+        assert!(detail.plugin_provided.is_empty(), "{kind:?}");
+        let mut harnesses = PluginFixture::receipt_harnesses(&detail);
+        harnesses.sort();
+        assert_eq!(
+            harnesses,
+            [HarnessId::ClaudeCode, HarnessId::Codex],
+            "{kind:?}: Kitling delivers it to Claude Code now"
+        );
+    }
     Ok(())
 }
 

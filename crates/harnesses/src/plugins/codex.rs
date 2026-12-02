@@ -8,6 +8,7 @@
 //! Project's `.codex/config.toml`; the account or source default (`plugins._default`) is not
 //! known to Kitling, so a plugin with no explicit entry is never treated as enabled. A
 //! marketplace's repository is its `[marketplaces.<name>] source` when `source_type = "git"`.
+//! A cached plugin no `config.toml` enables is reported as installed but disabled.
 
 use super::{
     Enablement, HarnessPlugins, InstallScope, MAX_PLUGINS, MAX_VERSIONS, PluginId, PluginRecords,
@@ -40,6 +41,9 @@ pub(super) fn read(plugins: &HarnessPlugins, projects: &[Project]) -> Option<Plu
                 id,
                 scope: InstallScope::User,
                 install_paths: versions,
+                // Codex records no commit, and its version folders are not one version.
+                commit: None,
+                version: None,
             });
         }
     }
@@ -54,6 +58,8 @@ pub(super) fn read(plugins: &HarnessPlugins, projects: &[Project]) -> Option<Plu
     Some(PluginRecords {
         installs,
         marketplaces: user_config.as_ref().map_or_default(marketplaces),
+        // Codex records no local marketplace clone.
+        marketplace_clones: BTreeMap::new(),
         user: user_config.as_ref().map_or_default(enabled),
         projects,
         unreadable_project,

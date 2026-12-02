@@ -2,9 +2,9 @@
 //! Resource to, decided from the plugin inventory the harnesses crate last observed.
 //!
 //! The inventory has three states, so a Target is never delivered to on a guess: before the
-//! first observation completes, a Skill's Targets in a harness that can load plugins wait
-//! ([`PluginTargets::deferred`]); after it, a Target is provided only by a plugin skill the
-//! observation found.
+//! first observation completes, the Targets of a harness that loads the Resource's kind from
+//! plugins wait ([`PluginTargets::deferred`]); after it, a Target is provided only by a plugin
+//! member (a skill, agent, or command) the observation found.
 
 use crate::read_models::PluginProvidedTarget;
 use domain::{
@@ -13,13 +13,14 @@ use domain::{
     installation::HarnessTarget,
     library::Project,
     resource::{ResourceKind, Scope},
+    upstream::CommitId,
 };
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-/// One skill an installed plugin provides, and where the plugin is enabled.
+/// One skill, agent, or command an installed plugin provides, and where the plugin is enabled.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct PluginSkill {
+pub struct PluginMember {
     pub harness: HarnessId,
     /// The plugin's name in its marketplace (the install and enable key): untrusted text.
     pub plugin: String,
@@ -29,10 +30,12 @@ pub struct PluginSkill {
     /// The marketplace's name in the harness, the part after `@` in the plugin's id
     /// (`release-tools@acme`): untrusted text.
     pub marketplace: String,
-    /// The skill's folder in the plugin (`skills/release-notes`), or `None` for a plugin that is
-    /// one root skill: the same member path a marketplace source records.
+    pub kind: ResourceKind,
+    /// The member's path in the plugin: a skill's folder (`skills/release-notes`), an agent's
+    /// or command's file (`agents/reviewer.md`), or `None` for a plugin that is one root skill.
+    /// The same member path a marketplace source records.
     pub path: Option<String>,
-    /// The bundle digest of the skill's files.
+    /// The bundle digest of the member's files, as an install of that member computes it.
     pub digest: BundleDigest,
     /// Loaded at user scope: a user-scope install the user enabled, which no managed setting
     /// and no trusted Project's settings turn off.
@@ -42,26 +45,72 @@ pub struct PluginSkill {
     /// The plugin's installed folder (Claude Code's `installPath` below its plugin cache), when
     /// the install is one folder; `None` for an install of several cached versions (Codex).
     pub folder: Option<PathBuf>,
+    /// The commit of the plugin's repository the harness installed (Claude Code's
+    /// `gitCommitSha`), when it records a valid one.
+    pub commit: Option<CommitId>,
+    /// The plugin version the harness records (untrusted text), when it records one.
+    pub version: Option<String>,
+    /// The harness's local clone of the plugin's marketplace (Claude Code's `installLocation`),
+    /// only when it lies below the harness's marketplace folder through real folders.
+    pub marketplace_clone: Option<PathBuf>,
 }
 
-/// The skills enabled plugins provide.
+/// A plugin a harness has installed but loads nowhere: no install of it is enabled at user
+/// scope or in a trusted Project, or managed settings turn it off.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct DisabledPlugin {
+    pub harness: HarnessId,
+    /// The plugin's name in its marketplace: untrusted text.
+    pub plugin: String,
+    /// The marketplace's name in the harness: untrusted text.
+    pub marketplace: String,
+    /// The repository the marketplace was added from, when the harness records it.
+    pub marketplace_repository: Option<String>,
+}
+
+/// What one completed observation found.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ObservedPlugins {
+    /// The members enabled plugins provide.
+    pub members: Vec<PluginMember>,
+    /// The installed plugins that are not loaded anywhere, sorted.
+    pub disabled: Vec<DisabledPlugin>,
+}
+
+/// What enabled plugins provide.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub enum PluginInventory {
     /// No observation has completed yet: nothing is known about plugins.
     #[default]
     NotObserved,
-    /// The skills the last completed observation found (possibly none).
-    Observed(Vec<PluginSkill>),
+    /// What the last completed observation found (possibly nothing).
+    Observed(ObservedPlugins),
 }
 
 impl PluginInventory {
-    /// The observed skills; none before the first observation.
+    /// The observed members; none before the first observation.
     #[must_use]
-    pub fn skills(&self) -> &[PluginSkill] {
+    pub fn members(&self) -> &[PluginMember] {
         match self {
             Self::NotObserved => &[],
-            Self::Observed(skills) => skills,
+            Self::Observed(observed) => &observed.members,
         }
+    }
+
+    /// The observed installed plugins that load nowhere; none before the first observation.
+    #[must_use]
+    pub fn disabled(&self) -> &[DisabledPlugin] {
+        match self {
+            Self::NotObserved => &[],
+            Self::Observed(observed) => &observed.disabled,
+        }
+    }
+
+    /// Whether some observed plugin provides a member of `kind`, so a Resource of that kind is
+    /// worth checking against the inventory.
+    #[must_use]
+    pub fn provides(&self, kind: ResourceKind) -> bool {
+        self.members().iter().any(|member| member.kind == kind)
     }
 }
 
@@ -73,8 +122,8 @@ pub struct InstalledPlugin {
     /// The repository its marketplace was added from (`github.com/acme/tools`).
     pub repository: String,
     pub harnesses: Vec<HarnessId>,
-    /// How many different skills it provides.
-    pub skills: usize,
+    /// How many different skills, agents, and commands it provides.
+    pub members: usize,
     /// The id each harness knows it by (`release-tools@acme`), which its own uninstall command
     /// takes. Untrusted text.
     pub ids: Vec<(HarnessId, String)>,
@@ -83,7 +132,7 @@ pub struct InstalledPlugin {
     pub claude_folder: Option<PathBuf>,
 }
 
-/// The plugins behind `inventory`'s skills, sorted by name.
+/// The plugins behind `inventory`'s members, sorted by name.
 ///
 /// Only a user-scope plugin from a repository the harness records counts: a Project's settings
 /// may come from a cloned repository, and Kitling can fetch nothing it cannot name.
@@ -97,25 +146,25 @@ pub fn installed_plugins(inventory: &PluginInventory) -> Vec<InstalledPlugin> {
     );
     let mut plugins: std::collections::BTreeMap<(&str, &str), Found<'_>> =
         std::collections::BTreeMap::new();
-    for skill in inventory.skills() {
-        let Some(repository) = skill
+    for member in inventory.members() {
+        let Some(repository) = member
             .marketplace_repository
             .as_deref()
-            .filter(|_| skill.user)
+            .filter(|_| member.user)
         else {
             continue;
         };
         let (harnesses, paths, ids, claude_folder) = plugins
-            .entry((skill.plugin.as_str(), repository))
+            .entry((member.plugin.as_str(), repository))
             .or_default();
-        harnesses.insert(skill.harness);
-        paths.insert(skill.path.as_deref());
+        harnesses.insert(member.harness);
+        paths.insert(member.path.as_deref());
         ids.insert((
-            skill.harness,
-            format!("{}@{}", skill.plugin, skill.marketplace),
+            member.harness,
+            format!("{}@{}", member.plugin, member.marketplace),
         ));
-        if skill.harness == HarnessId::ClaudeCode {
-            *claude_folder = claude_folder.or(skill.folder.as_ref());
+        if member.harness == HarnessId::ClaudeCode {
+            *claude_folder = claude_folder.or(member.folder.as_ref());
         }
     }
     plugins
@@ -125,7 +174,7 @@ pub fn installed_plugins(inventory: &PluginInventory) -> Vec<InstalledPlugin> {
                 plugin: plugin.to_owned(),
                 repository: repository.to_owned(),
                 harnesses: harnesses.into_iter().collect(),
-                skills: paths.len(),
+                members: paths.len(),
                 ids: ids.into_iter().collect(),
                 claude_folder: claude_folder.cloned(),
             },
@@ -143,10 +192,10 @@ pub struct UpstreamPlugin {
 }
 
 impl UpstreamPlugin {
-    fn is(&self, skill: &PluginSkill) -> bool {
-        skill.plugin == self.plugin
-            && skill.marketplace_repository.as_deref() == Some(self.repository.as_str())
-            && self.member_path == skill.path
+    fn is(&self, member: &PluginMember) -> bool {
+        member.plugin == self.plugin
+            && member.marketplace_repository.as_deref() == Some(self.repository.as_str())
+            && self.member_path == member.path
     }
 }
 
@@ -161,11 +210,13 @@ pub struct PluginTargets {
 
 /// Which of `targets` an enabled plugin already provides this Resource to.
 ///
-/// `plugin_harnesses` are the harnesses that can load plugins (a `[plugins]` spec). Only a
-/// Skill is ever provided. A user Target matches a skill the user enabled whose bytes are the
-/// Resource's canonical bytes (`digest`), or that is the very member of the plugin the Resource
-/// follows (`upstream`). A project Target matches only a skill that Project enables with the
-/// same bytes. A name alone never matches: plugin skills are namespaced (`plugin:skill`).
+/// `plugin_harnesses` are the harnesses that load members of `kind` from plugins (their
+/// `[plugins]` spec lists the kind); before the first observation their Targets wait. Only a
+/// member of the Resource's own kind is ever matched. A user Target matches a member the user
+/// enabled whose bytes are the Resource's canonical bytes (`digest`), or that is the very member
+/// of the plugin the Resource follows (`upstream`). A project Target matches only a member that
+/// Project enables with the same bytes. A name alone never matches: plugin members are
+/// namespaced (`plugin:skill`).
 #[must_use]
 pub fn plugin_targets(
     inventory: &PluginInventory,
@@ -176,10 +227,7 @@ pub fn plugin_targets(
     targets: &[HarnessTarget],
     projects: &[Project],
 ) -> PluginTargets {
-    if kind != ResourceKind::Skill {
-        return PluginTargets::default();
-    }
-    let skills = match inventory {
+    let members = match inventory {
         PluginInventory::NotObserved => {
             return PluginTargets {
                 provided: Vec::new(),
@@ -190,7 +238,7 @@ pub fn plugin_targets(
                     .collect(),
             };
         }
-        PluginInventory::Observed(skills) => skills,
+        PluginInventory::Observed(observed) => &observed.members,
     };
     let provided = targets
         .iter()
@@ -204,19 +252,20 @@ pub fn plugin_targets(
                         .path,
                 )),
             };
-            let provides = |skill: &PluginSkill| {
-                project_path.as_ref().map_or_else(
-                    || provides_at_user_scope(skill, digest, upstream),
-                    |path| skill.projects.contains(path) && skill.digest == *digest,
-                )
+            let provides = |member: &PluginMember| {
+                member.kind == kind
+                    && project_path.as_ref().map_or_else(
+                        || provides_at_user_scope(member, digest, upstream),
+                        |path| member.projects.contains(path) && member.digest == *digest,
+                    )
             };
-            let skill = skills
+            let member = members
                 .iter()
-                .find(|skill| skill.harness == target.harness && provides(skill))?;
+                .find(|member| member.harness == target.harness && provides(member))?;
             Some(PluginProvidedTarget {
                 target_id: target.id.to_string(),
-                plugin: domain::trust::visible_text(&skill.plugin),
-                marketplace_repository: skill
+                plugin: domain::trust::visible_text(&member.plugin),
+                marketplace_repository: member
                     .marketplace_repository
                     .as_deref()
                     .map(domain::trust::visible_text),
@@ -229,20 +278,21 @@ pub fn plugin_targets(
     }
 }
 
-/// Whether `skill` provides a Resource with `digest` (following `upstream`) to its harness's
+/// Whether `member` provides a Resource with `digest` (following `upstream`) to its harness's
 /// user Target: the rule [`plugin_targets`] applies to a user Target.
 fn provides_at_user_scope(
-    skill: &PluginSkill,
+    member: &PluginMember,
     digest: &BundleDigest,
     upstream: Option<&UpstreamPlugin>,
 ) -> bool {
-    skill.user && (skill.digest == *digest || upstream.is_some_and(|upstream| upstream.is(skill)))
+    member.user
+        && (member.digest == *digest || upstream.is_some_and(|upstream| upstream.is(member)))
 }
 
-/// The harnesses whose enabled plugin provides a Resource to the user Target.
+/// The harnesses whose enabled plugin provides a Resource of `kind` to the user Target.
 ///
 /// It is the rule [`plugin_targets`] applies, without naming Targets: what a Library list row
-/// shows. None before the first observation, and none for anything but a Skill.
+/// shows. None before the first observation.
 #[must_use]
 pub fn user_plugin_harnesses(
     inventory: &PluginInventory,
@@ -250,14 +300,11 @@ pub fn user_plugin_harnesses(
     digest: &BundleDigest,
     upstream: Option<&UpstreamPlugin>,
 ) -> Vec<HarnessId> {
-    if kind != ResourceKind::Skill {
-        return Vec::new();
-    }
     let mut harnesses = inventory
-        .skills()
+        .members()
         .iter()
-        .filter(|skill| provides_at_user_scope(skill, digest, upstream))
-        .map(|skill| skill.harness)
+        .filter(|member| member.kind == kind && provides_at_user_scope(member, digest, upstream))
+        .map(|member| member.harness)
         .collect::<Vec<_>>();
     harnesses.sort();
     harnesses.dedup();
@@ -304,24 +351,12 @@ mod tests {
         assert!(decided.provided.is_empty());
         assert_eq!(decided.deferred, ["claude-code-user"]);
 
-        // Observed with no plugins, nothing waits; other kinds never wait.
+        // Observed with no plugins, nothing waits.
         assert_eq!(
             plugin_targets(
-                &PluginInventory::Observed(Vec::new()),
+                &PluginInventory::Observed(ObservedPlugins::default()),
                 &[HarnessId::ClaudeCode],
                 ResourceKind::Skill,
-                &digest(),
-                None,
-                &targets,
-                &[],
-            ),
-            PluginTargets::default()
-        );
-        assert_eq!(
-            plugin_targets(
-                &PluginInventory::NotObserved,
-                &[HarnessId::ClaudeCode],
-                ResourceKind::Agent,
                 &digest(),
                 None,
                 &targets,
@@ -337,47 +372,132 @@ mod tests {
         repository: Option<&str>,
         path: &str,
         user: bool,
-    ) -> PluginSkill {
-        PluginSkill {
+    ) -> PluginMember {
+        PluginMember {
             harness,
             plugin: plugin.to_owned(),
             marketplace_repository: repository.map(str::to_owned),
             marketplace: "acme".to_owned(),
+            kind: if path.starts_with("agents/") {
+                ResourceKind::Agent
+            } else {
+                ResourceKind::Skill
+            },
             path: Some(path.to_owned()),
-            digest: BundleDigest::try_new(format!("sha256:{}", "a".repeat(64)))
-                .unwrap_or_else(|error| panic!("{error}")),
+            digest: digest(),
             user,
             projects: BTreeSet::new(),
             folder: Some(PathBuf::from(format!("/cache/{harness:?}/{plugin}"))),
+            commit: None,
+            version: None,
+            marketplace_clone: None,
         }
     }
 
-    /// One plugin in two harnesses is one row with its distinct skills; a Project's plugin and
-    /// one whose repository is unknown are left out.
+    fn observed(members: Vec<PluginMember>) -> PluginInventory {
+        PluginInventory::Observed(ObservedPlugins {
+            members,
+            disabled: Vec::new(),
+        })
+    }
+
+    /// One plugin in two harnesses is one row with its distinct members of every kind; a
+    /// Project's plugin and one whose repository is unknown are left out.
     #[test]
     fn installed_plugins_group_by_plugin_and_repository() {
         let repo = Some("github.com/acme/tools");
-        let inventory = PluginInventory::Observed(vec![
+        let inventory = observed(vec![
             installed(HarnessId::ClaudeCode, "tools", repo, "skills/a", true),
-            installed(HarnessId::ClaudeCode, "tools", repo, "skills/b", true),
+            installed(HarnessId::ClaudeCode, "tools", repo, "agents/b.md", true),
             installed(HarnessId::Codex, "tools", repo, "skills/a", true),
+            installed(
+                HarnessId::ClaudeCode,
+                "reviewers",
+                repo,
+                "agents/r.md",
+                true,
+            ),
             installed(HarnessId::ClaudeCode, "cloned", repo, "skills/c", false),
             installed(HarnessId::ClaudeCode, "local", None, "skills/d", true),
         ]);
         assert_eq!(
             installed_plugins(&inventory),
-            [InstalledPlugin {
-                plugin: "tools".into(),
-                repository: "github.com/acme/tools".into(),
-                harnesses: vec![HarnessId::ClaudeCode, HarnessId::Codex],
-                skills: 2,
-                ids: vec![
-                    (HarnessId::ClaudeCode, "tools@acme".into()),
-                    (HarnessId::Codex, "tools@acme".into()),
-                ],
-                claude_folder: Some(PathBuf::from("/cache/ClaudeCode/tools")),
-            }]
+            [
+                InstalledPlugin {
+                    plugin: "reviewers".into(),
+                    repository: "github.com/acme/tools".into(),
+                    harnesses: vec![HarnessId::ClaudeCode],
+                    members: 1,
+                    ids: vec![(HarnessId::ClaudeCode, "reviewers@acme".into())],
+                    claude_folder: Some(PathBuf::from("/cache/ClaudeCode/reviewers")),
+                },
+                InstalledPlugin {
+                    plugin: "tools".into(),
+                    repository: "github.com/acme/tools".into(),
+                    harnesses: vec![HarnessId::ClaudeCode, HarnessId::Codex],
+                    members: 2,
+                    ids: vec![
+                        (HarnessId::ClaudeCode, "tools@acme".into()),
+                        (HarnessId::Codex, "tools@acme".into()),
+                    ],
+                    claude_folder: Some(PathBuf::from("/cache/ClaudeCode/tools")),
+                },
+            ]
         );
         assert!(installed_plugins(&PluginInventory::NotObserved).is_empty());
+    }
+
+    /// A plugin's agent provides an Agent with its bytes, or the Agent that follows it, and
+    /// never a Resource of another kind with the same bytes.
+    #[test]
+    fn a_member_provides_only_a_resource_of_its_own_kind() {
+        let repo = Some("github.com/acme/tools");
+        let inventory = observed(vec![installed(
+            HarnessId::ClaudeCode,
+            "tools",
+            repo,
+            "agents/reviewer.md",
+            true,
+        )]);
+        let targets = [target(HarnessId::ClaudeCode), target(HarnessId::Codex)];
+        let decide = |kind, digest: &BundleDigest, upstream: Option<&UpstreamPlugin>| {
+            plugin_targets(
+                &inventory,
+                &[HarnessId::ClaudeCode],
+                kind,
+                digest,
+                upstream,
+                &targets,
+                &[],
+            )
+            .provided
+            .into_iter()
+            .map(|provided| provided.target_id)
+            .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            decide(ResourceKind::Agent, &digest(), None),
+            ["claude-code-user"]
+        );
+        assert!(decide(ResourceKind::Skill, &digest(), None).is_empty());
+        assert!(decide(ResourceKind::Command, &digest(), None).is_empty());
+        let other = BundleDigest::try_new(format!("sha256:{}", "b".repeat(64)))
+            .unwrap_or_else(|error| panic!("{error}"));
+        let follows = UpstreamPlugin {
+            repository: "github.com/acme/tools".into(),
+            plugin: "tools".into(),
+            member_path: Some("agents/reviewer.md".into()),
+        };
+        assert_eq!(
+            decide(ResourceKind::Agent, &other, Some(&follows)),
+            ["claude-code-user"],
+            "an edited Agent that follows the plugin's agent"
+        );
+        assert!(decide(ResourceKind::Agent, &other, None).is_empty());
+        assert_eq!(
+            user_plugin_harnesses(&inventory, ResourceKind::Agent, &digest(), None),
+            [HarnessId::ClaudeCode]
+        );
+        assert!(user_plugin_harnesses(&inventory, ResourceKind::Skill, &digest(), None).is_empty());
     }
 }

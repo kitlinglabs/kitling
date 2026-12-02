@@ -254,14 +254,15 @@ impl SqliteLibraryBackend {
             );
         }
 
-        // A Skill an enabled plugin loads at user scope is available there, though Kitling keeps
-        // no copy. Decided from the inventory as last observed; no plugin file is read.
+        // A skill, agent, or command an enabled plugin loads at user scope is available there,
+        // though Kitling keeps no copy. Decided from the inventory as last observed; no plugin
+        // file is read.
         let plugins = self.plugins.peek();
-        if !plugins.skills().is_empty() {
+        if !plugins.members().is_empty() {
             self.with_index_store(|store| {
                 for entry in entries
                     .iter_mut()
-                    .filter(|entry| entry.kind == domain::resource::ResourceKind::Skill)
+                    .filter(|entry| plugins.provides(entry.kind))
                 {
                     let Some(resource) = store.resource_metadata(entry.id.as_str())? else {
                         continue;

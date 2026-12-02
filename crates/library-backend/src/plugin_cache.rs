@@ -8,7 +8,7 @@
 //! [`PluginCache::read`] and [`PluginCache::commit`] split an observation so a cancelled or failed
 //! operation commits nothing and its retry still reports the change.
 
-use engine::plugin_provision::PluginInventory;
+use engine::plugin_provision::{ObservedPlugins, PluginInventory};
 use harnesses::inventory::HarnessEnvironment;
 use harnesses::plugins::{PluginRead, PluginReadState, read_plugins};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -187,11 +187,11 @@ impl PluginCache {
         let Some(PluginObservation(read)) = observation else {
             return false;
         };
-        self.install(PluginInventory::Observed(read.skills), read.state)
+        self.install(PluginInventory::Observed(read.plugins), read.state)
     }
 
     fn install(&self, inventory: PluginInventory, read: PluginReadState) -> bool {
-        let finds_plugins = !inventory.skills().is_empty();
+        let finds_plugins = !inventory.members().is_empty();
         let inventory = Arc::new(inventory);
         let mut state = self.lock();
         state.read = read;
@@ -222,7 +222,7 @@ impl PluginCache {
             // Nothing was read, so the next observation compares against no stamps and
             // reads everything again.
             let _ = self.install(
-                PluginInventory::Observed(Vec::new()),
+                PluginInventory::Observed(ObservedPlugins::default()),
                 PluginReadState::default(),
             );
             self.changes.fallback.store(true, Ordering::Release);
@@ -315,11 +315,11 @@ mod tests {
         // The snapshot is what was observed, whatever the records say since.
         fixture.enable(false)?;
         assert!(
-            !cache.snapshot().skills().is_empty(),
+            !cache.snapshot().members().is_empty(),
             "the snapshot reads no record"
         );
         assert!(cache.observe(&fixture.environment, &ACTIVE, &[]));
-        assert_eq!(cache.snapshot().skills(), []);
+        assert_eq!(cache.snapshot().members(), []);
         Ok(())
     }
 
@@ -362,9 +362,9 @@ mod tests {
         let cancelled = cache.read(&fixture.environment, &ACTIVE, &[]);
         assert!(cancelled.is_some());
         drop(cancelled);
-        assert_ne!(cache.snapshot().skills(), []);
+        assert_ne!(cache.snapshot().members(), []);
         assert!(cache.observe(&fixture.environment, &ACTIVE, &[]));
-        assert_eq!(cache.snapshot().skills(), []);
+        assert_eq!(cache.snapshot().members(), []);
         Ok(())
     }
 
@@ -373,7 +373,7 @@ mod tests {
         let fixture = fixture()?;
         let unconsulted = PluginCache::default();
         assert!(!unconsulted.observe(&fixture.environment, &ACTIVE, &[]));
-        assert_ne!(unconsulted.snapshot().skills(), []);
+        assert_ne!(unconsulted.snapshot().members(), []);
 
         let consulted = PluginCache::default();
         assert_eq!(*consulted.snapshot(), PluginInventory::NotObserved);
@@ -381,7 +381,10 @@ mod tests {
             consulted.observe(&fixture.environment, &[], &[]),
             "observed none"
         );
-        assert_eq!(*consulted.snapshot(), PluginInventory::Observed(Vec::new()));
+        assert_eq!(
+            *consulted.snapshot(),
+            PluginInventory::Observed(ObservedPlugins::default())
+        );
         Ok(())
     }
 
@@ -428,7 +431,10 @@ mod tests {
             assert!(!cache.is_observed(), "still waiting after {failure}");
         }
         assert!(cache.record_failure());
-        assert_eq!(*cache.snapshot(), PluginInventory::Observed(Vec::new()));
+        assert_eq!(
+            *cache.snapshot(),
+            PluginInventory::Observed(ObservedPlugins::default())
+        );
         assert!(changes.take(), "what waited reconciles");
         assert!(changes.in_fallback());
         assert!(changes.claim_fallback_retry());
@@ -440,13 +446,13 @@ mod tests {
         assert_eq!(changes.failures(), 0);
         assert!(!changes.in_fallback());
         assert!(!changes.claim_fallback_retry());
-        assert_ne!(cache.snapshot().skills(), []);
+        assert_ne!(cache.snapshot().members(), []);
 
         // Once observed, failures keep the last inventory.
         for _ in 0..MAX_PLUGIN_OBSERVATION_FAILURES {
             assert!(!cache.record_failure());
         }
-        assert_ne!(cache.snapshot().skills(), []);
+        assert_ne!(cache.snapshot().members(), []);
         Ok(())
     }
 }

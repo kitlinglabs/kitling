@@ -737,7 +737,9 @@ impl SqliteLibraryBackend {
         else {
             return Ok(());
         };
-        if resource.kind != domain::resource::ResourceKind::Skill {
+        // Only a harness that loads this kind from plugins can be provided it or wait for one.
+        let plugin_harnesses = harnesses::plugins::plugin_harnesses_loading(resource.kind);
+        if plugin_harnesses.is_empty() {
             return Ok(());
         }
         let mut snapshot = domain::library::LibrarySnapshot {
@@ -753,7 +755,7 @@ impl SqliteLibraryBackend {
         self.plan_inventory(&mut snapshot, targets);
         let decided = engine::plugin_provision::plugin_targets(
             &plugins,
-            &harnesses::plugins::plugin_harnesses(),
+            &plugin_harnesses,
             resource.kind,
             &resource.bundle_digest,
             upstream.as_ref(),
