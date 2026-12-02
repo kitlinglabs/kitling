@@ -1793,7 +1793,8 @@ impl EvalsView {
         let failed_count: usize = failures.map_or(0, |(_, groups)| {
             groups.iter().map(|group| group.rows.len()).sum()
         });
-        let heading = failures.map_or(copy::WHAT_FAILED, |(heading, _)| *heading);
+        // Nothing failed: the section is every case, under a plain heading.
+        let heading = failures.map_or(copy::CASES, |(heading, _)| *heading);
         // All shows when asked for; Failed (0) says every case passed in one line.
         let all = tests.is_some() && self.open.tests;
         let control = tests.map(|tests| {

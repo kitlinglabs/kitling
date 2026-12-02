@@ -982,7 +982,7 @@ impl EvalsView {
     fn sheet_saved(
         &mut self,
         resource_id: ResourceId,
-        (version, cases): (u32, usize),
+        (version, _): (u32, usize),
         then: AfterSave,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -994,7 +994,7 @@ impl EvalsView {
         self.sheet_from_library = false;
         self.viewer = None;
         self.selected = Some(resource_id.clone());
-        self.notice = Some(saved_notice(version, cases).into());
+        self.notice = Some(saved_notice(version).into());
         self.quick_check_after_save =
             (then == AfterSave::RunQuickCheck).then_some((resource_id, version));
         self.refresh(cx);

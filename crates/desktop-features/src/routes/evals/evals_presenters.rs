@@ -108,6 +108,8 @@ pub(super) const MORE: &str = "More";
 pub(super) const LESS: &str = "Less";
 /// Failed, when no case failed.
 pub(super) const NO_CASE_FAILED: &str = "Every case passed.";
+/// The cases' heading when none failed.
+pub(super) const CASES: &str = "Cases";
 
 /// The cases' segmented control: "Failed (4)".
 pub(super) fn failed_tab(count: usize) -> String {
@@ -1839,13 +1841,10 @@ pub(super) fn change_failed(error: LibraryMutationSubmissionError) -> String {
     )
 }
 
-/// The run strip's line after Save made a version: "Saved v3 with 13 cases. Run the eval for a
-/// score."
-pub(super) fn saved_notice(version: u32, cases: usize) -> String {
-    format!(
-        "Saved v{version} with {}. Run the eval for a score.",
-        tests(cases)
-    )
+/// The line after Save made a version: "Saved v3." The headline says how many cases it runs,
+/// and Run eval is the next step.
+pub(super) fn saved_notice(version: u32) -> String {
+    format!("Saved v{version}.")
 }
 
 /// A check couldn't be saved.
@@ -2885,7 +2884,9 @@ fn breakdown(card: &EvalSkillCard) -> Breakdown {
         note: None,
         kind: security_kind(card.summary.security),
     });
-    let label = versions_value(card).or_else(|| compare_label(card));
+    // Before a result there's nothing to compare: the line waits for one.
+    let label = versions_value(card)
+        .or_else(|| compare_label(card).filter(|_| card.summary.scored.is_some()));
     let versions = label.map(|label| Versions {
         label: label.into(),
         lines: version_lines(card).into_iter().map(Into::into).collect(),
@@ -3964,14 +3965,7 @@ pub(super) mod tests {
             "the Run popover owns the next run's estimate"
         );
         assert_eq!(sheet_action(&untested), Some(SheetAction::Edit));
-        assert_eq!(
-            saved_notice(7, 13),
-            "Saved v7 with 13 cases. Run the eval for a score."
-        );
-        assert_eq!(
-            saved_notice(2, 1),
-            "Saved v2 with 1 case. Run the eval for a score."
-        );
+        assert_eq!(saved_notice(7), "Saved v7.");
         untested.cases.clear();
         assert_eq!(status(&untested), "Add an eval for a score");
         assert_eq!(headline(&untested), "Add an eval for a score.");
