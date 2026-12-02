@@ -4570,10 +4570,64 @@ index 5fd80ed..ce75e95 100644
 +    }
  }
 diff --git a/gpui-component/src/notification.rs b/gpui-component/src/notification.rs
-index 9a71c30..b312f60 100644
+index 9a71c30..b2d5bab 100644
 --- a/gpui-component/src/notification.rs
 +++ b/gpui-component/src/notification.rs
-@@ -414,6 +414,16 @@ impl Render for Notification {
+@@ -122,6 +122,7 @@ pub struct Notification {
+     content_builder: Option<Rc<dyn Fn(&mut Self, &mut Window, &mut Context<Self>) -> AnyElement>>,
+     on_click: Option<Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>>,
+     on_close: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
++    close_inline: bool,
+     transition_status: ToastTransitionStatus,
+ }
+ 
+@@ -182,6 +183,7 @@ impl Notification {
+             content_builder: None,
+             on_click: None,
+             on_close: None,
++            close_inline: false,
+             transition_status: ToastTransitionStatus::Starting,
+         }
+     }
+@@ -346,6 +348,14 @@ impl Notification {
+         self
+     }
+ 
++    /// Show the close button beside the action, always visible, instead of
++    /// the corner button that shows on hover. For a notification that stays
++    /// until it is dismissed, so its way out is never hidden.
++    pub fn close_button_inline(mut self) -> Self {
++        self.close_inline = true;
++        self
++    }
++
+     /// Dismiss the notification.
+     pub fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+         let _ = window;
+@@ -398,10 +408,21 @@ impl Render for Notification {
+             .content_builder
+             .clone()
+             .map(|builder| builder(self, window, cx));
++        let close_inline = self.close_inline;
+         let action = self
+             .action_builder
+             .clone()
+-            .map(|builder| builder(self, window, cx).small().mr_3p5());
++            .map(|builder| builder(self, window, cx).small())
++            .map(|action| if close_inline { action } else { action.mr_3p5() });
++        let close = Button::new("close")
++            .icon(IconName::Close)
++            .accessibility_label("Dismiss notification")
++            .ghost()
++            .xsmall()
++            .on_click(cx.listener(|this, _, window, cx| {
++                cx.stop_propagation();
++                this.dismiss(window, cx);
++            }));
+ 
+         let transition_status = self.transition_status;
+         let closing = transition_status == ToastTransitionStatus::Ending;
+@@ -414,6 +435,16 @@ impl Render for Notification {
  
          BaseToast::new("notification")
              .transition_status(transition_status)
@@ -4590,15 +4644,47 @@ index 9a71c30..b312f60 100644
              .h_flex()
              .group("")
              .occlude()
-@@ -455,6 +465,7 @@ impl Render for Notification {
-                     .child(
-                         Button::new("close")
-                             .icon(IconName::Close)
-+                            .accessibility_label("Dismiss notification")
-                             .ghost()
-                             .xsmall()
-                             .on_click(cx.listener(|this, _, window, cx| {
-@@ -1131,6 +1142,81 @@ mod tests {
+@@ -445,24 +476,21 @@ impl Render for Notification {
+                     .when_some(content, |this, content| this.child(content)),
+             )
+             .when_some(action, |this, action| this.child(action))
+-            .child(
+-                div()
+-                    .absolute()
+-                    .top_1()
+-                    .right_1()
+-                    .invisible()
+-                    .group_hover("", |this| this.visible())
+-                    .child(
+-                        Button::new("close")
+-                            .icon(IconName::Close)
+-                            .ghost()
+-                            .xsmall()
+-                            .on_click(cx.listener(|this, _, window, cx| {
+-                                cx.stop_propagation();
+-                                this.dismiss(window, cx);
+-                            })),
+-                    ),
+-            )
++            .map(|this| {
++                if close_inline {
++                    this.child(close)
++                } else {
++                    this.child(
++                        div()
++                            .absolute()
++                            .top_1()
++                            .right_1()
++                            .invisible()
++                            .group_hover("", |this| this.visible())
++                            .child(close),
++                    )
++                }
++            })
+             .when_some(self.on_click.clone(), |this, on_click| {
+                 this.on_click(cx.listener(move |view, event, window, cx| {
+                     view.dismiss(window, cx);
+@@ -1131,6 +1159,116 @@ mod tests {
          );
      }
  
@@ -4626,6 +4712,41 @@ index 9a71c30..b312f60 100644
 +                .collect::<Vec<_>>()
 +        });
 +        assert_eq!(buttons, [Some("Dismiss notification".to_owned())]);
++    }
++
++    /// An inline close button sits after the action, in the row, rather than in the corner.
++    #[cfg(feature = "test-support")]
++    #[gpui::test]
++    fn an_inline_close_button_follows_the_action(cx: &mut TestAppContext) {
++        cx.update(|cx| cx.set_global(Theme::default()));
++        let (root, cx) = cx.add_window_view(|window, cx| TestRoot {
++            list: cx.new(|cx| NotificationList::new(window, cx)),
++            other_focus: cx.focus_handle(),
++        });
++        cx.update(|window, _| window.activate_window());
++        let list = root.read_with(cx, |root, _| root.list.clone());
++        list.update_in(cx, |list, window, cx| {
++            let note = Notification::warning("failed")
++                .action(|_, _, _| Button::new("act").label("Act"))
++                .close_button_inline();
++            assert!(note.close_inline);
++            list.push(note, window, cx);
++        });
++        cx.run_until_parked();
++        let buttons = cx.update(|window, cx| {
++            _ = window.draw(cx);
++            gpui_base::test_support::snapshots(window)
++                .iter()
++                .filter(|node| node.role() == Some(gpui::Role::Button))
++                .map(|node| (node.label().map(str::to_owned), node.bounds()))
++                .collect::<Vec<_>>()
++        });
++        let labels = buttons.iter().map(|(label, _)| label.clone()).collect::<Vec<_>>();
++        assert_eq!(
++            labels,
++            [Some("Act".to_owned()), Some("Dismiss notification".to_owned())]
++        );
++        assert!(buttons[0].1.right() <= buttons[1].1.left());
 +    }
 +
 +    /// The alert is named by its title, else its message, so assistive technology announces

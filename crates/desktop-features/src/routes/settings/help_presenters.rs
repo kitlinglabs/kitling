@@ -33,7 +33,11 @@ pub(crate) const SHOW_IN_FINDER: &str = "Show in Finder";
 /// The Report a problem sheet.
 pub(crate) const DESCRIPTION_PLACEHOLDER: &str = "What happened, and what did you expect?";
 pub(crate) const DESCRIPTION_LABEL: &str = "What happened";
-pub(crate) const SENT_WITH_IT: &str = "Sent with it";
+/// The diagnostics' disclosure row, and its Preview and Hide as announced.
+pub(crate) const DIAGNOSTICS_INCLUDED: &str = "Diagnostics included";
+pub(crate) const PREVIEW: &str = "Preview";
+pub(crate) const PREVIEW_DIAGNOSTICS: &str = "Preview diagnostics";
+pub(crate) const HIDE_DIAGNOSTICS: &str = "Hide diagnostics";
 pub(crate) const INCLUDE_LOG_LINES: &str = "Include the last 200 log lines";
 pub(crate) const LOG_LINES: &str = "Log lines";
 pub(crate) const NO_LOG_LINES: &str = "No log lines yet.";
@@ -43,17 +47,22 @@ pub(crate) const HIDE_LOG_LINES: &str = "Hide log lines";
 pub(crate) const READING_LOG_LINES: &str = "Reading the logs";
 pub(crate) const PUBLIC_NOTE: &str =
     "GitHub issues are public. Your skills’ names and contents are never included.";
-pub(crate) const COPY: &str = "Copy";
+/// The footer's way to send the report privately, and what it says once it has.
+pub(crate) const COPY_REPORT: &str = "Copy report";
+pub(crate) const COPIED_REPORT: &str = "Copied";
 pub(crate) const CANCEL: &str = "Cancel";
 pub(crate) const OPEN_GITHUB_ISSUE: &str = "Open GitHub issue";
-pub(crate) const COPIED: &str = "Copied the report.";
 pub(crate) const ON_CLIPBOARD: &str = "The report is on your clipboard. Paste it into the issue.";
 pub(crate) const BROWSER_UNAVAILABLE: &str =
     "Kitling couldn’t open your browser. Copy the report instead.";
 
-/// The crash notice in the Library.
+/// The problem toast: Kitling quit unexpectedly, or a change didn't reach a harness.
 pub(crate) const QUIT_UNEXPECTEDLY: &str = "Kitling quit unexpectedly last time.";
-pub(crate) const REPORT_IT: &str = "Report it";
+pub(crate) const REPORT_PROBLEM: &str = "Report problem";
+
+/// The pill atop the sheet that says what it was opened from.
+pub(crate) const UNEXPECTED_QUIT: &str = "Unexpected quit";
+pub(crate) const DELIVERY_ERROR: &str = "Delivery error";
 
 /// What's new.
 #[must_use]
@@ -145,6 +154,23 @@ pub(crate) fn diagnostics_lines(diagnostics: &Diagnostics) -> Vec<String> {
         lines.push(format!("Last error: {error}"));
     }
     lines
+}
+
+/// The diagnostics' disclosure row, collapsed: "Kitling 0.2.0, macOS 26.1, last error, 200 log
+/// lines". `log_lines` is how many go with it, `None` when they don't.
+#[must_use]
+pub(crate) fn diagnostics_summary(diagnostics: &Diagnostics, log_lines: Option<usize>) -> String {
+    let mut parts = vec![format!("Kitling {}", diagnostics.version)];
+    if let Some(macos) = &diagnostics.macos {
+        parts.push(format!("macOS {macos}"));
+    }
+    if diagnostics.last_error.is_some() {
+        parts.push("last error".to_owned());
+    }
+    if let Some(count) = log_lines.filter(|count| *count > 0) {
+        parts.push(counted(count, "log line", "log lines"));
+    }
+    parts.join(", ")
 }
 
 /// The issue's text: what the person wrote, the diagnostics, and (when included) the log
@@ -288,6 +314,26 @@ mod tests {
                 "AI harnesses: none",
             ]
         );
+    }
+
+    /// The collapsed row names versions, whether the last error goes, and how many log lines.
+    #[test]
+    fn the_diagnostics_summary_says_what_goes() {
+        assert_eq!(
+            diagnostics_summary(&diagnostics(), Some(200)),
+            "Kitling 0.2.0, macOS 26.1, last error, 200 log lines"
+        );
+        let unknown = Diagnostics {
+            macos: None,
+            last_error: None,
+            ..diagnostics()
+        };
+        assert_eq!(
+            diagnostics_summary(&unknown, Some(1)),
+            "Kitling 0.2.0, 1 log line"
+        );
+        assert_eq!(diagnostics_summary(&unknown, Some(0)), "Kitling 0.2.0");
+        assert_eq!(diagnostics_summary(&unknown, None), "Kitling 0.2.0");
     }
 
     /// The description leads, then the fenced diagnostics, then the log lines when included.

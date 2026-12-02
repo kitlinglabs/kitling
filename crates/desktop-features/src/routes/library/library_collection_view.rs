@@ -28,8 +28,6 @@ use crate::routes::library::tag_page_header::render_tag_page_header;
 use crate::routes::paged_query_collection::{LOAD_FAILED_DESCRIPTION, TRY_AGAIN};
 use crate::routes::resource_editor::state::ResourceEditorState;
 use crate::routes::resources::selection::{ManySelection, SelectedResource, Selection};
-use crate::routes::settings::help_presenters::{QUIT_UNEXPECTEDLY, REPORT_IT};
-use crate::routes::settings::report_problem_sheet;
 use crate::shell::project_menu::{selected_project_menu, selected_project_summary};
 use crate::shell::shell_state::ShellState;
 use crate::{
@@ -50,7 +48,6 @@ use crate::{
     routes::library::library_route::RESOURCE_LIST_CONTEXT,
     routes::resources::resource_route::should_render_resource_inspector,
 };
-use desktop_app::help::{CrashNotice, UncleanExit};
 use desktop_app::library_status::LibraryDataErrorKind;
 use desktop_app::navigation::Route;
 use desktop_app::supervisor::ApplicationSupervisor;
@@ -450,9 +447,6 @@ impl ResourceCollectionView {
                 this.follow_harnesses(cx);
             }));
         }
-        // The crash notice shows in this window until any window's is dismissed or reported.
-        subscriptions
-            .push(cx.observe_global::<desktop_app::help::CrashNotice>(|_, cx| cx.notify()));
         let mut view = Self {
             library_route,
             library,
@@ -516,49 +510,10 @@ impl ResourceCollectionView {
             .text_color(cx.theme().muted_foreground)
     }
 
-    /// "Kitling quit unexpectedly last time" with Report it (the Report a problem sheet with
-    /// that session's log lines) and Dismiss; either ends it in every window.
-    fn render_crash_line(&self, crash: UncleanExit, cx: &Context<Self>) -> gpui::AnyElement {
-        let route = self.library_route.clone();
-        Self::notice_slot("library-crash-line", cx)
-            .aria_label(QUIT_UNEXPECTEDLY)
-            .child(Icon::new(IconName::Info).size_4())
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_color(cx.theme().foreground)
-                    .child(QUIT_UNEXPECTEDLY),
-            )
-            .child(
-                app_button("library-crash-report", ButtonRole::Neutral)
-                    .xsmall()
-                    .label(REPORT_IT)
-                    .on_click(move |_, window, cx| {
-                        let status = route.read(cx).model().library_status_read_model.clone();
-                        report_problem_sheet::open(
-                            status.as_deref(),
-                            Some(crash.clone()),
-                            window,
-                            cx,
-                        );
-                        CrashNotice::dismiss(cx);
-                    }),
-            )
-            .child(
-                icon_button("library-crash-dismiss", "Dismiss", IconName::Close, cx)
-                    .on_click(|_, _, cx| CrashNotice::dismiss(cx)),
-            )
-            .into_any_element()
-    }
-
-    /// The line under the results header: Kitling quit unexpectedly last time, while that
-    /// notice waits; else the line about AI harnesses: none gets the Library yet, with the way
-    /// to set one up, or the first arrived, until dismissed.
+    /// The line under the results header about AI harnesses: none gets the Library yet, with
+    /// the way to set one up, or the first arrived, until dismissed. (Kitling quitting
+    /// unexpectedly is a toast, so nothing here moves.)
     fn render_harness_line(&self, cx: &Context<Self>) -> Option<gpui::AnyElement> {
-        if let Some(crash) = CrashNotice::pending(cx) {
-            return Some(self.render_crash_line(crash, cx));
-        }
         let line = Self::notice_slot("library-harness-line", cx);
         match &self.harness_line {
             HarnessLine::Hidden => None,

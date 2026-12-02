@@ -14,6 +14,7 @@ pub(crate) mod navigation_controller;
 pub mod notifications;
 pub(crate) mod numbered_copies;
 pub(crate) mod primary_sidebar;
+pub(crate) mod problem_toast;
 pub(crate) mod project_menu;
 pub mod prompt;
 #[cfg(test)]

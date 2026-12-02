@@ -545,7 +545,7 @@ impl LibrarySessionController {
     /// Submits the user's delivery choice for one Target of one Resource (Send, a taken
     /// instruction file's Replace or Keep, a taken copy's Use Kitling's version or Keep theirs).
     /// The detail shows the outcome when it is read again; a choice that changed nothing says
-    /// why in an error notification.
+    /// why in the problem toast, with Report problem.
     pub(crate) fn submit_target_choice(
         &self,
         mutation: LibraryMutation,
@@ -564,6 +564,7 @@ impl LibrarySessionController {
             }
         };
         let (_, receiver) = operation.into_parts();
+        let route = self.library_route.clone();
         cx.spawn_in(window, async move |_, cx| {
             if let Ok(LibraryMutationUpdate::Error(error)) = receiver.recv().await {
                 tracing::warn!(%error, "a delivery choice changed nothing");
@@ -571,7 +572,7 @@ impl LibrarySessionController {
                     &mutation, &error,
                 );
                 let _ = cx.update(|window, cx| {
-                    window.push_notification(Notification::error(message), cx);
+                    crate::shell::problem_toast::show_delivery_error(message, &route, window, cx);
                 });
             }
         })

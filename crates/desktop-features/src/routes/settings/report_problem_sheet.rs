@@ -1,10 +1,12 @@
 //! The Report a problem sheet (docs/library-control-plan.md, Phase 7; wireframe L10).
 //!
-//! One optional description, then everything that goes with it, on screen: the diagnostics
-//! block and, when included, the last 200 log lines (read off the foreground through
-//! [`desktop_app::host::Host::help`], home spelled `~` and tokens removed). Never a Resource's
-//! name or contents. Open GitHub issue opens a new issue on `kitling/releases` in the browser;
-//! a report too long for a link goes to the clipboard first. Copy is the private way.
+//! A quiet pill naming what it was opened from (a crash or an error toast; none from Help), one
+//! optional description, then everything that goes with it: the diagnostics, collapsed to one
+//! row with Preview, and, when included, the last 200 log lines (read off the foreground
+//! through [`desktop_app::host::Host::help`], home spelled `~` and tokens removed). Never a
+//! Resource's name or contents. Open GitHub issue opens a new issue on `kitling/releases` in
+//! the browser; a report too long for a link goes to the clipboard first. Copy report is the
+//! private way, and says Copied once it has.
 
 use desktop_app::help::{REPORT_LOG_LINES, UncleanExit, last_problem, readable_log_line, redact};
 use desktop_app::host::Host;
@@ -19,21 +21,58 @@ use gpui_component::{
     ActiveTheme as _, Icon, IconName, Sizable as _, WindowExt as _,
     checkbox::Checkbox,
     h_flex,
-    input::{Textarea, TextareaState},
+    input::{InputEvent, Textarea, TextareaState},
     notification::Notification,
     v_flex,
 };
 
 use super::help_presenters::{
-    BROWSER_UNAVAILABLE, CANCEL, COPIED, COPY, DESCRIPTION_LABEL, DESCRIPTION_PLACEHOLDER,
-    Diagnostics, HIDE, HIDE_LOG_LINES, INCLUDE_LOG_LINES, LOG_LINES, NO_LOG_LINES, ON_CLIPBOARD,
-    OPEN_GITHUB_ISSUE, PUBLIC_NOTE, READING_LOG_LINES, REPORT_A_PROBLEM, SENT_WITH_IT, SHOW,
-    SHOW_LOG_LINES, arch_label, diagnostics_lines, issue_link, issue_title, report_text,
+    BROWSER_UNAVAILABLE, CANCEL, COPIED_REPORT, COPY_REPORT, DELIVERY_ERROR, DESCRIPTION_LABEL,
+    DESCRIPTION_PLACEHOLDER, DIAGNOSTICS_INCLUDED, Diagnostics, HIDE, HIDE_DIAGNOSTICS,
+    HIDE_LOG_LINES, INCLUDE_LOG_LINES, LOG_LINES, NO_LOG_LINES, ON_CLIPBOARD, OPEN_GITHUB_ISSUE,
+    PREVIEW, PREVIEW_DIAGNOSTICS, PUBLIC_NOTE, READING_LOG_LINES, REPORT_A_PROBLEM, SHOW,
+    SHOW_LOG_LINES, UNEXPECTED_QUIT, arch_label, diagnostics_lines, diagnostics_summary,
+    issue_link, issue_title, report_text,
 };
 use super::whats_new::VERSION;
 
 /// The sheet's width.
 const SHEET_WIDTH: f32 = 560.;
+
+/// What the sheet was opened from, when not from Help: a toast about something that went wrong.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum ReportTrigger {
+    /// Kitling quit unexpectedly last time: the report reads that session's log lines.
+    UnexpectedQuit(UncleanExit),
+    /// A delivery choice that changed nothing.
+    DeliveryError,
+}
+
+impl ReportTrigger {
+    /// The pill atop the sheet.
+    #[must_use]
+    pub(crate) const fn label(&self) -> &'static str {
+        match self {
+            Self::UnexpectedQuit(_) => UNEXPECTED_QUIT,
+            Self::DeliveryError => DELIVERY_ERROR,
+        }
+    }
+
+    /// The session whose log lines the report reads; the latest when `None`.
+    fn session(&self) -> Option<String> {
+        match self {
+            Self::UnexpectedQuit(exit) => Some(exit.session_id.clone()),
+            Self::DeliveryError => None,
+        }
+    }
+}
+
+/// Which of the sheet's collapsed blocks are open.
+#[derive(Clone, Copy, Debug, Default)]
+struct Expanded {
+    diagnostics: bool,
+    logs: bool,
+}
 
 /// What the logs gave the report, read off the foreground.
 struct LogRead {
@@ -46,19 +85,24 @@ struct LogRead {
 /// The sheet's description, what goes with it, and the log lines' state.
 pub(crate) struct ReportProblemSheet {
     description: Entity<TextareaState>,
+    trigger: Option<ReportTrigger>,
     diagnostics: Diagnostics,
     /// `None` while the logs are read.
     log_lines: Option<Vec<String>>,
     include_logs: bool,
-    logs_shown: bool,
+    shown: Expanded,
+    /// Copy report put the report as it is now on the clipboard; a change to it clears this.
+    copied: bool,
     _read: Task<()>,
+    _description_changed: gpui::Subscription,
 }
 
 impl ReportProblemSheet {
-    /// The sheet for this Library's `status`; `crash` reports that session, with its log lines.
+    /// The sheet for this Library's `status`, opened from `trigger` (an unexpected quit reports
+    /// that session, with its log lines).
     pub(crate) fn new(
         status: Option<&LibraryStatusReadModel>,
-        crash: Option<UncleanExit>,
+        trigger: Option<ReportTrigger>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -69,7 +113,7 @@ impl ReportProblemSheet {
         });
         description.update(cx, |description, cx| description.focus(window, cx));
         let help = Host::get(cx).help;
-        let session = crash.map(|crash| crash.session_id);
+        let session = trigger.as_ref().and_then(ReportTrigger::session);
         let read = cx.background_spawn(async move {
             let raw = help.log_lines(session.as_deref(), REPORT_LOG_LINES);
             let home = help.home();
@@ -91,13 +135,22 @@ impl ReportProblemSheet {
                 cx.notify();
             });
         });
+        let description_changed = cx.subscribe(&description, |sheet, _, event, cx| {
+            if matches!(event, InputEvent::Change) && sheet.copied {
+                sheet.copied = false;
+                cx.notify();
+            }
+        });
         Self {
             description,
+            trigger,
             diagnostics: diagnostics(status, cx),
             log_lines: None,
             include_logs: true,
-            logs_shown: false,
+            shown: Expanded::default(),
+            copied: false,
             _read: read,
+            _description_changed: description_changed,
         }
     }
 
@@ -121,10 +174,19 @@ impl ReportProblemSheet {
         )
     }
 
-    /// Copy: the report to the clipboard, to send privately.
-    fn copy(&self, window: &mut Window, cx: &mut Context<Self>) {
+    /// The collapsed diagnostics row: what goes with the report, in one line.
+    pub(crate) fn diagnostics_summary(&self) -> String {
+        let log_lines = self
+            .include_logs
+            .then(|| self.log_lines.as_ref().map_or(REPORT_LOG_LINES, Vec::len));
+        diagnostics_summary(&self.diagnostics, log_lines)
+    }
+
+    /// Copy report: the report to the clipboard, to send privately; the button says Copied.
+    fn copy(&mut self, cx: &mut Context<Self>) {
         cx.write_to_clipboard(ClipboardItem::new_string(self.report(cx)));
-        window.push_notification(Notification::success(COPIED), cx);
+        self.copied = true;
+        cx.notify();
     }
 
     /// Open GitHub issue: the prefilled new-issue page, the report first on the clipboard when
@@ -148,8 +210,9 @@ impl ReportProblemSheet {
         }
     }
 
-    /// The footer: Copy, then Cancel and Open GitHub issue.
-    pub(crate) fn footer(sheet: &Entity<Self>) -> AnyElement {
+    /// The footer: Copy report (Copied once it has), then Cancel and Open GitHub issue.
+    pub(crate) fn footer(sheet: &Entity<Self>, cx: &App) -> AnyElement {
+        let copied = sheet.read(cx).copied;
         let copy = sheet.clone();
         let open = sheet.clone();
         h_flex()
@@ -158,9 +221,10 @@ impl ReportProblemSheet {
             .gap_2()
             .child(
                 app_button("report-copy", ButtonRole::Neutral)
-                    .label(COPY)
-                    .on_click(move |_, window, cx| {
-                        copy.update(cx, |sheet, cx| sheet.copy(window, cx));
+                    .label(if copied { COPIED_REPORT } else { COPY_REPORT })
+                    .when(copied, |button| button.icon(IconName::Check))
+                    .on_click(move |_, _, cx| {
+                        copy.update(cx, Self::copy);
                     }),
             )
             .child(div().flex_1())
@@ -217,6 +281,53 @@ impl ReportProblemSheet {
             .into_any_element()
     }
 
+    /// "Diagnostics included · Kitling 0.2.0, macOS 26.1, …" with Preview (or Hide).
+    fn diagnostics_row(&self, cx: &Context<Self>) -> AnyElement {
+        let summary = self.diagnostics_summary();
+        let shown = self.shown.diagnostics;
+        h_flex()
+            .w_full()
+            .items_center()
+            .gap_2()
+            .child(
+                h_flex()
+                    .id("report-diagnostics-summary")
+                    .test_support()
+                    .role(Role::Label)
+                    .aria_label(SharedString::from(format!(
+                        "{DIAGNOSTICS_INCLUDED}: {summary}"
+                    )))
+                    .flex_1()
+                    .min_w_0()
+                    .gap_1()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_color(cx.theme().foreground)
+                            .child(DIAGNOSTICS_INCLUDED),
+                    )
+                    .child("·")
+                    .child(div().min_w_0().truncate().child(summary)),
+            )
+            .child(
+                app_button("report-show-diagnostics", ButtonRole::Neutral)
+                    .xsmall()
+                    .label(if shown { HIDE } else { PREVIEW })
+                    .accessibility_label(if shown {
+                        HIDE_DIAGNOSTICS
+                    } else {
+                        PREVIEW_DIAGNOSTICS
+                    })
+                    .on_click(cx.listener(|sheet, _, _, cx| {
+                        sheet.shown.diagnostics = !sheet.shown.diagnostics;
+                        cx.notify();
+                    })),
+            )
+            .into_any_element()
+    }
+
     /// The log lines, scrolling inside the panel's padding so a cut line never meets its edge.
     fn log_block(&self, cx: &App) -> AnyElement {
         let lines = match &self.log_lines {
@@ -234,6 +345,32 @@ impl ReportProblemSheet {
             )
             .into_any_element()
     }
+}
+
+/// The quiet pill that says what the sheet was opened from.
+fn trigger_pill(trigger: &ReportTrigger, cx: &App) -> AnyElement {
+    let label = trigger.label();
+    h_flex()
+        .id("report-trigger")
+        .test_support()
+        .role(Role::Label)
+        .aria_label(label)
+        .self_start()
+        .items_center()
+        .gap_1()
+        .px_2()
+        .py_0p5()
+        .rounded_full()
+        .bg(cx.theme().muted)
+        .text_xs()
+        .text_color(cx.theme().muted_foreground)
+        .child(
+            Icon::new(IconName::TriangleAlert)
+                .xsmall()
+                .text_color(cx.theme().warning),
+        )
+        .child(label)
+        .into_any_element()
 }
 
 /// What a report says about this Mac and Library before the logs are read: versions, counts
@@ -285,6 +422,11 @@ impl gpui::Render for ReportProblemSheet {
             .gap_4()
             // Room for the field's focus ring, which the dialog body would clip.
             .py_1()
+            .children(
+                self.trigger
+                    .as_ref()
+                    .map(|trigger| trigger_pill(trigger, cx)),
+            )
             .child(
                 Textarea::new(&self.description)
                     .aria_label(DESCRIPTION_LABEL)
@@ -293,18 +435,15 @@ impl gpui::Render for ReportProblemSheet {
             .child(
                 v_flex()
                     .gap_2()
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(SENT_WITH_IT),
-                    )
-                    .child(Self::mono_block(
-                        "report-diagnostics",
-                        SENT_WITH_IT,
-                        &self.diagnostics_lines(),
-                        cx,
-                    ))
+                    .child(self.diagnostics_row(cx))
+                    .when(self.shown.diagnostics, |this| {
+                        this.child(Self::mono_block(
+                            "report-diagnostics",
+                            DIAGNOSTICS_INCLUDED,
+                            &self.diagnostics_lines(),
+                            cx,
+                        ))
+                    })
                     .child(
                         h_flex()
                             .items_center()
@@ -317,6 +456,7 @@ impl gpui::Render for ReportProblemSheet {
                                         let checked = *checked;
                                         include.update(cx, |sheet, cx| {
                                             sheet.include_logs = checked;
+                                            sheet.copied = false;
                                             cx.notify();
                                         });
                                     }),
@@ -324,21 +464,21 @@ impl gpui::Render for ReportProblemSheet {
                             .child(
                                 app_button("report-show-logs", ButtonRole::Neutral)
                                     .xsmall()
-                                    .label(if self.logs_shown { HIDE } else { SHOW })
-                                    .accessibility_label(if self.logs_shown {
+                                    .label(if self.shown.logs { HIDE } else { SHOW })
+                                    .accessibility_label(if self.shown.logs {
                                         HIDE_LOG_LINES
                                     } else {
                                         SHOW_LOG_LINES
                                     })
                                     .on_click(move |_, _, cx| {
                                         toggle.update(cx, |sheet, cx| {
-                                            sheet.logs_shown = !sheet.logs_shown;
+                                            sheet.shown.logs = !sheet.shown.logs;
                                             cx.notify();
                                         });
                                     }),
                             ),
                     )
-                    .when(self.logs_shown, |this| this.child(self.log_block(cx)))
+                    .when(self.shown.logs, |this| this.child(self.log_block(cx)))
                     .child(
                         h_flex()
                             .id("report-public-note")
@@ -356,17 +496,17 @@ impl gpui::Render for ReportProblemSheet {
     }
 }
 
-/// Opens the sheet over `window` for the Library whose status is `status`; `crash` reports
-/// the session that didn't quit cleanly, with that session's log lines.
+/// Opens the sheet over `window` for the Library whose status is `status`, opened from
+/// `trigger` (`None`: from Help).
 pub(crate) fn open(
     status: Option<&LibraryStatusReadModel>,
-    crash: Option<UncleanExit>,
+    trigger: Option<ReportTrigger>,
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<ReportProblemSheet> {
-    let sheet = cx.new(|cx| ReportProblemSheet::new(status, crash, window, cx));
+    let sheet = cx.new(|cx| ReportProblemSheet::new(status, trigger, window, cx));
     let body = sheet.clone();
-    window.open_dialog(cx, move |dialog, _, _| {
+    window.open_dialog(cx, move |dialog, _, cx| {
         dialog
             .title(REPORT_A_PROBLEM)
             .accessibility_label(REPORT_A_PROBLEM)
@@ -376,7 +516,7 @@ pub(crate) fn open(
             .close_button(false)
             .overlay_closable(false)
             .child(body.clone())
-            .footer(ReportProblemSheet::footer(&body))
+            .footer(ReportProblemSheet::footer(&body, cx))
     });
     sheet
 }

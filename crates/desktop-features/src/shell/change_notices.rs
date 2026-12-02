@@ -5,9 +5,11 @@
 
 use super::desktop_shell::KitlingDesktop;
 use super::navigation::SettingsPage;
+use super::problem_toast::{UnexpectedQuitToast, show_unexpected_quit};
 use crate::routes::library::library_changes::ChangeNotice;
 use crate::routes::library::library_session_controller::LibrarySessionController;
 use crate::routes::search::global_search_route::GlobalSearchTarget;
+use desktop_app::help::CrashNotice;
 use desktop_app::navigation::Route;
 use desktop_app::supervisor::ApplicationSupervisor;
 use domain::content_proposal::ContentProposal;
@@ -89,6 +91,36 @@ impl KitlingDesktop {
                 }
             }
         }
+    }
+
+    /// Tells this window once, outside Setup, that Kitling quit unexpectedly last time.
+    pub(crate) fn announce_unexpected_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.unexpected_quit_announced || self.route(cx) == Route::Setup {
+            return;
+        }
+        let Some(crash) = CrashNotice::pending(cx) else {
+            return;
+        };
+        self.unexpected_quit_announced = true;
+        show_unexpected_quit(crash, &self.library_route, window, cx);
+    }
+
+    /// Shows the unexpected-quit toast once the window is in its `Root`, and removes it when
+    /// another window's is reported or dismissed.
+    pub(super) fn observe_unexpected_quit(
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Subscription {
+        cx.defer_in(window, |this, window, cx| {
+            if window.root::<gpui_component::Root>().flatten().is_some() {
+                this.announce_unexpected_quit(window, cx);
+            }
+        });
+        cx.observe_global_in::<CrashNotice>(window, |_, window, cx| {
+            if CrashNotice::pending(cx).is_none() {
+                window.remove_notification::<UnexpectedQuitToast>(cx);
+            }
+        })
     }
 
     /// Tells each harness folder that changed since the last launch once, outside Setup, with

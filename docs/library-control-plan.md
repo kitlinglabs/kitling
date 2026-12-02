@@ -440,18 +440,26 @@ covers them.
 - About: "What’s new in 0.1.0 · Released Nov 30. · Show", a Help group (Report a problem ·
   Report; Logs · Save logs → Saving (busy) → "Saved to Downloads." + Show in Finder, or the
   failure as an error line; reset when another page shows), Troubleshooting as before.
-- Report a problem sheet (`report_problem_sheet.rs`): description textarea, "Sent with it"
-  block (`help_presenters::diagnostics_lines`: Kitling version + arch, macOS, Library schema
-  `runtime::library::LIBRARY_SCHEMA_VERSION` (storage's `DATABASE_SCHEMA_VERSION`, now public),
-  resource and project counts, active harnesses with a version only when the status observed
-  one, last error), "Include the last 200 log lines" with Show/Hide, the public note, Copy /
-  Cancel / Open GitHub issue (`issue_link`: title from the description's first line, body
+- Report a problem sheet (`report_problem_sheet.rs`): a quiet pill naming what opened it
+  (`ReportTrigger`: "Unexpected quit" or "Delivery error"; none from Help), description textarea,
+  the diagnostics collapsed to one row ("Diagnostics included · Kitling 0.2.0, macOS 26.1, last
+  error, 200 log lines" with Preview/Hide; expanded, `help_presenters::diagnostics_lines`:
+  Kitling version + arch, macOS, Library schema `runtime::library::LIBRARY_SCHEMA_VERSION`
+  (storage's `DATABASE_SCHEMA_VERSION`, now public), resource and project counts, active
+  harnesses with a version only when the status observed one, last error), "Include the last
+  200 log lines" with Show/Hide, the public note, Copy report (says Copied until the report
+  changes) / Cancel / Open GitHub issue (`issue_link`: title from the description's first line, body
   percent-encoded; over 7,500 bytes the body goes to the clipboard and the issue says to paste
   it). Lines are read off the foreground.
 - Native Help menu: What’s New in Kitling (`ShowWhatsNew`) and Report a Problem… (`ReportProblem`:
-  About, then the sheet), with tray-only fallbacks. Crash notice in the Library's notice slot
-  (`library-crash-line`, ahead of the harness line): "Kitling quit unexpectedly last time." +
-  Report it (dismisses it, opens the sheet with that session's lines) + Dismiss.
+  About, then the sheet), with tray-only fallbacks. The footer's Help icon opens About too.
+- Problem toast (`shell/problem_toast.rs`, updated 2026-12-02): a warning toast in the window's
+  notification layer, bottom-right, that stays until dismissed, with Report problem and an
+  always-visible dismiss button side by side (`Notification::close_button_inline`, vendored).
+  "Kitling quit unexpectedly last time." shows once per window outside Setup (Report problem
+  opens the sheet with that session's lines; either ends the notice in every window), and a
+  delivery choice that changed nothing says why in it. It replaced the Library's
+  `library-crash-line` row, so nothing in the list moves.
 - Docs: architecture.md (GPUI shell › Help), docs/observability.md (session marker, Save logs,
   redaction).
 
@@ -741,9 +749,8 @@ accessible name:
   log lines" with Show, "GitHub issues are public. …", Copy, Cancel, Open GitHub issue (prefilled
   new-issue URL on `kitling/releases`; too long for a URL → text to the clipboard and the issue
   body says to paste).
-- Crash notice: after an abnormal exit, one dismissible line in the Library's notice slot
-  "Kitling quit unexpectedly last time · Report it" (opens the sheet with that session's log
-  lines).
+- Crash notice: after an abnormal exit, a toast bottom-right, "Kitling quit unexpectedly last
+  time." with Report problem (opens the sheet with that session's log lines) and dismiss.
 - What's new: shown once on the first launch after an update (never on a first install), at most
   five lines from bundled notes for that version; no notes for the version, no sheet.
 - Add `.github/ISSUE_TEMPLATE` text to this plan for `kitling/releases` (the repo is separate;

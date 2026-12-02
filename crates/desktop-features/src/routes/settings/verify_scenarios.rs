@@ -454,8 +454,9 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
 /// About's Help (L9) and the Report a problem sheet (L10), with a few log lines in the home.
 fn help() -> Result<Vec<Scenario>, InvalidScenarioId> {
     use crate::routes::settings::help_presenters::{
-        HIDE_LOG_LINES, OPEN_GITHUB_ISSUE, PUBLIC_NOTE, REPORT_A_PROBLEM, SAVE_LOGS,
-        SAVED_TO_DOWNLOADS, SHOW_IN_FINDER, SHOW_LOG_LINES, whats_new_title,
+        COPY_REPORT, HIDE_DIAGNOSTICS, HIDE_LOG_LINES, OPEN_GITHUB_ISSUE, PREVIEW_DIAGNOSTICS,
+        PUBLIC_NOTE, REPORT_A_PROBLEM, SAVE_LOGS, SAVED_TO_DOWNLOADS, SHOW_IN_FINDER,
+        SHOW_LOG_LINES, whats_new_title,
     };
     use crate::routes::settings::whats_new::VERSION;
     use crate::verify::scenario::HelpSeed;
@@ -473,15 +474,34 @@ fn help() -> Result<Vec<Scenario>, InvalidScenarioId> {
             .expect(Expectation::Present(button(REPORT_A_PROBLEM)))
             .expect(Expectation::Present(button(SAVE_LOGS)))
             .expect(Expectation::Present(heading("Help"))),
-        // Everything that goes with the report is on screen before it is sent.
+        // What goes with the report is one row, with Preview; opened from Help, no pill.
         about("report-problem")?
             .act(Act::Click(button(REPORT_A_PROBLEM)))
             .expect(Expectation::Present(sheet()))
             .expect(Expectation::Present(button(OPEN_GITHUB_ISSUE)))
+            .expect(Expectation::Present(button(COPY_REPORT)))
+            .expect(Expectation::Present(button(PREVIEW_DIAGNOSTICS)))
+            .expect(Expectation::Absent(Query {
+                id: Some("report-diagnostics".to_owned()),
+                ..Query::default()
+            }))
+            .expect(Expectation::Absent(Query {
+                id: Some("report-trigger".to_owned()),
+                ..Query::default()
+            }))
             .expect(Expectation::Present(button(SHOW_LOG_LINES)))
             .expect(Expectation::Present(
                 Query::role(RoleName::Native(gpui::Role::Note)).named(PUBLIC_NOTE),
             )),
+        // Preview shows every diagnostics line.
+        about("report-problem-diagnostics-shown")?
+            .act(Act::Click(button(REPORT_A_PROBLEM)))
+            .act(Act::Click(button(PREVIEW_DIAGNOSTICS)))
+            .expect(Expectation::Present(button(HIDE_DIAGNOSTICS)))
+            .expect(Expectation::Present(Query {
+                id: Some("report-diagnostics".to_owned()),
+                ..Query::role(RoleName::Native(gpui::Role::Group))
+            })),
         // Show expands the log lines, redacted.
         about("report-problem-logs-shown")?
             .act(Act::Click(button(REPORT_A_PROBLEM)))

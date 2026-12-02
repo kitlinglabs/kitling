@@ -175,6 +175,8 @@ pub struct KitlingDesktop {
     harnesses_seen: Option<Vec<domain::harness::HarnessId>>,
     /// Notifications held while Setup shows, shown once it ends.
     pub(super) held_notices: Vec<super::change_notices::HeldNotice>,
+    /// This window showed the unexpected-quit toast; it shows once per window.
+    pub(super) unexpected_quit_announced: bool,
     /// A Discover link opened while Setup shows, opened once it ends.
     pub(super) held_discover_link: Option<domain::discover_link::DiscoverLink>,
     /// The Library whose copies made by mistake were read for the one-time review, so it is
@@ -355,6 +357,7 @@ impl KitlingDesktop {
             discover_seen: DiscoverLocation::lists(),
             harnesses_seen: None,
             held_notices: Vec::new(),
+            unexpected_quit_announced: false,
             held_discover_link: None,
             numbered_copies_read: None,
             root_changes_announced: Vec::new(),
@@ -368,6 +371,8 @@ impl KitlingDesktop {
         let links = this.observe_discover_links(window, cx);
         this.subscriptions.push(links);
         this.observe_harnesses(window, cx);
+        let unexpected_quit = Self::observe_unexpected_quit(window, cx);
+        this.subscriptions.push(unexpected_quit);
         if initial_route == Route::Setup {
             this.setup_view(window, cx);
         }
@@ -446,6 +451,7 @@ impl KitlingDesktop {
                 this.release_held_discover_link(window, cx);
                 this.read_numbered_copies(window, cx);
                 this.announce_root_changes(window, cx);
+                this.announce_unexpected_quit(window, cx);
             }),
             // The Library's screen replaces the pages while it can't open; the shell redraws
             // only when that screen comes, goes or changes, and the screen takes focus.
