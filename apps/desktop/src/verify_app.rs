@@ -6,6 +6,7 @@ use desktop_app::agent_setup::{
     McpConnection,
 };
 use desktop_app::verify_faults::ReadFault;
+use desktop_features::features::library_unavailable::ShownLibraryFolder;
 use desktop_features::shell::desktop_shell::KitlingDesktop;
 use desktop_features::verify::mount::{self, MountLibrary, MountPlan};
 use desktop_features::verify::registry;
@@ -173,6 +174,12 @@ impl VerifyApp for KitlingVerify {
         // starts with pristine: the sandbox's `HOME` under the runner, the test's temporary home
         // under `cargo test`.
         let home = confined_home("a frame", cx)?;
+        // The Library's folder lies in the run's sandbox, whose path names the checkout and the
+        // run's time: details that name it show a fixed folder instead.
+        cx.set_global(ShownLibraryFolder {
+            folder: frame.data_dir.to_path_buf(),
+            shown: "/Users/someone/Library/Application Support/Kitling/Library",
+        });
         // Folders the frame makes unreadable, last, once nothing else in the seed can fail;
         // `unmount` makes them readable again so the next frame can reset the home.
         let mut unreadable = seed_data_dir(frame, &home)?;

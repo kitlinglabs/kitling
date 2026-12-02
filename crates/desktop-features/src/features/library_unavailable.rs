@@ -26,6 +26,35 @@ use std::time::Duration;
 /// so it never flashes this screen.
 pub(crate) const SLOW_OPEN: Duration = Duration::from_millis(400);
 
+/// What the verify sandbox shows in place of a frame's Library folder. Never set in the app.
+///
+/// The real folder's path names the checkout and the run, so showing it would make a screenshot
+/// of the details differ in every checkout.
+#[cfg(any(test, feature = "test-support", feature = "verify"))]
+pub struct ShownLibraryFolder {
+    /// The frame's Library folder.
+    pub folder: std::path::PathBuf,
+    /// What the details show for it.
+    pub shown: &'static str,
+}
+
+#[cfg(any(test, feature = "test-support", feature = "verify"))]
+impl gpui::Global for ShownLibraryFolder {}
+
+/// `detail` with the sandbox's Library folder replaced by what it shows instead.
+#[cfg(any(test, feature = "test-support", feature = "verify"))]
+fn shown_detail(detail: String, cx: &gpui::App) -> String {
+    match cx.try_global::<ShownLibraryFolder>() {
+        Some(shown) => detail.replace(&shown.folder.display().to_string(), shown.shown),
+        None => detail,
+    }
+}
+
+#[cfg(not(any(test, feature = "test-support", feature = "verify")))]
+const fn shown_detail(detail: String, _: &gpui::App) -> String {
+    detail
+}
+
 /// Which screen shows in place of the window's pages.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum UnavailableScreen {
@@ -206,7 +235,7 @@ impl LibraryUnavailableView {
 
     fn details(&self, cx: &Context<Self>) -> AnyElement {
         let library = self.library.read(cx);
-        let detail = library.unavailable_detail();
+        let detail = shown_detail(library.unavailable_detail(), cx);
         let root = library.data_root().map(std::path::Path::to_path_buf);
         let copied = detail.clone();
         v_flex()
