@@ -11,7 +11,7 @@ use super::{
     deletion::rendered_copy_digest,
     folder_install::{folder_refusal, imported_folder},
 };
-use domain::library::Project;
+use domain::library::{LibrarySnapshot, Project};
 use domain::resource::{ResourceKind, SourceStatus};
 use domain::{
     errors::{ConflictError, ValidationError},
@@ -178,10 +178,11 @@ impl SqliteLibraryBackend {
             })
     }
 
-    /// Reads the member `path` of `snapshot` for install, with its preview: a skill folder, or
-    /// a plugin's agent or command file.
+    /// Reads the member `path` of `snapshot` for install, with its preview against `library`
+    /// ([`Self::preview_library`]): a skill folder, or a plugin's agent or command file.
     fn read_member(
         &self,
+        library: &LibrarySnapshot,
         kind: &UpstreamSourceKind,
         snapshot: &UpstreamSnapshot,
         path: Option<&UpstreamPath>,
@@ -203,6 +204,7 @@ impl SqliteLibraryBackend {
             |path| format!("{}/{path}", kind.identity()),
         );
         let preview = self.bundle_preview(
+            library,
             address,
             Some(snapshot.commit.to_string()),
             &bundle,
@@ -295,10 +297,19 @@ impl SqliteLibraryBackend {
                 "members",
             ));
         }
+        // One Library read serves every member.
+        let library = self.preview_library()?;
         let reads = folders
             .iter()
             .map(|(path, member_kind)| {
-                self.read_member(kind, snapshot, path.as_ref(), *member_kind, project)
+                self.read_member(
+                    &library,
+                    kind,
+                    snapshot,
+                    path.as_ref(),
+                    *member_kind,
+                    project,
+                )
             })
             .collect::<Result<Vec<_>, _>>()?;
         Ok((reads, yours))
@@ -458,6 +469,7 @@ impl SqliteLibraryBackend {
             .verify()
             .map_err(|error| SqliteLibraryBackendError::Authoring(error.into()))?;
         let kinds = Self::member_kinds(kind, snapshot)?;
+        let library = self.preview_library()?;
         let mut members = Vec::with_capacity(stored.members.len());
         for member in &stored.members {
             let (resource, _) = self
@@ -483,6 +495,7 @@ impl SqliteLibraryBackend {
                 member.baseline_digest.as_str(),
             )?;
             let read = self.read_member(
+                &library,
                 kind,
                 snapshot,
                 member.upstream_path.as_ref(),
@@ -560,7 +573,7 @@ impl SqliteLibraryBackend {
     ) -> Result<Vec<UpstreamMemberPreview>, SqliteLibraryBackendError> {
         let known = self.with_index_store(|store| store.known_members(stored.id.as_str()))?;
         let yours = self.yours(kind, kinds)?;
-        kinds
+        let new = kinds
             .iter()
             .take(domain::upstream::MAX_UPSTREAM_MEMBERS)
             .filter(|(path, _)| {
@@ -571,8 +584,15 @@ impl SqliteLibraryBackend {
                     && !known.contains(path)
                     && !yours.iter().any(|mine| &mine.upstream_path == path)
             })
+            .collect::<Vec<_>>();
+        if new.is_empty() {
+            return Ok(Vec::new());
+        }
+        let library = self.preview_library()?;
+        new.into_iter()
             .map(|(path, member_kind)| {
-                let read = self.read_member(kind, snapshot, path.as_ref(), *member_kind, None)?;
+                let read =
+                    self.read_member(&library, kind, snapshot, path.as_ref(), *member_kind, None)?;
                 Ok(UpstreamMemberPreview {
                     upstream_path: read.upstream_path,
                     preview: read.preview.map(|(preview, _)| preview),
@@ -1020,6 +1040,7 @@ impl SqliteLibraryBackend {
         }
         let kinds = Self::member_kinds(&stored.kind, snapshot)?;
         let offered = self.new_members(&stored, &stored.kind, snapshot, &kinds)?;
+        let library = self.preview_library()?;
         let mut reads = Vec::with_capacity(reviewed.members.len());
         for member in &reviewed.members {
             let Some((path, member_kind)) = kinds.iter().find(|(path, _)| {
@@ -1032,6 +1053,7 @@ impl SqliteLibraryBackend {
                 ));
             };
             reads.push(self.read_member(
+                &library,
                 &stored.kind,
                 snapshot,
                 path.as_ref(),
@@ -1108,12 +1130,14 @@ impl SqliteLibraryBackend {
             .and_then(|()| reviewed.check_snapshot(snapshot))
             .map_err(|error| review_error(&error, source_id.as_str()))?;
         let kinds = Self::member_kinds(&kind, snapshot)?;
+        let library = self.preview_library()?;
         let mut reads = Vec::with_capacity(stored.members.len());
         for member in &stored.members {
             let stored_kind = self.stored_member_kind(&member.resource_id)?;
             reads.push((
                 member.resource_id.clone(),
                 self.read_member(
+                    &library,
                     &kind,
                     snapshot,
                     member.upstream_path.as_ref(),

@@ -196,27 +196,37 @@ impl SqliteLibraryBackend {
             Ok(bundle) => bundle,
             Err(error) => return folder_refusal(error).map(Err),
         };
-        let preview = self.bundle_preview(path.clone(), None, &bundle, None, project)?;
+        let library = self.preview_library()?;
+        let preview = self.bundle_preview(&library, path.clone(), None, &bundle, None, project)?;
         Ok(Ok((preview, bundle)))
+    }
+
+    /// The Library as an install preview reads it: every Resource, Project and Target, with the
+    /// harness folders as they are now. Loaded once per preview and shared by all its members.
+    pub(super) fn preview_library(
+        &self,
+    ) -> Result<domain::library::LibrarySnapshot, SqliteLibraryBackendError> {
+        let mut library = self.with_index_store(|store| store.authoritative_metadata_snapshot())?;
+        self.apply_inventory(&mut library);
+        Ok(library)
     }
 
     /// The install preview of one read bundle: files, Targets, flags, licence, and decisions.
     /// `source` is the upstream source the bundle is a member of: the members of its sources
     /// found moved to another repository follow nothing once it installs, so they may link.
     /// `project` is where it installs: that Project's Targets are listed (the ones its delivery
-    /// reaches), or user scope's when it is `None`.
+    /// reaches), or user scope's when it is `None`. `snapshot` is the Library as
+    /// [`Self::preview_library`] read it.
     #[allow(clippy::too_many_lines)]
     pub(super) fn bundle_preview(
         &self,
+        snapshot: &domain::library::LibrarySnapshot,
         address: String,
         commit: Option<String>,
         bundle: &FolderBundle,
         source: Option<&domain::upstream::UpstreamSourceKind>,
         project: Option<&Project>,
     ) -> Result<InstallPreview, SqliteLibraryBackendError> {
-        let mut snapshot =
-            self.with_index_store(|store| store.authoritative_metadata_snapshot())?;
-        self.apply_inventory(&mut snapshot);
         let library_names = snapshot
             .resources
             .iter()
@@ -271,7 +281,7 @@ impl SqliteLibraryBackend {
             }
             _ => None,
         };
-        let targets = self.preview_targets(&snapshot, project, |target| {
+        let targets = self.preview_targets(snapshot, project, |target| {
             target.supports_kind(bundle.kind)
         });
         let flag_files = bundle
@@ -304,7 +314,7 @@ impl SqliteLibraryBackend {
             replaceable,
             same_files,
             keep_both_slug: if name_taken {
-                storage::authoring::folder_import::import_slug(&snapshot, &bundle.name, bundle.kind)
+                storage::authoring::folder_import::import_slug(snapshot, &bundle.name, bundle.kind)
             } else {
                 None
             },

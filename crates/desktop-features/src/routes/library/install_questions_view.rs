@@ -15,6 +15,10 @@
 //!
 //! Cancel installs nothing; Add installs with the answers. Return adds and Escape cancels, as in
 //! the app's other dialogs. The questions scroll; Cancel and Add stay below them.
+//!
+//! A batch the person just chose (Move into Kitling) opens this dialog before its plugins are
+//! read ([`ReviewSheet`]): it says "Reading 7 of 19 plugins…" with Add busy and Cancel live,
+//! then shows the questions in place.
 
 use super::install_questions_presenters::{
     ADD, BatchAnswers, BatchQuestions, BatchSection, KEEP_ALL_MINE, REPLACE, REPLACE_ALL,
@@ -24,6 +28,7 @@ use super::install_questions_presenters::{
 use crate::routes::library::add_from_git::CANCEL;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
 use desktop_ui::primitives::controls::choice;
+use desktop_ui::primitives::feedback::loading_panel;
 use domain::trust::visible_text;
 use engine::one_click::MemberClash;
 use gpui::{
@@ -32,7 +37,8 @@ use gpui::{
 };
 use gpui_base::{RadioGroup, TestSupportExt as _};
 use gpui_component::{
-    ActiveTheme as _, Sizable as _, checkbox::Checkbox, h_flex, separator::Separator, v_flex,
+    ActiveTheme as _, Disableable as _, Sizable as _, checkbox::Checkbox, h_flex,
+    separator::Separator, v_flex,
 };
 use std::collections::BTreeSet;
 use std::rc::Rc;
@@ -662,6 +668,158 @@ impl Render for InstallQuestionsFooter {
                         add(&answers, window, cx);
                     }),
             )
+    }
+}
+
+/// The batch dialog opened before its plugins are read: the reading, then the questions in
+/// place, in the same dialog. Its [`ReviewSheetFooter`] holds Cancel and Add.
+pub(crate) struct ReviewSheet {
+    title: SharedString,
+    /// What the reading says: "Reading 7 of 19 plugins…".
+    reading: SharedString,
+    /// What Cancel runs while the plugins are read.
+    on_cancel: CancelAction,
+    /// The questions and their footer, once every plugin is read.
+    asking: Option<(
+        Entity<BatchInstallQuestionsView>,
+        Entity<InstallQuestionsFooter>,
+    )>,
+    focus: FocusHandle,
+}
+
+impl ReviewSheet {
+    pub(crate) fn new(
+        title: String,
+        reading: String,
+        on_cancel: CancelAction,
+        cx: &Context<Self>,
+    ) -> Self {
+        Self {
+            title: title.into(),
+            reading: reading.into(),
+            on_cancel,
+            asking: None,
+            focus: cx.focus_handle(),
+        }
+    }
+
+    pub(crate) fn title(&self) -> SharedString {
+        self.title.clone()
+    }
+
+    /// The reading moved on.
+    pub(crate) fn set_reading(&mut self, reading: String, cx: &mut Context<Self>) {
+        let reading = SharedString::from(reading);
+        if self.reading != reading {
+            self.reading = reading;
+            cx.notify();
+        }
+    }
+
+    /// Every plugin was read: the dialog asks `questions`, titled `title`, in place.
+    pub(crate) fn ask(
+        &mut self,
+        title: String,
+        questions: Entity<BatchInstallQuestionsView>,
+        cx: &mut Context<Self>,
+    ) {
+        self.title = title.into();
+        let footer = cx.new(|_| InstallQuestionsFooter::new(questions.clone()));
+        self.asking = Some((questions, footer));
+        cx.notify();
+    }
+
+    /// The questions shown, once every plugin is read.
+    pub(crate) fn questions(&self) -> Option<&Entity<BatchInstallQuestionsView>> {
+        self.asking.as_ref().map(|(questions, _)| questions)
+    }
+
+    /// Return: adds with the answers shown, once the questions are; nothing while reading.
+    pub(crate) fn add(sheet: &Entity<Self>, window: &mut Window, cx: &mut App) {
+        let Some(questions) = sheet.read(cx).questions().cloned() else {
+            return;
+        };
+        let (answers, add) = {
+            let view = questions.read(cx);
+            (view.answers.clone(), Rc::clone(&view.on_add))
+        };
+        add(&answers, window, cx);
+    }
+
+    /// Escape or Cancel: stops the reading, or cancels the questions.
+    pub(crate) fn cancel(sheet: &Entity<Self>, window: &mut Window, cx: &mut App) {
+        let sheet = sheet.read(cx);
+        let cancel = sheet.questions().map_or_else(
+            || Rc::clone(&sheet.on_cancel),
+            |questions| Rc::clone(&questions.read(cx).on_cancel),
+        );
+        cancel(window, cx);
+    }
+}
+
+impl Focusable for ReviewSheet {
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.questions().map_or_else(
+            || self.focus.clone(),
+            |questions| questions.read(cx).focus_handle(cx),
+        )
+    }
+}
+
+impl Render for ReviewSheet {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        match self.questions() {
+            Some(questions) => questions.clone().into_any_element(),
+            None => v_flex()
+                .id("review-sheet")
+                .track_focus(&self.focus)
+                .child(loading_panel(
+                    "review-sheet-reading",
+                    self.reading.clone(),
+                    cx,
+                ))
+                .into_any_element(),
+        }
+    }
+}
+
+/// The footer of a [`ReviewSheet`]: while the plugins are read, Cancel stops it and Add is busy;
+/// then the questions' own footer.
+pub(crate) struct ReviewSheetFooter {
+    sheet: Entity<ReviewSheet>,
+    _sheet_changed: gpui::Subscription,
+}
+
+impl ReviewSheetFooter {
+    pub(crate) fn new(sheet: Entity<ReviewSheet>, cx: &mut Context<Self>) -> Self {
+        Self {
+            _sheet_changed: cx.observe(&sheet, |_, _, cx| cx.notify()),
+            sheet,
+        }
+    }
+}
+
+impl Render for ReviewSheetFooter {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some((_, footer)) = &self.sheet.read(cx).asking {
+            return footer.clone().into_any_element();
+        }
+        let sheet = self.sheet.clone();
+        h_flex()
+            .justify_end()
+            .gap(px(8.))
+            .child(
+                app_button("install-questions-cancel", ButtonRole::Neutral)
+                    .label(CANCEL)
+                    .on_click(move |_, window, cx| ReviewSheet::cancel(&sheet, window, cx)),
+            )
+            .child(
+                app_button("install-questions-add", ButtonRole::Primary)
+                    .label(SharedString::from(ADD))
+                    .loading(true)
+                    .disabled(true),
+            )
+            .into_any_element()
     }
 }
 

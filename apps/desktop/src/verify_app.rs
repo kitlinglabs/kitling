@@ -220,6 +220,8 @@ impl VerifyApp for KitlingVerify {
                 | Seed::ClaudeCodePlugins
                 | Seed::MoveReplacedSkill
                 | Seed::MoveBatchedReview
+                | Seed::MoveReading
+                | Seed::MoveReadingRow
                 | Seed::NameInUse => ClaudeCodeFolder::Installed,
                 Seed::SuggestedProjects => ClaudeCodeFolder::Kept,
                 _ => ClaudeCodeFolder::Absent,
@@ -255,10 +257,7 @@ impl VerifyApp for KitlingVerify {
         if frame.scenario.seed == Seed::ClaudeCodeManySessions {
             seed_claude_code_sessions(12, cx)?;
         }
-        if matches!(
-            frame.scenario.seed,
-            Seed::ClaudeCodePlugins | Seed::MoveReplacedSkill | Seed::MoveBatchedReview
-        ) {
+        if has_claude_code_plugins(&frame.scenario.seed) {
             seed_claude_code_plugins(cx)?;
         }
         if frame.scenario.seed == Seed::MoveReplacedSkill {
@@ -346,6 +345,13 @@ impl VerifyApp for KitlingVerify {
         }
         if frame.scenario.seed == Seed::MoveBatchedReview {
             mount::show_batched_review(&shell, window, cx);
+        }
+        if matches!(
+            frame.scenario.seed,
+            Seed::MoveReading | Seed::MoveReadingRow
+        ) {
+            mount::read_harness_plugins(&shell, window, cx);
+            mount::show_reading_move(&shell, frame.scenario.seed == Seed::MoveReading, window, cx);
         }
         Mounted {
             root,
@@ -509,6 +515,18 @@ fn seed_harness_homes(
     Ok(())
 }
 
+/// Whether `seed`'s Claude Code installed a plugin (`release-tools`) that can move into Kitling.
+const fn has_claude_code_plugins(seed: &Seed) -> bool {
+    matches!(
+        seed,
+        Seed::ClaudeCodePlugins
+            | Seed::MoveReplacedSkill
+            | Seed::MoveBatchedReview
+            | Seed::MoveReading
+            | Seed::MoveReadingRow
+    )
+}
+
 /// Chooses the harnesses the seed's frame shows as chosen, so the Library is delivered to them.
 fn choose_seeded_harnesses(seed: &Seed, cx: &mut App) {
     use domain::harness::HarnessId;
@@ -519,6 +537,8 @@ fn choose_seeded_harnesses(seed: &Seed, cx: &mut App) {
         | Seed::ClaudeCodePlugins
         | Seed::MoveReplacedSkill
         | Seed::MoveBatchedReview
+        | Seed::MoveReading
+        | Seed::MoveReadingRow
         | Seed::NameInUse => &[HarnessId::ClaudeCode],
         // Both chosen, so Kitling would deliver Code Review to each, over their own copies,
         // and checks Pi's folder, where `Seed::BrokenLinks` left a broken link.
@@ -573,6 +593,8 @@ fn plan(
         | Seed::ClaudeCodePlugins
         | Seed::MoveReplacedSkill
         | Seed::MoveBatchedReview
+        | Seed::MoveReading
+        | Seed::MoveReadingRow
         | Seed::AgentConnected
         | Seed::NoEvalRuns
         | Seed::EvalsNotSetUp
