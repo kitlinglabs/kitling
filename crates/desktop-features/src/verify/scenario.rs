@@ -193,8 +193,8 @@ pub enum Seed {
     /// recording shows.
     EveryHarness,
     /// The fixture Library on a Mac with Gemini CLI and GitHub Copilot installed, which get only
-    /// skills and wait for Turn on, and `~/.hermes/skills` holding four skills of an app
-    /// Kitling doesn't know (L7, L8).
+    /// skills and stay off until switched on, and `~/.hermes/skills` holding four skills of an
+    /// app Kitling doesn't know (L7, L8).
     MoreHarnesses,
     /// [`Seed::MoreHarnesses`] where the person already added that app as Hermes in Settings ›
     /// Harnesses › Add a harness (`harnesses/hermes.toml`).

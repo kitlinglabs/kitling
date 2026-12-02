@@ -373,6 +373,15 @@ footer "Saved as harnesses/<slug>.toml" (a `note` node), Cancel, Add harness (ne
 pressed, each field's problem shows under it). Tests: `add_harness_sheet_tests.rs`, two new
 `harnesses_view` tests, the presenters' tests, and Setup's install-list test.
 
+Regrouped (2026-12-02): Settings › Harnesses groups the built-ins by installation
+(`installation_groups`): "On this Mac" (subtitle "Toggle a harness on to sync your Library to
+its config folder.") lists every detected one, full then skills-only in catalog order, each with
+the same `enable-harness-<id>` switch (Turn on and Show N more are gone; a skills-only one still
+starts off, through `enabled_for_detection`); its status is its folder while on, else "Off",
+with " · Skills only" for a skills-only one (`installed_status`). "Not installed" lists every
+undetected built-in with Get it ↗. A turned-off reader of Codex's folder reads "Reads
+~/.agents/skills (shared with Codex) — toggle on to manage directly."
+
 Decisions: (1) **No live reload.** The `HarnessRegistry` is a process-wide `&'static`
 installed once at launch and read through `HarnessRegistry::current()` across the harnesses,
 library-backend and runtime crates, so reloading it is not a contained change. A harness added,

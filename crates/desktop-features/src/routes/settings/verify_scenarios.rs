@@ -11,9 +11,9 @@ use crate::routes::settings::agents_settings::{
 };
 use crate::routes::settings::evals_settings;
 use crate::routes::settings::harness_presenters::{
-    ADD_A_HARNESS, ADD_HARNESS, CHOOSE_PROMPT, EDIT, IN_EACH_PROJECT, MORE_HARNESSES, NAME,
-    ON_THIS_MAC, PROJECT_HINT, REMOVE, RESTART_NOW, SKILLS_FOLDER, YOUR_OWN, more_actions_label,
-    show_more, turn_on_label,
+    ADD_A_HARNESS, ADD_HARNESS, CHOOSE_PROMPT, EDIT, IN_EACH_PROJECT, NAME, NOT_INSTALLED,
+    ON_THIS_MAC, ON_THIS_MAC_DETAIL, PROJECT_HINT, REMOVE, RESTART_NOW, SKILLS_FOLDER, YOUR_OWN,
+    more_actions_label,
 };
 use crate::routes::settings::harnesses_view::NONE_FOUND_NOTE;
 use crate::verify::scenario::{LIBRARY_FIXTURE, LibraryFileSeed, Scenario, ScenarioRoute, Seed};
@@ -216,12 +216,14 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
             Query::role(RoleName::Link)
                 .named("Show in Finder: 1 broken link in ~/.pi/agent/skills"),
         )),
-        // Every supported harness is listed. Nothing is installed in the sandbox, so no row
-        // offers a switch or instructions it could not act on: each offers its maker's install
-        // page, and that none is on this Mac is said once, above the list.
+        // Every supported harness is listed. Nothing is installed in the sandbox, so On this Mac
+        // is left out, every one is under Not installed, and no row offers a switch or
+        // instructions it could not act on: each offers its maker's install page, and that none
+        // is on this Mac is said once.
         page("harnesses", "Harnesses")?
             .expect(Expectation::Present(heading("Harnesses")))
-            .expect(Expectation::Present(heading(ON_THIS_MAC)))
+            .expect(Expectation::Absent(heading(ON_THIS_MAC)))
+            .expect(Expectation::Present(heading(NOT_INSTALLED)))
             .expect(Expectation::Selected(button("Harnesses")))
             .expect(Expectation::Absent(
                 Query::role(RoleName::Switch).named("Use Claude Code"),
@@ -574,47 +576,40 @@ fn add_harness(
         .act(Act::WaitMs(500)))
 }
 
-/// More AI harnesses and Add a harness (docs/library-control-plan.md, Phase 6; L7, L8).
+/// Skills-only harnesses on this Mac and Add a harness (docs/library-control-plan.md, Phase 6;
+/// L7, L8).
 fn more_harnesses() -> Result<Vec<Scenario>, InvalidScenarioId> {
-    let turn_on_gemini = turn_on_label("Gemini CLI");
     let use_gemini = Query::role(RoleName::Switch).named("Use Gemini CLI");
     let get = |harness: &str| {
         Query::role(RoleName::Link).named(format!("Get {harness}, opens in your browser"))
     };
-    let show_two_more = Query::role(RoleName::Link).named(show_more(2));
     Ok(vec![
-        // Three groups. The skills-only harnesses on this Mac come first and wait for Turn on;
-        // one that isn't offers its maker's page, and the rest wait behind Show 2 more. The six
-        // Kitling knows in full come first (`harnesses`), so the page scrolls to the others.
+        // Two groups by installation, then the person's own. Gemini CLI and GitHub Copilot are
+        // on this Mac: each has the same switch as the full harnesses, off until turned on, and
+        // says it gets only Skills. Every harness not installed offers its maker's page, none
+        // hidden.
         harnesses_page("harnesses-more", Seed::MoreHarnesses)?
+            .expect(Expectation::Present(heading(ON_THIS_MAC)))
+            .expect(Expectation::Present(Query::name(ON_THIS_MAC_DETAIL)))
+            .expect(Expectation::Present(use_gemini.clone()))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Switch).named("Use GitHub Copilot"),
+            ))
+            .expect(Expectation::Absent(button("Turn on Gemini CLI")))
+            .expect(Expectation::Present(heading(NOT_INSTALLED)))
+            .expect(Expectation::Absent(get("Gemini CLI"))),
+        harnesses_page("harnesses-more-not-installed", Seed::MoreHarnesses)?
             .act(Act::ScrollTo(button(ADD_HARNESS)))
-            .expect(Expectation::Present(heading(MORE_HARNESSES)))
             .expect(Expectation::Present(heading(YOUR_OWN)))
-            .expect(Expectation::Present(button(&turn_on_gemini)))
-            .expect(Expectation::Present(button(&turn_on_label(
-                "GitHub Copilot",
-            ))))
-            .expect(Expectation::Absent(use_gemini.clone()))
             .expect(Expectation::Present(get("Cline")))
-            .expect(Expectation::Present(show_two_more.clone()))
-            .expect(Expectation::Absent(get("Amp"))),
-        // Turn on is the only way a skills-only harness starts getting skills: its row then has
-        // the switch.
-        harnesses_page("harnesses-turned-on", Seed::MoreHarnesses)?
-            .act(Act::ScrollTo(button(ADD_HARNESS)))
-            .act(Act::Click(button(&turn_on_gemini)))
-            .expect(Expectation::Present(use_gemini))
-            .expect(Expectation::Absent(button(&turn_on_gemini)))
-            .expect(Expectation::Present(button(&turn_on_label(
-                "GitHub Copilot",
-            )))),
-        harnesses_page("harnesses-show-more", Seed::MoreHarnesses)?
-            .act(Act::ScrollTo(show_two_more.clone()))
-            .act(Act::Click(show_two_more.clone()))
-            .act(Act::ScrollTo(button(ADD_HARNESS)))
-            .expect(Expectation::Present(get("Kiro")))
             .expect(Expectation::Present(get("Amp")))
-            .expect(Expectation::Absent(show_two_more)),
+            .expect(Expectation::Absent(get("Gemini CLI"))),
+        // The switch is the only way a skills-only harness starts getting skills.
+        harnesses_page("harnesses-turned-on", Seed::MoreHarnesses)?
+            .act(Act::Click(use_gemini))
+            .expect(Expectation::Present(Query::name(
+                "Gemini CLI enabled. Library Resources will stay available there.",
+            ))),
         // The sheet: three fields, Choose, and where it saves once the name makes a file name.
         harnesses_page("add-harness", Seed::MoreHarnesses)?
             .act(Act::ScrollTo(button(ADD_HARNESS)))
