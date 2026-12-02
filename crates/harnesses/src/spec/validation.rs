@@ -263,11 +263,25 @@ impl HarnessSpec {
             self.known_root(&plugins.root)?;
             for path in [Some(&plugins.cache), Some(&plugins.user_settings)]
                 .into_iter()
-                .chain([plugins.records.as_ref(), plugins.marketplaces.as_ref()])
+                .chain([
+                    plugins.records.as_ref(),
+                    plugins.marketplaces.as_ref(),
+                    plugins.marketplace_clones.as_ref(),
+                ])
                 .flatten()
                 .chain(&plugins.project_settings)
             {
                 self.safe(path, false)?;
+            }
+            if let Some(kind) = plugins.kinds.iter().find(|kind| {
+                !matches!(
+                    kind,
+                    ResourceKind::Skill | ResourceKind::Agent | ResourceKind::Command
+                ) || !self.kinds.contains(kind)
+            }) {
+                return Err(self.invalid(format!(
+                    "plugin member kind {kind:?} must be a skill, agent, or command the harness supports"
+                )));
             }
             if let Some(managed) = &plugins.managed {
                 for folder in [&managed.macos, &managed.linux, &managed.windows]

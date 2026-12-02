@@ -71,7 +71,7 @@ impl Fixture {
             None,
         )
         .unwrap_or_else(|| panic!("a first observation always reads"));
-        (read.state, PluginInventory::Observed(read.skills))
+        (read.state, PluginInventory::Observed(read.plugins))
     }
 
     /// The managed settings folder this fixture reads instead of the system one.
@@ -156,7 +156,7 @@ fn provided(
 }
 
 fn is_empty(inventory: &PluginInventory) -> bool {
-    inventory.skills().is_empty()
+    inventory.members().is_empty()
 }
 
 #[test]
@@ -167,7 +167,7 @@ fn an_enabled_user_plugin_provides_its_skill_to_the_user_target() -> TestResult 
     enable(&fixture.claude("settings.json"), true)?;
 
     let (_, inventory) = fixture.observe(&[]);
-    let [skill] = inventory.skills() else {
+    let [skill] = inventory.members() else {
         return Err(format!("expected one skill: {inventory:?}").into());
     };
     assert_eq!(skill.plugin, "acme-tools");
@@ -471,7 +471,7 @@ fn a_record_path_outside_the_cache_or_through_a_symlink_is_ignored() -> TestResu
     let folder = fixture.plugin(SKILL)?;
     fixture.install(&folder, "user", None)?;
     assert_eq!(
-        fixture.observe(&[]).1.skills().len(),
+        fixture.observe(&[]).1.members().len(),
         1,
         "the real folder is read"
     );
@@ -501,7 +501,7 @@ fn an_unchanged_observation_reads_nothing() -> TestResult {
     enable(&fixture.claude("settings.json"), true)?;
     let active = [HarnessId::ClaudeCode];
     let first = read_plugins(&fixture.environment, &active, &[], None).ok_or("first read")?;
-    assert_eq!(first.skills.len(), 1);
+    assert_eq!(first.plugins.members.len(), 1);
     plugin_file_reads::reset();
     assert!(read_plugins(&fixture.environment, &active, &[], Some(&first.state)).is_none());
     assert_eq!(plugin_file_reads::take(), 0, "only stamps were compared");
@@ -509,7 +509,7 @@ fn an_unchanged_observation_reads_nothing() -> TestResult {
     enable(&fixture.claude("settings.json"), false)?;
     let changed = read_plugins(&fixture.environment, &active, &[], Some(&first.state))
         .ok_or("a changed record is read")?;
-    assert!(changed.skills.is_empty());
+    assert!(changed.plugins.members.is_empty());
     Ok(())
 }
 
@@ -728,7 +728,7 @@ fn manifest_declared_and_root_skill_plugins_are_read_by_the_marketplace_layout()
     fixture.install(&folder, "user", None)?;
     let (_, inventory) = fixture.observe(&[]);
     let paths = inventory
-        .skills()
+        .members()
         .iter()
         .map(|skill| skill.path.clone())
         .collect::<Vec<_>>();
@@ -747,7 +747,7 @@ fn manifest_declared_and_root_skill_plugins_are_read_by_the_marketplace_layout()
         "{\"name\":\"acme-tools\"}",
     )?;
     let (_, inventory) = fixture.observe(&[]);
-    let [skill] = inventory.skills() else {
+    let [skill] = inventory.members() else {
         return Err(format!("expected the root skill: {inventory:?}").into());
     };
     assert_eq!(skill.path, None);
@@ -789,10 +789,16 @@ fn an_in_place_edit_of_any_skill_file_is_digested_again() -> TestResult {
     // the version folder changes.
     write(&folder.join("skills/release-notes/reference.md"), "one")?;
     let added = observe(Some(&before.state)).ok_or("an added file is read")?;
-    assert_ne!(before.skills[0].digest, added.skills[0].digest);
+    assert_ne!(
+        before.plugins.members[0].digest,
+        added.plugins.members[0].digest
+    );
     write(&folder.join("skills/release-notes/reference.md"), "two")?;
     let edited = observe(Some(&added.state)).ok_or("an edited file is read")?;
-    assert_ne!(edited.skills[0].digest, added.skills[0].digest);
+    assert_ne!(
+        edited.plugins.members[0].digest,
+        added.plugins.members[0].digest
+    );
     Ok(())
 }
 
@@ -833,7 +839,7 @@ fn a_version_control_folder_does_not_void_a_plugin() -> TestResult {
         "gitdir: ../../.git\n",
     )?;
     let (_, inventory) = fixture.observe(&[]);
-    let [skill] = inventory.skills() else {
+    let [skill] = inventory.members() else {
         return Err(format!("expected one skill: {inventory:?}").into());
     };
     assert_eq!(
@@ -844,20 +850,266 @@ fn a_version_control_folder_does_not_void_a_plugin() -> TestResult {
     Ok(())
 }
 
+/// The digest an install of the member at `path` from the plugin `folder` keeps: the folder read
+/// as a snapshot, then the member's files read for install, as a marketplace adoption does.
+fn installed_digest(
+    folder: &Path,
+    path: &str,
+    kind: ResourceKind,
+) -> Result<BundleDigest, Box<dyn std::error::Error>> {
+    let (files, _) = crate::folder_import::read_plugin_folder(folder)?;
+    let snapshot =
+        domain::upstream::UpstreamSnapshot::new(CommitId::parse(&"a".repeat(40))?, files)?;
+    let path = UpstreamPath::parse(path)?;
+    let files = crate::marketplace::plugin::member_files(&snapshot, Some(&path));
+    let name = path.as_str().rsplit('/').next().ok_or("no name")?;
+    Ok(crate::folder_import::read_upstream(kind, name, &files)?.digest)
+}
+
+/// An enabled Claude Code plugin's agents and commands are read beside its skills, each digested
+/// as an install of that member would digest it; nothing but the members and the manifest is
+/// read.
 #[test]
-fn only_the_skill_subtrees_and_the_manifest_are_read() -> TestResult {
+fn agents_and_commands_are_read_with_the_digest_an_install_keeps() -> TestResult {
     let fixture = Fixture::new()?;
     let folder = enabled_user_plugin(&fixture)?;
     write(&folder.join("hooks/hooks.json"), "{}")?;
     write(&folder.join("docs/guide.md"), "# Guide\n")?;
-    write(&folder.join("agents/reviewer.md"), "# Reviewer\n")?;
+    write(
+        &folder.join("agents/reviewer.md"),
+        "---\nname: reviewer\ndescription: Reviews code\n---\n\nReview it.\n",
+    )?;
+    write(
+        &folder.join("commands/ship.md"),
+        "---\ndescription: Ship it\n---\n\nShip the release.\n",
+    )?;
     plugin_file_reads::reset();
     let (_, inventory) = fixture.observe(&[]);
-    assert_eq!(inventory.skills().len(), 1);
     assert_eq!(
         plugin_file_reads::take(),
-        2,
-        "the manifest and SKILL.md, nothing else"
+        4,
+        "the manifest, SKILL.md, the agent, and the command; nothing else"
+    );
+    let members = inventory
+        .members()
+        .iter()
+        .map(|member| (member.kind, member.path.as_deref(), member.digest.clone()))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        members,
+        [
+            (
+                ResourceKind::Agent,
+                Some("agents/reviewer.md"),
+                installed_digest(&folder, "agents/reviewer.md", ResourceKind::Agent)?
+            ),
+            (
+                ResourceKind::Command,
+                Some("commands/ship.md"),
+                installed_digest(&folder, "commands/ship.md", ResourceKind::Command)?
+            ),
+            (
+                ResourceKind::Skill,
+                Some("skills/release-notes"),
+                installed_digest(&folder, "skills/release-notes", ResourceKind::Skill)?
+            ),
+        ]
+    );
+    let agent = installed_digest(&folder, "agents/reviewer.md", ResourceKind::Agent)?;
+    let decide = |kind| {
+        plugin_targets(
+            &inventory,
+            &plugin_harnesses_loading(kind),
+            kind,
+            &agent,
+            None,
+            &[
+                target(HarnessId::ClaudeCode, None),
+                target(HarnessId::Codex, None),
+            ],
+            &[],
+        )
+        .provided
+        .into_iter()
+        .map(|provided| provided.target_id)
+        .collect::<Vec<_>>()
+    };
+    assert_eq!(decide(ResourceKind::Agent), ["claude-code-user"]);
+    assert!(decide(ResourceKind::Command).is_empty(), "another kind");
+    Ok(())
+}
+
+/// Codex loads only skills from a plugin, so its plugin's agents are never read and its Agent
+/// Targets never wait for a plugin observation.
+#[test]
+fn codex_reads_only_the_skills_of_a_plugin() -> TestResult {
+    let fixture = Fixture::new()?;
+    let folder = codex_plugin(&fixture, "1.0.0")?;
+    write(&folder.join("agents/reviewer.md"), "# Reviewer\n")?;
+    write(
+        &fixture.home.join(".codex/config.toml"),
+        "[plugins.\"acme-tools@acme\"]\nenabled = true\n",
+    )?;
+    let (_, inventory) = fixture.observe(&[]);
+    let kinds = inventory
+        .members()
+        .iter()
+        .map(|member| (member.harness, member.kind))
+        .collect::<Vec<_>>();
+    assert_eq!(kinds, [(HarnessId::Codex, ResourceKind::Skill)]);
+    assert_eq!(
+        plugin_harnesses_loading(ResourceKind::Agent),
+        [HarnessId::ClaudeCode]
+    );
+    assert_eq!(
+        plugin_harnesses_loading(ResourceKind::Skill),
+        [HarnessId::ClaudeCode, HarnessId::Codex]
+    );
+    assert!(plugin_harnesses_loading(ResourceKind::Instruction).is_empty());
+    Ok(())
+}
+
+/// Claude Code writes `.in_use/<pid>` into a plugin's folder for each session and
+/// `.orphaned_at` into a stale version: neither changes what an observation compares or reads.
+#[test]
+fn harness_markers_in_a_plugin_folder_change_nothing() -> TestResult {
+    let fixture = Fixture::new()?;
+    let folder = enabled_user_plugin(&fixture)?;
+    let active = [HarnessId::ClaudeCode];
+    let first = read_plugins(&fixture.environment, &active, &[], None).ok_or("first read")?;
+    plugin_file_reads::reset();
+    write(&folder.join(".in_use/4242"), "{\"pid\":4242}")?;
+    assert!(
+        read_plugins(&fixture.environment, &active, &[], Some(&first.state)).is_none(),
+        "a session starting"
+    );
+    write(&folder.join(".in_use/4243"), "{\"pid\":4243}")?;
+    fs::remove_file(folder.join(".in_use/4242"))?;
+    assert!(
+        read_plugins(&fixture.environment, &active, &[], Some(&first.state)).is_none(),
+        "sessions coming and going"
+    );
+    fs::remove_dir_all(folder.join(".in_use"))?;
+    write(&folder.join(".orphaned_at"), "1795210251199")?;
+    assert!(
+        read_plugins(&fixture.environment, &active, &[], Some(&first.state)).is_none(),
+        "a stale version marked"
+    );
+    assert_eq!(plugin_file_reads::take(), 0, "only stamps were compared");
+
+    // A plugin that is one root skill never takes the markers into the skill, and a marker
+    // that is a link does not void it.
+    fs::remove_dir_all(&folder)?;
+    write(&folder.join("SKILL.md"), SKILL)?;
+    write(&folder.join(".orphaned_at"), "1795210251199")?;
+    fs::create_dir_all(folder.join(".in_use"))?;
+    symlink(fixture.home.join("elsewhere"), folder.join(".in_use/4242"))?;
+    let (_, inventory) = fixture.observe(&[]);
+    let [skill] = inventory.members() else {
+        return Err(format!("expected the root skill: {inventory:?}").into());
+    };
+    assert_eq!(skill.path, None);
+    assert_eq!(skill.digest, digest_of(SKILL)?);
+    Ok(())
+}
+
+/// What Claude Code records about an install comes along with each member: the commit and
+/// version it installed, and its marketplace's clone only below `plugins/marketplaces`.
+#[test]
+fn claude_code_install_facts_are_read_and_a_clone_is_confined() -> TestResult {
+    let fixture = Fixture::new()?;
+    let folder = fixture.plugin(SKILL)?;
+    enable(&fixture.claude("settings.json"), true)?;
+    let commit = "f8c5e7a1dcb71b10cb74586224b5401f3de5db28";
+    fixture.records(&format!(
+        "{{\"version\": 2, \"plugins\": {{\"acme-tools@acme\": [{{\"scope\": \"user\", \
+         \"installPath\": {:?}, \"version\": \"1.0.0\", \"gitCommitSha\": {commit:?}}}]}}}}",
+        folder.display().to_string()
+    ))?;
+    let clone = fixture.claude("plugins/marketplaces/acme");
+    fs::create_dir_all(&clone)?;
+    let known = |location: &Path| {
+        write(
+            &fixture.claude("plugins/known_marketplaces.json"),
+            &format!(
+                "{{\"acme\": {{\"source\": {{\"source\": \"github\", \"repo\": \"acme/tools\"}}, \
+                 \"installLocation\": {:?}}}}}",
+                location.display().to_string()
+            ),
+        )
+    };
+    known(&clone)?;
+    let (_, inventory) = fixture.observe(&[]);
+    let [member] = inventory.members() else {
+        return Err(format!("expected one member: {inventory:?}").into());
+    };
+    assert_eq!(member.commit, Some(CommitId::parse(commit)?));
+    assert_eq!(member.version.as_deref(), Some("1.0.0"));
+    assert_eq!(member.marketplace_clone.as_deref(), Some(clone.as_path()));
+    assert_eq!(
+        member.marketplace_repository.as_deref(),
+        Some("github.com/acme/tools")
+    );
+
+    // A clone outside the marketplaces folder, or reached through a link, is not used.
+    let outside = fixture.home.join("elsewhere/acme");
+    fs::create_dir_all(&outside)?;
+    known(&outside)?;
+    assert_eq!(fixture.observe(&[]).1.members()[0].marketplace_clone, None);
+    let linked = fixture.claude("plugins/marketplaces/linked");
+    symlink(&outside, &linked)?;
+    known(&linked)?;
+    assert_eq!(fixture.observe(&[]).1.members()[0].marketplace_clone, None);
+    known(&fixture.claude("plugins/marketplaces/../cache"))?;
+    assert_eq!(fixture.observe(&[]).1.members()[0].marketplace_clone, None);
+    Ok(())
+}
+
+/// An installed plugin that loads nowhere is reported apart from the members enabled plugins
+/// provide, so a later pass can tell disabled from uninstalled.
+#[test]
+fn an_installed_plugin_that_loads_nowhere_is_reported_disabled() -> TestResult {
+    let fixture = Fixture::new()?;
+    let folder = fixture.plugin(SKILL)?;
+    fixture.install(&folder, "user", None)?;
+    let disabled = |inventory: &PluginInventory| {
+        inventory
+            .disabled()
+            .iter()
+            .map(|plugin| (plugin.harness, plugin.plugin.clone()))
+            .collect::<Vec<_>>()
+    };
+    let claude = [(HarnessId::ClaudeCode, "acme-tools".to_owned())];
+
+    let (_, inventory) = fixture.observe(&[]);
+    assert!(is_empty(&inventory));
+    assert_eq!(disabled(&inventory), claude, "no enablement at all");
+    enable(&fixture.claude("settings.json"), false)?;
+    assert_eq!(disabled(&fixture.observe(&[]).1), claude, "turned off");
+    enable(&fixture.claude("settings.json"), true)?;
+    let (_, inventory) = fixture.observe(&[]);
+    assert!(!is_empty(&inventory));
+    assert!(disabled(&inventory).is_empty());
+    write(
+        &fixture.managed().join("managed-settings.json"),
+        "{\"enabledPlugins\": {\"acme-tools@acme\": false}}",
+    )?;
+    let (_, inventory) = fixture.observe(&[]);
+    assert!(is_empty(&inventory));
+    assert_eq!(disabled(&inventory), claude, "managed off");
+    fs::remove_file(fixture.managed().join("managed-settings.json"))?;
+
+    // Uninstalled: no record names it, so it is neither provided nor disabled.
+    fixture.records("{\"version\": 2, \"plugins\": {}}")?;
+    let (_, inventory) = fixture.observe(&[]);
+    assert!(is_empty(&inventory));
+    assert!(disabled(&inventory).is_empty());
+
+    // Codex: a cached plugin no config enables.
+    codex_plugin(&fixture, "1.0.0")?;
+    assert_eq!(
+        disabled(&fixture.observe(&[]).1),
+        [(HarnessId::Codex, "acme-tools".to_owned())]
     );
     Ok(())
 }

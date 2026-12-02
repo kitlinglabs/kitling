@@ -1398,7 +1398,7 @@ fn team_offers(
             plugin: plugin.plugin.clone(),
             repository: plugin.repository.clone(),
             harnesses: vec![HarnessId::ClaudeCode],
-            skills: 0,
+            members: 0,
             // A team plugin is the repository's: nothing offers to uninstall it.
             ids: Vec::new(),
             claude_folder: None,

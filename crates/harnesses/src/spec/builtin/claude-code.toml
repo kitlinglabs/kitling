@@ -116,15 +116,17 @@ root = "config"
 path = "projects"
 parser = "claude-code-projects-jsonl"
 
-# Installed plugins (sources plan, Phase 8; formats in harness-compatibility.md). A skill an
-# enabled plugin provides is not delivered again. CLAUDE_CODE_PLUGIN_CACHE_DIR is not followed:
-# with it set, no record is found and delivery stays as it is.
+# Installed plugins (sources plan, Phase 8; formats in harness-compatibility.md). A skill, agent,
+# or command an enabled plugin provides is not delivered again. CLAUDE_CODE_PLUGIN_CACHE_DIR is
+# not followed: with it set, no record is found and delivery stays as it is.
 [plugins]
 reader = "claude-code"
 root = "config"
 cache = "plugins/cache"
 records = "plugins/installed_plugins.json"
 marketplaces = "plugins/known_marketplaces.json"
+marketplace_clones = "plugins/marketplaces"
+kinds = ["skill", "agent", "command"]
 user_settings = "settings.json"
 project_settings = [".claude/settings.json", ".claude/settings.local.json"]
 

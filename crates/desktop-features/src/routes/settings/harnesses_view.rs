@@ -1276,7 +1276,7 @@ mod tests {
                     plugin: "tools".to_owned(),
                     repository: "github.com/acme/tools".to_owned(),
                     harnesses: vec![HarnessId::ClaudeCode],
-                    skills: 2,
+                    members: 2,
                     ids: vec![(HarnessId::ClaudeCode, "tools@acme".to_owned())],
                     claude_folder: None,
                 }],

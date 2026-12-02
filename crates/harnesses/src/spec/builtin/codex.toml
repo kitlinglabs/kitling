@@ -117,10 +117,12 @@ parser = "codex-rollout-jsonl"
 # Installed plugins (sources plan, Phase 8; formats in harness-compatibility.md). Codex keeps no
 # install record: a plugin is installed when its cache folder holds at least one version (at most
 # 16 are read), and a skill counts only when every cached version holds it with the same bytes.
+# A Codex plugin carries skills, never agents or commands.
 [plugins]
 reader = "codex"
 root = "config"
 cache = "plugins/cache"
+kinds = ["skill"]
 user_settings = "config.toml"
 project_settings = [".codex/config.toml"]
 

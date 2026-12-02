@@ -820,6 +820,13 @@ pub struct PluginsSpec {
     /// The record of known marketplaces (name to repository), for a harness that keeps one.
     #[serde(default)]
     pub marketplaces: Option<String>,
+    /// The folder that holds the harness's local clone of each marketplace, for a harness that
+    /// keeps one: a recorded clone location is used only when it lies below this folder.
+    #[serde(default)]
+    pub marketplace_clones: Option<String>,
+    /// The member kinds the harness loads from an installed plugin. A member of another kind
+    /// is never read, so it never counts as provided.
+    pub kinds: Vec<ResourceKind>,
     /// The user settings file that enables plugins.
     pub user_settings: String,
     /// Project settings files that enable plugins, lowest precedence first.

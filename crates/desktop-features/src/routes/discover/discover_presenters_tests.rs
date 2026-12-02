@@ -194,7 +194,7 @@ fn installed(plugin: &str, harnesses: &[HarnessId]) -> InstalledPlugin {
         plugin: plugin.into(),
         repository: "github.com/acme/tools".into(),
         harnesses: harnesses.to_vec(),
-        skills: 1,
+        members: 1,
         ids: harnesses
             .iter()
             .map(|harness| (*harness, format!("{plugin}@acme")))

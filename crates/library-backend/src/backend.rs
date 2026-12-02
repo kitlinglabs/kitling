@@ -102,14 +102,14 @@ fn trusted_projects(
         .collect()
 }
 
-/// The marketplace plugin `resource` follows (catalog repository, plugin, member folder), read
-/// only when an observed plugin could provide it; `None` otherwise.
+/// The marketplace plugin `resource` follows (catalog repository, plugin, member path), read
+/// only when an observed plugin provides a member of the Resource's kind; `None` otherwise.
 pub(super) fn upstream_plugin(
     store: &LibraryStore,
     resource: &domain::resource::Resource,
     plugins: &engine::plugin_provision::PluginInventory,
 ) -> Result<Option<engine::plugin_provision::UpstreamPlugin>, LibraryError> {
-    if plugins.skills().is_empty() || resource.kind != domain::resource::ResourceKind::Skill {
+    if !plugins.provides(resource.kind) {
         return Ok(None);
     }
     let Some((kind, member_path)) = store.upstream_membership(resource.id.as_str())? else {
@@ -141,7 +141,7 @@ impl SqliteLibraryBackend {
     ) -> engine::plugin_provision::PluginTargets {
         let mut plugin_targets = engine::plugin_provision::plugin_targets(
             plugins,
-            &harnesses::plugins::plugin_harnesses(),
+            &harnesses::plugins::plugin_harnesses_loading(resource.kind),
             resource.kind,
             &resource.bundle_digest,
             upstream_plugin,
@@ -1771,11 +1771,11 @@ impl SqliteLibraryBackend {
                     }
                 };
             }
-            if !plugins.skills().is_empty() {
+            if !plugins.members().is_empty() {
                 for resource in stored
                     .resources
                     .iter_mut()
-                    .filter(|resource| resource.kind == domain::resource::ResourceKind::Skill)
+                    .filter(|resource| plugins.provides(resource.kind))
                 {
                     let Some(metadata) = metadata.get(&resource.resource_id) else {
                         continue;
