@@ -1852,16 +1852,15 @@ fn a_paused_skill_shows_why_in_its_details(cx: &mut gpui::TestAppContext) {
                 "the details have no Used by row"
             );
         });
-        // The Versions fact is words, not a control; its Version history button opens the
-        // history.
+        // The Versions fact is one button named by its words, described as Version history,
+        // with no separate history button beside it; it opens the history.
         cx.update(|window, _| {
             let fact = desktop_ui::rendered_node(window, "resource-versions-fact");
-            assert_eq!(fact.role(), Some(gpui::Role::Label));
-            let button = desktop_ui::rendered_node(window, "resource-version-history");
-            assert_eq!(button.role(), Some(gpui::Role::Button));
-            assert_eq!(button.label(), Some("Version history"));
+            assert_eq!(fact.role(), Some(gpui::Role::Button));
+            assert_eq!(fact.description(), Some("Version history"));
         });
-        click_control("resource-version-history", cx);
+        assert!(!rendered("resource-version-history", cx));
+        click_control("resource-versions-fact", cx);
         assert!(rendered("version-history", cx));
         Ok(())
     })());

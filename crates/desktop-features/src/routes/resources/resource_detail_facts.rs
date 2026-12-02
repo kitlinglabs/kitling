@@ -14,7 +14,7 @@ use crate::routes::library::library_collection_view::tag_popover::{
     TagAddHandler, TagToggleHandler, render_tag_picker_body,
 };
 use crate::routes::library::source_presenters::{SourceAction, SourceLine};
-use crate::routes::library::tag_presenters::{TAG, TAGS, open_tag_label};
+use crate::routes::library::tag_presenters::{ADD_TAG_LABEL, ADD_TAG_PROMPT, TAGS, open_tag_label};
 use crate::routes::resources::resource_inspector::ResourceInspectorView;
 use crate::routes::resources::resource_presenters::{
     COPIED, COPY_COMMAND, COPY_EDITED, COPY_REMOVED, CopyAsk, CopyAskAction, DeliveryException,
@@ -24,7 +24,7 @@ use crate::routes::resources::resource_presenters::{
     resource_locations_label, unnamed_attention,
 };
 use desktop_ui::primitives::button::{
-    ButtonRole, CONTROL_HEIGHT, button as app_button, icon_button,
+    ButtonRole, CONTROL_HEIGHT, button as app_button, icon_button, quiet_button,
 };
 use desktop_ui::primitives::feedback::busy_indicator;
 use desktop_ui::primitives::status::announce;
@@ -41,7 +41,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
-/// State for the detail pane's inline `+ Tag` popover.
+/// State for the detail pane's inline tag picker popover.
 #[derive(Clone)]
 pub(super) struct DetailTagPicker {
     pub(super) resource_id: domain::identifiers::ResourceId,
@@ -60,9 +60,9 @@ pub(super) struct FactsStrip {
     /// "3 versions · changed 2m ago": opens the version history. None until the count is read,
     /// when the row keeps its place with a placeholder.
     pub(super) versions: Option<String>,
-    /// The Resource's tags: a row of chips, each opening its tag's page, plus `+ Tag`.
+    /// The Resource's tags: a row of chips, each opening its tag's page, then Add tag.
     pub(super) tags: Arc<[String]>,
-    /// State for the inline `+ Tag` popover alongside the tag chips.
+    /// State for the inline tag picker popover alongside the tag chips.
     pub(super) tag_picker: DetailTagPicker,
     /// The marketplaces the Skill was added to, one row each, under Versions.
     pub(super) publications: Vec<PublicationRow>,
@@ -168,7 +168,7 @@ impl RenderOnce for FactsStrip {
                 ))
             })
             .child(versions_row(versions, &view, cx))
-            .child(tags_row(&tags, tag_picker, &view))
+            .child(tags_row(&tags, tag_picker, &view, cx))
             .children(
                 publications
                     .into_iter()
@@ -434,19 +434,29 @@ fn invocation_row(
     )
 }
 
-/// The Tags row: one small button per tag (opening its tag page), plus a `+ Tag` chip that opens
-/// the shared tag picker popover directly on this Resource.
+/// The Tags row: one small button per tag (opening its tag page), then a quiet way to the shared
+/// tag picker on this Resource: "Add tag…" in muted words while it has no tag, a borderless `+`
+/// after its tags.
 fn tags_row(
     tags: &[String],
     picker: DetailTagPicker,
     view: &WeakEntity<ResourceDetailView>,
+    cx: &App,
 ) -> impl IntoElement {
     let counts: BTreeMap<String, usize> = tags.iter().map(|tag| (tag.clone(), 1)).collect();
-    let trigger = app_button("resource-detail-tag-trigger", ButtonRole::Neutral)
-        .icon(IconName::Plus)
-        .label(TAG)
-        .accessibility_label("Add tag")
-        .xsmall();
+    let trigger = if tags.is_empty() {
+        quiet_button("resource-detail-tag-trigger", cx)
+            .label(ADD_TAG_PROMPT)
+            .accessibility_label(ADD_TAG_LABEL)
+    } else {
+        icon_button(
+            "resource-detail-tag-trigger",
+            ADD_TAG_LABEL,
+            IconName::Plus,
+            cx,
+        )
+    }
+    .xsmall();
     let open_view = view.clone();
     let toggle_view = view.clone();
     let add_view = view.clone();
@@ -515,9 +525,10 @@ fn tags_row(
     )
 }
 
-/// The Versions row: "3 versions · changed 2m ago" in words, then the Version history button.
-/// Every Resource has a version, so the row is always there: until its count is read a quiet
-/// bar as tall as the button holds the place, and the body does not move when the count arrives.
+/// The Versions row: "3 versions · changed 2m ago ›", one quiet button that opens Version
+/// history; its tooltip says so. Every Resource has a version, so the row is always there: until
+/// its count is read a quiet bar as tall as the button holds the place, and the body does not
+/// move when the count arrives.
 fn versions_row(
     versions: Option<String>,
     view: &WeakEntity<ResourceDetailView>,
@@ -529,42 +540,22 @@ fn versions_row(
         versions.map_or_else(
             || versions_placeholder(cx),
             |versions| {
-                let versions = SharedString::from(versions);
-                h_flex()
-                    .items_center()
-                    .gap_1()
+                quiet_button("resource-versions-fact", cx)
+                    .label(versions)
+                    .tooltip(VERSION_HISTORY_LABEL)
+                    .child(Icon::new(IconName::ChevronRight).xsmall())
+                    .xsmall()
                     .min_w_0()
-                    .child(
-                        div()
-                            .id("resource-versions-fact")
-                            .test_support()
-                            .role(Role::Label)
-                            .aria_label(versions.clone())
-                            .min_w_0()
-                            .truncate()
-                            .child(versions),
-                    )
-                    .child(
-                        icon_button(
-                            "resource-version-history",
-                            VERSION_HISTORY_LABEL,
-                            Icon::empty().path(VERSION_HISTORY_ICON_PATH),
-                            cx,
-                        )
-                        .xsmall()
-                        .on_click(emit_on_click(
-                            view.clone(),
-                            ResourceDetailEvent::ShowVersionHistory,
-                        )),
-                    )
+                    .on_click(emit_on_click(
+                        view.clone(),
+                        ResourceDetailEvent::ShowVersionHistory,
+                    ))
                     .into_any_element()
             },
         ),
     )
 }
 
-/// The Version history glyph for `Icon::empty().path(..)`: gpui-component's names have none.
-const VERSION_HISTORY_ICON_PATH: &str = "ui/history.svg";
 /// See changes' glyph: a file with + and −.
 const SEE_CHANGES_ICON_PATH: &str = "ui/file-diff.svg";
 
@@ -591,8 +582,8 @@ fn see_changes_button(
     .on_click(emit_on_click(view, event))
 }
 
-/// Stands in for the Versions text and its button while the count is read: a muted bar in a
-/// box as tall as the button, so the strip keeps its height. It is not a control and says
+/// Stands in for the Versions button while the count is read: a muted bar in a box as tall as
+/// the button, so the strip keeps its height. It is not a control and says
 /// nothing, since there is nothing yet to open or announce.
 fn versions_placeholder(cx: &App) -> AnyElement {
     h_flex()
@@ -608,7 +599,7 @@ fn versions_placeholder(cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// About as wide as "2 versions · changed just now" and its button.
+/// About as wide as "2 versions · changed just now ›".
 const VERSIONS_PLACEHOLDER_WIDTH: f32 = 160.;
 
 /// The banner over the facts when the source's updates wait (`follow_banner`): what happened in

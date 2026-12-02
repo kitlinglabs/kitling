@@ -20,12 +20,12 @@ fn fixture() -> Seed {
 /// The row holding Claude's attempts at Code Review in `Seed::AgentEvals`.
 const ATTEMPTS_ROW: &str = "Claude tried 4 versions · best: Better on evals, not published";
 
-/// Code Review's version history in `Seed::AgentEvals`, opened from its Version history button.
+/// Code Review's version history in `Seed::AgentEvals`, opened from its Versions fact.
 fn versions_with_attempts(state: &str) -> Result<Scenario, InvalidScenarioId> {
     Ok(
         Scenario::new(ScenarioRoute::Resources, state, Seed::AgentEvals)?
             .act(Act::Click(row("Code Review, Skill in the Library")))
-            .act(Act::Click(button(VERSION_HISTORY))),
+            .act(Act::Click(versions_fact())),
     )
 }
 
@@ -58,7 +58,16 @@ fn details_set_up_harnesses() -> Query {
     button(SET_UP_HARNESSES)
 }
 
-/// The Versions fact's button, which opens the version history.
+/// The Versions fact: one button named by its words ("2 versions · changed 1d ago"), which
+/// opens the version history.
+fn versions_fact() -> Query {
+    Query {
+        id: Some("resource-versions-fact".to_owned()),
+        ..Query::default()
+    }
+}
+
+/// The version history's heading, and its More actions item.
 const VERSION_HISTORY: &str = "Version history";
 
 fn search_box() -> Query {
@@ -1572,14 +1581,36 @@ fn details_and_views() -> Result<Vec<Scenario>, InvalidScenarioId> {
                 ..Query::default()
             }))
             .expect(Expectation::Focused(button("Cancel"))),
-        // The Versions fact's Version history button opens the history in the details pane.
+        // The Versions fact is the one way in on the details, and the Tags row offers a quiet
+        // Add tag; neither has a box around it.
+        Scenario::new(ScenarioRoute::Resources, "versions-fact", fixture())?
+            .act(Act::Click(row("Code Review, Skill in the Library")))
+            .expect(Expectation::Present(versions_fact()))
+            .expect(Expectation::Absent(button(VERSION_HISTORY)))
+            .expect(Expectation::Present(button("Add tag"))),
+        // The Versions fact opens the history in the details pane.
         Scenario::new(ScenarioRoute::Resources, "versions", fixture())?
             .act(Act::Click(row("Code Review, Skill in the Library")))
-            .act(Act::Click(button(VERSION_HISTORY)))
+            .act(Act::Click(versions_fact()))
             .expect(Expectation::Present(
-                Query::role(RoleName::Heading).named("Version history"),
+                Query::role(RoleName::Heading).named(VERSION_HISTORY),
             ))
             .expect(Expectation::Present(button("Back to Code Review"))),
+        // More actions → Version history opens it too.
+        Scenario::new(
+            ScenarioRoute::Resources,
+            "versions-from-more-actions",
+            fixture(),
+        )?
+        .act(Act::Click(row("Code Review, Skill in the Library")))
+        .act(Act::Click(button("More actions")))
+        .act(Act::Click(
+            Query::role(RoleName::Menuitem).named(VERSION_HISTORY),
+        ))
+        .expect(Expectation::Present(
+            Query::role(RoleName::Heading).named(VERSION_HISTORY),
+        ))
+        .expect(Expectation::Present(button("Back to Code Review"))),
         // Claude's unpublished attempts sit in one shut row under the version they were tried
         // against, with the best verdict among them.
         versions_with_attempts("history-attempts")?.expect(Expectation::Present(
@@ -1654,6 +1685,8 @@ fn details_and_views() -> Result<Vec<Scenario>, InvalidScenarioId> {
             .expect(Expectation::Present(
                 Query::role(RoleName::Heading).named("Zebra notes"),
             ))
+            // Untagged, its Tags row is the quiet words "Add tag…", named Add tag.
+            .expect(Expectation::Present(button("Add tag")))
             .only_at(gpui_verify::scenario::WidthClass::Regular),
         // The grid shows every Resource as a card.
         Scenario::new(ScenarioRoute::Resources, "grid", fixture())?

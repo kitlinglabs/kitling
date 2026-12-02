@@ -12,10 +12,12 @@ Phases run one after another in this tree (CLAUDE.md: never in parallel worktree
 updates this section when it lands: what is built, what was cut, and the checks it ran.
 
 **Phase 1 (buttons in the details panel): built.** Every underlined link in the Resource details
-is a button. Versions reads as plain text ("1 version · added Jan 1", a `Label` node with id
-`resource-versions-fact`) beside a Version history `icon_button` (`resource-version-history`,
-tooltip and accessible name "Version history", new `apps/desktop/assets/ui/history.svg`); its
-loading placeholder is now the button's height. Set up harnesses, Not sent to … · Send, Replace
+is a button. Versions is one borderless `quiet_button` ("1 version · added Jan 1 ›", id
+`resource-versions-fact`, described "Version history") that opens Version history, which More
+actions offers too (2026-12-02: this replaced the plain text beside a separate history
+`icon_button`); its loading placeholder is the button's height. The Tags row's way to the tag
+picker is the quiet "Add tag…" while a Resource has no tag, and a borderless `+` after its tags
+(both named "Add tag"). Set up harnesses, Not sent to … · Send, Replace
 / Keep, Use <harness>'s version / Use Kitling's version / Open / Keep theirs, Take over these
 copies (N), Remove copy / Try again, View change, and the body's "Title appears twice · Remove
 one" are xsmall `ButtonRole::Neutral` buttons (the wireframes' bordered `.btn xs`). The detail
