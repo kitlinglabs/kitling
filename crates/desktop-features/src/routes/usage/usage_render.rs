@@ -355,16 +355,20 @@ impl UsageView {
         let kind = group.kind;
         let slug = kind.slug();
         let selecting = kind == TrimGroupKind::Suggested;
-        let mut rows = group.rows.iter().collect::<Vec<_>>();
-        match self.trim_sort {
-            Some(TrimSort::EverySession) => {
-                rows.sort_by_key(|row| std::cmp::Reverse(row.idle_tokens));
-            }
-            Some(TrimSort::EachUse) => {
-                rows.sort_by_key(|row| std::cmp::Reverse(row.each_use_tokens));
-            }
-            None => {}
-        }
+        // The sorted orders were worked out when the page was derived.
+        let rows = match self.trim_sort {
+            Some(TrimSort::EverySession) => group
+                .by_every_session
+                .iter()
+                .map(|&place| &group.rows[place])
+                .collect::<Vec<_>>(),
+            Some(TrimSort::EachUse) => group
+                .by_each_use
+                .iter()
+                .map(|&place| &group.rows[place])
+                .collect(),
+            None => group.rows.iter().collect(),
+        };
         let show_all = self.trim_show_all.contains(&kind);
         let shown = if show_all {
             rows.len()

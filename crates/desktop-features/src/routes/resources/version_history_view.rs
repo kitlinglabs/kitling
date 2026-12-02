@@ -47,9 +47,10 @@ enum DiffRow {
         path: SharedString,
     },
     Line {
-        /// The file the line belongs to, for its accessible name: the flat virtualized list
-        /// cannot nest lines inside their file's group.
-        path: SharedString,
+        /// Its accessible name, naming its file and change in words ([`diff_line_label`]),
+        /// made once when the rows are built: the flat virtualized list cannot nest lines
+        /// inside their file's group.
+        label: SharedString,
         text: SharedString,
         kind: DiffLineKind,
         first: bool,
@@ -188,20 +189,18 @@ fn push_file_body(rows: &mut Vec<DiffRow>, file: &FileChanges) {
 }
 
 fn push_lines(rows: &mut Vec<DiffRow>, path: &str, text: &TextChanges) {
-    let path: SharedString = path.to_owned().into();
     let count = text.lines.len();
-    rows.extend(
-        text.lines
-            .iter()
-            .enumerate()
-            .map(|(index, line)| DiffRow::Line {
-                path: path.clone(),
-                text: diff_line_text(line).into(),
-                kind: DiffLineKind::of(line),
-                first: index == 0,
-                last: !text.truncated && index + 1 == count,
-            }),
-    );
+    rows.extend(text.lines.iter().enumerate().map(|(index, line)| {
+        let kind = DiffLineKind::of(line);
+        let shown = diff_line_text(line);
+        DiffRow::Line {
+            label: diff_line_label(path, kind, &shown).into(),
+            text: shown.into(),
+            kind,
+            first: index == 0,
+            last: !text.truncated && index + 1 == count,
+        }
+    }));
     if text.truncated {
         rows.push(DiffRow::Note {
             text: LINES_CUT_SHORT.into(),
@@ -932,7 +931,7 @@ fn render_diff_row(index: usize, row: &DiffRow, close: bool, cx: &App) -> gpui::
     match row {
         DiffRow::File { index: file, path } => render_file_header(*file, path).into_any_element(),
         DiffRow::Line {
-            path,
+            label,
             text,
             kind,
             first,
@@ -941,7 +940,7 @@ fn render_diff_row(index: usize, row: &DiffRow, close: bool, cx: &App) -> gpui::
             .id(("version-history-diff-line", index))
             .test_support()
             .role(Role::Label)
-            .aria_label(diff_line_label(path, *kind, text))
+            .aria_label(label.clone())
             .child(text.clone())
             .into_any_element(),
         DiffRow::Note { text, first } => diff_line_frame(*first, true, cx)

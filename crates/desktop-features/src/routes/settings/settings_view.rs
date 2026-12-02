@@ -1395,7 +1395,7 @@ impl SettingsView {
                     .overflow_hidden()
                     .flex_shrink_0()
                     .child(
-                        img("brand/kitling-avatar.png")
+                        img(crate::routes::setup::setup_view::SMALL_LOGO_PATH)
                             .size_full()
                             .rounded_lg()
                             .object_fit(ObjectFit::Contain),
