@@ -167,7 +167,7 @@ pub(crate) fn root_change_notice(
 }
 
 /// The muted line on a reader harness's Settings row when it reads a skills folder Kitling
-/// writes for another harness that is on: a turned-off reader still gets those skills, so
+/// writes for another harness that is on: a turned-off reader still reads those skills, so
 /// turning it off visibly does not stop them, and a skills-only reader that is on gets them
 /// there, with no copy of its own. Nothing for a full harness that is on, or one not installed.
 pub(crate) fn still_gets_skills_line(
@@ -191,11 +191,17 @@ pub(crate) fn still_gets_skills_line(
             && shared.readers.contains(&harness)
             && state(writer.harness).is_some_and(|state| state.active))
         .then(|| {
-            let lead = if reader.enabled { "Gets" } else { "Still gets" };
-            format!(
-                "{lead} your skills from {}’s folder ({}).",
-                writer.display_name, shared.folder
-            )
+            if reader.enabled {
+                format!(
+                    "Gets your skills from {}’s folder ({}).",
+                    writer.display_name, shared.folder
+                )
+            } else {
+                format!(
+                    "Reads {} (shared with {}) — toggle on to manage directly.",
+                    shared.folder, writer.display_name
+                )
+            }
         })
     })
 }
@@ -609,7 +615,7 @@ mod tests {
         };
         assert_eq!(
             line(HarnessId::Cursor, &codex_on).as_deref(),
-            Some("Still gets your skills from Codex’s folder (~/.agents/skills).")
+            Some("Reads ~/.agents/skills (shared with Codex) — toggle on to manage directly.")
         );
         // The writer, a reader that is on, and a reader not installed say nothing.
         for harness in [HarnessId::Codex, HarnessId::DeepSeek, HarnessId::Pi] {

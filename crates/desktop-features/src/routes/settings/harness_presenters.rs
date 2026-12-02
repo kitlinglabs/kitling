@@ -5,21 +5,24 @@ use domain::harness::HarnessId;
 use engine::harness_catalog::{HarnessCatalog, HarnessConfigurationReadModel};
 use runtime::custom_harness::{FolderCheck, NameProblem};
 
-/// The group of the six harnesses Kitling knows in full.
+/// The group of every built-in harness found on this Mac, full and skills-only alike.
 pub(crate) const ON_THIS_MAC: &str = "On this Mac";
-/// The group of built-ins that get only Skills, said once instead of on every row.
-pub(crate) const MORE_HARNESSES: &str = "More AI harnesses · skills only";
+/// Said once under "On this Mac", instead of on every row.
+pub(crate) const ON_THIS_MAC_DETAIL: &str =
+    "Toggle a harness on to sync your Library to its config folder.";
+/// The group of every built-in harness not found on this Mac, each with its maker's page.
+pub(crate) const NOT_INSTALLED: &str = "Not installed";
 /// The group of harnesses the person added.
 pub(crate) const YOUR_OWN: &str = "Your own";
 
-/// A skills-only harness's row while its folder is on this Mac.
-pub(crate) const SKILLS_ONLY_FOUND: &str = "On this Mac";
-/// A skills-only harness's row while it is not.
-pub(crate) const SKILLS_ONLY_MISSING: &str = "Not on this Mac";
-/// A detected skills-only harness waits for this before it gets any skill.
-pub(crate) const TURN_ON: &str = "Turn on";
-/// The skills-only rows shown before "Show N more".
-pub(crate) const SKILLS_ONLY_SHOWN: usize = 3;
+/// Marks a built-in that gets only Skills, on its row's status line.
+pub(crate) const SKILLS_ONLY: &str = "Skills only";
+/// A harness on this Mac that is turned off.
+pub(crate) const OFF: &str = "Off";
+/// A harness turned on whose folder isn't known yet.
+pub(crate) const ON: &str = "On";
+/// A harness not on this Mac that is still turned on: its switch can turn it off.
+pub(crate) const STILL_ON: &str = "Still on";
 
 /// The row that opens the Add a harness sheet.
 pub(crate) const ADD_A_HARNESS: &str = "Add a harness";
@@ -54,16 +57,6 @@ pub(crate) const PROJECT_FOLDER_PROBLEM: &str =
     "Use a folder inside the project, like .hermes/skills.";
 pub(crate) const NOWHERE_TO_SAVE: &str = "Kitling can’t save harnesses on this Mac.";
 
-/// "Show 2 more" under the first skills-only rows.
-pub(crate) fn show_more(hidden: usize) -> String {
-    format!("Show {hidden} more")
-}
-
-/// The accessible name of a skills-only harness's Turn on.
-pub(crate) fn turn_on_label(harness: &str) -> String {
-    format!("{TURN_ON} {harness}")
-}
-
 /// The accessible name of the ⋯ on a harness the person added.
 pub(crate) fn more_actions_label(harness: &str) -> String {
     format!("More actions for {harness}")
@@ -84,29 +77,37 @@ pub(crate) fn saved_as(file: &str) -> String {
     format!("Saved as {file}")
 }
 
-/// The skills-only built-ins in the order their rows show: those on this Mac first, each part
-/// in catalog order, with whether each is detected and on.
-pub(crate) fn skills_only_rows(
+/// The built-in harnesses as Settings › Harnesses groups them: those on this Mac, then those
+/// not. Each part keeps catalog order (the full harnesses, then the skills-only ones), so a row
+/// never moves when it is turned on or off.
+pub(crate) fn installation_groups(
     catalog: &HarnessCatalog,
     read_model: &HarnessConfigurationReadModel,
-) -> Vec<(HarnessId, bool, bool)> {
-    let mut rows = catalog
+) -> (Vec<HarnessId>, Vec<HarnessId>) {
+    catalog
         .ids()
-        .filter(|harness| harness.is_skills_only())
-        .map(|harness| {
-            let state = read_model
+        .filter(|harness| harness.is_built_in())
+        .partition(|harness| {
+            read_model
                 .harnesses
                 .iter()
-                .find(|state| state.harness == harness);
-            (
-                harness,
-                state.is_some_and(|state| state.detected),
-                state.is_some_and(|state| state.enabled),
-            )
+                .any(|state| state.harness == *harness && state.detected)
         })
-        .collect::<Vec<_>>();
-    rows.sort_by_key(|(_, detected, _)| !detected);
-    rows
+}
+
+/// The status line of a harness on this Mac: its folder while it is on (or On, before the
+/// folder is known), Off while it is off, then Skills only for one that gets only Skills.
+pub(crate) fn installed_status(enabled: bool, folder: Option<&str>, skills_only: bool) -> String {
+    let state = match (enabled, folder) {
+        (true, Some(folder)) => folder,
+        (true, None) => ON,
+        (false, _) => OFF,
+    };
+    if skills_only {
+        format!("{state} · {SKILLS_ONLY}")
+    } else {
+        state.to_owned()
+    }
 }
 
 /// A row the person added: where it reads skills, and that a change waits for a restart.
@@ -186,7 +187,6 @@ mod tests {
 
     #[test]
     fn group_and_row_copy() {
-        assert_eq!(show_more(2), "Show 2 more");
         assert_eq!(sheet_title(None), "Add a harness");
         assert_eq!(sheet_title(Some("Hermes")), "Edit Hermes");
         assert_eq!(
@@ -277,21 +277,42 @@ mod tests {
             removed_notice("Hermes"),
             "Hermes removed. It stops getting skills once Kitling restarts; those it has stay."
         );
-        assert_eq!(turn_on_label("Gemini CLI"), "Turn on Gemini CLI");
         assert_eq!(more_actions_label("Hermes"), "More actions for Hermes");
         assert_eq!(remove_prompt("Hermes"), "Remove Hermes?");
     }
 
-    /// Detected skills-only harnesses come first, each part in catalog order.
     #[test]
-    fn skills_only_rows_on_this_mac_come_first() {
+    fn an_installed_harness_says_its_folder_or_off() {
+        assert_eq!(
+            installed_status(true, Some("~/.claude (default)"), false),
+            "~/.claude (default)"
+        );
+        assert_eq!(
+            installed_status(false, Some("~/.claude (default)"), false),
+            "Off"
+        );
+        assert_eq!(installed_status(true, None, false), "On");
+        assert_eq!(
+            installed_status(true, Some("~/.gemini (default)"), true),
+            "~/.gemini (default) · Skills only"
+        );
+        assert_eq!(installed_status(false, None, true), "Off · Skills only");
+    }
+
+    /// Every harness on this Mac is in one group whether it is on or off, full or skills-only,
+    /// in catalog order (the full harnesses, then the skills-only ones); the rest are in the
+    /// other, in the same order.
+    #[test]
+    fn harnesses_group_by_whether_they_are_on_this_mac_in_catalog_order() {
         let catalog = runtime::harness_catalog::current();
         let read_model = HarnessConfigurationReadModel {
             confirmed: true,
             harnesses: [
+                (HarnessId::Kiro, true, true),
                 (HarnessId::Codex, true, true),
                 (HarnessId::Copilot, true, false),
-                (HarnessId::Kiro, true, true),
+                (HarnessId::ClaudeCode, true, false),
+                (HarnessId::DeepSeek, false, true),
             ]
             .map(|(harness, detected, enabled)| DeviceHarnessState {
                 harness,
@@ -303,14 +324,26 @@ mod tests {
             })
             .to_vec(),
         };
+        let (on_this_mac, not_installed) = installation_groups(&catalog, &read_model);
         assert_eq!(
-            skills_only_rows(&catalog, &read_model),
+            on_this_mac,
             [
-                (HarnessId::Copilot, true, false),
-                (HarnessId::Kiro, true, true),
-                (HarnessId::Gemini, false, false),
-                (HarnessId::Cline, false, false),
-                (HarnessId::Amp, false, false),
+                HarnessId::ClaudeCode,
+                HarnessId::Codex,
+                HarnessId::Copilot,
+                HarnessId::Kiro,
+            ]
+        );
+        assert_eq!(
+            not_installed,
+            [
+                HarnessId::Cursor,
+                HarnessId::OpenCode,
+                HarnessId::DeepSeek,
+                HarnessId::Pi,
+                HarnessId::Gemini,
+                HarnessId::Cline,
+                HarnessId::Amp,
             ]
         );
     }

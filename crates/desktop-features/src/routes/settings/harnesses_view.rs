@@ -1,6 +1,6 @@
-//! Harness configuration presented as a Settings page: the six harnesses Kitling knows in full,
-//! the built-ins that get only Skills, and the harnesses the person added
-//! (docs/library-control-plan.md, Phase 6; wireframes L7 and L8).
+//! Harness configuration presented as a Settings page: every built-in harness on this Mac (full
+//! and skills-only alike, each with the same switch), those not installed, and the harnesses the
+//! person added (docs/library-control-plan.md, Phase 6; wireframes L7 and L8).
 
 use crate::features::harness_icons::icon as harness_icon;
 use crate::features::harness_install::install_link;
@@ -12,9 +12,9 @@ use crate::routes::library::sources_state::SourcesState;
 use crate::routes::paged_query_collection::{LOAD_FAILED_DESCRIPTION, TRY_AGAIN};
 use crate::routes::settings::add_harness_sheet::{AddHarnessEvent, AddHarnessSheet, SHEET_WIDTH};
 use crate::routes::settings::harness_presenters::{
-    self as copy, ADD_A_HARNESS, ADD_A_HARNESS_DETAIL, ADD_HARNESS, CANCEL, EDIT, MORE_HARNESSES,
-    ON_THIS_MAC, REMOVE, REMOVE_DETAIL, REMOVED_WAITS, RESTART_NOW, SKILLS_ONLY_FOUND,
-    SKILLS_ONLY_MISSING, SKILLS_ONLY_SHOWN, TURN_ON, YOUR_OWN,
+    self as copy, ADD_A_HARNESS, ADD_A_HARNESS_DETAIL, ADD_HARNESS, CANCEL, EDIT, NOT_INSTALLED,
+    ON_THIS_MAC, ON_THIS_MAC_DETAIL, REMOVE, REMOVE_DETAIL, REMOVED_WAITS, RESTART_NOW, STILL_ON,
+    YOUR_OWN,
 };
 use crate::routes::settings::settings_route::SettingsRoute;
 use crate::routes::settings::settings_view::{
@@ -47,8 +47,7 @@ use gpui_component::{
 };
 use runtime::custom_harness::{self, CustomHarness};
 
-/// A harness row's status while the harness is not found on this Mac, though another is: its
-/// row offers the maker's install page instead of a switch.
+/// A harness the person added while its folder is not found on this Mac.
 const NOT_FOUND: &str = "Not found";
 
 /// Said once above the list while no AI harness is on this Mac, instead of on every row.
@@ -80,11 +79,11 @@ enum StatusLoad {
     },
 }
 
-/// Where a harness stands, as its row's description.
-const fn harness_status(detected: bool, enabled: bool, spec_controlled: bool) -> &'static str {
+/// Where a harness the person wrote a spec for by hand stands, as its row's description: its
+/// spec file, not a switch, turns it on.
+const fn spec_status(detected: bool, enabled: bool) -> &'static str {
     match (detected, enabled) {
-        (true, _) if spec_controlled => "Enabled by its spec file",
-        (true, _) => "Detected on this Mac",
+        (true, _) => "Enabled by its spec file",
         (false, true) => "Not detected on this Mac",
         (false, false) => NOT_FOUND,
     }
@@ -119,8 +118,6 @@ pub(crate) struct HarnessesView {
     /// Every known Harness and the skipped spec files, read once by the shell and shared with
     /// Setup rather than read on every render.
     catalog: std::sync::Arc<engine::harness_catalog::HarnessCatalog>,
-    /// Every skills-only harness is listed, not only the first [`SKILLS_ONLY_SHOWN`].
-    show_every_skills_only: bool,
     /// The harnesses the person added in Kitling (`harnesses/<slug>.toml`), read off the
     /// foreground.
     custom: Vec<CustomHarness>,
@@ -170,7 +167,6 @@ impl HarnessesView {
             plugins,
             sources,
             catalog,
-            show_every_skills_only: false,
             custom: Vec::new(),
             custom_load: None,
             changed: Vec::new(),
@@ -511,14 +507,15 @@ impl HarnessesView {
     }
 
     /// One row per harness: its mark, name, and where it stands as the description, then the
-    /// instructions page and the enable switch. The switch carries no state label beside it. A
-    /// harness not on this Mac offers its maker's install page instead; while none is, the
-    /// note above the list says so once and the rows carry no status.
+    /// instructions page (full harnesses only) and the enable switch, which every harness on
+    /// this Mac has. The switch carries no state label beside it. On this Mac the description is
+    /// the folder Kitling syncs to while the harness is on, or Off, with Skills only for one
+    /// that gets only Skills. A harness not on this Mac offers its maker's install page instead,
+    /// under a heading that says so, so its row carries no status unless it is still on.
     fn render_harness_settings_row(
         harness: HarnessId,
         catalog: &engine::harness_catalog::HarnessCatalog,
         read_model: &HarnessConfigurationReadModel,
-        none_found: bool,
         broken_links: &[(std::path::PathBuf, usize)],
         cx: &Context<Self>,
     ) -> impl IntoElement {
@@ -528,14 +525,26 @@ impl HarnessesView {
         let harness_name = runtime::harness_catalog::display_name(harness);
         // A custom Harness is enabled by its spec file, so it has no switch of its own.
         let spec_controlled = !harness.is_built_in();
-        let status = harness_status(detected, enabled, spec_controlled);
-        let instructions = Self::harness_instructions_button(harness, cx);
+        let skills_only = harness.is_skills_only();
+        let folder = crate::presenters::harness_folder_line(harness, read_model);
+        let status = if spec_controlled {
+            Some(spec_status(detected, enabled).to_owned())
+        } else if detected {
+            Some(copy::installed_status(
+                enabled,
+                folder.as_deref(),
+                skills_only,
+            ))
+        } else {
+            enabled.then(|| STILL_ON.to_owned())
+        };
+        // Only a spec written by hand keeps its folder on a line of its own: a built-in's is
+        // its status.
+        let folder = folder.filter(|_| detected && spec_controlled);
         let switch = Self::harness_switch(harness, detected, enabled, spec_controlled, cx);
         let still_gets_skills =
             crate::presenters::still_gets_skills_line(harness, catalog, read_model);
         let has_controls = detected || enabled || spec_controlled;
-        let folder =
-            crate::presenters::harness_folder_line(harness, read_model).filter(|_| detected);
         // Spelled from the home the harnesses are read from, as the harness's folder is.
         let home = crate::routes::resources::resource_presenters::display_home(cx);
         let broken =
@@ -554,17 +563,21 @@ impl HarnessesView {
         let row = settings_row_with_leading(
             gpui::SharedString::from(format!("harness-settings-row-{}", harness.wire_value())),
             harness_name,
-            (!none_found).then(|| status.into()),
+            status.map(Into::into),
             Self::mark(harness, cx),
             // A harness not on this Mac has nothing to switch on and no instructions file yet:
-            // its row offers only the way to get it.
+            // its row offers only the way to get it. A skills-only one has no instructions.
             h_flex()
                 .items_center()
                 .gap_3()
-                .when(has_controls, |this| this.child(instructions).child(switch))
+                .when(has_controls && !skills_only, |this| {
+                    this.child(Self::harness_instructions_button(harness, cx))
+                })
+                .when(has_controls, |this| this.child(switch))
                 .children(install_url.map(|url| install_link("settings", harness, url))),
             cx,
-        );
+        )
+        .test_support();
         let note = |id: String, line: String| Self::note(id, line, cx);
         v_flex()
             .child(row)
@@ -653,69 +666,6 @@ impl HarnessesView {
                 )
                 .children(note),
         )
-    }
-
-    /// A built-in that gets only Skills: on this Mac or not, then Turn on while it is detected
-    /// and off (it is never turned on by itself), its switch once on, or its maker's page.
-    fn render_skills_only_row(
-        harness: HarnessId,
-        detected: bool,
-        enabled: bool,
-        catalog: &engine::harness_catalog::HarnessCatalog,
-        read_model: &HarnessConfigurationReadModel,
-        cx: &Context<Self>,
-    ) -> impl IntoElement {
-        let name = runtime::harness_catalog::display_name(harness);
-        let id = harness.wire_value();
-        let trailing = if enabled {
-            Self::harness_switch(harness, detected, enabled, false, cx).into_any_element()
-        } else if detected {
-            settings_action_button(SharedString::from(format!("turn-on-harness-{id}")), TURN_ON)
-                .accessibility_label(copy::turn_on_label(name))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.set_harness_enabled(harness, true, window, cx);
-                }))
-                .into_any_element()
-        } else {
-            div()
-                .children(
-                    catalog
-                        .harnesses
-                        .iter()
-                        .find(|entry| entry.harness == harness)
-                        .and_then(|entry| entry.install_url)
-                        .map(|url| install_link("settings", harness, url)),
-                )
-                .into_any_element()
-        };
-        let status = if detected {
-            SKILLS_ONLY_FOUND
-        } else {
-            SKILLS_ONLY_MISSING
-        };
-        let folder = crate::presenters::harness_folder_line(harness, read_model)
-            .filter(|_| detected && enabled);
-        let still_gets_skills =
-            crate::presenters::still_gets_skills_line(harness, catalog, read_model);
-        v_flex()
-            .child(settings_row_with_leading(
-                SharedString::from(format!("harness-settings-row-{id}")),
-                name,
-                Some(status.into()),
-                Self::mark(harness, cx),
-                trailing,
-                cx,
-            ))
-            .when_some(folder, |this, line| {
-                this.child(Self::note(format!("harness-folder-{id}"), line, cx))
-            })
-            .when_some(still_gets_skills, |this, line| {
-                this.child(Self::note(
-                    format!("harness-still-gets-skills-{id}"),
-                    line,
-                    cx,
-                ))
-            })
     }
 
     /// A harness the person added in Kitling: where it reads skills, Restart now while a change
@@ -815,7 +765,6 @@ impl HarnessesView {
                         harness,
                         &self.catalog,
                         read_model,
-                        false,
                         broken_links,
                         cx,
                     )
@@ -932,43 +881,65 @@ impl HarnessesView {
             .into_any_element()
     }
 
-    /// The built-ins that get only Skills: those on this Mac first, the first few until Show N
-    /// more.
-    fn render_more(
-        &self,
+    /// The built-ins grouped by installation: On this Mac (left out while none is, when Not
+    /// installed says so once) and Not installed (left out while every one is on this Mac).
+    fn render_installation_groups(
+        catalog: &engine::harness_catalog::HarnessCatalog,
         read_model: &HarnessConfigurationReadModel,
+        broken_links: &[(std::path::PathBuf, usize)],
         cx: &Context<Self>,
-    ) -> impl IntoElement {
-        let catalog = &self.catalog;
-        let skills_only = copy::skills_only_rows(catalog, read_model);
-        let hidden = if self.show_every_skills_only {
-            0
-        } else {
-            skills_only.len().saturating_sub(SKILLS_ONLY_SHOWN)
-        };
-        let shown = skills_only.len() - hidden;
-        let rows = skills_only
-            .into_iter()
-            .take(shown)
-            .map(|(harness, detected, enabled)| {
-                Self::render_skills_only_row(harness, detected, enabled, catalog, read_model, cx)
-                    .into_any_element()
-            })
-            .chain((hidden > 0).then(|| {
-                h_flex()
-                    .child(
-                        gpui_component::button::Button::new("harness-show-more")
-                            .link()
-                            .label(copy::show_more(hidden))
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                view.show_every_skills_only = true;
-                                cx.notify();
-                            })),
+    ) -> (Option<AnyElement>, Option<AnyElement>) {
+        let (on_this_mac, not_installed) = copy::installation_groups(catalog, read_model);
+        let rows = |harnesses: Vec<HarnessId>| {
+            harnesses
+                .into_iter()
+                .map(|harness| {
+                    Self::render_harness_settings_row(
+                        harness,
+                        catalog,
+                        read_model,
+                        broken_links,
+                        cx,
                     )
                     .into_any_element()
-            }))
-            .collect::<Vec<_>>();
-        Self::group("harness-settings-more", MORE_HARNESSES, None).children(separated(rows))
+                })
+                .collect::<Vec<_>>()
+        };
+        let none_found = on_this_mac.is_empty();
+        let on_this_mac = (!none_found).then(|| {
+            Self::group(
+                "harness-settings-list",
+                ON_THIS_MAC,
+                Some(Self::group_note(ON_THIS_MAC_DETAIL, cx)),
+            )
+            .children(separated(rows(on_this_mac)))
+            .into_any_element()
+        });
+        let not_installed = (!not_installed.is_empty()).then(|| {
+            Self::group(
+                "harness-settings-not-installed",
+                NOT_INSTALLED,
+                none_found.then(|| Self::group_note(NONE_FOUND_NOTE, cx)),
+            )
+            .children(separated(rows(not_installed)))
+            .into_any_element()
+        });
+        (on_this_mac, not_installed)
+    }
+
+    /// The muted line under a group's heading: what On this Mac's switches do, or, under Not
+    /// installed, that no harness is on this Mac yet.
+    fn group_note(text: &'static str, cx: &Context<Self>) -> AnyElement {
+        div()
+            .id("harness-install-note")
+            .test_support()
+            .role(Role::Note)
+            .aria_label(text)
+            .font_weight(gpui::FontWeight::NORMAL)
+            .text_sm()
+            .text_color(cx.theme().muted_foreground)
+            .child(text)
+            .into_any_element()
     }
 
     fn render_harness_settings(&self, cx: &Context<Self>) -> gpui::AnyElement {
@@ -1005,43 +976,17 @@ impl HarnessesView {
             .iter()
             .map(|change| Self::render_root_change(change, cx))
             .collect::<Vec<_>>();
-        let none_found = read_model.harnesses.iter().all(|state| !state.detected);
         let catalog = &self.catalog;
         let broken_links = self.library.read(cx).broken_link_folders(cx);
-        let full = catalog
-            .ids()
-            .filter(|harness| harness.is_built_in() && !harness.is_skills_only())
-            .map(|harness| {
-                Self::render_harness_settings_row(
-                    harness,
-                    catalog,
-                    read_model,
-                    none_found,
-                    &broken_links,
-                    cx,
-                )
-                .into_any_element()
-            })
-            .collect::<Vec<_>>();
-        let none_found_note = none_found.then(|| {
-            div()
-                .id("harness-install-note")
-                .test_support()
-                .role(Role::Note)
-                .aria_label(NONE_FOUND_NOTE)
-                .font_weight(gpui::FontWeight::NORMAL)
-                .child(NONE_FOUND_NOTE)
-                .into_any_element()
-        });
+        let (on_this_mac, not_installed) =
+            Self::render_installation_groups(catalog, read_model, &broken_links, cx);
         v_flex()
             .gap_6()
             .children(root_changes)
-            .child(
-                Self::group("harness-settings-list", ON_THIS_MAC, none_found_note)
-                    .children(separated(full)),
-            )
+            .children(on_this_mac)
+            // Directly below On this Mac.
             .children(self.render_plugins(cx))
-            .child(self.render_more(read_model, cx))
+            .children(not_installed)
             .child(self.render_your_own(read_model, &broken_links, cx))
             .children(
                 catalog
@@ -1346,10 +1291,13 @@ mod tests {
             .is_some()
     }
 
-    /// Three groups: the six in full, the skills-only ones (those on this Mac first, waiting
-    /// for Turn on, the first three until Show 2 more), and the person's own with Add a harness.
+    /// Every harness on this Mac, full or skills-only, is under On this Mac with the same
+    /// switch: a skills-only one found but never turned on is Off until the person turns it on.
+    /// Every one not installed is under Not installed with its maker's page.
     #[gpui::test]
-    fn skills_only_harnesses_wait_for_turn_on_behind_show_more(cx: &mut TestAppContext) {
+    fn every_installed_harness_has_a_switch_and_the_rest_are_not_installed(
+        cx: &mut TestAppContext,
+    ) {
         let handle = cx.update(|app| {
             ApplicationSupervisor::install_for_test(app);
             app.global::<ApplicationSupervisor>().handle()
@@ -1358,60 +1306,83 @@ mod tests {
         handle.set_harness_detector_for_test(move |_| HarnessConfigurationReadModel {
             confirmed: true,
             harnesses: [
-                (HarnessId::Codex, true, true),
-                (HarnessId::Gemini, true, false),
-                (HarnessId::Kiro, true, true),
+                (HarnessId::Codex, true, true, Some("~/.codex")),
+                (HarnessId::Gemini, true, false, None),
+                (HarnessId::Kiro, true, true, Some("~/.kiro")),
             ]
-            .map(|(harness, detected, enabled)| DeviceHarnessState {
+            .map(|(harness, detected, enabled, folder)| DeviceHarnessState {
                 harness,
                 detected,
                 enabled,
                 active: enabled,
-                folder: None,
+                folder: folder.map(ToOwned::to_owned),
                 folder_from_env: None,
             })
             .to_vec(),
         });
-        let (_, page, cx) = mount(cx, Route::Settings, 0, |shell, cx| Page::new(&shell, cx));
+        let (_, _, cx) = mount(cx, Route::Settings, 0, |shell, cx| Page::new(&shell, cx));
         assert!(cx.update(|_, app| handle.configure_harnesses(
             app,
             true,
             [HarnessId::Codex, HarnessId::Kiro]
         )));
         settle(cx);
-        cx.update(|window, _| {
-            let turn_on = rendered_node(window, "turn-on-harness-gemini");
-            assert_eq!(turn_on.label(), Some("Turn on Gemini CLI"));
-            assert!(!present(window, "enable-harness-Gemini"), "no switch yet");
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let gemini = rendered_node(window, "enable-harness-Gemini");
+            assert_eq!(
+                gemini.checked(),
+                Some(false),
+                "found, but never on by itself"
+            );
+            assert!(
+                !present(window, "turn-on-harness-gemini"),
+                "no Turn on button"
+            );
             assert_eq!(
                 rendered_node(window, "enable-harness-Kiro").checked(),
-                Some(true),
-                "one turned on has its switch"
+                Some(true)
             );
-            assert!(present(window, "settings-install-copilot"));
-            assert!(
-                !present(window, "settings-install-cline"),
-                "behind Show 2 more"
+            let description = |harness: &str| {
+                rendered_node(
+                    window,
+                    SharedString::from(format!("harness-settings-row-{harness}")),
+                )
+            };
+            assert_eq!(
+                description("codex").description(),
+                Some("~/.codex (default)")
             );
             assert_eq!(
-                rendered_node(window, "harness-show-more").label(),
-                Some("Show 2 more")
+                description("gemini").description(),
+                Some("Off · Skills only")
+            );
+            assert_eq!(
+                description("kiro").description(),
+                Some("~/.kiro (default) · Skills only")
+            );
+            assert_eq!(description("copilot").description(), None, "not installed");
+            assert!(present(window, "open-harness-instructions-codex"));
+            assert!(
+                !present(window, "open-harness-instructions-gemini"),
+                "skills-only harnesses have no instructions"
+            );
+            for harness in ["claude-code", "cursor", "copilot", "cline", "amp"] {
+                assert!(
+                    present(window, &format!("settings-install-{harness}")),
+                    "{harness} offers its maker's page"
+                );
+            }
+            assert!(!present(window, "settings-install-gemini"));
+            assert!(!present(window, "harness-show-more"), "nothing hidden");
+            assert_eq!(
+                rendered_node(window, "harness-install-note").label(),
+                Some(copy::ON_THIS_MAC_DETAIL)
             );
             assert_eq!(
                 rendered_node(window, "harness-add").label(),
                 Some("Add harness")
             );
-        });
-        let harnesses = page.read_with(cx, |page, _| page.harnesses.clone());
-        harnesses.update(cx, |view, cx| {
-            view.show_every_skills_only = true;
-            cx.notify();
-        });
-        settle(cx);
-        cx.update(|window, _| {
-            assert!(present(window, "settings-install-cline"));
-            assert!(present(window, "settings-install-amp"));
-            assert!(!present(window, "harness-show-more"));
         });
     }
 
