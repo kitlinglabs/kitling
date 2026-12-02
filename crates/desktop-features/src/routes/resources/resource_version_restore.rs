@@ -161,18 +161,14 @@ impl ResourceRoute {
         let detail = self
             .selected_detail()
             .filter(|detail| detail.resource.id == resource_id);
-        let sources = detail
-            .map(|detail| detail.resource.sources.clone())
-            .unwrap_or_default();
-        let not_allowed = detail
-            .map(|detail| {
-                detail
-                    .declined_permissions
-                    .iter()
-                    .map(|approval| approval.path.clone())
-                    .collect()
-            })
-            .unwrap_or_default();
+        let sources = detail.map_or_default(|detail| detail.resource.sources.clone());
+        let not_allowed = detail.map_or_default(|detail| {
+            detail
+                .declined_permissions
+                .iter()
+                .map(|approval| approval.path.clone())
+                .collect()
+        });
         self.version_history.update(cx, |history, cx| {
             history.set_not_allowed(not_allowed);
             open(history, resource_id, sources, window, cx);
@@ -409,8 +405,7 @@ impl ResourceRoute {
         let name = self
             .selected_detail()
             .filter(|detail| detail.resource.id == request.resource_id)
-            .map(|detail| detail.resource.name.clone())
-            .unwrap_or_default();
+            .map_or_default(|detail| detail.resource.name.clone());
         let (admission, receiver) =
             match submit_resource_mutation(&self.library, request.mutation(), cx) {
                 Ok(parts) => parts,

@@ -1,14 +1,15 @@
 //! A notification macOS delivers is only posted; one it won't deliver shows as a toast in the
 //! open window, whose click and action button route like Notification Center's.
 
+use gpui_component::WindowExt as _;
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use domain::identifiers::UpstreamSourceId;
 use engine::read_models::LibraryStatusReadModel;
 use gpui::{
-    AppContext as _, Context, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
-    SystemNotification, SystemNotificationAction, TestAppContext, VisualTestContext, Window, div,
+    AppContext as _, Context, IntoElement, Render, SharedString, Styled as _, SystemNotification,
+    SystemNotificationAction, TestAppContext, VisualTestContext, Window, div,
 };
 use runtime::outcomes::LibraryStatusUpdate;
 
@@ -19,14 +20,12 @@ use crate::shell::source_notifications::SHOW_UPDATE_ACTION;
 use crate::test_harness::{TempLibrary, open_library, settle_library};
 use desktop_app::navigation::Route;
 
-/// A window's content that draws the toasts, as the app's frame does.
+/// A window's content; its `Root` draws the toasts over it.
 struct Blank;
 
 impl Render for Blank {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .size_full()
-            .children(gpui_component::Root::render_notification_layer(window, cx))
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full()
     }
 }
 
@@ -52,13 +51,7 @@ fn dispatched<A: gpui::Action + Clone>(cx: &mut VisualTestContext) -> Rc<RefCell
 }
 
 fn toast_count(cx: &mut VisualTestContext) -> usize {
-    cx.update(|window, cx| {
-        gpui_component::Root::read(window, cx)
-            .notification
-            .read(cx)
-            .notifications()
-            .len()
-    })
+    cx.update(|window, cx| window.notifications(cx).len())
 }
 
 fn draw(cx: &mut VisualTestContext) {
@@ -288,16 +281,12 @@ fn open_on_the_attention_toast_lists_only_what_needs_attention(cx: &mut TestAppC
         (
             model.needs_attention,
             model.kind_filter,
-            model
-                .library_resource_page
-                .as_ref()
-                .map(|page| {
-                    page.entries
-                        .iter()
-                        .map(|entry| entry.name.clone())
-                        .collect::<Vec<_>>()
-                })
-                .unwrap_or_default(),
+            model.library_resource_page.as_ref().map_or_default(|page| {
+                page.entries
+                    .iter()
+                    .map(|entry| entry.name.clone())
+                    .collect::<Vec<_>>()
+            }),
         )
     });
     assert!(needs_attention);

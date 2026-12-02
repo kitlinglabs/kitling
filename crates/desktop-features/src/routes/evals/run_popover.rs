@@ -265,9 +265,7 @@ impl RunChoices {
             },
             effort: value.effort.clone(),
         };
-        let default = default_choice(card, harness, setup)
-            .map(|(choice, _)| choice)
-            .unwrap_or_default();
+        let default = default_choice(card, harness, setup).map_or_default(|(choice, _)| choice);
         if let Some(choice) = self
             .harnesses
             .iter_mut()

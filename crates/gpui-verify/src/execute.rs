@@ -10,7 +10,8 @@ use crate::report::Failure;
 use crate::scenario::{Act, Expectation};
 use gpui::{
     App, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, PlatformInput, ScrollDelta, ScrollWheelEvent, TouchPhase, Window, point, px,
+    MouseUpEvent, PlatformInput, ScrollDelta, ScrollEvent, ScrollSource, TouchPhase, Window, point,
+    px,
 };
 use std::fmt;
 
@@ -43,8 +44,16 @@ pub enum ActError {
 
 /// Reads every observed accessibility node of the window's last drawn frame.
 pub fn frame_nodes(window: &Window) -> Vec<FrameNode> {
-    gpui_base::test_support::snapshots(window)
+    let snapshots = gpui_base::test_support::snapshots(window);
+    // A proxy (an input's frame) carries its editor's semantics and the bounds a person sees
+    // and points at; it stands in for the editor, whose own bounds cover its whole text.
+    let owners: Vec<&[gpui::ElementId]> = snapshots
         .iter()
+        .filter_map(gpui_base::test_support::ElementSnapshot::semantic_owner)
+        .collect();
+    snapshots
+        .iter()
+        .filter(|snapshot| !owners.contains(&snapshot.path()))
         .map(FrameNode::from_snapshot)
         .collect()
 }
@@ -183,11 +192,12 @@ fn scroll_to(
                 });
             };
             window.dispatch_event(
-                PlatformInput::ScrollWheel(ScrollWheelEvent {
+                PlatformInput::Scroll(ScrollEvent {
                     position: area.center(),
                     delta: ScrollDelta::Pixels(point(px(0.), px(-SCROLL_STEP))),
                     modifiers: Modifiers::default(),
                     touch_phase: TouchPhase::Moved,
+                    source: ScrollSource::Pointer,
                 }),
                 cx,
             );
@@ -242,7 +252,7 @@ fn click(query: &Query, window: &mut Window, cx: &mut App) -> Result<(), ActErro
 
 /// Presses one keystroke written in GPUI's syntax; `keystroke` is always a valid literal here.
 fn press(window: &mut Window, cx: &mut App, keystroke: &str) {
-    if let Ok(keystroke) = Keystroke::parse(keystroke) {
+    if let Ok(keystroke) = Keystroke::parse_with_os(keystroke, cx.platform_info().os) {
         window.dispatch_keystroke(keystroke, cx);
     }
 }
@@ -250,7 +260,7 @@ fn press(window: &mut Window, cx: &mut App, keystroke: &str) {
 /// Presses `keystroke` and releases it, as a person does: a focused button clicks on the
 /// release of Return or Space, so a press alone never activates it.
 fn press_and_release(window: &mut Window, cx: &mut App, keystroke: &str) {
-    if let Ok(keystroke) = Keystroke::parse(keystroke) {
+    if let Ok(keystroke) = Keystroke::parse_with_os(keystroke, cx.platform_info().os) {
         window.dispatch_keystroke(keystroke.clone(), cx);
         window.dispatch_event(PlatformInput::KeyUp(KeyUpEvent { keystroke }), cx);
     }

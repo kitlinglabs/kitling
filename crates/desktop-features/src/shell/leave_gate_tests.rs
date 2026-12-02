@@ -87,13 +87,7 @@ fn open_dirty_instruction(view: &Entity<KitlingDesktop>, cx: &mut VisualTestCont
 
 /// How many notices the window shows.
 fn notice_count(cx: &mut VisualTestContext) -> usize {
-    cx.update(|window, cx| {
-        gpui_component::Root::read(window, cx)
-            .notification
-            .read(cx)
-            .notifications()
-            .len()
-    })
+    cx.update(|window, cx| window.notifications(cx).len())
 }
 
 /// Asks to leave the dirty instruction page with `leave`, then answers the prompt.

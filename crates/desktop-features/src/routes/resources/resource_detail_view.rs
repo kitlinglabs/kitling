@@ -1450,8 +1450,7 @@ impl super::ResourceRoute {
     ) {
         let mutations = self
             .selected_detail()
-            .map(|detail| taken_copy_mutations(detail, index, choice))
-            .unwrap_or_default();
+            .map_or_default(|detail| taken_copy_mutations(detail, index, choice));
         self.library.update(cx, |library, cx| {
             for mutation in mutations {
                 library.submit_target_choice(mutation, window, cx);

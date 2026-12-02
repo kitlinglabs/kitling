@@ -97,8 +97,10 @@ const TREND_GAP: f32 = 2.;
     clippy::cast_precision_loss,
     reason = "LOAD_BUCKETS is a small bar count"
 )]
-const TREND_WIDTH: f32 = engine::insights::usage_overview::LOAD_BUCKETS as f32 * TREND_BAR_WIDTH
-    + (engine::insights::usage_overview::LOAD_BUCKETS - 1) as f32 * TREND_GAP;
+const TREND_WIDTH: f32 = ((engine::insights::usage_overview::LOAD_BUCKETS - 1) as f32).mul_add(
+    TREND_GAP,
+    engine::insights::usage_overview::LOAD_BUCKETS as f32 * TREND_BAR_WIDTH,
+);
 /// The surface gap between the context bar's segments.
 const SEGMENT_GAP: f32 = 2.;
 /// A neutral bar's fill, as an opacity of the muted foreground: an Instruction within the

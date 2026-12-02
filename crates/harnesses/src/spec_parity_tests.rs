@@ -579,7 +579,7 @@ fn dump_environment(
             "user_configuration_exists {}",
             adapter.user_configuration_exists(environment)
         );
-        let mut layout_roots = discovery.clone();
+        let mut layout_roots = discovery;
         layout_roots.extend(watch.iter().cloned());
         layout_roots.push(home.join("unrelated"));
         layout_roots.push(home.join("somewhere/.agents"));

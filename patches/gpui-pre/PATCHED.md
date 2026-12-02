@@ -2,11 +2,11 @@
 
 | Crate | Upstream | crates.io SHA-256 (`.crate`) |
 | --- | --- | --- |
-| `gpui-pre` | 0.3.6, snapshot of `zed-industries/zed@bcf6582ce3500df93a8a39366640173e6786cea6` | `a0437c0b83e636a92bd1a39fa1d05fb632ae671289537497b35871ffbe231b84` |
-| `gpui-pre-macos` | 0.3.6, same snapshot | `951d17e41a72067ad2d35c60e08a62e8ad7fa9400b41c802e26cfb459f6c05da` |
+| `gpui-pre` | 0.3.15, snapshot of `zed-industries/zed@a36d4850f3c087bfef8a3552e2e15d72d97efdf4` | `933811cd383807da1024c6804f7edc070075d2459c36b2f6981e159f11407086` |
+| `gpui-pre-macos` | 0.3.15, same snapshot | `2549aa2c7e494f6ddf9338c2773756aab7dc1770b3c13cb7e017a48c9e240d70` |
 
 Each directory is the unpacked `.crate` from crates.io, unchanged apart from the files below. The
-package names and versions stay `=0.3.6`, so the root `[patch.crates-io]` table replaces the
+package names and versions stay `=0.3.15`, so the root `[patch.crates-io]` table replaces the
 registry crates for every consumer (`gpui-component`, `gpui-kit-assets`, `gpui-fps`,
 `gpui-pre-platform`, `gpui-updater-pre`, and Kitling).
 
@@ -76,14 +76,12 @@ pristine crates (`a/` is pristine, `b/` is vendored).
   `None`) and `Window::native_a11y_snapshot` (`test-support`): what the platform's
   accessibility API serves for the window. The macOS window asks its `GPUIView` through
   `NSAccessibility` (`accessibilityFocusedUIElement`, then `accessibilityChildren` down, each
-  element's role, subrole, and title or label), as `VoiceOver` does; `gpui-verify` checks it
+  element's role, subrole, and title, label or value), as `VoiceOver` does; `gpui-verify` checks it
   (a dialog is an `AXWindow` with subrole `AXDialog`, so the subrole tells it from the window).
 - `gpui-pre-macos/src/window.rs`: the AccessKit adapter attaches to `GPUIView`
   (`SubclassingAdapter::new` on the native view), the window's first responder, instead of the
   content view (`SubclassingAdapter::for_window`). AppKit resolves `AXFocusedUIElement` through
   the first responder, so the window, not the focused control, was reported as focused.
-- `gpui-pre-macos/Cargo.toml`: enables the `NSVisualEffectView` feature of `objc2-app-kit`.
-  (`Cargo.toml.orig` is the upstream workspace manifest and is left as published.)
 - `gpui-pre-macos/src/window.rs`: replaces the `blurred_view` slot with one `background_effect`
   slot (`Blurred` or `Sidebar`). `Sidebar` installs an `NSVisualEffectView` with material
   `Sidebar`, blending `BehindWindow`, state `FollowsWindowActiveState`, width and height
@@ -94,14 +92,15 @@ pristine crates (`a/` is pristine, `b/` is vendored).
   ivar, set before `initWithContentRect:`) keeps its frame; every other window gets AppKit's.
 - `gpui-pre-macos/src/platform.rs`, `gpui-pre-macos/src/system_notifications.rs`: implements
   `on_system_notification_undeliverable`. Outside an app bundle every notification goes to it.
-  Authorization is an `Authorization` state machine on the main thread (unrequested, pending
-  with the notifications waiting for the answer, granted, unavailable): the first post asks
-  for authorization and waits, later ones wait too (a newer one with the same tag replaces the
-  older; dismissing a tag drops it), and the completion handler sends the answer through the
-  same channel as notification responses. Granted posts the waiting notifications and every
-  later one; denied or failed (unsigned and ad-hoc signed builds get "notifications not
-  allowed", logged once at `info`) hands them, and every later one, to the undeliverable
-  handler. Adds three unit tests for the state machine.
+  Authorization is an `Authorization` state machine owned by the notification worker thread
+  (unrequested, pending with the notifications waiting for the answer, granted, unavailable): the
+  first post asks for authorization and waits, later ones wait too (a newer one with the same tag
+  replaces the older; dismissing a tag drops it), and the completion handler sends the answer to
+  the worker as `NotificationCommand::Authorized`. Granted posts the waiting notifications and
+  every later one; denied or failed (unsigned and ad-hoc signed builds get "notifications not
+  allowed", logged once at `info`) hands them, and every later one, to the undeliverable handler
+  on the main thread (`CenterEvent::Undeliverable`, through the same channel as responses). Adds
+  three unit tests for the state machine and one for the no-bundle path.
 
 `gpui-pre` and `gpui-pre-macos` have no other exhaustive `match` on `WindowBackgroundAppearance`.
 The Linux, Windows and web backends are outside the macOS graph, so they are not vendored or

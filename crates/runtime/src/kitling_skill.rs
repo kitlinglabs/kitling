@@ -110,8 +110,7 @@ fn description(content: &str) -> String {
         .into_iter()
         .flatten()
         .find_map(|line| line.strip_prefix("description:"))
-        .map(|value| value.trim().to_owned())
-        .unwrap_or_default()
+        .map_or_default(|value| value.trim().to_owned())
 }
 
 /// The lines between the opening `---` and the closing one.

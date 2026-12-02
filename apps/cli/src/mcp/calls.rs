@@ -1046,7 +1046,7 @@ mod tests {
         );
         assert_eq!(window(&totals, 2, 2), [(3, 0), (0, 1)]);
         assert_eq!(window(&totals, 5, 10), [(3, 2)]);
-        assert!(window(&totals, 6, 10).is_empty());
-        assert!(window(&[], 0, 10).is_empty());
+        assert_eq!(window(&totals, 6, 10), [] as [(usize, usize); 0]);
+        assert_eq!(window(&[], 0, 10), [] as [(usize, usize); 0]);
     }
 }

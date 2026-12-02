@@ -82,8 +82,7 @@ impl Publication {
     pub fn marketplace_name(&self) -> String {
         self.clone_path
             .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default()
+            .map_or_default(|name| name.to_string_lossy().into_owned())
     }
 }
 

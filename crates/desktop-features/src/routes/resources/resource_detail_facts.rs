@@ -1620,8 +1620,7 @@ fn render_resource_location(
             location.place,
             location
                 .status
-                .map(|status| format!(", {status}"))
-                .unwrap_or_default(),
+                .map_or_default(|status| format!(", {status}")),
             if location.built_in { ", built-in" } else { "" },
         ))
         .w_full()

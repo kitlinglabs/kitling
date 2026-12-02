@@ -1068,11 +1068,7 @@ fn spans_opened(run: impl FnOnce()) -> Vec<String> {
     let _second_dispatcher = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
     let names = Names::default();
     tracing::subscriber::with_default(tracing_subscriber::registry().with(names.clone()), run);
-    names
-        .0
-        .lock()
-        .map(|names| names.clone())
-        .unwrap_or_default()
+    names.0.lock().map_or_default(|names| names.clone())
 }
 
 /// Reconciliation and protocol reads never build a deletion plan (which inspects every copy

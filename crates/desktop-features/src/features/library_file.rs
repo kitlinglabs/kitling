@@ -115,7 +115,7 @@ pub(crate) fn with_extension(path: PathBuf) -> PathBuf {
     {
         path
     } else {
-        let mut name = path.file_name().map(ToOwned::to_owned).unwrap_or_default();
+        let mut name = path.file_name().map_or_default(ToOwned::to_owned);
         name.push(format!(".{EXTENSION}"));
         path.with_file_name(name)
     }

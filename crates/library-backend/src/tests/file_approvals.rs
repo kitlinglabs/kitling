@@ -327,7 +327,10 @@ fn an_imported_script_is_delivered_executable_and_never_waits() -> Result<(), Bo
         answers(&preview, &[]),
         Actor::app(),
     )?)?;
-    assert!(approvals(&fixture, &resource_id)?.is_empty());
+    assert_eq!(
+        approvals(&fixture, &resource_id)?,
+        [] as [domain::trust::FileApproval; 0]
+    );
     assert_eq!(detail(&fixture, &resource_id)?.awaiting_approval, 0);
 
     deliver(&fixture, &resource_id)?;
@@ -350,7 +353,10 @@ fn an_imported_script_is_delivered_executable_and_never_waits() -> Result<(), Bo
         ),
         "a script is never asked about, so approving it to run is refused: {refused:?}"
     );
-    assert!(approvals(&fixture, &resource_id)?.is_empty());
+    assert_eq!(
+        approvals(&fixture, &resource_id)?,
+        [] as [domain::trust::FileApproval; 0]
+    );
     Ok(())
 }
 
@@ -559,7 +565,10 @@ fn approvals_never_reach_a_library_file() -> Result<(), Box<dyn Error>> {
         answers(&preview, &["SKILL.md"]),
         Actor::app(),
     )?)?;
-    assert!(!approvals(&fixture, &resource_id)?.is_empty());
+    assert_ne!(
+        approvals(&fixture, &resource_id)?,
+        [] as [domain::trust::FileApproval; 0]
+    );
     let file = fixture.folders.path().join("moved.kitling-library");
     fixture.coordinator.execute(LibraryCommand::Mutate {
         generation: fixture.coordinator.current_generation()?,
@@ -685,7 +694,10 @@ fn only_approvable_questions_are_accepted() -> Result<(), Box<dyn Error>> {
     };
     let refused = approve(&fixture, &resource_id, vec![script_permissions], None);
     assert!(refused_as_unasked(&refused, "scripts/x.sh"), "{refused:?}");
-    assert!(approvals(&fixture, &resource_id)?.is_empty());
+    assert_eq!(
+        approvals(&fixture, &resource_id)?,
+        [] as [domain::trust::FileApproval; 0]
+    );
     Ok(())
 }
 
@@ -1188,7 +1200,10 @@ fn an_adopted_resource_with_nothing_to_approve_skips_loading_its_bundle()
     let fixture = fixture()?;
     let (adopted, candidate) = adopt_native_skill(&fixture, SKILL, false)?;
     assert!(!harnesses::file_approvals::needs_approvals(&adopted));
-    assert!(approvals(&fixture, &adopted.id)?.is_empty());
+    assert_eq!(
+        approvals(&fixture, &adopted.id)?,
+        [] as [domain::trust::FileApproval; 0]
+    );
 
     fs::write(
         fixture
@@ -1313,7 +1328,10 @@ fn a_folder_import_into_a_project_lands_only_in_that_trusted_project() -> Result
     // The trusted Project previews its own Targets; a user Target deselected there is refused.
     let into = folder_preview_into(&fixture, &folder, &project_id)??;
     assert_eq!(into.project_name.as_deref(), Some("comfy-app"));
-    assert!(!into.targets.is_empty());
+    assert_ne!(
+        into.targets,
+        [] as [engine::install_preview::PreviewTarget; 0]
+    );
     assert!(into.targets.iter().all(|target| {
         target
             .target_id

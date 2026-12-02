@@ -94,10 +94,9 @@ fn disabled_harness_rejects_native_delivery_before_writing() -> Result<(), Box<d
 
     assert!(error.to_string().contains("disabled for this Harness"));
     assert!(artifact_paths.iter().all(|path| !Path::new(path).exists()));
-    assert!(
-        load_test_snapshot(library.path())?
-            .installation_receipts
-            .is_empty()
+    assert_eq!(
+        load_test_snapshot(library.path())?.installation_receipts,
+        [] as [domain::installation::InstallationReceipt; 0]
     );
     Ok(())
 }
@@ -608,10 +607,10 @@ fn check_linked_instruction_recovery(
                 .file_type()
                 .is_symlink()
         );
-        assert!(
+        assert_eq!(
             LibraryStore::open(library.path())?
-                .operations(Some(OperationLedgerState::RecoveryRequired))?
-                .is_empty()
+                .operations(Some(OperationLedgerState::RecoveryRequired))?,
+            [] as [storage::library_store::OperationRecord; 0]
         );
     } else {
         repairing.execute(LibraryCommand::Mutate {
@@ -1075,7 +1074,10 @@ fn install_and_remove_mutations_keep_receipts_inside_the_engine_lane() -> Result
         }
     ));
     let after_removal = LibraryStore::open(library.path())?.authoritative_snapshot()?;
-    assert!(after_removal.installation_receipts.is_empty());
+    assert_eq!(
+        after_removal.installation_receipts,
+        [] as [domain::installation::InstallationReceipt; 0]
+    );
     assert_eq!(after_removal.resources.len(), 1);
     assert_eq!(after_removal.resources[0].id, resource.id);
     assert!(!Path::new(&current_installation.artifact_root).exists());

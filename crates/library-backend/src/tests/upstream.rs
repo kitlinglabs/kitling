@@ -619,8 +619,7 @@ fn an_install_refuses_a_review_that_does_not_match() -> Result<(), Box<dyn Error
     let refusal = |snapshot: &UpstreamSnapshot, reviewed: ReviewedUpstream| {
         install_as(&fixture, snapshot, reviewed, Actor::app())
             .err()
-            .map(|error| error.to_string())
-            .unwrap_or_default()
+            .map_or_default(|error| error.to_string())
     };
     // The branch moved: same files at another commit installs nothing.
     let moved = UpstreamSnapshot {
@@ -729,7 +728,10 @@ fn an_upstream_change_is_applied_only_when_the_user_resolves() -> Result<(), Box
     // Observation and adoption never touch the member: no auto-adoption of upstream changes.
     let unchanged = resource(&fixture, &member)?;
     assert_eq!(unchanged.bundle_digest, installed.bundle_digest);
-    assert!(unchanged.sources.is_empty());
+    assert_eq!(
+        unchanged.sources,
+        [] as [domain::resource::NativeSourceRef; 0]
+    );
     assert_eq!(status(&fixture, &source_id)?.source.pin, first.pin());
     let copy = load_test_snapshot(fixture.library.path())?
         .resources
@@ -874,10 +876,7 @@ fn a_resolve_needs_head_and_bundle_and_a_decision_for_every_row() -> Result<(), 
     let reviewed = reviewed_update(&next, &update, &[])?;
 
     let refusal = |result: Result<CommandResult, CoordinatorError<SqliteLibraryBackendError>>| {
-        result
-            .err()
-            .map(|error| error.to_string())
-            .unwrap_or_default()
+        result.err().map_or_default(|error| error.to_string())
     };
     let mut head_only = defaults(&update);
     head_only[0].precondition = Precondition::Head(
@@ -1838,12 +1837,11 @@ fn a_resolve_leaving_a_flagged_row_unanswered_is_refused() -> Result<(), Box<dyn
             &source_id,
             &next,
             unanswered,
-            reviewed.clone(),
+            reviewed,
             Actor::app(),
         )
         .err()
-        .map(|error| error.to_string())
-        .unwrap_or_default();
+        .map_or_default(|error| error.to_string());
         assert!(
             message.contains("needs its own decision"),
             "{commit}: {message}"
@@ -1930,7 +1928,7 @@ fn only_the_app_removes_stops_or_pauses_a_source() -> Result<(), Box<dyn Error>>
             "{actor:?} paused"
         );
         // A notification is not a decision.
-        assert!(record_as(UpdateCheckWrite::Notified { at_ms: 1 }, actor.clone()).is_ok());
+        assert!(record_as(UpdateCheckWrite::Notified { at_ms: 1 }, actor).is_ok());
     }
     let unchanged = status(&fixture, &source_id)?;
     assert_eq!(unchanged.members.len(), 2);
@@ -3323,7 +3321,10 @@ fn an_untrusted_project_receives_no_install() -> Result<(), Box<dyn Error>> {
         "{refused:?}"
     );
     assert_eq!(source_rows(&fixture)?, 0);
-    assert!(project_members(&fixture, &project_id)?.is_empty());
+    assert_eq!(
+        project_members(&fixture, &project_id)?,
+        [] as [std::string::String; 0]
+    );
     Ok(())
 }
 
@@ -3534,7 +3535,7 @@ fn a_followed_marketplace_offers_only_plugins_added_later() -> Result<(), Box<dy
         },
         Actor::app(),
     )?;
-    assert!(followed(&fixture)?[0].new_plugins(&none).is_empty());
+    assert_eq!(followed(&fixture)?[0].new_plugins(&none), [] as [&str; 0]);
 
     // Following again changes nothing.
     follow_write(
@@ -3556,7 +3557,10 @@ fn a_followed_marketplace_offers_only_plugins_added_later() -> Result<(), Box<dy
         Actor::app(),
     )?;
     follow_write(&fixture, checked(&["deploy"]), Actor::app())?;
-    assert!(followed(&fixture)?.is_empty());
+    assert_eq!(
+        followed(&fixture)?,
+        [] as [engine::marketplace_follow::FollowedMarketplace; 0]
+    );
     Ok(())
 }
 
@@ -3597,7 +3601,10 @@ fn only_the_user_follows_a_marketplace() -> Result<(), Box<dyn Error>> {
         Actor::agent("agent:test")?,
     );
     assert!(refused.is_err());
-    assert!(followed(&fixture)?.is_empty());
+    assert_eq!(
+        followed(&fixture)?,
+        [] as [engine::marketplace_follow::FollowedMarketplace; 0]
+    );
     Ok(())
 }
 
@@ -3665,7 +3672,10 @@ fn an_update_names_a_skill_the_source_added_as_a_new_member() -> Result<(), Box<
     assert!(!preview.name_taken);
 
     // The same snapshot as the pin adds nothing.
-    assert!(plan_for_pin(&fixture, &source_id, &first)?.is_empty());
+    assert_eq!(
+        plan_for_pin(&fixture, &source_id, &first)?,
+        [] as [engine::upstream::UpstreamMemberPreview; 0]
+    );
     Ok(())
 }
 

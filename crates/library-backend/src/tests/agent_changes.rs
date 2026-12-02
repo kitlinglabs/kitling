@@ -141,7 +141,10 @@ fn an_agent_update_is_a_new_version_named_for_the_agent() -> Result<(), Box<dyn 
         })
     );
     assert_eq!(after[1].revision_id(), before[0].revision_id());
-    assert!(waiting(&fixture, &resource_id)?.is_empty());
+    assert_eq!(
+        waiting(&fixture, &resource_id)?,
+        [] as [domain::content_proposal::ContentProposal; 0]
+    );
     Ok(())
 }
 
@@ -179,7 +182,10 @@ fn an_agent_update_is_refused_when_its_permissions_cannot_be_compared() -> Resul
     );
     assert!(result.is_err(), "{result:?}");
     assert_eq!(fs::read_to_string(&canonical)?, "tampered\n");
-    assert!(waiting(&fixture, &resource_id)?.is_empty());
+    assert_eq!(
+        waiting(&fixture, &resource_id)?,
+        [] as [domain::content_proposal::ContentProposal; 0]
+    );
     Ok(())
 }
 
@@ -221,12 +227,18 @@ fn tools_an_agent_adds_wait_for_allow_and_the_rest_applies() -> Result<(), Box<d
     let allowed = detail(&fixture, &resource_id)?;
     assert_eq!(allowed.resource.entrypoint_content, SKILL_ADDING_TOOLS);
     assert_eq!(allowed.awaiting_approval, 0, "Allow approves the tools");
-    assert!(!approvals(&fixture, &resource_id)?.is_empty());
+    assert_ne!(
+        approvals(&fixture, &resource_id)?,
+        [] as [domain::trust::FileApproval; 0]
+    );
     assert_eq!(
         revisions(&fixture, &resource_id)?.len(),
         before_allow.len() + 1
     );
-    assert!(waiting(&fixture, &resource_id)?.is_empty());
+    assert_eq!(
+        waiting(&fixture, &resource_id)?,
+        [] as [domain::content_proposal::ContentProposal; 0]
+    );
     let plan = deliver(&fixture, &resource_id)?;
     assert_eq!(
         plan.plan.compatibility,
@@ -261,7 +273,10 @@ fn dont_allow_drops_the_tools_and_keeps_the_change() -> Result<(), Box<dyn Error
         },
         &Actor::app(),
     )?;
-    assert!(waiting(&fixture, &resource_id)?.is_empty());
+    assert_eq!(
+        waiting(&fixture, &resource_id)?,
+        [] as [domain::content_proposal::ContentProposal; 0]
+    );
     let content = detail(&fixture, &resource_id)?
         .resource
         .entrypoint_content
@@ -295,7 +310,10 @@ fn allowed_tools_stay_allowed_and_only_added_ones_wait() -> Result<(), Box<dyn E
     let edited = SKILL_WITH_TOOLS.replace("# Release notes\n", "# Release notes\n\nBe brief.\n");
     update_as(&fixture, &resource_id, &edited, Actor::agent("codex")?)?;
     assert_eq!(detail(&fixture, &resource_id)?.awaiting_approval, 0);
-    assert!(waiting(&fixture, &resource_id)?.is_empty());
+    assert_eq!(
+        waiting(&fixture, &resource_id)?,
+        [] as [domain::content_proposal::ContentProposal; 0]
+    );
 
     // An edit that adds one holds back only that tool.
     let widened = edited.replace(

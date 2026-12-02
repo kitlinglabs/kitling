@@ -329,7 +329,10 @@ fn deleting_the_resource_removes_the_shared_copy_once() -> Result<(), Box<dyn Er
         "{deleted:?}"
     );
     assert_eq!(fs::read_dir(fixture.shared())?.count(), 0);
-    assert!(fixture.receipts()?.is_empty());
+    assert_eq!(
+        fixture.receipts()?,
+        [] as [domain::installation::InstallationReceipt; 0]
+    );
     assert!(
         fs::symlink_metadata(fixture.project.path().join(".claude/skills"))?
             .file_type()

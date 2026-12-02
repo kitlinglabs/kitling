@@ -11,13 +11,7 @@ fn reopen(view: &mut KitlingDesktop, window: &mut Window, cx: &mut Context<Kitli
 }
 
 fn notice_count(cx: &mut VisualTestContext) -> usize {
-    cx.update(|window, cx| {
-        gpui_component::Root::read(window, cx)
-            .notification
-            .read(cx)
-            .notifications()
-            .len()
-    })
+    cx.update(|window, cx| window.notifications(cx).len())
 }
 
 /// Moves the selection to `other` and straight back to `resource_id`, whose cached detail opens

@@ -140,7 +140,10 @@ fn an_unknown_harness_in_a_portable_package_decodes_and_round_trips()
     let unknown: HarnessId = serde_json::from_str("\"future-harness\"")?;
     assert!(!unknown.is_built_in());
     assert_eq!(harnesses::spec::display_name(unknown), "future-harness");
-    assert!(harnesses::spec::spec(unknown).kinds.is_empty());
+    assert_eq!(
+        harnesses::spec::spec(unknown).kinds,
+        [] as [domain::resource::ResourceKind; 0]
+    );
     assert_eq!(serde_json::to_string(&unknown)?, "\"future-harness\"");
     Ok(())
 }

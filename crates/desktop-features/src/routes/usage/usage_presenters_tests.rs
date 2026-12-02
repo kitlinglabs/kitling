@@ -985,8 +985,7 @@ fn group_rows(section: &TrimSection, kind: TrimGroupKind) -> Vec<&TrimRow> {
         .groups
         .iter()
         .find(|group| group.kind == kind)
-        .map(|group| group.rows.iter().collect())
-        .unwrap_or_default()
+        .map_or_default(|group| group.rows.iter().collect())
 }
 
 /// The trim list leads with what can go, then what was used, each group titled with its count;

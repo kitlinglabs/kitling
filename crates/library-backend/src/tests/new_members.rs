@@ -420,10 +420,9 @@ fn add_installs_a_new_member_into_the_source() -> Result<(), Box<dyn Error>> {
             ("deploy".to_owned(), path("deploy")?)
         ]
     );
-    assert!(
-        plan(&fixture, &source_id, &incoming)?
-            .new_members
-            .is_empty()
+    assert_eq!(
+        plan(&fixture, &source_id, &incoming)?.new_members,
+        [] as [engine::upstream::UpstreamMemberPreview; 0]
     );
     assert!(
         refusal(submit(&fixture, added, Actor::app())).contains("Source changed"),
@@ -583,7 +582,10 @@ fn deleting_a_skill_deletes_its_publications_and_leaves_the_clone() -> Result<()
         },
     )?;
     delete(&fixture, &own)?;
-    assert!(publications(&fixture)?.is_empty());
+    assert_eq!(
+        publications(&fixture)?,
+        [] as [engine::publication::Publication; 0]
+    );
     assert_eq!(
         fs::read_to_string(clone.join("skills/own-skill/SKILL.md"))?,
         "# Own skill\n"

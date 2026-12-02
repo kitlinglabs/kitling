@@ -1223,9 +1223,7 @@ fn codex_rollout_reports_one_session_started_at_its_session_meta() -> Result<()>
         &[user_message("2026-08-22T03:00:00Z", "turn-1", "no meta")],
     )?;
     let millis = |value: &str| {
-        DateTime::parse_from_rfc3339(value)
-            .map(|parsed| parsed.timestamp_millis())
-            .unwrap_or_default()
+        DateTime::parse_from_rfc3339(value).map_or_default(|parsed| parsed.timestamp_millis())
     };
     let expected = vec![
         ActivitySession {

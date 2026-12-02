@@ -239,7 +239,10 @@ fn resolve_recovery_with_mutation(
         return Err("recovery resolution mutation did not complete".into());
     };
     assert_eq!(read_model.attention_count, 0);
-    assert!(read_model.recovery_operations.is_empty());
+    assert_eq!(
+        read_model.recovery_operations,
+        [] as [engine::recovery::RecoveryOperationSummary; 0]
+    );
     assert_eq!(resolved_operation_id, operation_id);
     Ok(())
 }

@@ -136,7 +136,7 @@ fn shared_delivery_updates_once_and_advances_every_source_baseline() -> Result<(
     let before = fixture.resource()?;
     let plan = fixture.plan(&coordinator, HarnessId::Cursor)?;
     assert!(plan.shared_source.is_some());
-    assert!(!plan.changes.is_empty());
+    assert_ne!(plan.changes, [] as [domain::installation::FileChange; 0]);
     let outcome = coordinator.execute(LibraryCommand::Mutate {
         generation: coordinator.current_generation()?,
         mutation: LibraryMutation::Install {
@@ -157,7 +157,10 @@ fn shared_delivery_updates_once_and_advances_every_source_baseline() -> Result<(
     let inode = fs::metadata(&physical)?.ino();
     assert!(fs::read_to_string(&physical)?.contains("Updated from Library"));
     for harness in [HarnessId::Cursor, HarnessId::OpenCode] {
-        assert!(fixture.plan(&coordinator, harness)?.changes.is_empty());
+        assert_eq!(
+            fixture.plan(&coordinator, harness)?.changes,
+            [] as [domain::installation::FileChange; 0]
+        );
         assert_eq!(fs::metadata(&physical)?.ino(), inode);
     }
     let after = fixture.resource()?;
@@ -179,11 +182,11 @@ fn shared_delivery_updates_once_and_advances_every_source_baseline() -> Result<(
                 .is_symlink()
         );
     }
-    assert!(
+    assert_eq!(
         LibraryStore::open(fixture.library.path())?
             .authoritative_snapshot()?
-            .installation_receipts
-            .is_empty()
+            .installation_receipts,
+        [] as [domain::installation::InstallationReceipt; 0]
     );
     let result = coordinator.execute(LibraryCommand::ObserveSources {
         generation: coordinator.current_generation()?,
@@ -233,7 +236,10 @@ fn shared_invocation_policy_delivery_converges_without_readoption() -> Result<()
         },
     })?;
     for harness in [HarnessId::Codex, HarnessId::Cursor, HarnessId::OpenCode] {
-        assert!(fixture.plan(&coordinator, harness)?.changes.is_empty());
+        assert_eq!(
+            fixture.plan(&coordinator, harness)?.changes,
+            [] as [domain::installation::FileChange; 0]
+        );
     }
     let after = fixture.resource()?;
     assert!(
@@ -308,11 +314,9 @@ fn shared_delivery_recovers_committed_bytes_before_baseline_publication()
             reason: "Recover shared source baselines after committed write".into(),
         },
     })?;
-    assert!(
-        fixture
-            .plan(&coordinator, HarnessId::Cursor)?
-            .changes
-            .is_empty()
+    assert_eq!(
+        fixture.plan(&coordinator, HarnessId::Cursor)?.changes,
+        [] as [domain::installation::FileChange; 0]
     );
     let recovered = fixture.resource()?;
     for source in &recovered.sources {

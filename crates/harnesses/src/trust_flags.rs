@@ -900,8 +900,7 @@ pub fn review_side(
             .collect(),
         entrypoint_text: entrypoint.is_some(),
         capability_fields: entrypoint
-            .map(|text| capability_field_values(subject.kind, text))
-            .unwrap_or_default()
+            .map_or_default(|text| capability_field_values(subject.kind, text))
             .into_iter()
             .map(|(field, value)| (field.to_owned(), value))
             .collect(),

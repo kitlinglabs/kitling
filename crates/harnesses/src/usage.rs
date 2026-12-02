@@ -178,8 +178,7 @@ impl NativeUsageEvidenceGateway {
                     ),
                     watch_roots: self
                         .source_root(harness, source)
-                        .map(|root| vec![root])
-                        .unwrap_or_default(),
+                        .map_or_default(|root| vec![root]),
                 })
             })
             .collect()
@@ -1609,9 +1608,7 @@ mod tests {
                 source: source.clone(),
                 resources,
                 checkpoint: previous.map(|batch| batch.checkpoint.clone()),
-                file_states: previous
-                    .map(|batch| batch.file_states.clone())
-                    .unwrap_or_default(),
+                file_states: previous.map_or_default(|batch| batch.file_states.clone()),
                 history_start_ms: None,
                 observed_at_ms,
                 full_scan: previous.is_none(),

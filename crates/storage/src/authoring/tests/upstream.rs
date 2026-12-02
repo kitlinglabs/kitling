@@ -192,7 +192,7 @@ fn a_resolve_interrupted_at_each_checkpoint_recovers_to_all_or_nothing()
     for phase in PHASES {
         let root = tempdir()?;
         let old = vec![file("SKILL.md", "---\nname: notes\n---\n# Old\n", false)];
-        let input = install_input(old.clone())?;
+        let input = install_input(old)?;
         let old_pin = input.pin.clone();
         author(&["resource-1", "tx-1"]).install_from_upstream(root.path(), input)?;
         let installed = load_authority_snapshot(root.path())?.resources[0].clone();
@@ -243,7 +243,7 @@ fn a_resolve_interrupted_at_each_checkpoint_recovers_to_all_or_nothing()
         } else {
             (
                 "---\nname: notes\n---\n# Old\n",
-                old_pin.clone(),
+                old_pin,
                 BundleDigest::try_new(installed.bundle_digest.clone())?,
             )
         };
@@ -498,7 +498,7 @@ fn a_revert_reuses_a_matching_orphaned_baseline_and_refuses_a_changed_one()
             fs::write(&file, "---\nname: notes\n---\n# Tampered\n")?;
         }
 
-        let back = resolve_to(root.path(), new_pin, 'c', old.clone())?;
+        let back = resolve_to(root.path(), new_pin, 'c', old)?;
         let reverted = author(&["tx-3"]).resolve_upstream(root.path(), back);
         if tampered {
             assert!(reverted.is_err(), "a differing capsule is refused");

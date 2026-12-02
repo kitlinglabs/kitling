@@ -115,7 +115,10 @@ fn agent_edit(fixture: &Fixture, resource_id: &ResourceId) -> Result<(), Box<dyn
 fn a_declined_file_stops_waiting_until_it_changes() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;
     let (resource_id, questions) = install_waiting(&fixture)?;
-    assert!(declines(&fixture, &resource_id)?.is_empty());
+    assert_eq!(
+        declines(&fixture, &resource_id)?,
+        [] as [domain::trust::FileApproval; 0]
+    );
     assert_eq!(detail(&fixture, &resource_id)?.awaiting_approval, 1);
     let listed = waiting(&fixture)?;
     assert_eq!(listed.count(), 1);
@@ -203,7 +206,10 @@ fn only_the_user_declines_and_only_current_files() -> Result<(), Box<dyn Error>>
         let refused = decline_as(&fixture, &resource_id, questions.clone(), actor.clone());
         assert!(refused.is_err(), "{actor:?} declined a file");
     }
-    assert!(declines(&fixture, &resource_id)?.is_empty());
+    assert_eq!(
+        declines(&fixture, &resource_id)?,
+        [] as [domain::trust::FileApproval; 0]
+    );
 
     let stale = FileApproval {
         digest: harnesses::fingerprint::sha256(b"other bytes"),
@@ -213,7 +219,10 @@ fn only_the_user_declines_and_only_current_files() -> Result<(), Box<dyn Error>>
         decline_as(&fixture, &resource_id, vec![stale], Actor::app()).is_err(),
         "a decline of other bytes is refused"
     );
-    assert!(declines(&fixture, &resource_id)?.is_empty());
+    assert_eq!(
+        declines(&fixture, &resource_id)?,
+        [] as [domain::trust::FileApproval; 0]
+    );
     assert_eq!(detail(&fixture, &resource_id)?.awaiting_approval, 1);
     Ok(())
 }
@@ -232,7 +241,10 @@ fn an_installs_declined_answers_are_remembered() -> Result<(), Box<dyn Error>> {
     let declined = declines(&fixture, &resource_id)?;
     assert_eq!(declined.len(), 1);
     assert_eq!(declined[0].kind, ApprovalKind::Permissions);
-    assert!(approvals(&fixture, &resource_id)?.is_empty());
+    assert_eq!(
+        approvals(&fixture, &resource_id)?,
+        [] as [domain::trust::FileApproval; 0]
+    );
     assert_eq!(detail(&fixture, &resource_id)?.awaiting_approval, 0);
     assert_eq!(waiting(&fixture)?.count(), 0);
     Ok(())
@@ -243,7 +255,10 @@ fn an_installs_declined_answers_are_remembered() -> Result<(), Box<dyn Error>> {
 fn a_command_line_install_records_no_declines() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;
     let (resource_id, _) = install_waiting(&fixture)?;
-    assert!(declines(&fixture, &resource_id)?.is_empty());
+    assert_eq!(
+        declines(&fixture, &resource_id)?,
+        [] as [domain::trust::FileApproval; 0]
+    );
     assert_eq!(detail(&fixture, &resource_id)?.awaiting_approval, 1);
     Ok(())
 }
@@ -322,7 +337,10 @@ fn the_detail_lists_declined_permissions_until_they_are_allowed() -> Result<(), 
 
     approve(&fixture, &resource_id, declined, None)?;
     let after = detail(&fixture, &resource_id)?;
-    assert!(after.declined_permissions.is_empty());
+    assert_eq!(
+        after.declined_permissions,
+        [] as [domain::trust::FileApproval; 0]
+    );
     assert_eq!(after.awaiting_approval, 0);
     deliver(&fixture, &resource_id)?;
     assert!(fs::read_to_string(delivered.join("SKILL.md"))?.contains("allowed-tools"));
@@ -335,7 +353,10 @@ fn the_detail_lists_declined_permissions_until_they_are_allowed() -> Result<(), 
     assert_eq!(detail(&fixture, &other)?.declined_permissions.len(), 1);
     agent_edit(&fixture, &other)?;
     let edited = detail(&fixture, &other)?;
-    assert!(edited.declined_permissions.is_empty());
+    assert_eq!(
+        edited.declined_permissions,
+        [] as [domain::trust::FileApproval; 0]
+    );
     assert_eq!(edited.awaiting_approval, 1);
     Ok(())
 }

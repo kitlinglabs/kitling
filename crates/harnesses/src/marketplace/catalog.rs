@@ -183,10 +183,9 @@ fn definition(entry: &Value) -> Option<String> {
                 commands
                     .iter()
                     .map(|(name, command)| {
-                        let source = command
-                            .get("source")
-                            .map(|source| Map::from_iter([("source".to_owned(), source.clone())]))
-                            .unwrap_or_default();
+                        let source = command.get("source").map_or_default(|source| {
+                            Map::from_iter([("source".to_owned(), source.clone())])
+                        });
                         (name.clone(), Value::Object(source))
                     })
                     .collect(),

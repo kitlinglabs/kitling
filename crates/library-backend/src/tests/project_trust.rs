@@ -479,7 +479,7 @@ fn removing_a_project_forgets_it_and_leaves_the_repository_alone() -> Result<(),
         "the repository's skill leaves the Library"
     );
     let snapshot = load_test_snapshot(fixture.library.path())?;
-    assert!(snapshot.projects.is_empty());
+    assert_eq!(snapshot.projects, [] as [domain::library::Project; 0]);
     assert_eq!(snapshot.resources.len(), 1, "the user's own skill stays");
     assert_eq!(snapshot.resources[0].name, "Own skill");
     assert!(
@@ -565,12 +565,15 @@ fn removing_a_project_with_a_project_receipt() -> Result<(), Box<dyn Error>> {
     )?;
 
     let store = LibraryStore::open(fixture.library.path())?;
-    assert!(store.projects()?.is_empty());
+    assert_eq!(store.projects()?, [] as [domain::library::Project; 0]);
     assert!(
         store.target(&target.id)?.is_none(),
         "the Project's Target leaves with it"
     );
-    assert!(store.installations_for_resource(&resource.id)?.is_empty());
+    assert_eq!(
+        store.installations_for_resource(&resource.id)?,
+        [] as [domain::installation::InstallationReceipt; 0]
+    );
     Ok(())
 }
 

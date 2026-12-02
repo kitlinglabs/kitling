@@ -85,8 +85,7 @@ impl AddHarnessSheet {
     ) -> Self {
         let draft = editing
             .as_ref()
-            .map(|editing| editing.draft.clone())
-            .unwrap_or_default();
+            .map_or_default(|editing| editing.draft.clone());
         let mut input = |value: String, placeholder: &'static str, cx: &mut Context<Self>| {
             cx.new(|cx| {
                 InputState::new(window, cx)

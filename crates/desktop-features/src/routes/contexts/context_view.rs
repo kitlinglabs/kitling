@@ -1171,17 +1171,13 @@ impl ContextView {
             .collect();
         self.note_rows
             .sort_by(|left, right| left.path.cmp(&right.path));
-        let status = self
-            .rendered
-            .as_ref()
-            .map(|rendered| {
-                rendered
-                    .files
-                    .iter()
-                    .map(|file| (file.path.as_str(), file.status))
-                    .collect::<HashMap<_, _>>()
-            })
-            .unwrap_or_default();
+        let status = self.rendered.as_ref().map_or_default(|rendered| {
+            rendered
+                .files
+                .iter()
+                .map(|file| (file.path.as_str(), file.status))
+                .collect::<HashMap<_, _>>()
+        });
         self.file_rows = files
             .iter()
             .map(|file| FileRow {

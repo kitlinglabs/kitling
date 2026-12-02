@@ -1,8 +1,8 @@
 diff --git a/gpui-pre/src/app/test_context.rs b/gpui-pre/src/app/test_context.rs
-index b2b8179..099744a 100644
+index df3cce6..9dfb875 100644
 --- a/gpui-pre/src/app/test_context.rs
 +++ b/gpui-pre/src/app/test_context.rs
-@@ -1244,6 +1244,41 @@ mod tests {
+@@ -1307,6 +1307,41 @@ mod tests {
      use std::path::PathBuf;
      use std::rc::Rc;
  
@@ -42,10 +42,10 @@ index b2b8179..099744a 100644
 +    }
 +
      #[gpui::test]
-     async fn test_system_notifications_require_identity_and_replace_matching_tags(
-         cx: &mut TestAppContext,
+     fn test_mobile_lifecycle_subscriptions(cx: &mut TestAppContext) {
+         use crate::AppLifecyclePhase;
 diff --git a/gpui-pre/src/app/visual_test_context.rs b/gpui-pre/src/app/visual_test_context.rs
-index b54802a..deff8aa 100644
+index 23fedc4..cc9c3d6 100644
 --- a/gpui-pre/src/app/visual_test_context.rs
 +++ b/gpui-pre/src/app/visual_test_context.rs
 @@ -90,6 +90,7 @@ impl VisualTestAppContext {
@@ -65,10 +65,10 @@ index b54802a..deff8aa 100644
              },
              build_root,
 diff --git a/gpui-pre/src/app.rs b/gpui-pre/src/app.rs
-index f4a23b9..7d4e347 100644
+index e017195..0b878ef 100644
 --- a/gpui-pre/src/app.rs
 +++ b/gpui-pre/src/app.rs
-@@ -1630,12 +1630,32 @@ impl App {
+@@ -2124,12 +2124,32 @@ impl App {
      ///
      /// Posting a notification whose [`SystemNotification::tag`] matches an
      /// earlier one replaces that notification where the platform supports it.
@@ -104,32 +104,30 @@ index f4a23b9..7d4e347 100644
      ///
      /// Best-effort: some platforms cannot retract a notification once shown,
 diff --git a/gpui-pre/src/element.rs b/gpui-pre/src/element.rs
-index d655625..5b8747a 100644
+index 2494ebd..b66440e 100644
 --- a/gpui-pre/src/element.rs
 +++ b/gpui-pre/src/element.rs
-@@ -227,10 +227,19 @@ impl Display for GlobalElementId {
- }
+@@ -264,9 +264,18 @@ impl GlobalElementId {
+         }
+     }
  
- impl GlobalElementId {
 -    pub(crate) fn accesskit_node_id(&self) -> accesskit::NodeId {
-+    /// The AccessKit node id of the element with this global id. It hashes the
-+    /// path, so it is stable across frames for as long as the path is.
++    /// The AccessKit node id of the element with this global id. It is the
++    /// path's hash, so it is stable across frames for as long as the path is.
 +    pub fn accesskit_node_id(&self) -> accesskit::NodeId {
-+        Self::accesskit_node_id_of(&self.0)
-+    }
+         accesskit::NodeId(self.hash.0)
+     }
 +
 +    /// The AccessKit node id of the element at `path` (its whole global id),
 +    /// as [`Self::accesskit_node_id`] computes it. Lets a test map an element
 +    /// path to its node in a tree update.
 +    pub fn accesskit_node_id_of(path: &[ElementId]) -> accesskit::NodeId {
-         use std::hash::{Hash, Hasher};
-         let mut hasher = std::hash::DefaultHasher::default();
--        self.hash(&mut hasher);
-+        path.hash(&mut hasher);
-         accesskit::NodeId(hasher.finish())
-     }
++        accesskit::NodeId(path.iter().fold(PathHash::EMPTY, PathHash::extend).0)
++    }
  }
-@@ -378,7 +387,7 @@ impl<E: Element> Drawable<E> {
+ 
+ impl Default for GlobalElementId {
+@@ -452,7 +461,7 @@ impl<E: Element> Drawable<E> {
                                  y1: ((bounds.origin.y.0 + bounds.size.height.0) * scale) as f64,
                              });
                              self.element.write_a11y_info(&mut node);
@@ -139,10 +137,10 @@ index d655625..5b8747a 100644
                              #[cfg(debug_assertions)]
                              if pushed_a11y_node {
 diff --git a/gpui-pre/src/elements/div.rs b/gpui-pre/src/elements/div.rs
-index c32ac99..76b8bfd 100644
+index 754a975..248f804 100644
 --- a/gpui-pre/src/elements/div.rs
 +++ b/gpui-pre/src/elements/div.rs
-@@ -1390,12 +1390,41 @@ pub trait StatefulInteractiveElement: InteractiveElement {
+@@ -1443,12 +1443,41 @@ pub trait StatefulInteractiveElement: InteractiveElement {
          self
      }
  
@@ -184,7 +182,7 @@ index c32ac99..76b8bfd 100644
      /// Set the toggled state for this element.
      fn aria_toggled(mut self, toggled: accesskit::Toggled) -> Self {
          self.interactivity().aria.toggled = Some(toggled);
-@@ -1884,6 +1913,27 @@ impl ParentElement for Div {
+@@ -1992,6 +2021,27 @@ impl ParentElement for Div {
      }
  }
  
@@ -212,7 +210,7 @@ index c32ac99..76b8bfd 100644
  impl Element for Div {
      type RequestLayoutState = DivFrameState;
      type PrepaintState = Option<Hitbox>;
-@@ -1926,6 +1976,13 @@ impl Element for Div {
+@@ -2034,6 +2084,13 @@ impl Element for Div {
          window: &mut Window,
          cx: &mut App,
      ) -> (LayoutId, Self::RequestLayoutState) {
@@ -226,7 +224,7 @@ index c32ac99..76b8bfd 100644
          let mut child_layout_ids = SmallVec::new();
          let image_cache = self
              .image_cache
-@@ -2103,7 +2160,11 @@ pub(crate) struct AriaProperties {
+@@ -2199,7 +2256,11 @@ pub(crate) struct AriaProperties {
      pub(crate) description: Option<SharedString>,
      pub(crate) keyshortcuts: Option<SharedString>,
      pub(crate) selected: Option<bool>,
@@ -238,7 +236,7 @@ index c32ac99..76b8bfd 100644
      pub(crate) toggled: Option<accesskit::Toggled>,
      pub(crate) numeric_value: Option<f64>,
      pub(crate) min_numeric_value: Option<f64>,
-@@ -2321,20 +2382,16 @@ impl Interactivity {
+@@ -2418,20 +2479,16 @@ impl Interactivity {
              window.set_focus_handle(focus_handle, cx);
  
              if window.a11y.is_active() {
@@ -257,9 +255,9 @@ index c32ac99..76b8bfd 100644
 -                        .note_focus_without_node(focus_handle.id, "it has no element id");
 -                }
 +                let focused = focus_handle.is_focused(window);
-+                let path = global_id.cloned().unwrap_or_else(|| {
-+                    GlobalElementId(std::sync::Arc::from(&*window.element_id_stack))
-+                });
++                let path = global_id
++                    .cloned()
++                    .unwrap_or_else(|| window.element_id_stack.global_id());
 +                window.a11y.register_focusable(
 +                    global_id.map(GlobalElementId::accesskit_node_id),
 +                    focus_handle.id,
@@ -269,7 +267,7 @@ index c32ac99..76b8bfd 100644
              }
          }
  
-@@ -2580,9 +2637,25 @@ impl Interactivity {
+@@ -2688,9 +2745,25 @@ impl Interactivity {
                                                  );
                                              }
  
@@ -295,7 +293,7 @@ index c32ac99..76b8bfd 100644
                                                  window,
                                                  cx,
                                              );
-@@ -2753,6 +2826,7 @@ impl Interactivity {
+@@ -2861,6 +2934,7 @@ impl Interactivity {
          &mut self,
          hitbox: &Hitbox,
          element_state: Option<&mut InteractiveElementState>,
@@ -303,7 +301,7 @@ index c32ac99..76b8bfd 100644
          window: &mut Window,
          cx: &mut App,
      ) {
-@@ -3007,6 +3081,30 @@ impl Interactivity {
+@@ -3122,6 +3196,30 @@ impl Interactivity {
                      }
                  });
  
@@ -334,7 +332,7 @@ index c32ac99..76b8bfd 100644
                  if is_focused {
                      // Record the focus generation at which an enter/space key
                      // down event happened on this element. The next key up
-@@ -3537,9 +3635,25 @@ impl Interactivity {
+@@ -3652,9 +3750,25 @@ impl Interactivity {
          if let Some(selected) = self.aria.selected {
              node.set_selected(selected);
          }
@@ -360,8 +358,8 @@ index c32ac99..76b8bfd 100644
          if let Some(toggled) = self.aria.toggled {
              node.set_toggled(toggled);
          }
-@@ -5244,6 +5358,22 @@ mod tests {
-         );
+@@ -5431,6 +5545,22 @@ mod tests {
+         assert_eq!(*mouse_down_out_count.borrow(), 0);
      }
  
 +    #[test]
@@ -384,23 +382,23 @@ index c32ac99..76b8bfd 100644
      fn test_accessibility_id_builder_writes_author_id() {
          let mut element = div()
 diff --git a/gpui-pre/src/gpui.rs b/gpui-pre/src/gpui.rs
-index 51585b5..530d914 100644
+index abd966d..f8d2d77 100644
 --- a/gpui-pre/src/gpui.rs
 +++ b/gpui-pre/src/gpui.rs
-@@ -88,7 +88,7 @@ mod seal {
+@@ -112,7 +112,7 @@ pub mod private {
+ #[cfg(any(target_os = "windows", target_os = "linux", target_family = "wasm"))]
+ pub use queue::{PriorityQueueReceiver, PriorityQueueSender};
  
- pub use accesskit;
- pub use accesskit::Action as AccessibleAction;
--pub use accesskit::{Orientation, Role, Toggled};
-+pub use accesskit::{Live, Orientation, Role, Toggled};
+-pub use accesskit::{Action as AccessibleAction, Orientation, Role, Toggled};
++pub use accesskit::{Action as AccessibleAction, Live, Orientation, Role, Toggled};
  pub use action::*;
  pub use anyhow::Result;
  pub use app::*;
 diff --git a/gpui-pre/src/platform/test/platform.rs b/gpui-pre/src/platform/test/platform.rs
-index 77a6441..c60758e 100644
+index 04ebbe9..cef7053 100644
 --- a/gpui-pre/src/platform/test/platform.rs
 +++ b/gpui-pre/src/platform/test/platform.rs
-@@ -106,6 +106,7 @@ pub(crate) struct TestSystemNotifications {
+@@ -110,6 +110,7 @@ pub(crate) struct TestSystemNotifications {
      pub(crate) delivered: Vec<SystemNotification>,
      pub(crate) dismissed: Vec<SharedString>,
      response_callback: Option<Box<dyn FnMut(SystemNotificationResponse)>>,
@@ -408,7 +406,7 @@ index 77a6441..c60758e 100644
  }
  
  #[cfg(any(test, feature = "test-support"))]
-@@ -596,6 +597,29 @@ impl Platform for TestPlatform {
+@@ -718,6 +719,29 @@ impl Platform for TestPlatform {
      fn show_system_notification(&self, notification: SystemNotification) {
          let mut system_notifications = self.system_notifications.borrow_mut();
          if system_notifications.app_identity.is_none() {
@@ -438,7 +436,7 @@ index 77a6441..c60758e 100644
              return;
          }
  
-@@ -611,6 +635,13 @@ impl Platform for TestPlatform {
+@@ -733,6 +757,13 @@ impl Platform for TestPlatform {
          system_notifications.shown.push(notification);
      }
  
@@ -449,14 +447,14 @@ index 77a6441..c60758e 100644
 +        self.system_notifications.borrow_mut().undeliverable_callback = Some(callback);
 +    }
 +
-     fn dismiss_system_notification(&self, tag: &str) {
+     fn dismiss_system_notification(&self, tag: &str) -> Task<()> {
          let mut system_notifications = self.system_notifications.borrow_mut();
          system_notifications
 diff --git a/gpui-pre/src/platform.rs b/gpui-pre/src/platform.rs
-index c03653e..d6ac724 100644
+index ae10f6d..d623913 100644
 --- a/gpui-pre/src/platform.rs
 +++ b/gpui-pre/src/platform.rs
-@@ -328,12 +328,29 @@ pub trait Platform: 'static {
+@@ -576,12 +576,29 @@ pub trait Platform: 'static {
      ///
      /// Posting a notification whose [`SystemNotification::tag`] matches an
      /// earlier one replaces that notification where the platform supports it.
@@ -488,8 +486,8 @@ index c03653e..d6ac724 100644
      /// Removes the delivered or pending notification with this tag.
      ///
      /// Best-effort: some platforms cannot retract a notification once shown,
-@@ -798,6 +815,28 @@ pub struct A11yCallbacks {
-     pub deactivation: Box<dyn Fn() + Send + 'static>,
+@@ -1103,6 +1120,28 @@ pub enum FrameRequestSource {
+     LocalSchedule,
  }
  
 +/// One element as the platform's accessibility API serves it.
@@ -517,7 +515,7 @@ index c03653e..d6ac724 100644
  #[derive(Debug, Copy, Clone, Eq, PartialEq, Default)]
  #[expect(missing_docs)]
  pub struct RequestFrameOptions {
-@@ -1075,6 +1114,13 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
+@@ -1536,6 +1575,13 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
      /// Inform the adapter of updated window bounds.
      fn a11y_update_window_bounds(&self) {}
  
@@ -531,10 +529,10 @@ index c03653e..d6ac724 100644
      #[cfg(any(test, feature = "test-support", feature = "bench-support"))]
      fn as_test(&mut self) -> Option<&mut TestWindow> {
          None
-@@ -2240,6 +2286,14 @@ pub struct WindowOptions {
+@@ -2780,6 +2826,14 @@ pub struct WindowOptions {
  
-     /// Tab group name, allows opening the window as a native tab on macOS 10.12+. Windows with the same tabbing identifier will be grouped together.
-     pub tabbing_identifier: Option<String>,
+     /// Whether to render the window using the Display P3 color space on macOS.
+     pub use_display_p3: bool,
 +
 +    /// Whether the platform may move and shrink the window to fit the screen. Only has an
 +    /// effect on macOS, where AppKit constrains a titled window to the screen's visible frame
@@ -546,10 +544,10 @@ index c03653e..d6ac724 100644
  }
  
  /// The variables that can be configured when creating a new window
-@@ -2305,6 +2359,10 @@ pub struct WindowParams {
+@@ -2848,6 +2902,10 @@ pub struct WindowParams {
  
      #[cfg(target_os = "macos")]
-     pub tabbing_identifier: Option<String>,
+     pub use_display_p3: bool,
 +
 +    /// Whether the platform may move and shrink the window to fit the screen (macOS only)
 +    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -557,15 +555,15 @@ index c03653e..d6ac724 100644
  }
  
  /// Represents the status of how a window should be opened.
-@@ -2366,6 +2424,7 @@ impl Default for WindowOptions {
-             window_min_size: None,
+@@ -2913,6 +2971,7 @@ impl Default for WindowOptions {
              window_decorations: None,
              tabbing_identifier: None,
+             use_display_p3: false,
 +            constrain_to_screen: true,
          }
      }
  }
-@@ -2443,6 +2502,33 @@ pub enum WindowAppearance {
+@@ -2990,6 +3049,33 @@ pub enum WindowAppearance {
      VibrantDark,
  }
  
@@ -599,7 +597,7 @@ index c03653e..d6ac724 100644
  /// The appearance of the background of the window itself, when there is
  /// no content or the content is transparent.
  #[derive(Copy, Clone, Debug, Default, PartialEq)]
-@@ -2462,12 +2548,61 @@ pub enum WindowBackgroundAppearance {
+@@ -3009,12 +3095,61 @@ pub enum WindowBackgroundAppearance {
      ///
      /// Not always supported.
      Blurred,
@@ -1127,10 +1125,10 @@ index 0000000..75fed64
 +    assert_eq!(node.is_expanded(), Some(false));
 +}
 diff --git a/gpui-pre/src/window/a11y.rs b/gpui-pre/src/window/a11y.rs
-index 234e7f0..05ad1df 100644
+index c50af73..eac13ec 100644
 --- a/gpui-pre/src/window/a11y.rs
 +++ b/gpui-pre/src/window/a11y.rs
-@@ -96,17 +96,31 @@
+@@ -97,17 +97,31 @@
  //!
  //! These are cleared at the start of a frame, and re-populated during painting.
  //!
@@ -1163,7 +1161,7 @@ index 234e7f0..05ad1df 100644
  use std::sync::{
      Arc,
      atomic::{AtomicBool, Ordering},
-@@ -148,13 +162,28 @@ pub(crate) struct A11y {
+@@ -149,13 +163,28 @@ pub(crate) struct A11y {
      pub(crate) nodes: A11yNodeBuilder,
      pub(crate) focus_ids: FxHashMap<NodeId, FocusId>,
      pub(crate) node_bounds: FxHashMap<NodeId, Bounds<Pixels>>,
@@ -1193,7 +1191,7 @@ index 234e7f0..05ad1df 100644
      /// Retains the last tree update (and, in debug builds, per-node provenance)
      /// so it can be dumped via [`crate::Window::debug_a11y_tree_json`].
      debug: debug::A11yDebug,
-@@ -176,9 +205,14 @@ impl A11y {
+@@ -177,9 +206,14 @@ impl A11y {
              nodes: A11yNodeBuilder::new(),
              focus_ids: FxHashMap::default(),
              node_bounds: FxHashMap::default(),
@@ -1209,7 +1207,7 @@ index 234e7f0..05ad1df 100644
              debug: debug::A11yDebug::default(),
              #[cfg(debug_assertions)]
              view_type_names: FxHashMap::default(),
-@@ -190,11 +224,16 @@ impl A11y {
+@@ -191,11 +225,16 @@ impl A11y {
      /// happens, screen readers fall back to announcing the whole window instead
      /// of the focused element. The fix is to give the element both an
      /// `.id(...)` and a `.role(...)`.
@@ -1228,20 +1226,21 @@ index 234e7f0..05ad1df 100644
                   ({reason}); assistive technology will announce the whole window \
                   instead. Give it both an `.id(...)` and a `.role(...)` to expose it."
              );
-@@ -210,22 +249,115 @@ impl A11y {
+@@ -211,7 +250,12 @@ impl A11y {
      /// See the docs for [`Self::active_flag`] and [`Self::active_this_frame`]
      /// for more commentary.
      pub(crate) fn sync_active_flag(&mut self) {
--        self.active_this_frame = !self.force_disabled && self.active_flag.load(Ordering::SeqCst);
+-        self.active_this_frame = self.is_enabled() && self.active_flag.load(Ordering::SeqCst);
 +        #[cfg(any(test, feature = "test-support"))]
 +        let forced = self.forced_active;
 +        #[cfg(not(any(test, feature = "test-support")))]
 +        let forced = false;
 +        self.active_this_frame =
-+            !self.force_disabled && (forced || self.active_flag.load(Ordering::SeqCst));
++            self.is_enabled() && (forced || self.active_flag.load(Ordering::SeqCst));
      }
  
-     pub(crate) fn is_active(&self) -> bool {
+     pub(crate) fn is_enabled(&self) -> bool {
+@@ -222,15 +266,103 @@ impl A11y {
          self.active_this_frame
      }
  
@@ -1347,7 +1346,7 @@ index 234e7f0..05ad1df 100644
          // A focused node must have been registered as focusable this frame.
          if !self.focus_ids.contains_key(&node_id) {
              if cfg!(debug_assertions) {
-@@ -242,16 +374,16 @@ impl A11y {
+@@ -247,16 +379,16 @@ impl A11y {
              // later focus on a node-less element logs again.
              self.last_focus_without_node = None;
              self.nodes.set_focus(node_id);
@@ -1369,7 +1368,7 @@ index 234e7f0..05ad1df 100644
          // The active descendant must be a descendant of the focused container,
          // not the focused node itself.
          if self.nodes.node_is_focused(node_id) {
-@@ -267,12 +399,124 @@ impl A11y {
+@@ -272,12 +404,124 @@ impl A11y {
          }
      }
  
@@ -1495,7 +1494,7 @@ index 234e7f0..05ad1df 100644
      }
  
      /// Finalize the tree and produce a [`TreeUpdate`] for the platform adapter.
-@@ -293,6 +537,32 @@ impl A11y {
+@@ -298,6 +542,32 @@ impl A11y {
      pub(crate) fn debug_tree_json(&self) -> Option<String> {
          self.debug.to_json()
      }
@@ -1528,7 +1527,7 @@ index 234e7f0..05ad1df 100644
  }
  
  /// Builder API for synthetic children. See the docs for
-@@ -381,6 +651,10 @@ pub(crate) struct A11yNodeBuilder {
+@@ -386,6 +656,10 @@ pub(crate) struct A11yNodeBuilder {
      active_descendant: Option<NodeId>,
      #[cfg(debug_assertions)]
      node_info: FxHashMap<NodeId, debug::NodeDebugInfo>,
@@ -1539,7 +1538,7 @@ index 234e7f0..05ad1df 100644
  }
  
  impl A11yNodeBuilder {
-@@ -394,12 +668,15 @@ impl A11yNodeBuilder {
+@@ -399,12 +673,15 @@ impl A11yNodeBuilder {
              active_descendant: None,
              #[cfg(debug_assertions)]
              node_info: FxHashMap::default(),
@@ -1555,7 +1554,7 @@ index 234e7f0..05ad1df 100644
          self.node_info.insert(id, info);
      }
  
-@@ -432,6 +709,7 @@ impl A11yNodeBuilder {
+@@ -437,6 +714,7 @@ impl A11yNodeBuilder {
          }
          self.ids_stack.push(id);
          self.nodes_stack.push(node);
@@ -1563,7 +1562,7 @@ index 234e7f0..05ad1df 100644
          true
      }
  
-@@ -448,6 +726,7 @@ impl A11yNodeBuilder {
+@@ -453,6 +731,7 @@ impl A11yNodeBuilder {
          if let Some(parent) = self.nodes_stack.last_mut() {
              parent.push_child(id);
          }
@@ -1571,7 +1570,7 @@ index 234e7f0..05ad1df 100644
          self.all_nodes.push((id, node));
          true
      }
-@@ -456,19 +735,37 @@ impl A11yNodeBuilder {
+@@ -461,19 +740,37 @@ impl A11yNodeBuilder {
          self.nodes_stack.last_mut()
      }
  
@@ -1609,7 +1608,7 @@ index 234e7f0..05ad1df 100644
          self.ids_stack.clear();
          self.nodes_stack.clear();
          self.seen_ids.clear();
-@@ -490,6 +787,12 @@ impl A11yNodeBuilder {
+@@ -495,6 +792,12 @@ impl A11yNodeBuilder {
          id == ROOT_NODE_ID || self.seen_ids.contains(&id)
      }
  
@@ -1622,7 +1621,7 @@ index 234e7f0..05ad1df 100644
      /// Returns whether `id` is the node currently reported as focused.
      pub(crate) fn node_is_focused(&self, id: NodeId) -> bool {
          self.focus == Some(id)
-@@ -629,12 +932,15 @@ impl A11yNodeBuilder {
+@@ -634,12 +937,15 @@ impl A11yNodeBuilder {
      }
  }
  
@@ -1639,7 +1638,7 @@ index 234e7f0..05ad1df 100644
      use accesskit::{NodeId, Role};
      use std::sync::{Arc, atomic::AtomicBool};
  
-@@ -650,7 +956,7 @@ mod tests {
+@@ -655,7 +961,7 @@ mod tests {
  
      fn new_a11y() -> A11y {
          let mut a11y = A11y::new(Arc::new(AtomicBool::new(true)), false, None);
@@ -1648,7 +1647,7 @@ index 234e7f0..05ad1df 100644
          a11y
      }
  
-@@ -885,4 +1191,65 @@ mod tests {
+@@ -903,4 +1209,65 @@ mod tests {
          let update = a11y.end_frame(Default::default());
          assert_eq!(update.focus, a);
      }
@@ -1715,10 +1714,10 @@ index 234e7f0..05ad1df 100644
 +    }
  }
 diff --git a/gpui-pre/src/window.rs b/gpui-pre/src/window.rs
-index 636cb6d..9867402 100644
+index 3c0e551..55fd300 100644
 --- a/gpui-pre/src/window.rs
 +++ b/gpui-pre/src/window.rs
-@@ -1008,6 +1008,9 @@ pub(crate) struct PrepaintStateIndex {
+@@ -1082,6 +1082,9 @@ pub(crate) struct PrepaintStateIndex {
      dispatch_tree_index: usize,
      accessed_element_states_index: usize,
      line_layout_index: LineLayoutIndex,
@@ -1728,7 +1727,7 @@ index 636cb6d..9867402 100644
  }
  
  #[derive(Clone, Default)]
-@@ -1021,6 +1024,8 @@ pub(crate) struct PaintIndex {
+@@ -1095,6 +1098,8 @@ pub(crate) struct PaintIndex {
      accessed_element_states_index: usize,
      tab_handle_index: usize,
      line_layout_index: LineLayoutIndex,
@@ -1737,23 +1736,23 @@ index 636cb6d..9867402 100644
  }
  
  impl Frame {
-@@ -1539,6 +1544,7 @@ impl Window {
-             icon,
-             #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
+@@ -1673,6 +1678,7 @@ impl Window {
              tabbing_identifier,
+             #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
+             use_display_p3,
 +            constrain_to_screen,
          } = options;
  
          let initial_window_title = titlebar
-@@ -1564,6 +1570,7 @@ impl Window {
-                 icon,
-                 #[cfg(target_os = "macos")]
+@@ -1718,6 +1724,7 @@ impl Window {
                  tabbing_identifier,
+                 #[cfg(target_os = "macos")]
+                 use_display_p3,
 +                constrain_to_screen,
              },
          )?;
  
-@@ -2287,6 +2294,14 @@ impl Window {
+@@ -2756,6 +2763,14 @@ impl Window {
              .and_then(|id| FocusHandle::for_id(id, &cx.focus_handles))
      }
  
@@ -1768,7 +1767,7 @@ index 636cb6d..9867402 100644
      /// While focus-lost listeners are being dispatched, returns the closest ancestor of the
      /// previously focused element that can still receive focus, making it a suitable target
      /// for focus restoration. Returns `None` at all other times, or when no such ancestor exists.
-@@ -2903,6 +2918,14 @@ impl Window {
+@@ -3477,6 +3492,14 @@ impl Window {
              .set_background_appearance(background_appearance);
      }
  
@@ -1783,7 +1782,7 @@ index 636cb6d..9867402 100644
      /// Mark the window as dirty at the platform level.
      pub fn set_window_edited(&mut self, edited: bool) {
          self.platform_window.set_edited(edited);
-@@ -3512,7 +3535,13 @@ impl Window {
+@@ -4110,7 +4133,13 @@ impl Window {
  
          self.a11y.sync_active_flag();
          if self.a11y.is_active() {
@@ -1798,7 +1797,7 @@ index 636cb6d..9867402 100644
          }
  
          let _inspector_width: Pixels = rems(30.0).to_pixels(self.rem_size());
-@@ -3816,6 +3845,7 @@ impl Window {
+@@ -4445,6 +4474,7 @@ impl Window {
              dispatch_tree_index: self.next_frame.dispatch_tree.len(),
              accessed_element_states_index: self.next_frame.accessed_element_states.len(),
              line_layout_index: self.text_system.layout_index(),
@@ -1806,7 +1805,7 @@ index 636cb6d..9867402 100644
          }
      }
  
-@@ -3840,6 +3870,13 @@ impl Window {
+@@ -4469,6 +4499,13 @@ impl Window {
          self.text_system
              .reuse_layouts(range.start.line_layout_index..range.end.line_layout_index);
  
@@ -1820,7 +1819,7 @@ index 636cb6d..9867402 100644
          let reused_subtree = self.next_frame.dispatch_tree.reuse_subtree(
              range.start.dispatch_tree_index..range.end.dispatch_tree_index,
              &mut self.rendered_frame.dispatch_tree,
-@@ -3881,6 +3918,7 @@ impl Window {
+@@ -4511,6 +4548,7 @@ impl Window {
              accessed_element_states_index: self.next_frame.accessed_element_states.len(),
              tab_handle_index: self.next_frame.tab_stops.paint_index(),
              line_layout_index: self.text_system.layout_index(),
@@ -1828,7 +1827,7 @@ index 636cb6d..9867402 100644
          }
      }
  
-@@ -3917,6 +3955,9 @@ impl Window {
+@@ -4547,6 +4585,9 @@ impl Window {
                  .iter()
                  .map(|(id, type_id)| (id.clone(), *type_id)),
          );
@@ -1838,7 +1837,7 @@ index 636cb6d..9867402 100644
          self.next_frame.tab_stops.replay(
              &self.rendered_frame.tab_stops.insertion_history
                  [range.start.tab_handle_index..range.end.tab_handle_index],
-@@ -6783,6 +6824,38 @@ impl Window {
+@@ -7663,6 +7704,38 @@ impl Window {
          self.a11y.debug_tree_json()
      }
  
@@ -1877,7 +1876,7 @@ index 636cb6d..9867402 100644
      /// Register a listener for an accessibility action on a specific node.
      /// The listener will be called when a screen reader requests the given
      /// action on the node identified by `node_id`.
-@@ -6795,31 +6868,34 @@ impl Window {
+@@ -7675,31 +7748,34 @@ impl Window {
          listener: impl FnMut(Option<&accesskit::ActionData>, &mut Window, &mut App) + 'static,
      ) {
          self.a11y
@@ -1929,24 +1928,12 @@ index 636cb6d..9867402 100644
          }
  
          // Fall back to built-in action handling.
-diff --git a/gpui-pre-macos/Cargo.toml b/gpui-pre-macos/Cargo.toml
-index 0a17132..b99157f 100644
---- a/gpui-pre-macos/Cargo.toml
-+++ b/gpui-pre-macos/Cargo.toml
-@@ -176,6 +176,7 @@ features = [
-     "NSScreen",
-     "NSTrackingArea",
-     "NSView",
-+    "NSVisualEffectView",
-     "NSWindow",
-     "NSWorkspace",
-     "block2",
 diff --git a/gpui-pre-macos/src/platform.rs b/gpui-pre-macos/src/platform.rs
-index bda0469..53281ed 100644
+index 218b296..41bf4a4 100644
 --- a/gpui-pre-macos/src/platform.rs
 +++ b/gpui-pre-macos/src/platform.rs
-@@ -1043,6 +1043,16 @@ impl Platform for MacPlatform {
-         state.system_notifications.show(&executor, notification);
+@@ -1141,6 +1141,16 @@ impl Platform for MacPlatform {
+             .detach();
      }
  
 +    fn on_system_notification_undeliverable(
@@ -1959,76 +1946,86 @@ index bda0469..53281ed 100644
 +            .on_undeliverable(callback);
 +    }
 +
-     fn dismiss_system_notification(&self, tag: &str) {
+     fn dismiss_system_notification(&self, tag: &str) -> Task<()> {
          let mut state = self.0.lock();
-         let executor = state.foreground_executor.clone();
+         let foreground_executor = state.foreground_executor.clone();
 diff --git a/gpui-pre-macos/src/system_notifications.rs b/gpui-pre-macos/src/system_notifications.rs
-index 4bfd952..774edea 100644
+index 8c1df52..534d672 100644
 --- a/gpui-pre-macos/src/system_notifications.rs
 +++ b/gpui-pre-macos/src/system_notifications.rs
-@@ -5,7 +5,7 @@
- //! not-in-a-bundle abort) until the application posts a notification or
- //! registers a response callback.
- 
--use std::cell::{Cell, RefCell};
-+use std::cell::RefCell;
- use std::collections::HashMap;
- use std::rc::Rc;
- 
-@@ -28,13 +28,24 @@ use objc2_user_notifications::{
+@@ -33,22 +33,37 @@ use objc2_user_notifications::{
      UNUserNotificationCenterDelegate,
  };
  
 -type ResponseCallback = Rc<RefCell<Option<Box<dyn FnMut(SystemNotificationResponse)>>>>;
 +type Callback<T> = Rc<RefCell<Option<Box<dyn FnMut(T)>>>>;
 +
-+/// What the main-thread task handles: responses from the delegate and the
-+/// authorization answer (both on an arbitrary thread), and notifications that
-+/// can't be delivered (deferred so the callback never runs inside `show`).
++type CommandSender = Sender<(NotificationCommand, oneshot::Sender<()>)>;
+ 
+ #[cfg_attr(test, derive(Debug, PartialEq, Eq))]
+ pub(crate) enum NotificationCommand {
+     Show(SystemNotification),
+     Dismiss(SharedString),
++    /// The authorization answer, sent by the completion handler (on an
++    /// arbitrary thread) to the worker that owns the center.
++    Authorized(bool),
++}
++
++/// What the main-thread task handles: responses from the delegate (on an
++/// arbitrary thread), and notifications that can't be delivered (sent by the
++/// worker, or deferred so the callback never runs inside `send`).
 +enum CenterEvent {
 +    Response(SystemNotificationResponse),
-+    Authorized(bool),
 +    Undeliverable(SystemNotification),
-+}
+ }
  
  pub(crate) struct SystemNotificationState {
      initialized: bool,
--    center: Option<NotificationCenter>,
+-    commands: Option<Sender<(NotificationCommand, oneshot::Sender<()>)>>,
 -    callback: ResponseCallback,
--    _response_task: Option<Task<()>>,
-+    center: Option<Rc<NotificationCenter>>,
-+    sender: Option<mpsc::UnboundedSender<CenterEvent>>,
++    commands: Option<CommandSender>,
++    events: Option<mpsc::UnboundedSender<CenterEvent>>,
 +    response_callback: Callback<SystemNotificationResponse>,
 +    undeliverable_callback: Callback<SystemNotification>,
+     /// The center's `delegate` property is weak; keeping the delegate retained
+     /// here keeps response handling alive for the app's lifetime.
+     _delegate: Option<Retained<NotificationResponseDelegate>>,
+-    _response_task: Option<Task<()>>,
 +    _event_task: Option<Task<()>>,
  }
  
  impl SystemNotificationState {
-@@ -42,8 +53,10 @@ impl SystemNotificationState {
+@@ -56,9 +71,11 @@ impl SystemNotificationState {
          Self {
              initialized: false,
-             center: None,
+             commands: None,
 -            callback: Rc::new(RefCell::new(None)),
--            _response_task: None,
-+            sender: None,
++            events: None,
 +            response_callback: Rc::new(RefCell::new(None)),
 +            undeliverable_callback: Rc::new(RefCell::new(None)),
+             _delegate: None,
+-            _response_task: None,
 +            _event_task: None,
          }
      }
  
-@@ -51,6 +64,10 @@ impl SystemNotificationState {
-         self.initialize(executor);
-         if let Some(center) = &self.center {
-             center.show(notification);
-+        } else if let Some(sender) = &self.sender {
-+            sender
-+                .unbounded_send(CenterEvent::Undeliverable(notification))
-+                .ok();
-         }
-     }
- 
-@@ -67,7 +84,11 @@ impl SystemNotificationState {
+@@ -70,6 +87,15 @@ impl SystemNotificationState {
+     ) -> Task<()> {
+         self.initialize(foreground_executor);
+         let Some(commands) = &self.commands else {
++            // No notification center (not an app bundle, or the worker didn't
++            // start): a notification posted now can't be delivered.
++            if let (NotificationCommand::Show(notification), Some(events)) =
++                (command, &self.events)
++            {
++                events
++                    .unbounded_send(CenterEvent::Undeliverable(notification))
++                    .ok();
++            }
+             return Task::ready(());
+         };
+         let (completed, completion) = oneshot::channel();
+@@ -92,7 +118,15 @@ impl SystemNotificationState {
          callback: Box<dyn FnMut(SystemNotificationResponse)>,
      ) {
          self.initialize(executor);
@@ -2036,21 +2033,79 @@ index 4bfd952..774edea 100644
 +        *self.response_callback.borrow_mut() = Some(callback);
 +    }
 +
++    /// Registers the callback that receives each notification that can't be
++    /// delivered: outside an app bundle, or once authorization was denied or
++    /// failed (unsigned and ad-hoc signed builds). It runs on the main thread,
++    /// never inside the call that posted the notification.
 +    pub(crate) fn on_undeliverable(&mut self, callback: Box<dyn FnMut(SystemNotification)>) {
 +        *self.undeliverable_callback.borrow_mut() = Some(callback);
      }
  
      fn initialize(&mut self, executor: &ForegroundExecutor) {
-@@ -77,29 +98,47 @@ impl SystemNotificationState {
+@@ -101,6 +135,23 @@ impl SystemNotificationState {
+         }
          self.initialized = true;
  
-         let (sender, mut receiver) = mpsc::unbounded();
--        self.center = NotificationCenter::new(sender);
--        if self.center.is_none() {
--            return;
--        }
-+        self.center = NotificationCenter::new(sender.clone()).map(Rc::new);
-+        self.sender = Some(sender);
++        // Events arrive from the delegate and the worker on arbitrary threads;
++        // this task hands them to the registered callbacks on the main thread.
++        let (events, mut receiver) = mpsc::unbounded();
++        let response_callback = self.response_callback.clone();
++        let undeliverable_callback = self.undeliverable_callback.clone();
++        self._event_task = Some(executor.spawn(async move {
++            while let Some(event) = receiver.next().await {
++                match event {
++                    CenterEvent::Response(response) => call(&response_callback, response),
++                    CenterEvent::Undeliverable(notification) => {
++                        call(&undeliverable_callback, notification);
++                    }
++                }
++            }
++        }));
++        self.events = Some(events.clone());
++
+         // UserNotifications aborts outside an app bundle. Checking the bundle
+         // does not contact the notification service.
+         if NSBundle::mainBundle().bundleIdentifier().is_none() {
+@@ -108,13 +159,12 @@ impl SystemNotificationState {
+             return;
+         }
+ 
+-        let (sender, mut receiver) = mpsc::unbounded();
+         // Install the delegate before returning so a response delivered right
+         // after registration (e.g. the click that launched the app) has
+         // somewhere to go. Setting the delegate doesn't wait on the
+         // notification service, unlike the calls handled by the worker.
+         let delegate = autoreleasepool(|_| {
+-            let delegate = NotificationResponseDelegate::new(sender);
++            let delegate = NotificationResponseDelegate::new(events.clone());
+             UNUserNotificationCenter::currentNotificationCenter()
+                 .setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+             delegate
+@@ -122,14 +172,17 @@ impl SystemNotificationState {
+         self._delegate = Some(delegate);
+ 
+         let (commands, pending_commands) = channel::<(NotificationCommand, oneshot::Sender<()>)>();
++        let worker_commands = commands.clone();
+         let worker = std::thread::Builder::new()
+             .name("system-notifications".into())
+             .spawn(move || {
+-                let mut center = autoreleasepool(|_| NotificationCenter::new());
++                let mut center =
++                    autoreleasepool(|_| NotificationCenter::new(worker_commands, events));
+                 for (command, completed) in pending_commands {
+                     autoreleasepool(|_| match command {
+                         NotificationCommand::Show(notification) => center.show(notification),
+                         NotificationCommand::Dismiss(tag) => center.dismiss(&tag),
++                        NotificationCommand::Authorized(granted) => center.answered(granted),
+                     });
+                     // The caller may stop waiting without cancelling the operation.
+                     _ = completed.send(());
+@@ -140,22 +193,17 @@ impl SystemNotificationState {
+             return;
+         }
+         self.commands = Some(commands);
++    }
++}
  
 -        // Responses arrive from the delegate on an arbitrary thread; this task
 -        // hands them to the registered callback on the main thread.
@@ -2064,33 +2119,9 @@ index 4bfd952..774edea 100644
 -                if let Some(mut taken) = taken {
 -                    taken(response);
 -                    callback.borrow_mut().get_or_insert(taken);
-+        // Events arrive from the delegate and the authorization completion
-+        // handler on an arbitrary thread; this task handles them on the main
-+        // thread.
-+        let center = self.center.clone();
-+        let response_callback = self.response_callback.clone();
-+        let undeliverable_callback = self.undeliverable_callback.clone();
-+        self._event_task = Some(executor.spawn(async move {
-+            while let Some(event) = receiver.next().await {
-+                match event {
-+                    CenterEvent::Response(response) => call(&response_callback, response),
-+                    CenterEvent::Authorized(granted) => {
-+                        let Some(center) = &center else {
-+                            continue;
-+                        };
-+                        for notification in center.answered(granted) {
-+                            call(&undeliverable_callback, notification);
-+                        }
-+                    }
-+                    CenterEvent::Undeliverable(notification) => {
-+                        call(&undeliverable_callback, notification);
-+                    }
-                 }
-             }
-         }));
-     }
- }
- 
+-                }
+-            }
+-        }));
 +/// Calls the registered callback, if any. It is taken out for the call: it may
 +/// re-enter the platform (e.g. to dismiss the notification it was told about,
 +/// or post another) or replace itself.
@@ -2099,51 +2130,41 @@ index 4bfd952..774edea 100644
 +    if let Some(mut taken) = taken {
 +        taken(value);
 +        callback.borrow_mut().get_or_insert(taken);
-+    }
-+}
-+
- struct NotificationCenter {
-     center: Retained<UNUserNotificationCenter>,
-     /// The center's `delegate` property is weak; keeping the delegate retained
-@@ -111,11 +150,12 @@ struct NotificationCenter {
-     categories: RefCell<
+     }
+ }
+ 
+@@ -166,34 +214,52 @@ struct NotificationCenter {
+     /// entire registered set whenever a category is added.
+     categories:
          HashMap<Vec<SystemNotificationAction>, (SharedString, Retained<UNNotificationCategory>)>,
-     >,
--    authorization_requested: Cell<bool>,
-+    authorization: RefCell<Authorization>,
-+    sender: mpsc::UnboundedSender<CenterEvent>,
+-    authorization_requested: bool,
++    authorization: Authorization,
++    /// The worker's own command channel, for the authorization answer.
++    commands: CommandSender,
++    events: mpsc::UnboundedSender<CenterEvent>,
  }
  
  impl NotificationCenter {
--    fn new(sender: mpsc::UnboundedSender<SystemNotificationResponse>) -> Option<Self> {
-+    fn new(sender: mpsc::UnboundedSender<CenterEvent>) -> Option<Self> {
-         // `UNUserNotificationCenter` raises `NSInternalInconsistencyException`
-         // ("bundleProxyForCurrentProcess is nil"), aborting the process, when
-         // the binary isn't part of an app bundle — which is how dev builds run
-@@ -127,32 +167,45 @@ impl NotificationCenter {
+-    fn new() -> Self {
++    fn new(commands: CommandSender, events: mpsc::UnboundedSender<CenterEvent>) -> Self {
+         Self {
+             center: UNUserNotificationCenter::currentNotificationCenter(),
+             categories: HashMap::new(),
+-            authorization_requested: false,
++            authorization: Authorization::default(),
++            commands,
++            events,
          }
- 
-         let center = UNUserNotificationCenter::currentNotificationCenter();
--        let delegate = NotificationResponseDelegate::new(sender);
-+        let delegate = NotificationResponseDelegate::new(sender.clone());
-         center.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
- 
-         Some(Self {
-             center,
-             _delegate: delegate,
-             categories: RefCell::new(HashMap::new()),
--            authorization_requested: Cell::new(false),
-+            authorization: RefCell::new(Authorization::default()),
-+            sender,
-         })
      }
  
-     fn request_authorization(&self) {
--        if self.authorization_requested.replace(true) {
+-    fn request_authorization(&mut self) {
+-        if self.authorization_requested {
 -            return;
 -        }
+-        self.authorization_requested = true;
 -        let completion = RcBlock::new(|granted: Bool, error: *mut NSError| {
-+        let sender = self.sender.clone();
++    fn request_authorization(&self) {
++        let commands = self.commands.clone();
 +        // Runs once, on an arbitrary thread.
 +        let completion = RcBlock::new(move |granted: Bool, error: *mut NSError| {
              // SAFETY: when non-null, `error` is a valid `NSError` for the
@@ -2173,61 +2194,65 @@ index 4bfd952..774edea 100644
 +                    ),
 +                }
              }
-+            sender
-+                .unbounded_send(CenterEvent::Authorized(granted))
++            // Nobody waits for this command to complete.
++            let (completed, _) = oneshot::channel();
++            commands
++                .send((NotificationCommand::Authorized(granted), completed))
 +                .ok();
          });
          self.center
              .requestAuthorizationWithOptions_completionHandler(
-@@ -162,8 +215,33 @@ impl NotificationCenter {
+@@ -203,8 +269,33 @@ impl NotificationCenter {
      }
  
-     fn show(&self, notification: SystemNotification) {
+     fn show(&mut self, notification: SystemNotification) {
 -        self.request_authorization();
-+        let route = self.authorization.borrow_mut().post(notification);
-+        match route {
++        match self.authorization.post(notification) {
 +            Route::RequestAuthorization => self.request_authorization(),
 +            Route::Wait => {}
 +            Route::Post(notification) => self.post(notification),
-+            Route::Undeliverable(notification) => {
-+                self.sender
-+                    .unbounded_send(CenterEvent::Undeliverable(notification))
-+                    .ok();
-+            }
++            Route::Undeliverable(notification) => self.undeliverable(notification),
 +        }
 +    }
  
 +    /// Records the authorization answer: posts the notifications that waited
-+    /// for it when granted, and returns them when not.
-+    fn answered(&self, granted: bool) -> Vec<SystemNotification> {
-+        let waiting = self.authorization.borrow_mut().answer(granted);
-+        if !granted {
-+            return waiting;
++    /// for it when granted, and reports them undeliverable when not.
++    fn answered(&mut self, granted: bool) {
++        for notification in self.authorization.answer(granted) {
++            if granted {
++                self.post(notification);
++            } else {
++                self.undeliverable(notification);
++            }
 +        }
-+        for notification in waiting {
-+            self.post(notification);
-+        }
-+        Vec::new()
 +    }
 +
-+    fn post(&self, notification: SystemNotification) {
++    fn undeliverable(&self, notification: SystemNotification) {
++        self.events
++            .unbounded_send(CenterEvent::Undeliverable(notification))
++            .ok();
++    }
++
++    fn post(&mut self, notification: SystemNotification) {
          let content = UNMutableNotificationContent::new();
          content.setTitle(&NSString::from_str(&notification.title));
          content.setBody(&NSString::from_str(&notification.body));
-@@ -231,6 +309,7 @@ impl NotificationCenter {
+@@ -274,7 +365,8 @@ impl NotificationCenter {
+         identifier
      }
  
-     fn dismiss(&self, tag: &str) {
-+        self.authorization.borrow_mut().dismiss(tag);
+-    fn dismiss(&self, tag: &str) {
++    fn dismiss(&mut self, tag: &str) {
++        self.authorization.dismiss(tag);
          let identifiers = NSArray::from_retained_slice(&[NSString::from_str(tag)]);
          self.center
              .removePendingNotificationRequestsWithIdentifiers(&identifiers);
-@@ -239,8 +318,74 @@ impl NotificationCenter {
+@@ -283,8 +375,74 @@ impl NotificationCenter {
      }
  }
  
-+/// Where notification authorization stands. Main thread only: the
-+/// completion handler sends its answer through the event channel.
++/// Where notification authorization stands. Owned by the worker: the
++/// completion handler sends its answer through the command channel.
 +#[derive(Default)]
 +enum Authorization {
 +    #[default]
@@ -2298,7 +2323,7 @@ index 4bfd952..774edea 100644
  }
  
  define_class!(
-@@ -275,10 +420,10 @@ define_class!(
+@@ -319,10 +477,10 @@ define_class!(
              };
              self.ivars()
                  .sender
@@ -2311,7 +2336,7 @@ index 4bfd952..774edea 100644
                  .ok();
              completion_handler.call(());
          }
-@@ -301,9 +446,80 @@ define_class!(
+@@ -345,7 +503,7 @@ define_class!(
  );
  
  impl NotificationResponseDelegate {
@@ -2320,13 +2345,11 @@ index 4bfd952..774edea 100644
          let this = Self::alloc().set_ivars(DelegateIvars { sender });
          // SAFETY: `NSObject`'s `init` is its designated initializer.
          unsafe { msg_send![super(this), init] }
+@@ -412,4 +570,96 @@ mod tests {
+             task.await;
+         }
      }
- }
 +
-+#[cfg(test)]
-+mod tests {
-+    use super::{Authorization, Route};
-+    use gpui::SystemNotification;
 +
 +    fn notification(tag: &str, title: &str) -> SystemNotification {
 +        SystemNotification {
@@ -2392,67 +2415,86 @@ index 4bfd952..774edea 100644
 +            Route::Undeliverable(notification("d", "Fourth"))
 +        );
 +    }
-+}
++
++    #[gpui::test]
++    async fn test_notifications_without_a_center_are_undeliverable(
++        cx: &mut gpui::TestAppContext,
++    ) {
++        let mut state = SystemNotificationState::new();
++        let undeliverable = Rc::new(RefCell::new(Vec::new()));
++        state.on_undeliverable(Box::new({
++            let undeliverable = undeliverable.clone();
++            move |notification| undeliverable.borrow_mut().push(notification)
++        }));
++        // Test binaries don't run from an app bundle: no center is created.
++        state
++            .send(
++                &cx.foreground_executor,
++                &cx.background_executor,
++                NotificationCommand::Show(notification("a", "First")),
++            )
++            .await;
++        assert!(
++            undeliverable.borrow().is_empty(),
++            "the callback never runs inside the call that posted"
++        );
++        cx.run_until_parked();
++        assert_eq!(*undeliverable.borrow(), [notification("a", "First")]);
++    }
+ }
 diff --git a/gpui-pre-macos/src/window.rs b/gpui-pre-macos/src/window.rs
-index 4156294..b8d3082 100644
+index 2f6ec11..4c78529 100644
 --- a/gpui-pre-macos/src/window.rs
 +++ b/gpui-pre-macos/src/window.rs
-@@ -55,10 +55,14 @@ use objc2::{
-     runtime::{AnyObject as Objc2Object, ProtocolObject},
+@@ -44,7 +44,8 @@ use objc2_app_kit::{
+     NSDraggingImageComponentIconKey, NSDraggingItem, NSEventModifierFlags, NSEventType,
+     NSPasteboardWriting, NSRequestUserAttentionType, NSScreen, NSTrackingArea,
+     NSTrackingAreaOptions, NSView, NSViewLayerContentsRedrawPolicy, NSVisualEffectBlendingMode,
+-    NSVisualEffectMaterial, NSVisualEffectState, NSWindow, NSWindowAnimationBehavior,
++    NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView, NSWindow,
++    NSWindowAnimationBehavior,
+     NSWindowButton, NSWindowCollectionBehavior, NSWindowOcclusionState, NSWindowOrderingMode,
+     NSWindowStyleMask, NSWindowTitleVisibility, NSWorkspace,
  };
- use objc2_app_kit::{
--    NSAlert, NSAlertStyle, NSBeep, NSButton as Objc2NSButton, NSDraggingImageComponent,
--    NSDraggingImageComponentIconKey, NSDraggingItem, NSPasteboardWriting, NSTrackingArea,
--    NSTrackingAreaOptions, NSView as Objc2NSView, NSWindow as Objc2NSWindow,
--    NSWindowButton as Objc2NSWindowButton, NSWorkspace,
-+    NSAlert, NSAlertStyle, NSAutoresizingMaskOptions as Objc2NSAutoresizingMaskOptions, NSBeep,
-+    NSButton as Objc2NSButton, NSDraggingImageComponent, NSDraggingImageComponentIconKey,
-+    NSDraggingItem, NSPasteboardWriting, NSTrackingArea, NSTrackingAreaOptions,
-+    NSView as Objc2NSView, NSVisualEffectBlendingMode as Objc2NSVisualEffectBlendingMode,
-+    NSVisualEffectMaterial as Objc2NSVisualEffectMaterial,
-+    NSVisualEffectState as Objc2NSVisualEffectState, NSVisualEffectView as Objc2NSVisualEffectView,
-+    NSWindow as Objc2NSWindow, NSWindowButton as Objc2NSWindowButton,
-+    NSWindowOrderingMode as Objc2NSWindowOrderingMode, NSWorkspace,
- };
- use objc2_foundation::{NSPoint as Objc2NSPoint, NSRect as Objc2NSRect, NSURL};
- use parking_lot::Mutex;
-@@ -81,6 +85,10 @@ use std::{
- };
+@@ -76,6 +77,10 @@ use std::{
+ mod native_views;
  
- const WINDOW_STATE_IVAR: &str = "windowState";
+ const WINDOW_STATE_IVAR: &CStr = c"windowState";
 +/// `YES` when the window opts out of AppKit's `constrainFrameRect:toScreen:`
 +/// (`WindowParams::constrain_to_screen` is `false`). Kept outside the window state so AppKit can
 +/// read it while the state is locked or not yet installed (during `initWithContentRect:`).
-+const UNCONSTRAINED_IVAR: &str = "unconstrainedToScreen";
++const UNCONSTRAINED_IVAR: &CStr = c"unconstrainedToScreen";
  
  static RESTORES_WORKSPACE_AT_LAUNCH_DEFAULT: Once = Once::new();
  
-@@ -429,6 +437,7 @@ unsafe fn build_window_class(name: &'static str, superclass: &Class) -> *const C
+@@ -415,6 +420,7 @@ unsafe fn build_window_class(name: &CStr, superclass: &AnyClass) -> *const AnyCl
      unsafe {
-         let mut decl = ClassDecl::new(name, superclass).unwrap();
+         let mut decl = ClassBuilder::new(name, superclass).unwrap();
          decl.add_ivar::<*mut c_void>(WINDOW_STATE_IVAR);
-+        decl.add_ivar::<bool>(UNCONSTRAINED_IVAR);
-         decl.add_method(sel!(dealloc), dealloc_window as extern "C" fn(&Object, Sel));
++        decl.add_ivar::<Bool>(UNCONSTRAINED_IVAR);
+         decl.add_method(sel!(dealloc), dealloc_window as extern "C" fn(_, Sel));
+         native_views::add_window_methods(&mut decl);
  
-         decl.add_method(
-@@ -463,6 +472,10 @@ unsafe fn build_window_class(name: &'static str, superclass: &Class) -> *const C
-             sel!(windowDidExitFullScreen:),
-             window_did_exit_fullscreen as extern "C" fn(&Object, Sel, id),
+@@ -462,6 +468,11 @@ unsafe fn build_window_class(name: &CStr, superclass: &AnyClass) -> *const AnyCl
+             sel!(windowDidChangeScreen:),
+             window_did_change_screen as extern "C" fn(_, Sel, *mut AnyObject),
          );
 +        decl.add_method(
 +            sel!(constrainFrameRect:toScreen:),
-+            constrain_frame_rect_to_screen as extern "C" fn(&Object, Sel, NSRect, id) -> NSRect,
++            constrain_frame_rect_to_screen
++                as extern "C" fn(_, Sel, NSRect, *mut AnyObject) -> NSRect,
 +        );
          decl.add_method(
-             sel!(windowDidMove:),
-             window_did_move as extern "C" fn(&Object, Sel, id),
-@@ -654,13 +667,76 @@ unsafe fn apply_simple_fullscreen_plan(
-     }
+             sel!(windowDidBecomeKey:),
+             window_did_change_key_status as extern "C" fn(_, Sel, *mut AnyObject),
+@@ -655,13 +666,83 @@ enum FrameSource {
+     DisplayLink(Option<WindowFrameSource>),
  }
  
++/// The view behind the window's content that draws its backdrop, if any.
 +enum BackgroundEffect {
-+    Blurred(id),
-+    Sidebar(Retained<Objc2NSVisualEffectView>),
++    Blurred(*mut AnyObject),
++    Sidebar(Retained<NSVisualEffectView>),
 +}
 +
 +#[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2487,26 +2529,30 @@ index 4156294..b8d3082 100644
 +    }
 +}
 +
-+fn install_sidebar_effect(native_window: id) -> Option<Retained<Objc2NSVisualEffectView>> {
++/// Adds the sidebar material behind the content view of `native_window`.
++///
++/// # Safety
++///
++/// `native_window` is a live `NSWindow`, used on the main thread.
++unsafe fn install_sidebar_effect(
++    native_window: *mut AnyObject,
++) -> Option<Retained<NSVisualEffectView>> {
 +    let main_thread = MainThreadMarker::new()?;
 +    unsafe {
-+        let content_view = &*native_window.contentView().cast::<Objc2NSView>();
-+        let Some(effect_view): Option<Retained<Objc2NSVisualEffectView>> = objc2::msg_send![
-+            main_thread.alloc::<Objc2NSVisualEffectView>(),
-+            initWithFrame: content_view.bounds()
-+        ] else {
-+            return None;
-+        };
-+        effect_view.setMaterial(Objc2NSVisualEffectMaterial::Sidebar);
-+        effect_view.setBlendingMode(Objc2NSVisualEffectBlendingMode::BehindWindow);
-+        effect_view.setState(Objc2NSVisualEffectState::FollowsWindowActiveState);
++        let content_view: *mut AnyObject = msg_send![native_window, contentView];
++        let content_view = content_view.cast::<NSView>().as_ref()?;
++        let effect_view =
++            NSVisualEffectView::initWithFrame(main_thread.alloc(), content_view.bounds());
++        effect_view.setMaterial(NSVisualEffectMaterial::Sidebar);
++        effect_view.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
++        effect_view.setState(NSVisualEffectState::FollowsWindowActiveState);
 +        effect_view.setAutoresizingMask(
-+            Objc2NSAutoresizingMaskOptions::ViewWidthSizable
-+                | Objc2NSAutoresizingMaskOptions::ViewHeightSizable,
++            NSAutoresizingMaskOptions::ViewWidthSizable
++                | NSAutoresizingMaskOptions::ViewHeightSizable,
 +        );
 +        content_view.addSubview_positioned_relativeTo(
 +            &effect_view,
-+            Objc2NSWindowOrderingMode::Below,
++            NSWindowOrderingMode::Below,
 +            None,
 +        );
 +        Some(effect_view)
@@ -2517,70 +2563,75 @@ index 4156294..b8d3082 100644
      handle: AnyWindowHandle,
      foreground_executor: ForegroundExecutor,
      background_executor: BackgroundExecutor,
-     native_window: id,
-     native_view: NonNull<Object>,
--    blurred_view: Option<id>,
+     native_window: *mut AnyObject,
+     native_view: NonNull<AnyObject>,
+-    blurred_view: Option<*mut AnyObject>,
 +    background_effect: Option<BackgroundEffect>,
++    /// Whether the window's first frame source started, reported once as a creation step.
++    display_link_started: bool,
      background_appearance: WindowBackgroundAppearance,
      cursor_style: CursorStyle,
      cursor_visible: Arc<AtomicBool>,
-@@ -848,7 +924,10 @@ impl MacWindowState {
-         };
-         let data = self.native_view.as_ptr() as *mut c_void;
-         self.frame_source
--            .get_or_insert_with(|| WindowFrameSource::new(data, step))
-+            .get_or_insert_with(|| {
-+                gpui::report_window_creation_step(gpui::WindowCreationStep::DisplayLinkStarted);
-+                WindowFrameSource::new(data, step)
-+            })
-             .start(display_id)
-             .log_err();
-     }
-@@ -971,6 +1050,7 @@ impl MacWindow {
-             display_id,
+@@ -887,6 +968,9 @@ impl MacWindowState {
+             self.stop_display_link();
+             return;
+         }
++        if !std::mem::replace(&mut self.display_link_started, true) {
++            gpui::report_window_creation_step(gpui::WindowCreationStep::DisplayLinkStarted);
++        }
+         match &mut self.frame_source {
+             FrameSource::View(frames) => frames.resume(),
+             FrameSource::DisplayLink(frame_source) => {
+@@ -1030,6 +1114,7 @@ impl MacWindow {
              window_min_size,
              tabbing_identifier,
+             use_display_p3,
 +            constrain_to_screen,
              ..
          }: WindowParams,
          cursor_visible: Arc<AtomicBool>,
-@@ -1024,6 +1104,8 @@ impl MacWindow {
+@@ -1080,6 +1165,12 @@ impl MacWindow {
                      msg_send![PANEL_CLASS, alloc]
                  }
              };
 +            // Set before `init…`, which may already constrain the frame to the screen.
-+            (*native_window).set_ivar(UNCONSTRAINED_IVAR, !constrain_to_screen);
++            *(*native_window)
++                .class()
++                .instance_variable(UNCONSTRAINED_IVAR)
++                .expect("GPUI window constraint ivar")
++                .load_mut::<Bool>(&mut *native_window) = Bool::new(!constrain_to_screen);
  
              let display = display_id
                  .and_then(MacDisplay::find_by_id)
-@@ -1093,7 +1175,7 @@ impl MacWindow {
-                 background_executor,
-                 native_window,
-                 native_view: NonNull::new_unchecked(native_view),
--                blurred_view: None,
-+                background_effect: None,
-                 background_appearance: WindowBackgroundAppearance::Opaque,
-                 cursor_style: CursorStyle::Arrow,
-                 cursor_visible,
-@@ -1147,6 +1229,7 @@ impl MacWindow {
-                 sheet_parent: None,
-             }));
-             let mut window = Self(state, marker);
+@@ -1178,7 +1269,8 @@ impl MacWindow {
+                     background_executor,
+                     native_window,
+                     native_view: native_view_ptr,
+-                    blurred_view: None,
++                    background_effect: None,
++                    display_link_started: false,
+                     background_appearance: WindowBackgroundAppearance::Opaque,
+                     cursor_style: CursorStyle::Arrow,
+                     cursor_visible,
+@@ -1230,6 +1322,7 @@ impl MacWindow {
+                 })
+             });
+             let mut window = Self(state, marker, view_link);
 +            gpui::report_window_creation_step(gpui::WindowCreationStep::RendererReady);
  
-             (*native_window).set_ivar(
-                 WINDOW_STATE_IVAR,
-@@ -1290,6 +1373,9 @@ impl MacWindow {
-             } else if show {
-                 native_window.orderFront_(nil);
+             (*native_window)
+                 .class()
+@@ -1342,6 +1435,9 @@ impl MacWindow {
+                     }
+                 }
              }
 +            if show {
 +                gpui::report_window_creation_step(gpui::WindowCreationStep::OrderedFront);
 +            }
  
-             // Set the initial position of the window to the specified origin.
-             // Although we already specified the position using `initWithContentRect_styleMask_backing_defer_screen_`,
-@@ -1856,9 +1942,10 @@ impl PlatformWindow for MacWindow {
+             if allows_automatic_window_tabbing
+                 && !main_window.is_null()
+@@ -1931,9 +2027,10 @@ impl PlatformWindow for MacWindow {
  
      fn set_background_appearance(&self, background_appearance: WindowBackgroundAppearance) {
          let mut this = self.0.as_ref().lock();
@@ -2593,13 +2644,13 @@ index 4156294..b8d3082 100644
          this.renderer.update_transparency(!opaque);
  
          unsafe {
-@@ -1871,12 +1958,27 @@ impl PlatformWindow for MacWindow {
-             };
-             this.native_window.setBackgroundColor_(background_color);
+@@ -1947,12 +2044,26 @@ impl PlatformWindow for MacWindow {
+             let _: () = msg_send![this.native_window, setBackgroundColor: &*background_color];
+             this.native_views.background = None;
  
 -            if background_appearance != WindowBackgroundAppearance::Blurred {
 -                if let Some(blur_view) = this.blurred_view {
--                    NSView::removeFromSuperview(blur_view);
+-                    let _: () = msg_send![blur_view, removeFromSuperview];
 -                    this.blurred_view = None;
 +            let current_effect_kind = match &this.background_effect {
 +                Some(BackgroundEffect::Blurred(_)) => Some(BackgroundEffectKind::Blurred),
@@ -2607,15 +2658,14 @@ index 4156294..b8d3082 100644
 +                None => None,
 +            };
 +            if should_replace_background_effect(current_effect_kind, effective_appearance) {
-+                if let Some(effect) = this.background_effect.take() {
-+                    match effect {
-+                        BackgroundEffect::Blurred(blur_view) => {
-+                            NSView::removeFromSuperview(blur_view);
-+                        }
-+                        BackgroundEffect::Sidebar(effect_view) => {
-+                            effect_view.removeFromSuperview();
-+                        }
++                match this.background_effect.take() {
++                    Some(BackgroundEffect::Blurred(blur_view)) => {
++                        let _: () = msg_send![blur_view, removeFromSuperview];
 +                    }
++                    Some(BackgroundEffect::Sidebar(effect_view)) => {
++                        effect_view.removeFromSuperview();
++                    }
++                    None => {}
                  }
 -            } else if this.blurred_view.is_none() {
 +            }
@@ -2623,15 +2673,16 @@ index 4156294..b8d3082 100644
 +            if effective_appearance == WindowBackgroundAppearance::Blurred
 +                && this.background_effect.is_none()
 +            {
-                 let content_view = this.native_window.contentView();
-                 let frame = NSView::bounds(content_view);
-                 let mut blur_view: id = msg_send![BLURRED_VIEW_CLASS, alloc];
-@@ -1889,7 +1991,23 @@ impl PlatformWindow for MacWindow {
-                     positioned: NSWindowOrderingMode::NSWindowBelow
-                     relativeTo: nil
+                 let content_view: *mut AnyObject = msg_send![this.native_window, contentView];
+                 let frame: NSRect = msg_send![content_view, bounds];
+                 let blur_view: *mut AnyObject = msg_send![BLURRED_VIEW_CLASS, alloc];
+@@ -1966,7 +2077,25 @@ impl PlatformWindow for MacWindow {
+                     positioned: NSWindowOrderingMode::Below,
+                     relativeTo: ptr::null_mut::<AnyObject>()
                  ];
--                this.blurred_view = Some(blur_view.autorelease());
-+                this.background_effect = Some(BackgroundEffect::Blurred(blur_view.autorelease()));
+-                this.blurred_view = Some(msg_send![blur_view, autorelease]);
++                this.background_effect =
++                    Some(BackgroundEffect::Blurred(msg_send![blur_view, autorelease]));
 +            }
 +
 +            if effective_appearance == WindowBackgroundAppearance::Sidebar
@@ -2641,17 +2692,18 @@ index 4156294..b8d3082 100644
 +                    this.background_appearance =
 +                        resolve_sidebar_installation(effective_appearance, false);
 +                    this.renderer.update_transparency(false);
-+                    this.native_window.setOpaque_(YES);
++                    let _: () = msg_send![this.native_window, setOpaque: Bool::YES];
 +                    let background_color =
-+                        NSColor::colorWithSRGBRed_green_blue_alpha_(nil, 0f64, 0f64, 0f64, 1f64);
-+                    this.native_window.setBackgroundColor_(background_color);
++                        NSColor::colorWithSRGBRed_green_blue_alpha(0f64, 0f64, 0f64, 1f64);
++                    let _: () =
++                        msg_send![this.native_window, setBackgroundColor: &*background_color];
 +                    return;
 +                };
 +                this.background_effect = Some(BackgroundEffect::Sidebar(effect_view));
              }
          }
      }
-@@ -2361,9 +2479,12 @@ impl PlatformWindow for MacWindow {
+@@ -2554,9 +2683,12 @@ impl PlatformWindow for MacWindow {
          };
          let action_handler = A11yActionHandler(callbacks.action);
  
@@ -2666,7 +2718,7 @@ index 4156294..b8d3082 100644
                  activation_handler,
                  action_handler,
              )
-@@ -2387,6 +2508,122 @@ impl PlatformWindow for MacWindow {
+@@ -2580,6 +2712,131 @@ impl PlatformWindow for MacWindow {
      fn a11y_update_window_bounds(&self) {
          // macOS handles window bounds tracking automatically via NSAccessibility.
      }
@@ -2681,7 +2733,7 @@ index 4156294..b8d3082 100644
 +        };
 +        // SAFETY: the window and its view live as long as this `MacWindow`, and GPUI calls the
 +        // platform window on the main thread, where AppKit is used.
-+        let is_key: BOOL = unsafe { msg_send![window, isKeyWindow] };
++        let is_key: bool = unsafe { msg_send![window, isKeyWindow] };
 +        let set_view_focus = |focused: bool| {
 +            // The lock is released before raising: raising calls back into the adapter.
 +            let events = self
@@ -2694,17 +2746,17 @@ index 4156294..b8d3082 100644
 +                events.raise();
 +            }
 +        };
-+        if is_key == NO {
++        if !is_key {
 +            set_view_focus(true);
 +        }
 +        // SAFETY: as above; every object asked about below is one the view's accessibility
 +        // answers handed out inside this autorelease pool. The lock is not held: the adapter
 +        // answers through GPUI's callbacks.
-+        let snapshot = unsafe {
-+            let pool = NSAutoreleasePool::new(nil);
++        let snapshot = autoreleasepool(|_| unsafe {
++            let view = &*view;
 +            let focused = a11y_answer(view, sel!(accessibilityFocusedUIElement));
 +            let mut snapshot = gpui::NativeA11ySnapshot {
-+                focused: (focused != nil).then(|| native_a11y_element(focused)),
++                focused: focused.map(|focused| native_a11y_element(focused)),
 +                elements: Vec::new(),
 +            };
 +            // Bounded, so a cycle in what the adapter serves cannot hang the caller.
@@ -2717,28 +2769,29 @@ index 4156294..b8d3082 100644
 +                snapshot.elements.push(native_a11y_element(next));
 +                stack.extend(a11y_children(next));
 +            }
-+            pool.drain();
 +            snapshot
-+        };
-+        if is_key == NO {
++        });
++        if !is_key {
 +            set_view_focus(false);
 +        }
 +        Some(snapshot)
 +    }
 +}
 +
-+/// `object`'s answer to the accessibility getter `selector`, or `nil` when it has none.
++/// `object`'s answer to the accessibility getter `selector`, or `None` when it has none.
 +///
 +/// # Safety
 +///
-+/// `object` is a live Objective-C object, used on the main thread.
-+unsafe fn a11y_answer(object: id, selector: Sel) -> id {
++/// `object` is a live Objective-C object, used on the main thread, inside an autorelease pool
++/// that outlives the returned reference.
++unsafe fn a11y_answer<'pool>(object: &AnyObject, selector: Sel) -> Option<&'pool AnyObject> {
 +    unsafe {
-+        let answers: BOOL = msg_send![object, respondsToSelector: selector];
-+        if answers == NO {
-+            return nil;
++        let answers: bool = msg_send![object, respondsToSelector: selector];
++        if !answers {
++            return None;
 +        }
-+        msg_send![object, performSelector: selector]
++        let answer: *mut AnyObject = msg_send![object, performSelector: selector];
++        answer.as_ref()
 +    }
 +}
 +
@@ -2747,37 +2800,45 @@ index 4156294..b8d3082 100644
 +/// # Safety
 +///
 +/// As [`a11y_answer`].
-+unsafe fn a11y_children(object: id) -> Vec<id> {
++unsafe fn a11y_children<'pool>(object: &AnyObject) -> Vec<&'pool AnyObject> {
 +    unsafe {
-+        let children = a11y_answer(object, sel!(accessibilityChildren));
-+        if children == nil {
++        let Some(children) = a11y_answer(object, sel!(accessibilityChildren)) else {
 +            return Vec::new();
-+        }
-+        (0..NSArray::count(children))
++        };
++        let count: NSUInteger = msg_send![children, count];
++        (0..count)
 +            .rev()
-+            .map(|index| NSArray::objectAtIndex(children, index))
++            .filter_map(|index| {
++                let child: *mut AnyObject = msg_send![children, objectAtIndex: index];
++                child.as_ref()
++            })
 +            .collect()
 +    }
 +}
 +
-+/// `object`'s role and subrole, and its title, else its label, as a screen reader reads them.
++/// `object`'s role and subrole, and its title, else its label, else its value, as a screen reader
++/// reads them.
 +///
 +/// # Safety
 +///
 +/// As [`a11y_answer`].
-+unsafe fn native_a11y_element(object: id) -> gpui::NativeA11yElement {
++unsafe fn native_a11y_element(object: &AnyObject) -> gpui::NativeA11yElement {
 +    unsafe {
 +        let text = |selector: Sel| {
-+            let value = a11y_answer(object, selector);
-+            let is_string: BOOL = if value == nil {
-+                NO
-+            } else {
-+                msg_send![value, isKindOfClass: class!(NSString)]
-+            };
-+            (is_string == YES).then(|| value.to_str().trim().to_owned())
++            let value = a11y_answer(object, selector)?;
++            let is_string: bool = msg_send![value, isKindOfClass: class!(NSString)];
++            is_string.then(|| {
++                let value = &*(value as *const AnyObject).cast::<NSString>();
++                value.to_string().trim().to_owned()
++            })
 +        };
-+        let name = [sel!(accessibilityTitle), sel!(accessibilityLabel)]
-+            .into_iter()
++        // AccessKit exposes the name of some roles (a list box option, a label) as the value.
++        let name = [
++            sel!(accessibilityTitle),
++            sel!(accessibilityLabel),
++            sel!(accessibilityValue),
++        ]
++        .into_iter()
 +            .filter_map(text)
 +            .find(|name| !name.is_empty());
 +        gpui::NativeA11yElement {
@@ -2789,38 +2850,42 @@ index 4156294..b8d3082 100644
  }
  
  struct A11yActivationHandler {
-@@ -2471,6 +2708,28 @@ extern "C" fn yes(_: &Object, _: Sel) -> BOOL {
-     YES
+@@ -2727,6 +2984,32 @@ extern "C" fn yes(_: &AnyObject, _: Sel) -> Bool {
+     Bool::YES
  }
  
 +/// AppKit's `constrainFrameRect:toScreen:`, which moves a titled window onto the screen and
 +/// shrinks it to the visible frame, unless the window opted out: then the frame is kept as asked.
 +extern "C" fn constrain_frame_rect_to_screen(
-+    this: &Object,
++    this: &AnyObject,
 +    _: Sel,
 +    frame: NSRect,
-+    screen: id,
++    screen: *mut AnyObject,
 +) -> NSRect {
 +    unsafe {
-+        let unconstrained: bool = *this.get_ivar(UNCONSTRAINED_IVAR);
-+        if unconstrained {
++        let unconstrained = *this
++            .class()
++            .instance_variable(UNCONSTRAINED_IVAR)
++            .expect("GPUI window constraint ivar")
++            .load::<Bool>(this);
++        if unconstrained.as_bool() {
 +            return frame;
 +        }
 +        let is_panel: bool = msg_send![this, isKindOfClass: PANEL_CLASS];
 +        if is_panel {
-+            msg_send![super(this, class!(NSPanel)), constrainFrameRect: frame toScreen: screen]
++            msg_send![super(this, class!(NSPanel)), constrainFrameRect: frame, toScreen: screen]
 +        } else {
-+            msg_send![super(this, class!(NSWindow)), constrainFrameRect: frame toScreen: screen]
++            msg_send![super(this, class!(NSWindow)), constrainFrameRect: frame, toScreen: screen]
 +        }
 +    }
 +}
 +
- extern "C" fn dealloc_window(this: &Object, _: Sel) {
+ extern "C" fn dealloc_window(this: &AnyObject, _: Sel) {
      unsafe {
          drop_window_state(this);
-@@ -3889,4 +4148,56 @@ mod tests {
-     fn display_id_for_screen_returns_none_for_null_screen() {
-         assert_eq!(display_id_for_screen(nil), None);
+@@ -4386,4 +4669,56 @@ mod tests {
+                 .load::<*mut AnyObject>(screen)
+         }
      }
 +
 +    #[test]

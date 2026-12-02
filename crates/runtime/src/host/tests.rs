@@ -611,12 +611,7 @@ fn agent_changes_are_reported_with_the_version_before_them() -> TestResult {
                 changes.push(change.clone());
             }
         });
-    let reported = || {
-        changes
-            .lock()
-            .map(|changes| changes.clone())
-            .unwrap_or_default()
-    };
+    let reported = || changes.lock().map_or_default(|changes| changes.clone());
     assert!(send(&host, "cli:test", create("Review")).ok);
     assert!(
         reported().is_empty(),
@@ -725,10 +720,7 @@ fn an_agent_change_is_reported_from_its_own_commit() -> TestResult {
     };
     host.report_agent_change(&engine::operation::Actor::agent("claude-code")?, &committed)
         .map_err(|error| format!("{error:?}"))?;
-    let reported = changes
-        .lock()
-        .map(|changes| changes.clone())
-        .unwrap_or_default();
+    let reported = changes.lock().map_or_default(|changes| changes.clone());
     let [change] = reported.as_slice() else {
         return Err(format!("one change is reported: {reported:?}").into());
     };
@@ -1255,8 +1247,7 @@ fn source_requests_follow_the_access_table() -> TestResult {
             },
         )
         .data
-        .map(|data| data.to_string())
-        .unwrap_or_default()
+        .map_or_default(|data| data.to_string())
     };
     for (policy, admitted) in [(AgentWritePolicy::Off, false), (AgentWritePolicy::On, true)] {
         let fixture = fixture(policy)?;

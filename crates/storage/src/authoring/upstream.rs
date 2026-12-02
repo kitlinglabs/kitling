@@ -896,7 +896,7 @@ where
             }
             rows.members.push(UpstreamMemberRow {
                 resource_id: member.resource_id.clone(),
-                upstream_path: row.upstream_path.clone(),
+                upstream_path: row.upstream_path,
                 baseline_digest: incoming_digest,
                 follow,
             });

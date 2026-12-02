@@ -1235,8 +1235,7 @@ mod tests {
                 fields.insert("op".to_owned(), Value::String((*op).to_owned()));
                 let error = serde_json::from_value::<Request>(Value::Object(fields))
                     .err()
-                    .map(|error| error.to_string())
-                    .unwrap_or_default();
+                    .map_or_default(|error| error.to_string());
                 assert!(!error.contains("unknown variant"), "{name}: {op}: {error}");
             }
         }

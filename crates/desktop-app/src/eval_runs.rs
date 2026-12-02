@@ -681,8 +681,7 @@ impl EvalRuns {
     pub fn harnesses(cx: &App) -> Vec<HarnessId> {
         crate::preference_writer::current_eval_setup(cx)
             .0
-            .map(|setup| setup.harnesses().collect())
-            .unwrap_or_default()
+            .map_or_default(|setup| setup.harnesses().collect())
     }
 
     /// Set up evals changed: its token budget reaches every run going or queued.
@@ -761,8 +760,7 @@ impl EvalRuns {
             .any(|card| card.checks.on_save.is_on() || card.checks.before_update.is_on());
         let models = crate::preference_writer::current_eval_setup(cx)
             .0
-            .map(|setup| setup.models().clone())
-            .unwrap_or_default();
+            .map_or_default(|setup| setup.models().clone());
         let waiting: BTreeMap<ResourceId, WaitingUpdate> = overview
             .skills
             .iter()

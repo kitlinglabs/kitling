@@ -451,15 +451,14 @@ impl InstallSheetView {
                     .library_status_read_model
                     .clone()
             })
-            .map(|status| {
+            .map_or_default(|status| {
                 status
                     .projects
                     .iter()
                     .filter(|project| project.trusted)
                     .cloned()
                     .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
+            });
         if projects.is_empty() || self.sheet.read(cx).request().is_some() {
             return address
                 .child(format!("{line} · {place}"))

@@ -490,7 +490,7 @@ pub(crate) fn project_version_history(
                     number + 1,
                     version_date_label(&attempt.created_at, now)
                 ),
-                when: verdict.map(verdict_words).unwrap_or_default().to_owned(),
+                when: verdict.map_or_default(verdict_words).to_owned(),
                 is_current: false,
                 description: attempt.description.clone(),
                 attempt: Some(Attempt {

@@ -169,10 +169,9 @@ mod tests {
             "kitling-not-a-run",
             "kitling-20261121T153921178Z-37972",
         ]);
-        assert!(
-            plan(&entries, 0, 0, "kitling-20261121T153921178Z-37972")
-                .remove
-                .is_empty()
+        assert_eq!(
+            plan(&entries, 0, 0, "kitling-20261121T153921178Z-37972").remove,
+            [] as [&str; 0]
         );
     }
 
@@ -194,10 +193,9 @@ mod tests {
             "kitling-20261121T100000000Z-1",
             "kitling-20261121T110000000Z-2",
         ]);
-        assert!(
-            plan(&entries, 10, 10, "kitling-20261121T110000000Z-2")
-                .remove
-                .is_empty()
+        assert_eq!(
+            plan(&entries, 10, 10, "kitling-20261121T110000000Z-2").remove,
+            [] as [&str; 0]
         );
     }
 

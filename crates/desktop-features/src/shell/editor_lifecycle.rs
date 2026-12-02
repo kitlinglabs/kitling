@@ -138,8 +138,7 @@ impl KitlingDesktop {
         let (context_dirty, context_saving) = self
             .context_view
             .as_ref()
-            .map(|view| view.read(cx).lifecycle_state())
-            .unwrap_or_default();
+            .map_or_default(|view| view.read(cx).lifecycle_state());
         let (prompt_dirty, prompt_saving) =
             self.prompt_view.as_ref().map_or((false, false), |view| {
                 let prompt = view.read(cx);

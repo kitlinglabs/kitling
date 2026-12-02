@@ -441,15 +441,11 @@ pub(crate) fn details_label(preview: &InstallPreview, open: bool) -> String {
 
 /// "Script that can run · scripts/x.sh:3": one flag line, with its detail when it has one.
 pub(crate) fn flag_line(flag: &TrustFlag) -> String {
-    let line = flag
-        .line
-        .map(|number| format!(":{number}"))
-        .unwrap_or_default();
+    let line = flag.line.map_or_default(|number| format!(":{number}"));
     let detail = flag
         .detail
         .as_deref()
-        .map(|detail| format!(" · {}", visible_text(detail)))
-        .unwrap_or_default();
+        .map_or_default(|detail| format!(" · {}", visible_text(detail)));
     format!(
         "{} · {}{line}{detail}",
         flag.kind.label(),

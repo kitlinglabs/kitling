@@ -149,8 +149,8 @@ mod tests {
             "case-folded"
         );
         assert_eq!(ranked("lease", &documents), vec![2, 1, 0, 3], "substrings");
-        assert!(ranked("absent", &documents).is_empty());
-        assert!(ranked("   ", &documents).is_empty());
+        assert_eq!(ranked("absent", &documents), [] as [usize; 0]);
+        assert_eq!(ranked("   ", &documents), [] as [usize; 0]);
     }
 
     /// One field's weight decides against the next field's, whatever the order given: each

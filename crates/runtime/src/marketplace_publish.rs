@@ -186,8 +186,7 @@ fn has_catalog(root: &Path) -> bool {
 
 fn folder_name(path: &Path) -> String {
     path.file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default()
+        .map_or_default(|name| name.to_string_lossy().into_owned())
 }
 
 /// The candidates among what the Library knows, most recent first, each folder once.

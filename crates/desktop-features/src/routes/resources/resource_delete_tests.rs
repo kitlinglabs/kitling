@@ -52,13 +52,7 @@ fn pending(
 
 /// How many notices the window shows.
 fn notice_count(cx: &mut gpui::VisualTestContext) -> usize {
-    cx.update(|window, cx| {
-        gpui_component::Root::read(window, cx)
-            .notification
-            .read(cx)
-            .notifications()
-            .len()
-    })
+    cx.update(|window, cx| window.notifications(cx).len())
 }
 
 fn visible_rows(view: &gpui::Entity<KitlingDesktop>, cx: &gpui::VisualTestContext) -> usize {

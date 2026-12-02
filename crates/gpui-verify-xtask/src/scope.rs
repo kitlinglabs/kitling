@@ -163,7 +163,7 @@ pub fn select<S: AsRef<str>>(
         let causes: Vec<String> = packages
             .iter()
             .find(|package| package.name == dependent)
-            .map(|package| {
+            .map_or_default(|package| {
                 package
                     .dependencies
                     .iter()
@@ -172,8 +172,7 @@ pub fn select<S: AsRef<str>>(
                     })
                     .cloned()
                     .collect()
-            })
-            .unwrap_or_default();
+            });
         tests.insert(dependent.clone(), PackageTests::All);
         reverse.insert(dependent, causes);
     }

@@ -71,8 +71,7 @@ pub(super) struct RunningStrip {
 /// When a paused run goes on, as a clock time in `zone`: "15:00".
 pub(super) fn clock_time(at_ms: i64, zone: chrono::FixedOffset) -> String {
     chrono::DateTime::from_timestamp_millis(at_ms)
-        .map(|at| at.with_timezone(&zone).format("%H:%M").to_string())
-        .unwrap_or_default()
+        .map_or_default(|at| at.with_timezone(&zone).format("%H:%M").to_string())
 }
 
 /// Why a run waits, after "Paused at 7 of 13 trials: ": "Claude Code usage limit. Resumes at

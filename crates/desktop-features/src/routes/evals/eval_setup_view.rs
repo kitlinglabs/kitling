@@ -256,8 +256,7 @@ impl EvalSetupView {
     fn typed(&self, slot: ModelSlot, cx: &App) -> String {
         self.typed
             .get(&slot)
-            .map(|(field, _)| field.read(cx).value().to_string())
-            .unwrap_or_default()
+            .map_or_default(|(field, _)| field.read(cx).value().to_string())
     }
 
     /// In Settings, an edit shows the form's problems from then on and tells the page.

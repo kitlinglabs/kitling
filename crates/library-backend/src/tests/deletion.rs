@@ -113,14 +113,20 @@ fn delete_resource_removes_clean_install_and_adopted_source_once() -> Result<(),
     assert!(!native_skill.exists());
     assert!(!library.path().join("resources").join(&resource.id).exists());
     let final_snapshot = load_test_snapshot(library.path())?;
-    assert!(final_snapshot.resources.is_empty());
+    assert_eq!(
+        final_snapshot.resources,
+        [] as [domain::resource::Resource; 0]
+    );
     assert!(
         final_snapshot
             .resources
             .iter()
             .all(|resource| resource.sources.is_empty())
     );
-    assert!(final_snapshot.installation_receipts.is_empty());
+    assert_eq!(
+        final_snapshot.installation_receipts,
+        [] as [domain::installation::InstallationReceipt; 0]
+    );
     Ok(())
 }
 
@@ -183,7 +189,10 @@ fn a_copy_that_differs_only_by_invocation_keys_is_deleted() -> Result<(), Box<dy
     })?;
     assert!(!shared.exists(), "the shared copy is removed");
     assert!(!cursor.exists(), "Cursor's copy is removed");
-    assert!(load_test_snapshot(library.path())?.resources.is_empty());
+    assert_eq!(
+        load_test_snapshot(library.path())?.resources,
+        [] as [domain::resource::Resource; 0]
+    );
     Ok(())
 }
 
@@ -263,7 +272,10 @@ fn a_confirmed_changed_copy_goes_to_the_trash() -> Result<(), Box<dyn Error>> {
         return Err(format!("expected only the changed copy in the Trash, got {trashed:?}").into());
     };
     assert_eq!(fs::read_to_string(trashed.join("SKILL.md"))?, changed_text);
-    assert!(load_test_snapshot(library.path())?.resources.is_empty());
+    assert_eq!(
+        load_test_snapshot(library.path())?.resources,
+        [] as [domain::resource::Resource; 0]
+    );
     Ok(())
 }
 
@@ -401,8 +413,11 @@ fn a_confirmed_edited_delivery_goes_to_the_trash() -> Result<(), Box<dyn Error>>
     };
     assert_eq!(fs::read_to_string(trashed.join("SKILL.md"))?, edited);
     let after = load_test_snapshot(library.path())?;
-    assert!(after.resources.is_empty());
-    assert!(after.installation_receipts.is_empty());
+    assert_eq!(after.resources, [] as [domain::resource::Resource; 0]);
+    assert_eq!(
+        after.installation_receipts,
+        [] as [domain::installation::InstallationReceipt; 0]
+    );
     Ok(())
 }
 
@@ -548,7 +563,10 @@ fn shared_symlink_availability_removal_keeps_the_library_resource() -> Result<()
             .filter(|source| artifact.source_ids.contains(&source.id))
             .all(|source| source.status == SourceStatus::Missing)
     );
-    assert!(final_snapshot.installation_receipts.is_empty());
+    assert_eq!(
+        final_snapshot.installation_receipts,
+        [] as [domain::installation::InstallationReceipt; 0]
+    );
     assert!(
         library
             .path()
@@ -713,7 +731,10 @@ fn delete_resource_removes_shared_source_and_tracked_symlink_aliases() -> Result
     ));
     assert!(fs::symlink_metadata(&claude_alias).is_err());
     assert!(fs::symlink_metadata(&shared_skill).is_err());
-    assert!(load_test_snapshot(library.path())?.resources.is_empty());
+    assert_eq!(
+        load_test_snapshot(library.path())?.resources,
+        [] as [domain::resource::Resource; 0]
+    );
     Ok(())
 }
 
@@ -1108,7 +1129,10 @@ fn delete_resource_blocks_stale_or_modified_plans_and_tolerates_missing_artifact
             ..
         }
     ));
-    assert!(load_test_snapshot(library.path())?.resources.is_empty());
+    assert_eq!(
+        load_test_snapshot(library.path())?.resources,
+        [] as [domain::resource::Resource; 0]
+    );
     Ok(())
 }
 

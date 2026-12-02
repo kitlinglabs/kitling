@@ -6,25 +6,37 @@ use anyhow::{Context, Result, anyhow};
 use gpui::{HighlightStyle, SharedString};
 use gpui_base::input::RopeExt as _;
 use ropey::{ChunkCursor, Rope};
-use std::sync::Arc;
+use std::cell::Cell;
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 use std::{
     collections::{BTreeSet, HashMap},
     ops::{ControlFlow, Range},
-    usize,
 };
 use sum_tree::Bias;
 use tree_sitter::{
-    InputEdit, ParseOptions, Parser, Point, Query, QueryCursor, StreamingIterator, Tree,
+    InputEdit, ParseOptions, Parser, Point, Query, QueryCursor, QueryCursorOptions,
+    QueryCursorState, StreamingIterator, Tree,
 };
 
 const MAX_INJECTION_RANGES: usize = 4096;
 const MAX_INJECTION_BYTES: usize = 512 * 1024;
 const MAX_INJECTION_LANGUAGE_BYTES: usize = 64;
 /// Parse attempts, not resulting layers: a failed parse still spends budget.
-/// Matches past it keep host highlighting but get no injected tokens.
+/// Matches past it are deferred and parsed once [`SyntaxHighlighter::styles`]
+/// asks for a range they cover.
 const MAX_NON_COMBINED_INJECTION_PARSES: usize = 512;
-const INJECTION_PARSE_TIMEOUT: Duration = Duration::from_millis(20);
+/// Deferred matches kept per parse. Matches past it keep host highlighting
+/// but get no injected tokens.
+const MAX_DEFERRED_INJECTIONS: usize = 16 * 1024;
+/// Deferred layers one [`SyntaxHighlighter::styles`] call may parse.
+const MAX_DEFERRED_PARSES_PER_CALL: usize = 128;
+/// Time one [`SyntaxHighlighter::styles`] call may spend parsing deferred
+/// layers. A parse already running finishes within its own layer budget.
+const DEFERRED_PARSE_BUDGET: Duration = Duration::from_millis(4);
+/// Budget of one injection layer when the caller bounded the parse. A layer
+/// past it is dropped; an unbounded parse gives its layers no budget either.
+pub(crate) const INJECTION_PARSE_TIMEOUT: Duration = Duration::from_millis(20);
 
 /// A syntax highlighter that supports incremental parsing, multiline text,
 /// and caching of highlight results.
@@ -52,9 +64,39 @@ pub struct SyntaxHighlighter {
     /// The last parsed tree.
     tree: Option<Tree>,
 
-    /// Parsed injection trees.
+    /// Parsed injection trees, sorted by start byte.
     /// These are built once in update() and queried multiple times in match_styles().
-    injection_layers: Vec<InjectionLayer>,
+    /// `styles` adds deferred layers here once it parses them.
+    injection_layers: Mutex<Vec<InjectionLayer>>,
+    /// Injection matches past the parse budget, sorted by start byte, parsed
+    /// on demand by `styles`.
+    deferred_injections: Mutex<Vec<DeferredInjection>>,
+    /// Budget of one deferred layer, as for the layers parsed in `update`.
+    deferred_injection_timeout: Option<Duration>,
+}
+
+/// Lock `mutex`, ignoring poisoning: the data is a cache rebuilt by every parse.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|error| error.into_inner())
+}
+
+/// An injection match left unparsed because the parse budget ran out.
+pub(crate) struct DeferredInjection {
+    language_name: SharedString,
+    highlight_query: Arc<Query>,
+    ranges: Vec<tree_sitter::Range>,
+    byte_range: Range<usize>,
+    /// The tree of the same layer from an earlier parse, edited to match the text.
+    old_tree: Option<Tree>,
+}
+
+/// Injection layers computed from a host tree.
+#[derive(Default)]
+pub(crate) struct ComputedInjections {
+    pub(crate) layers: Vec<InjectionLayer>,
+    pub(crate) deferred: Vec<DeferredInjection>,
+    /// Budget of one deferred layer.
+    pub(crate) timeout: Option<Duration>,
 }
 
 /// A parsed injection layer.
@@ -65,6 +107,8 @@ pub(crate) struct InjectionLayer {
     pub(crate) ranges: Vec<tree_sitter::Range>,
     pub(crate) byte_range: Range<usize>,
     pub(crate) tree: Tree,
+    /// Whether this layer parses the ranges of every match combined.
+    pub(crate) combined: bool,
 }
 
 /// Data needed to compute injection layers on a background thread.
@@ -72,7 +116,8 @@ pub(crate) struct InjectionParseData {
     pub(crate) query: Arc<Query>,
     pub(crate) content_capture_index: Option<u32>,
     pub(crate) language_capture_index: Option<u32>,
-    /// Old injection trees that can be reused when the injected ranges are unchanged.
+    /// Old injection layers, edited to match the text being parsed, whose
+    /// trees are reused as the old trees of the new layers.
     pub(crate) old_layers: Vec<ReusableInjectionLayer>,
 }
 
@@ -81,6 +126,19 @@ pub(crate) struct ReusableInjectionLayer {
     highlight_query: Arc<Query>,
     pub(crate) ranges: Vec<tree_sitter::Range>,
     pub(crate) tree: Tree,
+    pub(crate) combined: bool,
+}
+
+impl From<InjectionLayer> for ReusableInjectionLayer {
+    fn from(layer: InjectionLayer) -> Self {
+        Self {
+            language_name: layer.language_name,
+            highlight_query: layer.highlight_query,
+            ranges: layer.ranges,
+            tree: layer.tree,
+            combined: layer.combined,
+        }
+    }
 }
 
 struct TextProvider<'a>(&'a Rope);
@@ -136,12 +194,33 @@ impl<'a> Iterator for ByteChunks<'a> {
     }
 }
 
+/// Answer a tree-sitter read request at byte `offset`.
+///
+/// Tree-sitter reads bytes, not chars: a stale tree or stale included ranges
+/// can ask for an offset inside a multi-byte character. Slicing `&str` there
+/// panics, and a panic inside tree-sitter's `extern "C"` read callback aborts
+/// the process, so the chunk is sliced as bytes.
+pub(crate) fn parse_input_bytes(text: &Rope, offset: usize) -> &[u8] {
+    if offset >= text.len() {
+        return &[];
+    }
+
+    let (chunk, chunk_byte_ix) = text.chunk(offset);
+    &chunk.as_bytes()[offset - chunk_byte_ix..]
+}
+
 fn injection_range_len(range: &tree_sitter::Range) -> usize {
     range.end_byte.saturating_sub(range.start_byte)
 }
 
 fn injection_ranges_byte_count(ranges: &[tree_sitter::Range]) -> usize {
     ranges.iter().map(injection_range_len).sum()
+}
+
+fn bounding_byte_range(ranges: &[tree_sitter::Range]) -> Option<Range<usize>> {
+    let start = ranges.iter().map(|r| r.start_byte).min()?;
+    let end = ranges.iter().map(|r| r.end_byte).max()?;
+    Some(start..end)
 }
 
 fn injection_ranges_within_limits(ranges: &[tree_sitter::Range]) -> bool {
@@ -152,10 +231,15 @@ fn injection_ranges_within_limits(ranges: &[tree_sitter::Range]) -> bool {
 /// Read a captured injection language without ever allocating an unbounded
 /// amount of source text. Language identifiers in fenced code blocks are tiny;
 /// longer captures cannot name a registered language and are ignored.
+///
+/// The range comes from a tree that can be stale relative to `text`; one that
+/// no longer lands on char boundaries cannot name a language either.
 fn captured_injection_language(text: &Rope, range: Range<usize>) -> Option<SharedString> {
     if range.end > text.len()
         || range.start >= range.end
         || range.end.saturating_sub(range.start) > MAX_INJECTION_LANGUAGE_BYTES
+        || !text.is_char_boundary(range.start)
+        || !text.is_char_boundary(range.end)
     {
         return None;
     }
@@ -240,8 +324,13 @@ fn should_include_injection_range(
 /// spans, links, images, autolinks). If that query gains a construct with a new
 /// trigger character (e.g. GFM bare autolinks), add it here or the construct
 /// will silently lose highlighting.
+///
+/// The range comes from a tree that can be stale relative to `text`, so it is
+/// clipped to the text's char boundaries before slicing.
 fn markdown_inline_range_has_trigger(text: &Rope, range: Range<usize>) -> bool {
-    text.slice(range).bytes().any(|byte| {
+    let start = text.clip_offset(range.start, Bias::Left);
+    let end = text.clip_offset(range.end, Bias::Right).max(start);
+    text.slice(start..end).bytes().any(|byte| {
         matches!(
             byte,
             b'*' | b'_' | b'`' | b'[' | b']' | b'(' | b')' | b'<' | b'>' | b'!' | b'~' | b'$'
@@ -363,7 +452,9 @@ impl SyntaxHighlighter {
             text: Rope::new(),
             parser: Parser::new(),
             tree: None,
-            injection_layers: Vec::new(),
+            injection_layers: Mutex::default(),
+            deferred_injections: Mutex::default(),
+            deferred_injection_timeout: None,
         }
     }
 
@@ -382,7 +473,7 @@ impl SyntaxHighlighter {
         // registered parser factory) default to a highlighter that never parses
         // and creates no styles.
         if !LanguageRegistry::singleton().has_parser(lang) {
-            return Ok(Self::build_inert(config.name.clone()));
+            return Ok(Self::build_inert(config.name));
         }
 
         let (mut parser, grammar) = LanguageRegistry::singleton().parser(lang)?;
@@ -486,7 +577,9 @@ impl SyntaxHighlighter {
             text: Rope::new(),
             parser,
             tree: None,
-            injection_layers: Vec::new(),
+            injection_layers: Mutex::default(),
+            deferred_injections: Mutex::default(),
+            deferred_injection_timeout: None,
         })
     }
 
@@ -505,7 +598,80 @@ impl SyntaxHighlighter {
         if let (Some(edit), Some(tree)) = (edit, self.tree.as_mut()) {
             tree.edit(&edit);
         }
+        self.edit_injection_layers(edit.as_ref());
         self.text = text.clone();
+    }
+
+    /// Keep the injection layers in step with `edit`, the way `Tree::edit`
+    /// keeps a tree, so the next injection pass reuses their trees instead of
+    /// parsing every layer after the edit from scratch. Without an edit the
+    /// layers no longer describe the text and are dropped.
+    fn edit_injection_layers(&mut self, edit: Option<&InputEdit>) {
+        let Some(edit) = edit else {
+            self.injection_layers
+                .get_mut()
+                .unwrap_or_else(|e| e.into_inner())
+                .clear();
+            self.deferred_injections
+                .get_mut()
+                .unwrap_or_else(|e| e.into_inner())
+                .clear();
+            return;
+        };
+
+        let layers = self
+            .injection_layers
+            .get_mut()
+            .unwrap_or_else(|e| e.into_inner());
+        for layer in layers.iter_mut() {
+            layer.tree.edit(edit);
+            for range in &mut layer.ranges {
+                edit.edit_range(range);
+            }
+            if let Some(byte_range) = bounding_byte_range(&layer.ranges) {
+                layer.byte_range = byte_range;
+            }
+        }
+        let deferred = self
+            .deferred_injections
+            .get_mut()
+            .unwrap_or_else(|e| e.into_inner());
+        for entry in deferred.iter_mut() {
+            if let Some(tree) = &mut entry.old_tree {
+                tree.edit(edit);
+            }
+            for range in &mut entry.ranges {
+                edit.edit_range(range);
+            }
+            if let Some(byte_range) = bounding_byte_range(&entry.ranges) {
+                entry.byte_range = byte_range;
+            }
+        }
+    }
+
+    /// Every layer and deferred entry with a tree, to reuse in the next parse.
+    fn reusable_injection_layers(&self) -> Vec<ReusableInjectionLayer> {
+        let layers = lock(&self.injection_layers);
+        let deferred = lock(&self.deferred_injections);
+        layers
+            .iter()
+            .map(|layer| ReusableInjectionLayer {
+                language_name: layer.language_name.clone(),
+                highlight_query: layer.highlight_query.clone(),
+                ranges: layer.ranges.clone(),
+                tree: layer.tree.clone(),
+                combined: layer.combined,
+            })
+            .chain(deferred.iter().filter_map(|entry| {
+                Some(ReusableInjectionLayer {
+                    language_name: entry.language_name.clone(),
+                    highlight_query: entry.highlight_query.clone(),
+                    ranges: entry.ranges.clone(),
+                    tree: entry.old_tree.clone()?,
+                    combined: false,
+                })
+            }))
+            .collect()
     }
 
     /// Returns the language name for this highlighter.
@@ -524,11 +690,26 @@ impl SyntaxHighlighter {
     /// When `timeout` is `Some`, aborts if parsing exceeds the given duration
     /// and returns `false`. On timeout the old tree is preserved so highlighting
     /// still works with stale data, but `self.text` is updated so that the
-    /// caller can send the current text to a background parse.
-    /// When `timeout` is `None`, parsing runs to completion and always returns `true`.
+    /// caller can send the current text to a background parse. The injections
+    /// query gets the same budget: past it the new tree is kept, the edited
+    /// injection layers stay in place and `false` asks for the background parse.
+    /// When `timeout` is `None`, parsing runs to completion and always returns `true`;
+    /// this includes the injection layers, which otherwise each get a fixed budget.
     pub fn update(
         &mut self,
         edit: Option<InputEdit>,
+        text: &Rope,
+        timeout: Option<Duration>,
+    ) -> bool {
+        self.update_edits(edit.as_slice(), text, timeout)
+    }
+
+    /// Like [`Self::update`] for several edits, in the order they were applied
+    /// to reach `text`: the tree takes every edit, then reparses once. No
+    /// edits means the change is unknown, as `None` does for `update`.
+    pub(crate) fn update_edits(
+        &mut self,
+        edits: &[InputEdit],
         text: &Rope,
         timeout: Option<Duration>,
     ) -> bool {
@@ -542,20 +723,32 @@ impl SyntaxHighlighter {
             return true;
         }
 
-        let edit = edit.unwrap_or(InputEdit {
-            start_byte: 0,
-            old_end_byte: 0,
-            new_end_byte: text.len(),
-            start_position: Point::new(0, 0),
-            old_end_position: Point::new(0, 0),
-            new_end_position: Point::new(0, 0),
-        });
+        let full_edit;
+        let edits = if edits.is_empty() {
+            self.edit_injection_layers(None);
+            full_edit = [InputEdit {
+                start_byte: 0,
+                old_end_byte: 0,
+                new_end_byte: text.len(),
+                start_position: Point::new(0, 0),
+                old_end_position: Point::new(0, 0),
+                new_end_position: Point::new(0, 0),
+            }];
+            &full_edit[..]
+        } else {
+            for edit in edits {
+                self.edit_injection_layers(Some(edit));
+            }
+            edits
+        };
 
         let mut old_tree = self
             .tree
             .take()
             .unwrap_or(self.parser.parse("", None).unwrap());
-        old_tree.edit(&edit);
+        for edit in edits {
+            old_tree.edit(edit);
+        }
 
         let mut timed_out = false;
         let start = Instant::now();
@@ -574,14 +767,7 @@ impl SyntaxHighlighter {
 
         let options = ParseOptions::new().progress_callback(&mut progress);
         let new_tree = self.parser.parse_with_options(
-            &mut move |offset, _| {
-                if offset >= text.len() {
-                    ""
-                } else {
-                    let (chunk, chunk_byte_ix) = text.chunk(offset);
-                    &chunk[offset - chunk_byte_ix..]
-                }
-            },
+            &mut move |offset, _| parse_input_bytes(text, offset),
             Some(&old_tree),
             Some(options),
         );
@@ -596,8 +782,10 @@ impl SyntaxHighlighter {
         let new_tree = new_tree.unwrap();
         self.tree = Some(new_tree.clone());
         self.text = text.clone();
-        self.parse_injection_layers(&new_tree);
-        true
+        // A bounded parse keeps the fixed per-layer budget; an unbounded one
+        // lets every layer run to completion like the host grammar.
+        let injection_timeout = timeout.map(|_| INJECTION_PARSE_TIMEOUT);
+        self.parse_injection_layers(&new_tree, injection_timeout, timeout)
     }
 
     /// Returns the data needed to compute injection layers on a background thread.
@@ -608,27 +796,30 @@ impl SyntaxHighlighter {
             query,
             content_capture_index: self.injection_content_capture_index,
             language_capture_index: self.injection_language_capture_index,
-            old_layers: self
-                .injection_layers
-                .iter()
-                .map(|layer| ReusableInjectionLayer {
-                    language_name: layer.language_name.clone(),
-                    highlight_query: layer.highlight_query.clone(),
-                    ranges: layer.ranges.clone(),
-                    tree: layer.tree.clone(),
-                })
-                .collect(),
+            old_layers: self.reusable_injection_layers(),
         })
     }
 
     /// Compute injection layers from a freshly-parsed main tree.
     /// This is pure computation with no side effects and is safe to run on a
     /// background thread.
+    ///
+    /// `timeout` bounds the parse of each layer; a layer past it is dropped.
+    /// `None` parses every layer to completion.
+    ///
+    /// `query_budget` bounds the time spent running the injections query, which
+    /// walks the whole tree, not counting the layer parses. Past it this returns
+    /// `None`. `None` runs the query to completion.
+    ///
+    /// Non-combined matches past [`MAX_NON_COMBINED_INJECTION_PARSES`] are
+    /// returned unparsed, for [`Self::styles`] to parse when it reaches them.
     pub(crate) fn compute_injection_layers(
         data: InjectionParseData,
         tree: &Tree,
         text: &Rope,
-    ) -> Vec<InjectionLayer> {
+        timeout: Option<Duration>,
+        query_budget: Option<Duration>,
+    ) -> Option<ComputedInjections> {
         struct CombinedRanges {
             ranges: Vec<tree_sitter::Range>,
             byte_count: usize,
@@ -692,19 +883,49 @@ impl SyntaxHighlighter {
         }
 
         let root_node = tree.root_node();
+        let query_start = Instant::now();
+        // Layers parse between matches; only the query itself spends the budget.
+        let layer_parse_time = Cell::new(Duration::ZERO);
+        let query_timed_out = Cell::new(false);
+        let mut query_progress = |_: &QueryCursorState| -> ControlFlow<()> {
+            if let Some(budget) = query_budget
+                && query_start.elapsed().saturating_sub(layer_parse_time.get()) > budget
+            {
+                query_timed_out.set(true);
+                return ControlFlow::Break(());
+            }
+            ControlFlow::Continue(())
+        };
         let mut cursor = QueryCursor::new();
-        let mut matches = cursor.matches(&data.query, root_node, TextProvider(text));
+        let mut matches = cursor.matches_with_options(
+            &data.query,
+            root_node,
+            TextProvider(text),
+            QueryCursorOptions::new().progress_callback(&mut query_progress),
+        );
 
         let mut combined_ranges: HashMap<SharedString, CombinedRanges> = HashMap::new();
+        // Old layers were edited along with the text, so a non-combined layer
+        // whose content did not change keeps exactly the same ranges.
         let old_layer_trees: HashMap<_, _> = data
             .old_layers
             .iter()
+            .filter(|layer| !layer.combined)
             .map(|layer| {
                 (
                     (layer.language_name.clone(), ranges_cache_key(&layer.ranges)),
                     &layer.tree,
                 )
             })
+            .collect();
+        // A combined layer spans many matches, so an edit anywhere in them
+        // changes its ranges. Tree-sitter accepts an edited old tree whose
+        // included ranges differ and reparses only where they changed.
+        let old_combined_trees: HashMap<SharedString, &Tree> = data
+            .old_layers
+            .iter()
+            .filter(|layer| layer.combined)
+            .map(|layer| (layer.language_name.clone(), &layer.tree))
             .collect();
         // Query objects are relatively expensive. Reuse one Arc per language
         // from the previous parse and compile only languages present in this
@@ -719,6 +940,7 @@ impl SyntaxHighlighter {
         let mut resolved_languages: HashMap<SharedString, Option<(SharedString, Arc<Query>)>> =
             HashMap::new();
         let mut new_layers = Vec::new();
+        let mut deferred = Vec::new();
         let mut non_combined_parses = 0usize;
         while let Some(query_match) = matches.next() {
             let mut language_name: Option<SharedString> = None;
@@ -737,7 +959,10 @@ impl SyntaxHighlighter {
             }
 
             // Skip rather than break, so later combined ranges are still collected.
-            if !combined && non_combined_parses >= MAX_NON_COMBINED_INJECTION_PARSES {
+            if !combined
+                && non_combined_parses >= MAX_NON_COMBINED_INJECTION_PARSES
+                && deferred.len() >= MAX_DEFERRED_INJECTIONS
+            {
                 continue;
             }
 
@@ -795,20 +1020,42 @@ impl SyntaxHighlighter {
                     continue;
                 }
 
-                non_combined_parses += 1;
                 let old_tree = old_layer_trees
                     .get(&(language_name.clone(), ranges_cache_key(&ranges)))
                     .copied();
-                if let Some(layer) = Self::parse_injection_layer(
+                if non_combined_parses >= MAX_NON_COMBINED_INJECTION_PARSES {
+                    if let Some(byte_range) = bounding_byte_range(&ranges) {
+                        deferred.push(DeferredInjection {
+                            language_name,
+                            highlight_query,
+                            ranges,
+                            byte_range,
+                            old_tree: old_tree.cloned(),
+                        });
+                    }
+                    continue;
+                }
+
+                non_combined_parses += 1;
+                let parse_start = Instant::now();
+                let layer = Self::parse_injection_layer(
                     &language_name,
                     highlight_query,
                     ranges,
                     old_tree,
+                    false,
                     text,
-                ) {
+                    timeout,
+                );
+                layer_parse_time.set(layer_parse_time.get() + parse_start.elapsed());
+                if let Some(layer) = layer {
                     new_layers.push(layer);
                 }
             }
+        }
+        drop(matches);
+        if query_timed_out.get() {
+            return None;
         }
 
         for (language_name, combined) in combined_ranges {
@@ -821,60 +1068,64 @@ impl SyntaxHighlighter {
             if ranges.is_empty() {
                 continue;
             }
-            let old_tree = old_layer_trees
-                .get(&(language_name.clone(), ranges_cache_key(&ranges)))
-                .copied();
+            let old_tree = old_combined_trees.get(&language_name).copied();
             let Some(highlight_query) = highlight_queries.get(&language_name).cloned() else {
                 continue;
             };
-            if let Some(layer) =
-                Self::parse_injection_layer(&language_name, highlight_query, ranges, old_tree, text)
-            {
+            if let Some(layer) = Self::parse_injection_layer(
+                &language_name,
+                highlight_query,
+                ranges,
+                old_tree,
+                true,
+                text,
+                timeout,
+            ) {
                 new_layers.push(layer);
             }
         }
         new_layers.sort_by_key(|layer| layer.byte_range.start);
-        new_layers
+        deferred.sort_by_key(|entry| entry.byte_range.start);
+        Some(ComputedInjections {
+            layers: new_layers,
+            deferred,
+            timeout,
+        })
     }
 
     /// Parse one injection layer over the given included ranges.
-    /// Reuses the previous tree only when the language and byte ranges still match.
+    /// `old_tree`, when given, has been edited to match `text`.
+    /// Returns `None` when the parse exceeds `timeout`.
     fn parse_injection_layer(
         language_name: &SharedString,
         highlight_query: Arc<Query>,
         ranges: Vec<tree_sitter::Range>,
         old_tree: Option<&Tree>,
+        combined: bool,
         text: &Rope,
+        timeout: Option<Duration>,
     ) -> Option<InjectionLayer> {
-        fn bounding_byte_range(ranges: &[tree_sitter::Range]) -> Option<Range<usize>> {
-            let start = ranges.iter().map(|r| r.start_byte).min()?;
-            let end = ranges.iter().map(|r| r.end_byte).max()?;
-            Some(start..end)
-        }
         let (mut parser, grammar) = LanguageRegistry::singleton().parser(language_name).ok()?;
         parser.set_language(&grammar).ok()?;
         parser.set_included_ranges(&ranges).ok()?;
         let parse_start = Instant::now();
         let mut timed_out = false;
         let mut progress = |_: &tree_sitter::ParseState| -> ControlFlow<()> {
-            if parse_start.elapsed() > INJECTION_PARSE_TIMEOUT {
+            let Some(budget) = timeout else {
+                return ControlFlow::Continue(());
+            };
+
+            if parse_start.elapsed() > budget {
                 timed_out = true;
-                ControlFlow::Break(())
-            } else {
-                ControlFlow::Continue(())
+                return ControlFlow::Break(());
             }
+
+            ControlFlow::Continue(())
         };
         let options = ParseOptions::new().progress_callback(&mut progress);
 
         let new_tree = parser.parse_with_options(
-            &mut |offset, _| {
-                if offset >= text.len() {
-                    ""
-                } else {
-                    let (chunk, chunk_byte_ix) = text.chunk(offset);
-                    &chunk[offset - chunk_byte_ix..]
-                }
-            },
+            &mut |offset, _| parse_input_bytes(text, offset),
             old_tree,
             Some(options),
         )?;
@@ -889,6 +1140,7 @@ impl SyntaxHighlighter {
             ranges,
             byte_range,
             tree: new_tree,
+            combined,
         })
     }
 
@@ -900,7 +1152,7 @@ impl SyntaxHighlighter {
         &mut self,
         tree: Tree,
         text: &Rope,
-        injection_layers: Vec<InjectionLayer>,
+        injections: ComputedInjections,
     ) {
         // Only apply if the text still matches what was parsed.
         if !self.text.eq(text) {
@@ -908,17 +1160,99 @@ impl SyntaxHighlighter {
         }
 
         self.tree = Some(tree);
-        self.injection_layers = injection_layers;
+        self.set_injections(injections);
+    }
+
+    fn set_injections(&mut self, injections: ComputedInjections) {
+        *self
+            .injection_layers
+            .get_mut()
+            .unwrap_or_else(|e| e.into_inner()) = injections.layers;
+        *self
+            .deferred_injections
+            .get_mut()
+            .unwrap_or_else(|e| e.into_inner()) = injections.deferred;
+        self.deferred_injection_timeout = injections.timeout;
     }
 
     /// Parse injection layers after the main tree is updated.
     /// pattern: parse once in update, query many times in render.
-    fn parse_injection_layers(&mut self, tree: &Tree) {
+    ///
+    /// Returns `false` when the injections query ran past `query_budget`; the
+    /// current layers, already edited along with the tree, are left in place.
+    fn parse_injection_layers(
+        &mut self,
+        tree: &Tree,
+        timeout: Option<Duration>,
+        query_budget: Option<Duration>,
+    ) -> bool {
+        // Reuse copies of the current layers, so they stay in place when the
+        // query runs past its budget.
         let Some(data) = self.injection_parse_data() else {
-            self.injection_layers.clear();
-            return;
+            self.set_injections(ComputedInjections::default());
+            return true;
         };
-        self.injection_layers = Self::compute_injection_layers(data, tree, &self.text.clone());
+        let Some(injections) =
+            Self::compute_injection_layers(data, tree, &self.text, timeout, query_budget)
+        else {
+            return false;
+        };
+        self.set_injections(injections);
+        true
+    }
+
+    /// Parse the deferred injections that overlap `range`, at most
+    /// [`MAX_DEFERRED_PARSES_PER_CALL`] of them and only while the call is
+    /// within [`DEFERRED_PARSE_BUDGET`]. Returns how many were parsed.
+    fn parse_deferred_injections(&self, range: &Range<usize>) -> usize {
+        let mut deferred = lock(&self.deferred_injections);
+        let start = Instant::now();
+        let mut parsed = Vec::new();
+        let mut new_layers = Vec::new();
+        // Entries are sorted by start byte; a long one can start before `range`.
+        for (ix, entry) in deferred.iter().enumerate() {
+            if entry.byte_range.start >= range.end
+                || parsed.len() >= MAX_DEFERRED_PARSES_PER_CALL
+                || start.elapsed() >= DEFERRED_PARSE_BUDGET
+            {
+                break;
+            }
+            if entry.byte_range.end <= range.start {
+                continue;
+            }
+            parsed.push(ix);
+            // A layer past its budget is dropped, as in `update`.
+            if let Some(layer) = Self::parse_injection_layer(
+                &entry.language_name,
+                entry.highlight_query.clone(),
+                entry.ranges.clone(),
+                entry.old_tree.as_ref(),
+                false,
+                &self.text,
+                self.deferred_injection_timeout,
+            ) {
+                new_layers.push(layer);
+            }
+        }
+        if parsed.is_empty() {
+            return 0;
+        }
+        let mut ix = 0;
+        let mut parsed_ix = parsed.iter().copied().peekable();
+        deferred.retain(|_| {
+            let keep = parsed_ix.next_if_eq(&ix).is_none();
+            ix += 1;
+            keep
+        });
+        drop(deferred);
+
+        let mut layers = lock(&self.injection_layers);
+        for layer in new_layers {
+            let ix = layers
+                .partition_point(|existing| existing.byte_range.start <= layer.byte_range.start);
+            layers.insert(ix, layer);
+        }
+        parsed.len()
     }
 
     /// Match the visible ranges of nodes in the Tree for highlighting.
@@ -938,7 +1272,8 @@ impl SyntaxHighlighter {
 
         // Query pre-parsed injection layers.
         let mut last_layer_start = 0;
-        for layer in &self.injection_layers {
+        let layers = lock(&self.injection_layers);
+        for layer in layers.iter() {
             debug_assert!(layer.byte_range.start >= last_layer_start);
             last_layer_start = layer.byte_range.start;
 
@@ -987,7 +1322,7 @@ impl SyntaxHighlighter {
         }
 
         let mut query_cursor = QueryCursor::new();
-        query_cursor.set_byte_range(range.clone());
+        query_cursor.set_byte_range(range);
 
         let mut matches = query_cursor.matches(query, root_node, TextProvider(source));
 
@@ -1016,7 +1351,7 @@ impl SyntaxHighlighter {
                         last_highlight_name.unwrap_or(highlight_name),
                     ));
                 } else {
-                    highlights.push(HighlightItem::new(node_range, highlight_name.clone()));
+                    highlights.push(HighlightItem::new(node_range, highlight_name));
                 }
             }
         }
@@ -1032,6 +1367,24 @@ impl SyntaxHighlighter {
         // }
 
         highlights
+    }
+
+    /// Parses `text` without reusing a tree from unrelated text and returns
+    /// every capture in precedence order: later captures override earlier ones.
+    ///
+    /// Injected languages are skipped: building their layers compiles a query
+    /// on every parse, which dominates the cost of many short fragments.
+    pub(crate) fn capture_names(&mut self, text: &Rope) -> Vec<(Range<usize>, SharedString)> {
+        self.tree = None;
+        self.text = Rope::new();
+        self.edit_injection_layers(None);
+        let injections_query = self.injections_query.take();
+        self.update(None, text, None);
+        self.injections_query = injections_query;
+        self.match_styles(0..text.len())
+            .into_iter()
+            .map(|item| (item.range, item.name))
+            .collect()
     }
 
     /// Returns the syntax highlight styles for a range of text.
@@ -1066,6 +1419,7 @@ impl SyntaxHighlighter {
         let mut styles = vec![];
         let start_offset = range.start;
 
+        self.parse_deferred_injections(range);
         let highlights = self.match_styles(range.clone());
 
         // let mut iter_count = 0;
@@ -1107,6 +1461,46 @@ impl SyntaxHighlighter {
         // println!("--------------------------------");
 
         styles
+    }
+}
+
+impl Drop for SyntaxHighlighter {
+    /// Freeing the syntax trees of a large document takes tens of milliseconds, so they are
+    /// freed off the thread that replaces the document.
+    fn drop(&mut self) {
+        let trees = (
+            self.tree.take(),
+            std::mem::take(
+                self.injection_layers
+                    .get_mut()
+                    .unwrap_or_else(|e| e.into_inner()),
+            ),
+            std::mem::take(
+                self.deferred_injections
+                    .get_mut()
+                    .unwrap_or_else(|e| e.into_inner()),
+            ),
+        );
+        if trees.0.is_some() || !trees.1.is_empty() || !trees.2.is_empty() {
+            drop_in_background(trees);
+        }
+    }
+}
+
+/// Drop `value` on a shared background thread, or right here if that thread cannot be started.
+fn drop_in_background(value: impl Send + 'static) {
+    static DROPPER: OnceLock<Option<mpsc::Sender<Box<dyn Send>>>> = OnceLock::new();
+    let dropper = DROPPER.get_or_init(|| {
+        let (sender, receiver) = mpsc::channel::<Box<dyn Send>>();
+        std::thread::Builder::new()
+            .name("syntax-tree-drop".into())
+            .spawn(move || receiver.into_iter().for_each(drop))
+            .ok()?;
+        Some(sender)
+    });
+    if let Some(dropper) = dropper {
+        // A failed send hands the value back, and it is dropped here.
+        let _ = dropper.send(Box::new(value));
     }
 }
 
@@ -1245,6 +1639,48 @@ mod tests {
         let mut style = HighlightStyle::default();
         style.color = Some(color);
         style
+    }
+
+    #[test]
+    fn test_parse_input_bytes_inside_multibyte_char() {
+        // Stale trees make tree-sitter read from offsets inside a character;
+        // the read callback must return bytes instead of panicking.
+        let rope = Rope::from("let s = \"你好\";");
+        let start = "let s = \"".len();
+        assert_eq!(
+            parse_input_bytes(&rope, start + 1),
+            &"你好\";".as_bytes()[1..]
+        );
+        assert_eq!(parse_input_bytes(&rope, rope.len()), b"");
+        assert_eq!(parse_input_bytes(&rope, rope.len() + 4), b"");
+    }
+
+    #[test]
+    fn test_injection_ranges_inside_multibyte_char() {
+        // Injection ranges come from a tree that can be stale relative to the
+        // text, so they may start or end inside a character (#3315).
+        let rope = Rope::from("# 你\n*a*");
+        let inside = "# ".len() + 1;
+
+        assert!(!markdown_inline_range_has_trigger(
+            &rope,
+            inside..inside + 1
+        ));
+        assert!(markdown_inline_range_has_trigger(&rope, inside..rope.len()));
+        assert!(markdown_inline_range_has_trigger(
+            &rope,
+            inside..rope.len() + 4
+        ));
+        assert!(!markdown_inline_range_has_trigger(
+            &rope,
+            rope.len() + 1..rope.len() + 4
+        ));
+
+        assert_eq!(captured_injection_language(&rope, inside..rope.len()), None);
+        assert_eq!(
+            captured_injection_language(&rope, "# ".len()..inside + 2),
+            Some("你".into())
+        );
     }
 
     #[test]
@@ -1406,6 +1842,31 @@ console.log(answer);
 
     #[test]
     #[cfg(feature = "tree-sitter-languages")]
+    fn test_kotlin_highlights_string_templates() {
+        let kotlin = "fun greet(name: String) = \"hi $name, ${name.length}\"\n";
+
+        let rope = Rope::from_str(kotlin);
+        let mut highlighter = SyntaxHighlighter::new("kotlin");
+        highlighter.update(None, &rope, None);
+
+        let highlights = highlighter.match_styles(0..kotlin.len());
+
+        assert!(
+            has_highlight_covering(&highlights, kotlin, "fun", "keyword"),
+            "Kotlin keywords should be highlighted"
+        );
+        assert!(
+            has_highlight_covering(&highlights, kotlin, "$", "punctuation.special"),
+            "A string template's `$` should be highlighted"
+        );
+        assert!(
+            has_highlight_covering(&highlights, kotlin, "${", "punctuation.special"),
+            "A string template's `${{` should be highlighted"
+        );
+    }
+
+    #[test]
+    #[cfg(feature = "tree-sitter-languages")]
     fn test_markdown_fenced_code_injects_captured_language() {
         let markdown = "```rs\nfn first() {}\n```\n\n```rust\nfn second() {}\n```\n";
         let rope = Rope::from_str(markdown);
@@ -1413,8 +1874,8 @@ console.log(answer);
 
         assert!(highlighter.update(None, &rope, None));
 
-        let rust_layers = highlighter
-            .injection_layers
+        let layers = highlighter.injection_layers.lock().unwrap();
+        let rust_layers = layers
             .iter()
             .filter(|layer| layer.language_name.as_ref() == "rust")
             .collect::<Vec<_>>();
@@ -1426,6 +1887,7 @@ console.log(answer);
             ),
             "fences using the same canonical language should share one highlight query"
         );
+        drop(layers);
 
         let highlights = highlighter.match_styles(0..markdown.len());
         for function in ["first", "second"] {
@@ -1446,6 +1908,95 @@ console.log(answer);
         }));
     }
 
+    /// Injection layers are edited along with the text and reused as old
+    /// trees. Every edit must highlight exactly like a from-scratch parse.
+    #[test]
+    #[cfg(feature = "tree-sitter-languages")]
+    fn test_incremental_injection_layers_match_fresh_parse() {
+        fn point_at(text: &str, offset: usize) -> Point {
+            let before = &text[..offset];
+            let row = before.matches('\n').count();
+            let column = offset - before.rfind('\n').map_or(0, |ix| ix + 1);
+            Point::new(row, column)
+        }
+
+        let mut source = String::from(
+            "# Title\n\nSome *emphasis* and `code`.\n\n```rust\nfn first() {}\n```\n\n\
+             More **bold** text.\n\n```html\n<b>x</b>\n```\n",
+        );
+        let mut highlighter = SyntaxHighlighter::new("markdown");
+        assert!(highlighter.update(None, &Rope::from_str(&source), None));
+
+        let theme = HighlightTheme::default_dark();
+        for (target, replacement) in [
+            // Before every layer, shifting all of them.
+            ("# Title", "# Longer title"),
+            // Inside a fence.
+            ("fn first", "fn renamed_first"),
+            // Inside the combined inline text.
+            ("*emphasis*", "*more emphasis*"),
+            // Adds a new inline range to the combined layer.
+            ("text.", "text with `span`."),
+            // Inside the last fence, adding a line.
+            ("<b>x</b>", "<i>y</i>\n<b>x</b>"),
+            // A deletion before every layer.
+            ("# Longer title\n\n", ""),
+        ] {
+            let start = source.find(target).expect("target should exist in source");
+            let end = start + target.len();
+            let new_source = format!("{}{}{}", &source[..start], replacement, &source[end..]);
+            let new_end = start + replacement.len();
+            let edit = InputEdit {
+                start_byte: start,
+                old_end_byte: end,
+                new_end_byte: new_end,
+                start_position: point_at(&source, start),
+                old_end_position: point_at(&source, end),
+                new_end_position: point_at(&new_source, new_end),
+            };
+            source = new_source;
+
+            let rope = Rope::from_str(&source);
+            assert!(highlighter.update(Some(edit), &rope, None));
+            let mut fresh = SyntaxHighlighter::new("markdown");
+            assert!(fresh.update(None, &rope, None));
+            assert_eq!(
+                highlighter.styles(&(0..rope.len()), theme.as_ref()),
+                fresh.styles(&(0..rope.len()), theme.as_ref()),
+                "styles differ after replacing {target:?} with {replacement:?}"
+            );
+        }
+    }
+
+    /// The injections query walks the whole tree. Past its budget the pass
+    /// gives up, keeps the current layers and reports an incomplete update,
+    /// so the caller moves the work to the background parse.
+    #[test]
+    #[cfg(feature = "tree-sitter-languages")]
+    fn test_injection_query_past_budget_keeps_layers() {
+        let source = (0..500)
+            .map(|i| format!("fn f{i}() {{ println!(\"{{}}\", {i}); }}\n"))
+            .collect::<String>();
+        let rope = Rope::from_str(&source);
+        let mut highlighter = SyntaxHighlighter::new("rust");
+        assert!(highlighter.update(None, &rope, None));
+        let layer_count = highlighter.injection_layers.lock().unwrap().len();
+        assert!(layer_count > 0, "every macro should inject a layer");
+
+        let tree = highlighter.tree().cloned().unwrap();
+        assert!(!highlighter.parse_injection_layers(&tree, None, Some(Duration::ZERO)));
+        assert_eq!(
+            highlighter.injection_layers.lock().unwrap().len(),
+            layer_count
+        );
+
+        let data = highlighter.injection_parse_data().unwrap();
+        let injections =
+            SyntaxHighlighter::compute_injection_layers(data, &tree, &rope, None, None)
+                .expect("an unbounded query completes");
+        assert_eq!(injections.layers.len(), layer_count);
+    }
+
     #[test]
     #[cfg(feature = "tree-sitter-languages")]
     fn test_markdown_unknown_fence_language_does_not_allocate_layer() {
@@ -1457,6 +2008,8 @@ console.log(answer);
         assert!(
             highlighter
                 .injection_layers
+                .lock()
+                .unwrap()
                 .iter()
                 .all(|layer| { layer.language_name.as_ref() != "not-a-registered-language" })
         );
@@ -1474,10 +2027,15 @@ console.log(answer);
         let mut highlighter = SyntaxHighlighter::new("markdown");
 
         assert!(highlighter.update(None, &rope, None));
-        assert_eq!(highlighter.injection_layers.len(), FENCE_COUNT);
+        assert_eq!(
+            highlighter.injection_layers.lock().unwrap().len(),
+            FENCE_COUNT
+        );
         assert!(
             highlighter
                 .injection_layers
+                .lock()
+                .unwrap()
                 .iter()
                 .all(|layer| layer.language_name.as_ref() == "rust")
         );
@@ -1510,6 +2068,8 @@ console.log(answer);
         assert_eq!(
             highlighter
                 .injection_layers
+                .lock()
+                .unwrap()
                 .iter()
                 .filter(|layer| layer.language_name.as_ref() == "rust")
                 .count(),
@@ -1518,6 +2078,8 @@ console.log(answer);
         assert!(
             highlighter
                 .injection_layers
+                .lock()
+                .unwrap()
                 .iter()
                 .any(|layer| layer.language_name.as_ref() == "markdown_inline"),
             "the non-combined budget should not starve combined injection layers"
@@ -1537,8 +2099,79 @@ console.log(answer);
                 &format!("function_{}", FENCE_COUNT - 1),
                 "function"
             ),
-            "fences past the budget keep host highlighting but get no injected tokens"
+            "fences past the budget are left unparsed until styles reaches them"
         );
+    }
+
+    #[test]
+    #[cfg(feature = "tree-sitter-languages")]
+    fn test_markdown_deferred_fences_highlight_when_styled() {
+        const DEFERRED: usize = MAX_DEFERRED_PARSES_PER_CALL + 64;
+        const FENCE_COUNT: usize = MAX_NON_COMBINED_INJECTION_PARSES + DEFERRED;
+        let markdown = (0..FENCE_COUNT)
+            .map(|i| format!("```rust\nfn function_{i}() {{}}\n```\n"))
+            .collect::<String>();
+        let rope = Rope::from_str(&markdown);
+        let mut highlighter = SyntaxHighlighter::new("markdown");
+        assert!(highlighter.update(None, &rope, None));
+        assert_eq!(
+            highlighter.deferred_injections.lock().unwrap().len(),
+            DEFERRED
+        );
+
+        let theme = HighlightTheme::default_dark();
+        let keyword_color = theme.style("keyword").and_then(|style| style.color);
+        let has_keyword_at = |styles: &[(Range<usize>, HighlightStyle)], offset: usize| {
+            styles.iter().any(|(range, style)| {
+                range.start <= offset && range.end >= offset + 2 && style.color == keyword_color
+            })
+        };
+
+        // The last fence is past the parse budget, and `styles` parses it.
+        let last = format!("fn function_{}", FENCE_COUNT - 1);
+        let last_start = markdown.find(&last).unwrap();
+        let tail = last_start..markdown.len();
+        let styles = highlighter.styles(&tail, theme.as_ref());
+        assert!(has_keyword_at(&styles, last_start));
+        assert_eq!(
+            highlighter.deferred_injections.lock().unwrap().len(),
+            DEFERRED - 1
+        );
+
+        // One call parses a bounded number of deferred layers.
+        let parsed = highlighter.parse_deferred_injections(&(0..markdown.len()));
+        assert!(parsed > 0 && parsed <= MAX_DEFERRED_PARSES_PER_CALL);
+        assert_eq!(
+            highlighter.deferred_injections.lock().unwrap().len(),
+            DEFERRED - 1 - parsed
+        );
+        let layers = highlighter.injection_layers.lock().unwrap();
+        assert!(
+            layers
+                .windows(2)
+                .all(|pair| pair[0].byte_range.start <= pair[1].byte_range.start)
+        );
+        drop(layers);
+
+        // An edit before every fence shifts the deferred ones, and the tail
+        // still highlights like a fresh parse.
+        let edit = InputEdit {
+            start_byte: 0,
+            old_end_byte: 0,
+            new_end_byte: 1,
+            start_position: Point::new(0, 0),
+            old_end_position: Point::new(0, 0),
+            new_end_position: Point::new(1, 0),
+        };
+        let markdown = format!("\n{markdown}");
+        let rope = Rope::from_str(&markdown);
+        assert!(highlighter.update(Some(edit), &rope, None));
+        let mut fresh = SyntaxHighlighter::new("markdown");
+        assert!(fresh.update(None, &rope, None));
+        let tail = (tail.start + 1)..markdown.len();
+        let styles = highlighter.styles(&tail, theme.as_ref());
+        assert!(has_keyword_at(&styles, tail.start));
+        assert_eq!(styles, fresh.styles(&tail, theme.as_ref()));
     }
 
     #[test]
@@ -1596,12 +2229,14 @@ $x = 1;
 
         assert!(highlighter.update(None, &rope, None));
         assert!(
-            highlighter.injection_layers.len() <= 1,
+            highlighter.injection_layers.lock().unwrap().len() <= 1,
             "markdown_inline should be combined instead of one layer per inline node"
         );
 
         if let Some(layer) = highlighter
             .injection_layers
+            .lock()
+            .unwrap()
             .iter()
             .find(|layer| layer.language_name.as_ref() == "markdown_inline")
         {
@@ -1619,10 +2254,37 @@ $x = 1;
         assert!(
             plain_highlighter
                 .injection_layers
+                .lock()
+                .unwrap()
                 .iter()
                 .all(|layer| layer.language_name.as_ref() != "markdown_inline"),
             "plain inline ranges should not create markdown_inline injection layers"
         );
+    }
+
+    #[test]
+    #[cfg(feature = "tree-sitter-languages")]
+    fn test_markdown_inline_injection_without_timeout_runs_to_completion() {
+        fn emphasis_of_b(markdown: &str) -> Option<gpui::FontStyle> {
+            let rope = Rope::from_str(markdown);
+            let mut highlighter = SyntaxHighlighter::new("markdown");
+            assert!(highlighter.update(None, &rope, None));
+            let b = markdown.find("*b*").unwrap() + 1;
+            let theme = HighlightTheme::default_dark();
+            highlighter.styles(&(b..b + 1), theme.as_ref())[0]
+                .1
+                .font_style
+        }
+
+        let heading = "# A *b* c\n\n";
+        assert_eq!(emphasis_of_b(heading), Some(gpui::FontStyle::Italic));
+
+        // 3000 inline ranges, 180 KB: under the injection count and size
+        // limits, but a parse of the combined inline layer well over
+        // `INJECTION_PARSE_TIMEOUT`. Without a timeout it must still finish.
+        let paragraph = "Some *text* with `code` and a [link](https://example.com).\n\n";
+        let long = format!("{heading}{}", paragraph.repeat(3000));
+        assert_eq!(emphasis_of_b(&long), Some(gpui::FontStyle::Italic));
     }
 
     #[test]
@@ -1733,5 +2395,19 @@ $x = 1;
             vec![(2..2, red), (4..6, green)],
             vec![(0..4, clean), (4..6, green), (6..10, clean)],
         );
+    }
+    #[test]
+    fn values_dropped_in_the_background_are_freed_on_another_thread() {
+        struct ReportsDropThread(std::sync::mpsc::Sender<std::thread::ThreadId>);
+        impl Drop for ReportsDropThread {
+            fn drop(&mut self) {
+                let _ = self.0.send(std::thread::current().id());
+            }
+        }
+
+        let (sender, receiver) = std::sync::mpsc::channel();
+        super::drop_in_background(ReportsDropThread(sender));
+        let dropped_on = receiver.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_ne!(dropped_on, std::thread::current().id());
     }
 }

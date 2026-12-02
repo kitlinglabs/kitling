@@ -142,8 +142,7 @@ pub fn delivery_bundle(
             .files
             .iter()
             .find(|manifest| manifest.relative_path == file.relative_path)
-            .map(|manifest| manifest.digest.clone())
-            .unwrap_or_default();
+            .map_or_default(|manifest| manifest.digest.clone());
         let capabilities = file_capabilities(
             resource.kind,
             &resource.entrypoint_path,

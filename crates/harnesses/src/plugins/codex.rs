@@ -53,8 +53,8 @@ pub(super) fn read(plugins: &HarnessPlugins, projects: &[Project]) -> Option<Plu
     });
     Some(PluginRecords {
         installs,
-        marketplaces: user_config.as_ref().map(marketplaces).unwrap_or_default(),
-        user: user_config.as_ref().map(enabled).unwrap_or_default(),
+        marketplaces: user_config.as_ref().map_or_default(marketplaces),
+        user: user_config.as_ref().map_or_default(enabled),
         projects,
         unreadable_project,
         managed_off: std::collections::BTreeSet::new(),

@@ -416,8 +416,7 @@ pub fn build_overview(
             quality: loaded
                 .get(&skill.resource_id)
                 .and_then(|loaded| loaded.as_ref().ok()?.facts.as_ref())
-                .map(|facts| facts.quality.clone())
-                .unwrap_or_default(),
+                .map_or_default(|facts| facts.quality.clone()),
         })
         .collect();
     EvalOverview {
@@ -968,7 +967,7 @@ fn card(
         .and_then(|loaded| loaded.as_ref().ok());
     let suite = loaded.and_then(|loaded| loaded.suite.as_ref());
     let facts = loaded.and_then(|loaded| loaded.facts.as_ref());
-    let quality = facts.map(|facts| facts.quality.clone()).unwrap_or_default();
+    let quality = facts.map_or_default(|facts| facts.quality.clone());
     let delivered = head.as_ref().and_then(|(head, _)| {
         latest.delivered_by(head, loaded.and_then(|loaded| loaded.delivered.as_ref()))
     });
@@ -1155,7 +1154,7 @@ fn try_comparisons(
                 .and_then(|suite| suite.case(case_id))
                 .map(|case| case.prompt.clone()),
             current: views(arm, case_id),
-            baseline: baseline.map(|arm| views(arm, case_id)).unwrap_or_default(),
+            baseline: baseline.map_or_default(|arm| views(arm, case_id)),
         })
         .collect()
 }

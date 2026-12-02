@@ -664,13 +664,7 @@ fn a_refused_delivery_choice_shows_an_error_notification(cx: &mut gpui::TestAppC
     let (view, cx) = open_library(cx, &library);
     settle_library(cx);
     let notices = |cx: &mut gpui::VisualTestContext| {
-        cx.update(|window, cx| {
-            gpui_component::Root::read(window, cx)
-                .notification
-                .read(cx)
-                .notifications()
-                .len()
-        })
+        cx.update(|window, cx| gpui_component::WindowExt::notifications(window, cx).len())
     };
     let before = notices(cx);
     view.update_in(cx, |view, window, cx| {

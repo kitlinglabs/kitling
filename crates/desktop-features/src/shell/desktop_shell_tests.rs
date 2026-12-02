@@ -743,7 +743,10 @@ fn the_toolbar_is_one_row_beside_the_details(cx: &mut gpui::TestAppContext) {
 
 /// Whether the sidebar item `id` is rendered as the selected item.
 fn sidebar_item_selected(id: &'static str, cx: &mut gpui::VisualTestContext) -> Option<bool> {
-    let path = [gpui::ElementId::from(id), gpui::ElementId::from("item")];
+    let path = [
+        gpui::ElementId::from(id),
+        gpui::ElementId::from("sidebar-item"),
+    ];
     cx.update(|window, _| {
         gpui_base::test_support::snapshots(window)
             .into_iter()
@@ -1010,7 +1013,12 @@ fn primary_sidebar_items_are_keyboard_reachable_and_announce_the_route(
 ) {
     let (view, cx) = shell_window(cx);
     settle(cx);
-    let item_path = |id: &'static str| [gpui::ElementId::from(id), gpui::ElementId::from("item")];
+    let item_path = |id: &'static str| {
+        [
+            gpui::ElementId::from(id),
+            gpui::ElementId::from("sidebar-item"),
+        ]
+    };
     let item = |window: &Window, id: &'static str| {
         gpui_base::test_support::snapshots(window)
             .into_iter()
@@ -1019,7 +1027,7 @@ fn primary_sidebar_items_are_keyboard_reachable_and_announce_the_route(
     };
     cx.update(|window, _| {
         let contexts = item(window, "primary-nav-contexts");
-        assert_eq!(contexts.role(), Some(gpui::Role::Button));
+        assert_eq!(contexts.role(), Some(gpui::Role::TreeItem));
         assert_eq!(contexts.label(), Some("Contexts"));
         assert_eq!(contexts.selected(), Some(false));
         let resources = item(window, "primary-nav-resources");
@@ -1046,7 +1054,7 @@ fn primary_sidebar_items_are_keyboard_reachable_and_announce_the_route(
 }
 
 /// Draws the window and clicks the centre of the gpui-component control whose element path ends
-/// with `path_suffix` (sidebar items render as `[<id>, "item"]`). The draw is a full refresh
+/// with `path_suffix` (sidebar items render as `[<id>, "sidebar-item"]`). The draw is a full refresh
 /// because cached panes that reuse their last paint do not record their controls.
 fn click_rendered(path_suffix: &[&'static str], cx: &mut gpui::VisualTestContext) {
     let suffix: Vec<gpui::ElementId> = path_suffix.iter().map(|id| (*id).into()).collect();
@@ -1404,11 +1412,11 @@ fn show_contexts_browses_without_creating_a_collection(cx: &mut gpui::TestAppCon
 #[gpui::test]
 fn primary_sidebar_opens_prompts_and_contexts(cx: &mut gpui::TestAppContext) {
     let (view, cx) = shell_window(cx);
-    click_rendered(&["primary-nav-prompts", "item"], cx);
+    click_rendered(&["primary-nav-prompts", "sidebar-item"], cx);
     assert_eq!(view.read_with(cx, KitlingDesktop::route), Route::Prompts);
-    click_rendered(&["primary-nav-contexts", "item"], cx);
+    click_rendered(&["primary-nav-contexts", "sidebar-item"], cx);
     assert_eq!(view.read_with(cx, KitlingDesktop::route), Route::Contexts);
-    click_rendered(&["primary-nav-resources", "item"], cx);
+    click_rendered(&["primary-nav-resources", "sidebar-item"], cx);
     assert_eq!(view.read_with(cx, KitlingDesktop::route), Route::Resources);
 }
 
@@ -2692,7 +2700,7 @@ fn a_library_that_cannot_open_replaces_every_page_but_settings(cx: &mut gpui::Te
     settle(cx);
     let sidebar_item = [
         gpui::ElementId::from("primary-nav-contexts"),
-        gpui::ElementId::from("item"),
+        gpui::ElementId::from("sidebar-item"),
     ];
     let drawn = |cx: &mut gpui::VisualTestContext, id: &'static str| {
         cx.update(|window, cx| {
@@ -2807,7 +2815,12 @@ fn settings_sidebar_shows_the_page_and_navigates(cx: &mut gpui::TestAppContext) 
         view.show_settings(&ShowSettings, window, cx);
     });
     settle(cx);
-    let item_path = |id: &'static str| [gpui::ElementId::from(id), gpui::ElementId::from("item")];
+    let item_path = |id: &'static str| {
+        [
+            gpui::ElementId::from(id),
+            gpui::ElementId::from("sidebar-item"),
+        ]
+    };
     let item = |window: &Window, id: &'static str| {
         gpui_base::test_support::snapshots(window)
             .into_iter()
@@ -2823,7 +2836,7 @@ fn settings_sidebar_shows_the_page_and_navigates(cx: &mut gpui::TestAppContext) 
         );
     });
 
-    click_rendered(&["settings-nav-about", "item"], cx);
+    click_rendered(&["settings-nav-about", "sidebar-item"], cx);
     view.read_with(cx, |view, cx| {
         assert_eq!(view.settings_route.read(cx).page(), SettingsPage::About);
     });
@@ -2832,7 +2845,7 @@ fn settings_sidebar_shows_the_page_and_navigates(cx: &mut gpui::TestAppContext) 
         assert_eq!(item(window, "settings-nav-general").selected(), Some(false));
     });
 
-    click_rendered(&["leave-settings", "item"], cx);
+    click_rendered(&["leave-settings", "sidebar-item"], cx);
     assert_eq!(view.read_with(cx, KitlingDesktop::route), Route::Resources);
 }
 
@@ -2891,7 +2904,7 @@ fn settings_page_scrolls_and_centres_its_column(cx: &mut gpui::TestAppContext) {
     // The scroll region handles the wheel only while the pointer is over it.
     cx.simulate_mouse_move(before.center(), None, gpui::Modifiers::default());
     settle(cx);
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: before.center(),
         delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-300.))),
         ..Default::default()

@@ -45,7 +45,7 @@ fn adoption_mutation_preserves_native_bytes_and_publishes_indexed_state()
     };
     assert_eq!(adopted_count, 1);
     assert_eq!(remaining_review_count, 0);
-    assert!(failures.is_empty());
+    assert_eq!(failures, [] as [engine::mutations::MutationFailure; 0]);
     assert_eq!(read_model.resource_count, 1);
     let adopted = load_test_snapshot(library.path())?.resources[0].clone();
     assert_eq!(adopted.sources.len(), 1);

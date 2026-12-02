@@ -49,16 +49,14 @@ impl LibrarySessionController {
                 let entry = followed
                     .iter()
                     .find(|entry| marketplace_key(&entry.catalog) == key);
-                let new_plugins: BTreeSet<String> = entry
-                    .map(|entry| {
-                        let installed = entry.installed_from(kinds.iter());
-                        entry
-                            .new_plugins(&installed)
-                            .into_iter()
-                            .map(str::to_owned)
-                            .collect()
-                    })
-                    .unwrap_or_default();
+                let new_plugins: BTreeSet<String> = entry.map_or_default(|entry| {
+                    let installed = entry.installed_from(kinds.iter());
+                    entry
+                        .new_plugins(&installed)
+                        .into_iter()
+                        .map(str::to_owned)
+                        .collect()
+                });
                 if let Some(entry) = entry
                     && !new_plugins.is_empty()
                 {

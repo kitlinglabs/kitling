@@ -1,10 +1,10 @@
 # Workspace root for the vendored gpui-component crates (see README.md).
 #
 # `gpui-component` and `gpui-base` inherit `edition`, dependencies, and lints from the upstream
-# workspace (`gpui-component` tag v0.6.6). This manifest supplies the entries they use, copied
-# from the upstream root `Cargo.toml`, so both crate directories stay byte-identical to upstream
-# apart from 0001-accessibility-hooks.patch. Kitling's root workspace excludes `patches/`, so this
-# is only read for inheritance; `[patch]` and `[profile]` here are ignored.
+# workspace (`gpui-kit` tag v0.12.0). This manifest supplies the entries they use, copied from the
+# upstream root `Cargo.toml`, so both crate directories stay byte-identical to upstream apart from
+# 0001-accessibility-hooks.patch. Kitling's root workspace excludes `patches/`, so this is only read
+# for inheritance; `[patch]` and `[profile]` here are ignored.
 [workspace]
 resolver = "2"
 members = ["gpui-base", "gpui-component"]
@@ -14,23 +14,26 @@ publish = false
 edition = "2024"
 
 [workspace.dependencies]
-gpui-base = { path = "gpui-base", version = "0.6.6" }
+gpui-base = { path = "gpui-base", version = "0.12.0", default-features = false }
 # Not vendored: the same git revision as the Kitling root `Cargo.toml`, so every crate in the graph
 # shares one copy (`gpui-kit-assets` declares `links`, so two copies would not even resolve).
-gpui-component-macros = { git = "https://github.com/longbridge/gpui-component", rev = "9765ae2c9a5eccfa13891248a445991e6f6a09d8", version = "0.6.6" }
-gpui-kit-assets = { git = "https://github.com/longbridge/gpui-component", rev = "9765ae2c9a5eccfa13891248a445991e6f6a09d8", version = "0.6.6" }
+gpui-component-macros = { git = "https://github.com/longbridge/gpui-kit", rev = "7fa360ad951364126c9d76b4842e2765b054c19f", version = "0.12.0" }
+gpui-kit-assets = { git = "https://github.com/longbridge/gpui-kit", rev = "7fa360ad951364126c9d76b4842e2765b054c19f", version = "0.12.0", default-features = false }
 
-gpui = { package = "gpui-pre", version = "=0.3.6" }
-gpui_platform = { package = "gpui-pre-platform", version = "=0.3.6", features = ["font-kit", "x11", "wayland", "runtime_shaders"] }
-gpui_macros = { package = "gpui-pre-macros", version = "=0.3.6" }
-reqwest_client = { package = "gpui-pre-reqwest-client", version = "=0.3.6" }
-sum-tree = { package = "gpui-pre-sum-tree", version = "=0.3.6" }
+gpui = { package = "gpui-pre", version = "=0.3.15" }
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.15", default-features = false, features = ["font-kit", "wayland", "runtime_shaders"] }
+# Optional engine upstream supports; Kitling builds the default `gpui-pre` one.
+gpui-fast = { package = "gpui-fast", version = "0.1.20", features = ["windows-manifest-provided-by-host"] }
+gpui-fast-platform = { package = "gpui-fast-platform", version = "0.1.20", default-features = false, features = ["font-kit", "wayland", "runtime_shaders"] }
+gpui_macros = { package = "gpui-pre-macros", version = "=0.3.15" }
+reqwest_client = { package = "gpui-pre-reqwest-client", version = "=0.3.15" }
+sum-tree = { package = "gpui-pre-sum-tree", version = "=0.3.15" }
 
 anyhow = "1"
 instant = { version = "0.1", features = ["wasm-bindgen"] }
 log = "0.4"
 lsp-types = { version = "0.97.0", features = ["proposed"] }
-notify = "7.0.0"
+notify = "9.0.0"
 raw-window-handle = "0.6.2"
 ropey = { version = "=2.0.0-beta.1", features = [
     "metric_chars",
@@ -44,11 +47,17 @@ serde_json = "1"
 serde_repr = "0.1"
 smallvec = "1"
 smol = "2"
+syntect = { version = "5.3.0", default-features = false, features = [
+    "parsing",
+    "default-syntaxes",
+    "regex-fancy",
+] }
+two-face = { version = "0.4.5", default-features = false, features = ["syntect-fancy"] }
 tracing = "0.1.41"
 
 [workspace.dependencies.windows]
 features = ["Wdk", "Wdk_System", "Wdk_System_SystemServices"]
-version = "0.58.0"
+version = "0.62"
 
 [workspace.lints.clippy]
 almost_complete_range = "allow"
@@ -60,6 +69,7 @@ manual_is_multiple_of = "allow"
 map_entry = "allow"
 module_inception = "allow"
 non_canonical_partial_ord_impl = "allow"
+redundant_clone = "deny"
 reversed_empty_ranges = "allow"
 single_range_in_vec_init = "allow"
 style = { level = "allow", priority = -1 }
@@ -67,10 +77,11 @@ todo = "deny"
 type_complexity = "allow"
 useless_conversion = "allow"
 
-# The patched GPUI Kitling builds with: `gpui-base` uses its `aria_disabled` and
+# The patched GPUI Kitling builds with: `gpui-base` uses its `aria_has_popup` and
 # `Window::focus_within` (patches/gpui-pre). Read only when this manifest is the workspace root,
 # as in the README's `cargo check --manifest-path …` check; Kitling's root `[patch]` covers its own
 # build.
 [patch.crates-io]
 gpui-pre = { path = "../gpui-pre/gpui-pre" }
 gpui-pre-macos = { path = "../gpui-pre/gpui-pre-macos" }
+accesskit_macos = { path = "../accesskit_macos/accesskit_macos" }

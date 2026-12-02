@@ -8,10 +8,11 @@ use crate::{
     v_flex,
 };
 use gpui::{
-    AnyElement, App, ClickEvent, ElementId, InteractiveElement as _, IntoElement, MouseButton,
+    AnyElement, App, ClickEvent, ElementId, InteractiveElement as _, IntoElement,
     ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, StyleRefinement,
     Styled, Window, div, percentage, prelude::FluentBuilder,
 };
+use gpui_base::LogicalStyledExt as _;
 use gpui_base::TestSupportExt as _;
 use std::rc::Rc;
 
@@ -72,6 +73,9 @@ impl SidebarItem for SidebarMenu {
         let id = id.into();
 
         v_flex()
+            .id(id.clone())
+            .test_support()
+            .role(Role::Tree)
             .gap_2()
             .refine_style(&self.style)
             .children(self.items.into_iter().enumerate().map(|(ix, item)| {
@@ -92,6 +96,7 @@ impl Styled for SidebarMenu {
 /// Menu item for the [`SidebarMenu`]
 #[derive(Clone)]
 pub struct SidebarMenuItem {
+    /// The element ID, in place of the menu's positional one.
     id: Option<ElementId>,
     icon: Option<Icon>,
     label: SharedString,
@@ -133,24 +138,10 @@ impl SidebarMenuItem {
         }
     }
 
-    /// Set the element ID of the menu item.
-    ///
-    /// Default is the item's position in its menu.
+    /// Set a stable element ID for the item, in place of its position in the menu.
     pub fn id(mut self, id: impl Into<ElementId>) -> Self {
         self.id = Some(id.into());
         self
-    }
-
-    /// Set the name a screen reader announces for the item, default is its label.
-    pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
-        self.accessibility_label = Some(label.into());
-        self
-    }
-
-    fn a11y_label(&self) -> SharedString {
-        self.accessibility_label
-            .clone()
-            .unwrap_or_else(|| self.label.clone())
     }
 
     /// Set the icon for the menu item
@@ -162,6 +153,14 @@ impl SidebarMenuItem {
     /// Set the style for the label
     pub fn label_style(mut self, style: StyleRefinement) -> Self {
         self.label_style = style;
+        self
+    }
+
+    /// Set the accessibility label of the item row.
+    ///
+    /// Defaults to the visible label text.
+    pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.accessibility_label = Some(label.into());
         self
     }
 
@@ -245,6 +244,12 @@ impl SidebarMenuItem {
         (self.collapsed && self.icon.is_some()).then(|| self.label.clone())
     }
 
+    /// Accessible name for the submenu caret: the toggle is icon-only,
+    /// so assistive tech needs the item it acts on.
+    fn caret_accessibility_label(&self) -> SharedString {
+        format!("Toggle {} submenu", self.label).into()
+    }
+
     /// Set the context menu for the menu item.
     pub fn context_menu(
         mut self,
@@ -279,8 +284,9 @@ impl SidebarItem for SidebarMenuItem {
         let click_to_toggle = self.click_to_toggle;
         let default_open = self.default_open;
         let collapsed_tooltip = self.collapsed_tooltip();
-        let a11y_label = self.a11y_label();
         let id = self.id.clone().unwrap_or_else(|| id.into());
+        let label_text = self.label.clone();
+        let accessibility_label = self.accessibility_label.clone();
         let is_submenu = self.is_submenu();
         let open_state = if is_submenu {
             Some(window.use_keyed_state(id.clone(), cx, |_, _| default_open))
@@ -295,6 +301,9 @@ impl SidebarItem for SidebarMenuItem {
         let is_open = open_state
             .as_ref()
             .map_or(false, |s| !is_collapsed && *s.read(cx));
+        let rtl = gpui_base::LayoutDirection::global(cx).is_rtl();
+        // Tree items are reachable from the keyboard: each is a Tab stop, and
+        // Enter and Space activate it like a click.
         let focus_handle = window
             .use_keyed_state((id.clone(), "focus"), cx, |_, cx| cx.focus_handle())
             .read(cx)
@@ -307,19 +316,20 @@ impl SidebarItem for SidebarMenuItem {
             .w_full()
             .child(
                 h_flex()
+                    .flex_row_dir(cx)
                     .size_full()
-                    .id("item")
+                    .id("sidebar-item")
                     .test_support()
-                    // A navigation item is a focusable button: Enter and Space
-                    // activate it like a click.
-                    .role(Role::Button)
-                    .aria_label(a11y_label)
+                    .role(Role::TreeItem)
+                    .aria_label(accessibility_label.unwrap_or_else(|| label_text.clone()))
                     .aria_selected(is_active)
-                    .when(is_submenu, |this| this.aria_expanded(is_open))
+                    .when(is_submenu && !is_collapsed, |this| {
+                        this.aria_expanded(is_open)
+                    })
                     .when(!is_disabled, |this| {
                         this.track_focus(&focus_handle.tab_stop(true))
                             // Pointer presses must not leave a focus ring behind.
-                            .on_mouse_down(MouseButton::Left, |_, window, _| {
+                            .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
                                 window.prevent_default()
                             })
                     })
@@ -353,12 +363,14 @@ impl SidebarItem for SidebarMenuItem {
                         this.h_7()
                             .child(
                                 h_flex()
+                                    .flex_row_dir(cx)
                                     .flex_1()
                                     .gap_x_2()
                                     .justify_between()
                                     .overflow_x_hidden()
                                     .child(
                                         h_flex()
+                                            .flex_row_dir(cx)
                                             .flex_1()
                                             .overflow_x_hidden()
                                             .refine_style(&self.label_style)
@@ -373,12 +385,27 @@ impl SidebarItem for SidebarMenuItem {
                                     Button::new("caret")
                                         .xsmall()
                                         .ghost()
+                                        .accessibility_label(self.caret_accessibility_label())
+                                        .aria_expanded(is_open)
                                         .icon(
-                                            Icon::new(IconName::ChevronRight)
-                                                .size_4()
-                                                .when(is_open, |this| {
-                                                    this.rotate(percentage(90. / 360.))
-                                                }),
+                                            // Points toward the end edge while
+                                            // closed and turns down when open.
+                                            Icon::new(if rtl {
+                                                IconName::ChevronLeft
+                                            } else {
+                                                IconName::ChevronRight
+                                            })
+                                            .size_4()
+                                            .when(
+                                                is_open,
+                                                |this| {
+                                                    // A quarter turn toward down: clockwise
+                                                    // from right, counter-clockwise from left.
+                                                    this.rotate(percentage(
+                                                        if rtl { 270. } else { 90. } / 360.,
+                                                    ))
+                                                },
+                                            ),
                                         )
                                         .on_click({
                                             move |_, _, cx| {
@@ -458,12 +485,14 @@ impl SidebarItem for SidebarMenuItem {
             .when(is_open, |this| {
                 this.child(
                     v_flex()
-                        .id("submenu")
-                        .border_l_1()
+                        .id("sidebar-submenu")
+                        .test_support()
+                        .role(Role::Group)
+                        .border_s(gpui::px(1.), cx)
                         .border_color(cx.theme().sidebar_border)
                         .gap_1()
-                        .ml_3p5()
-                        .pl_2p5()
+                        .ms(gpui::rems(0.875), cx)
+                        .ps(gpui::rems(0.625), cx)
                         .py_0p5()
                         .children(self.children.into_iter().enumerate().map(|(ix, item)| {
                             let id = format!("{}-{}", id, ix);
@@ -494,70 +523,118 @@ mod tests {
     }
 
     #[test]
-    fn item_is_named_by_its_label_unless_given_a_name() {
-        assert_eq!(SidebarMenuItem::new("Inbox").a11y_label().as_ref(), "Inbox");
-        assert_eq!(
-            SidebarMenuItem::new("Inbox")
-                .accessibility_label("Inbox, 3 unread")
-                .a11y_label()
-                .as_ref(),
-            "Inbox, 3 unread"
-        );
-    }
-
-    #[gpui::test]
-    fn item_is_a_focus_stop_activated_by_enter_space_and_pointer(cx: &mut gpui::TestAppContext) {
-        use gpui::{Context, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, Render, point, px};
-        use std::cell::Cell;
-
-        struct Harness(Rc<Cell<usize>>);
-
-        impl Render for Harness {
-            fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-                let clicks = self.0.clone();
-                div().tab_group().w(px(200.)).child(
-                    SidebarMenuItem::new("Prompts")
-                        .id("nav-prompts")
-                        .active(true)
-                        .on_click(move |_, _, _| clicks.set(clicks.get() + 1))
-                        .render("menu-0", window, cx),
-                )
-            }
-        }
-
-        cx.update(crate::init);
-        let clicks = Rc::new(Cell::new(0));
-        let (_, cx) = cx.add_window_view({
-            let clicks = clicks.clone();
-            move |_, _| Harness(clicks)
-        });
-        cx.update(|window, cx| {
-            window.draw(cx).clear(cx);
-            window.focus_next(cx);
-            window.draw(cx).clear(cx);
-            assert!(window.focused(cx).is_some(), "the item is a Tab stop");
-        });
-        for key in ["enter", "space"] {
-            let keystroke = Keystroke::parse(key).unwrap();
-            cx.simulate_event(KeyDownEvent {
-                keystroke: keystroke.clone(),
-                is_held: false,
-                prefer_character_input: false,
-            });
-            cx.simulate_event(KeyUpEvent { keystroke });
-        }
-        assert_eq!(clicks.get(), 2);
-
-        cx.simulate_click(point(px(10.), px(10.)), Modifiers::default());
-        assert_eq!(clicks.get(), 3);
-    }
-
-    #[test]
     fn expanded_or_iconless_item_has_no_collapsed_tooltip() {
         let expanded = SidebarMenuItem::new("Projects").icon(Icon::default());
         let iconless = SidebarMenuItem::new("Projects").collapsed(true);
 
         assert!(expanded.collapsed_tooltip().is_none());
         assert!(iconless.collapsed_tooltip().is_none());
+    }
+
+    #[test]
+    fn submenu_caret_is_named_after_the_item() {
+        let item =
+            SidebarMenuItem::new("Projects").children(vec![SidebarMenuItem::new("Overview")]);
+
+        assert_eq!(item.caret_accessibility_label(), "Toggle Projects submenu");
+    }
+
+    #[gpui::test]
+    fn menu_has_tree_role(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::init);
+        let window = cx.add_empty_window();
+        window.draw(
+            gpui::point(gpui::px(0.), gpui::px(0.)),
+            gpui::size(gpui::px(240.), gpui::px(300.)),
+            |window, cx| {
+                let element = SidebarMenu::new()
+                    .child(SidebarMenuItem::new("Inbox"))
+                    .render("menu", window, cx)
+                    .into_element();
+                assert_eq!(gpui::Element::a11y_role(&element), Some(Role::Tree));
+                div()
+            },
+        );
+    }
+
+    #[cfg(feature = "test-support")]
+    #[gpui::test]
+    fn open_submenu_is_a_group_and_its_item_is_expanded(cx: &mut gpui::TestAppContext) {
+        use gpui::{Context, Render};
+        use gpui_base::test_support::{find, find_all};
+
+        struct MenuHarness {
+            collapsed: bool,
+        }
+
+        impl Render for MenuHarness {
+            fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                SidebarMenu::new()
+                    .collapsed(self.collapsed)
+                    .child(
+                        SidebarMenuItem::new("Projects")
+                            .default_open(true)
+                            .children([SidebarMenuItem::new("Overview")]),
+                    )
+                    .child(SidebarMenuItem::new("Archive").children([SidebarMenuItem::new("2025")]))
+                    .child(SidebarMenuItem::new("Inbox"))
+                    .render("menu", window, cx)
+            }
+        }
+
+        cx.update(crate::init);
+        let (harness, cx) = cx.add_window_view(|_, _| MenuHarness { collapsed: false });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        cx.update(|window, _| {
+            let menu = find(window, &[], &"menu".into()).expect("menu is drawn");
+            assert_eq!(menu.role(), Some(Role::Tree));
+
+            let submenu =
+                find(window, &[], &"sidebar-submenu".into()).expect("open submenu is drawn");
+            assert_eq!(submenu.role(), Some(Role::Group));
+
+            let items = find_all(window, &[], &"sidebar-item".into());
+            let expanded = |label: &str| {
+                let item = items
+                    .iter()
+                    .find(|item| item.label() == Some(label))
+                    .unwrap_or_else(|| panic!("missing item {label}"));
+                assert_eq!(item.role(), Some(Role::TreeItem));
+                item.expanded()
+            };
+            assert_eq!(expanded("Projects"), Some(true));
+            assert_eq!(expanded("Archive"), Some(false));
+            assert_eq!(expanded("Overview"), None);
+            assert_eq!(expanded("Inbox"), None);
+
+            let carets = find_all(window, &[], &"caret".into());
+            let caret_expanded = |label: &str| {
+                carets
+                    .iter()
+                    .find(|caret| caret.label() == Some(label))
+                    .unwrap_or_else(|| panic!("missing caret {label}"))
+                    .expanded()
+            };
+            assert_eq!(caret_expanded("Toggle Projects submenu"), Some(true));
+            assert_eq!(caret_expanded("Toggle Archive submenu"), Some(false));
+        });
+
+        // Collapsed to icons, a submenu cannot be opened, so no row reports it.
+        cx.update(|window, cx| {
+            harness.update(cx, |harness, cx| {
+                harness.collapsed = true;
+                cx.notify();
+            });
+            window.draw(cx).clear(cx);
+        });
+        cx.update(|window, _| {
+            assert!(find(window, &[], &"sidebar-submenu".into()).is_none());
+            let items = find_all(window, &[], &"sidebar-item".into());
+            assert!(!items.is_empty());
+            for item in items {
+                assert_eq!(item.expanded(), None, "{:?}", item.label());
+            }
+        });
     }
 }

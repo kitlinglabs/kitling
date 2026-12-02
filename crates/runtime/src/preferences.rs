@@ -489,14 +489,12 @@ pub fn load_dismissed_project_suggestions() -> Vec<PathBuf> {
 
 /// One absolute path per line; any other line is skipped.
 fn load_dismissed_project_suggestions_from(path: &Path) -> Vec<PathBuf> {
-    fs::read_to_string(path)
-        .map(|text| {
-            text.lines()
-                .map(PathBuf::from)
-                .filter(|path| path.is_absolute())
-                .collect()
-        })
-        .unwrap_or_default()
+    fs::read_to_string(path).map_or_default(|text| {
+        text.lines()
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .collect()
+    })
 }
 
 /// Persists the folders not to suggest as Projects again.

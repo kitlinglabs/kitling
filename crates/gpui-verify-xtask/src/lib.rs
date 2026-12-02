@@ -411,13 +411,12 @@ fn record_pass(
                 scope,
             )?;
             eprintln!("verify: recorded last-pass ({} gates)", scope_name(scope));
-            Ok(())
         }
         StampDecision::Skip(reason) => {
             eprintln!("verify: not recording last-pass: {reason}");
-            Ok(())
         }
     }
+    Ok(())
 }
 
 /// The selection to run: the `--adhoc` file, or the derived and explicit selection resolved
@@ -768,8 +767,7 @@ fn git_lines(root: &Path, args: &[&str]) -> Result<Vec<String>> {
 fn run_id(root: &Path, fallback: &str) -> String {
     let worktree: String = root
         .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default()
+        .map_or_default(|name| name.to_string_lossy().into_owned())
         .chars()
         .map(|character| {
             if character.is_ascii_alphanumeric() || matches!(character, '-' | '_') {

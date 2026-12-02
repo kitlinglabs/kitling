@@ -501,15 +501,12 @@ impl DiscoverPicks {
     /// The picks of the chosen category shown as cards, in catalog order: [`MAX_CARDS`] until
     /// Show more.
     pub(crate) fn picks(&self) -> Vec<&CatalogEntry> {
-        self.catalog
-            .as_deref()
-            .map(|catalog| {
-                catalog
-                    .in_category(self.category)
-                    .take(MAX_CARDS + self.extra_picks)
-                    .collect()
-            })
-            .unwrap_or_default()
+        self.catalog.as_deref().map_or_default(|catalog| {
+            catalog
+                .in_category(self.category)
+                .take(MAX_CARDS + self.extra_picks)
+                .collect()
+        })
     }
 
     /// How many picks of the chosen category Show more would still reveal.

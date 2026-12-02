@@ -84,11 +84,7 @@ impl FrameNode {
         Self {
             role: node.role(),
             label: node.label().map(str::to_owned),
-            id: node
-                .path()
-                .last()
-                .map(ToString::to_string)
-                .unwrap_or_default(),
+            id: node.path().last().map_or_default(ToString::to_string),
             bounds: node.bounds(),
             visible: node.visible(),
             focus: focus_of(node),

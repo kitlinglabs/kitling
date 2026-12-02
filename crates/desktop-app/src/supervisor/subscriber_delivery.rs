@@ -36,8 +36,9 @@ pub(super) fn deliver_messages(
     let paused = state.energy_constrained;
     let invalidated_keys = invalidation
         .and_then(|invalidation| invalidation.library.as_ref())
-        .map(|change| invalidate_resource_ids(registration, change.resource_ids.as_deref()))
-        .unwrap_or_default();
+        .map_or_default(|change| {
+            invalidate_resource_ids(registration, change.resource_ids.as_deref())
+        });
     for (&subscriber, mailbox) in &registration.subscribers {
         for message in messages {
             if paused
@@ -203,11 +204,7 @@ pub(super) fn invalidate_and_deliver(
     read_model: Option<Arc<LibraryStatusReadModel>>,
     invalidate: impl FnOnce(&mut LibraryRegistration) -> Vec<LibraryQueryKey>,
 ) {
-    let keys = state
-        .libraries
-        .get_mut(library)
-        .map(invalidate)
-        .unwrap_or_default();
+    let keys = state.libraries.get_mut(library).map_or_default(invalidate);
     if let Some(read_model) = read_model {
         deliver_read_model(state, library, LibraryStatusUpdate::Updated(read_model));
     }

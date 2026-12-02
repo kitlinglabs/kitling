@@ -112,8 +112,7 @@ impl LibrarySessionController {
                 flags: marketplace
                     .catalog
                     .plugin(&plugin)
-                    .map(|entry| entry.flags.clone())
-                    .unwrap_or_default(),
+                    .map_or_default(|entry| entry.flags.clone()),
                 marketplace: Arc::clone(marketplace),
                 plugin,
             })

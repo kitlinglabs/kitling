@@ -202,8 +202,7 @@ struct Candidate {
 /// The picks, as candidates.
 fn pick_candidates(catalog: Option<&Catalog>) -> impl Iterator<Item = Candidate> + '_ {
     catalog
-        .map(|catalog| catalog.entries.as_slice())
-        .unwrap_or_default()
+        .map_or_default(|catalog| catalog.entries.as_slice())
         .iter()
         .map(|entry| Candidate {
             fields: [
@@ -362,8 +361,7 @@ impl DiscoverResult {
 fn is_pick(picks: Option<&Catalog>, entry: &DirectoryEntry) -> bool {
     let identity = entry.source.url.identity();
     picks
-        .map(|picks| picks.entries.as_slice())
-        .unwrap_or_default()
+        .map_or_default(|picks| picks.entries.as_slice())
         .iter()
         .any(|pick| {
             pick.source.identity().eq_ignore_ascii_case(&identity)

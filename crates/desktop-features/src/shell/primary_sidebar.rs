@@ -193,7 +193,7 @@ impl PrimarySidebarView {
                 name: suggestion.name.clone(),
             })
             .collect::<Vec<_>>();
-        let tags = status.map(|status| status.tags.clone()).unwrap_or_default();
+        let tags = status.map_or_default(|status| status.tags.clone());
         let tag_page = route.tag_page().map(str::to_owned);
         if self.workspace == model.workspace_selection
             && self.projects == projects
@@ -809,7 +809,7 @@ mod tests {
                         .find(|node| {
                             node.path().ends_with(&[
                                 gpui::ElementId::from(id),
-                                gpui::ElementId::from("item"),
+                                gpui::ElementId::from("sidebar-item"),
                             ])
                         })
                         .cloned()
@@ -895,7 +895,7 @@ mod tests {
     ) -> Option<gpui_base::test_support::ElementSnapshot> {
         drawn(
             &gpui::ElementId::from(("primary-nav-suggested-project", 0usize)),
-            Some("item"),
+            Some("sidebar-item"),
             cx,
         )
     }

@@ -9,7 +9,7 @@
 
 use crate::query::native_name;
 use crate::report::Failure;
-use accesskit_consumer::{FilterResult, Node, Tree, common_filter};
+use accesskit_consumer::{FilterResult, NodeRef as Node, Tree, common_filter};
 use gpui::accesskit::{Action, Live, NodeId, Role, TreeUpdate};
 use gpui::{GlobalElementId, Window};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -146,6 +146,8 @@ pub struct Observed {
 pub fn observed(window: &Window) -> Vec<Observed> {
     gpui_base::test_support::snapshots(window)
         .iter()
+        // A proxy (an input's frame) carries its editor's semantics; the editor is the node.
+        .filter(|snapshot| !snapshot.is_semantic_proxy())
         .filter_map(|snapshot| {
             let role = snapshot.role()?;
             let path = snapshot.path();
@@ -156,7 +158,7 @@ pub fn observed(window: &Window) -> Vec<Observed> {
                 _ => format!(
                     "{} {}",
                     native_name(role),
-                    path.last().map(ToString::to_string).unwrap_or_default()
+                    path.last().map_or_default(ToString::to_string)
                 ),
             };
             Some(Observed {
@@ -403,7 +405,7 @@ pub fn labelled_without_role(window: &Window) -> Vec<String> {
         .filter_map(|snapshot| {
             let label = snapshot.label().filter(|label| !label.trim().is_empty())?;
             let path = snapshot.path();
-            let id = path.last().map(ToString::to_string).unwrap_or_default();
+            let id = path.last().map_or_default(ToString::to_string);
             Some(format!("{id} {label:?}"))
         })
         .collect()
@@ -480,7 +482,7 @@ pub fn stability_failures(before: &TreeUpdate, after: &TreeUpdate) -> Vec<Failur
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::accesskit::{Node as AxNode, Tree as AxTree, TreeId};
+    use gpui::accesskit::{Node as AxNode, TreeId, TreeInfo as AxTree};
 
     const ROOT: NodeId = NodeId(0);
 

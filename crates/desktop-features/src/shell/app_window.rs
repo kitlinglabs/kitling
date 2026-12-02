@@ -139,9 +139,6 @@ impl Render for AppFrame {
                     // bar's animation frames re-render only the bar.
                     .child(self.mutation_progress.clone()),
             )
-            .children(Root::render_dialog_layer(window, cx))
-            .children(Root::render_sheet_layer(window, cx))
-            .children(Root::render_notification_layer(window, cx))
             .children(fps_overlay)
     }
 }

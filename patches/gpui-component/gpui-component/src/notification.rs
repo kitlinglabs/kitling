@@ -1,4 +1,10 @@
-use std::{any::TypeId, borrow::Cow, collections::HashMap, rc::Rc, time::Duration};
+use std::{
+    any::TypeId,
+    borrow::Cow,
+    collections::{HashMap, HashSet},
+    rc::Rc,
+    time::Duration,
+};
 
 use gpui::{
     Anchor, Animation, AnimationExt, AnyElement, AnyWindowHandle, App, AppContext, ClickEvent,
@@ -6,10 +12,11 @@ use gpui::{
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, SharedString,
     StatefulInteractiveElement, StyleRefinement, Styled, Subscription, SystemNotification,
     SystemNotificationResponse, WeakEntity, Window, WindowId, div, prelude::FluentBuilder, px,
+    relative, rems,
 };
 use gpui_base::{
-    Toast as BaseToast, ToastManager, ToastMotion, ToastOptions, ToastStack, ToastStackState,
-    ToastTransitionStatus,
+    LogicalStyledExt as _, Toast as BaseToast, ToastManager, ToastMotion, ToastOptions, ToastStack,
+    ToastStackState, ToastTransitionStatus,
 };
 
 use crate::{
@@ -413,7 +420,13 @@ impl Render for Notification {
             .action_builder
             .clone()
             .map(|builder| builder(self, window, cx).small())
-            .map(|action| if close_inline { action } else { action.mr_3p5() });
+            .map(|action| {
+                if close_inline {
+                    action
+                } else {
+                    action.me(rems(0.875), cx)
+                }
+            });
         let close = Button::new("close")
             .icon(IconName::Close)
             .accessibility_label("Dismiss notification")
@@ -446,6 +459,7 @@ impl Render for Notification {
                 |this, message| this.aria_description(message),
             )
             .h_flex()
+            .flex_row_dir(cx)
             .group("")
             .occlude()
             .relative()
@@ -460,13 +474,19 @@ impl Render for Notification {
             .gap_3()
             .refine_style(&self.style)
             .when_some(icon, |this, icon| {
-                this.child(div().absolute().top(px(18.)).left_4().child(icon))
+                this.child(
+                    div()
+                        .absolute()
+                        .top(px(18.))
+                        .inset_s(rems(1.), cx)
+                        .child(icon),
+                )
             })
             .child(
                 v_flex()
                     .flex_1()
                     .overflow_hidden()
-                    .when(has_icon, |this| this.pl_6())
+                    .when(has_icon, |this| this.ps(rems(1.5), cx))
                     .when_some(self.title.clone(), |this, title| {
                         this.child(div().text_sm().font_semibold().child(title))
                     })
@@ -484,7 +504,7 @@ impl Render for Notification {
                         div()
                             .absolute()
                             .top_1()
-                            .right_1()
+                            .inset_e(rems(0.25), cx)
                             .invisible()
                             .group_hover("", |this| this.visible())
                             .child(close),
@@ -555,6 +575,7 @@ impl Render for Notification {
 
 /// The settings for notifications.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct NotificationSettings {
     /// The placement of the notifications, default: [`Anchor::TopRight`]
     ///
@@ -642,7 +663,7 @@ impl SystemNotificationRegistry {
             return;
         };
         entries.remove(ix);
-        cx.dismiss_system_notification(&tag);
+        cx.dismiss_system_notification(&tag).detach();
     }
 
     /// Retract all of the window's system notifications whose id matches the
@@ -674,7 +695,7 @@ impl SystemNotificationRegistry {
             }
         });
         for tag in tags {
-            cx.dismiss_system_notification(&tag);
+            cx.dismiss_system_notification(&tag).detach();
         }
     }
 
@@ -684,7 +705,7 @@ impl SystemNotificationRegistry {
         }
         // Platforms usually remove a clicked notification themselves; retract
         // explicitly for the ones that keep it in the notification center.
-        cx.dismiss_system_notification(&response.tag);
+        cx.dismiss_system_notification(&response.tag).detach();
         // The prefix already proves the notification is ours, so activate even
         // when nothing is left to dispatch to: the platform can deliver a
         // response for a notification posted before the process restarted, and
@@ -723,6 +744,8 @@ pub struct NotificationList {
     pub(crate) notifications: ToastManager<NotificationId, Entity<Notification>>,
     stacks: Vec<(Anchor, AnchorStack)>,
     focus_handle: FocusHandle,
+    /// Mounted notifications that hide themselves after a timeout.
+    autohide_ids: HashSet<NotificationId>,
     /// Whether the lifecycle clock is running. The loop clears it as it exits.
     is_advancing: bool,
     _subscriptions: HashMap<NotificationId, Subscription>,
@@ -734,17 +757,18 @@ impl NotificationList {
             notifications: ToastManager::new(ToastMotion::sonner()),
             stacks: Vec::new(),
             focus_handle: cx.focus_handle().tab_stop(true),
+            autohide_ids: HashSet::new(),
             is_advancing: false,
             _subscriptions: HashMap::new(),
         }
     }
 
-    /// Tick the toast lifecycle until the last notification is unmounted.
+    /// Tick the toast lifecycle while a notification still has time to track.
     ///
     /// It advances the transition phases and samples the pause input (stack
     /// expansion) that reaches the list through no event.
-    /// With nothing mounted there is nothing to do, so an idle window arms no
-    /// timer.
+    /// With nothing mounted, or only persistent notifications at rest, there is
+    /// nothing to do, so the window arms no timer until a push or close.
     fn start_advancing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_advancing {
             return;
@@ -759,7 +783,7 @@ impl NotificationList {
                     .await;
                 let running = view.update_in(cx, |view, window, cx| {
                     view.advance(window, cx);
-                    view.is_advancing = !view.notifications.is_empty();
+                    view.is_advancing = view.needs_clock();
                     view.is_advancing
                 });
                 if !matches!(running, Ok(true)) {
@@ -768,6 +792,17 @@ impl NotificationList {
             }
         })
         .detach();
+    }
+
+    /// Whether a mounted notification is in transition or counting down to
+    /// autohide. A paused countdown still needs its last sample kept current.
+    fn needs_clock(&self) -> bool {
+        self.notifications
+            .iter()
+            .any(|(id, _, status)| match status {
+                ToastTransitionStatus::Present => self.autohide_ids.contains(id),
+                ToastTransitionStatus::Starting | ToastTransitionStatus::Ending => true,
+            })
     }
 
     fn is_expanded(&self) -> bool {
@@ -790,9 +825,13 @@ impl NotificationList {
         let settings = &cx.theme().notification;
         let (max_items, placement) = (settings.max_items, settings.placement);
 
+        let direction = gpui_base::LayoutDirection::global(cx);
+
         let mut groups: Vec<(Anchor, Vec<(NotificationId, Entity<Notification>)>)> = Vec::new();
         for (id, item, _) in self.notifications.visible(max_items) {
-            let anchor = item.read(cx).placement.unwrap_or(placement);
+            // Corners are written for LTR; `TopRight` is the top end corner.
+            let anchor =
+                gpui_base::logical_anchor(item.read(cx).placement.unwrap_or(placement), direction);
             match groups.iter_mut().find(|(a, _)| *a == anchor) {
                 Some((_, items)) => items.push((id.clone(), item.clone())),
                 None => groups.push((anchor, vec![(id.clone(), item.clone())])),
@@ -849,18 +888,28 @@ impl NotificationList {
         let dismiss_id = id.clone();
         self._subscriptions.insert(
             id.clone(),
-            cx.subscribe(&notification, move |view, _, _: &DismissRequest, cx| {
-                if view
-                    .notifications
-                    .dismiss(&dismiss_id, cx.background_executor().now())
-                {
-                    if let Some(note) = view.notifications.get(&dismiss_id) {
-                        note.update(cx, |note, cx| note.begin_close(cx));
+            cx.subscribe_in(
+                &notification,
+                window,
+                move |view, _, _: &DismissRequest, window, cx| {
+                    if view
+                        .notifications
+                        .dismiss(&dismiss_id, cx.background_executor().now())
+                    {
+                        if let Some(note) = view.notifications.get(&dismiss_id) {
+                            note.update(cx, |note, cx| note.begin_close(cx));
+                        }
+                        SystemNotificationRegistry::dismiss(cx, &dismiss_id, window_id);
+                        view.start_advancing(window, cx);
                     }
-                    SystemNotificationRegistry::dismiss(cx, &dismiss_id, window_id);
-                }
-            }),
+                },
+            ),
         );
+        if autohide {
+            self.autohide_ids.insert(id.clone());
+        } else {
+            self.autohide_ids.remove(&id);
+        }
 
         self.notifications.push(
             id,
@@ -915,6 +964,7 @@ impl NotificationList {
         }
         for (id, note) in changes.removed {
             self._subscriptions.remove(&id);
+            self.autohide_ids.remove(&id);
             note.update(cx, |note, cx| note.complete_close(window, cx));
         }
         if changes.changed {
@@ -939,6 +989,7 @@ impl NotificationList {
             if let Some(n) = self.notifications.get(&id) {
                 n.update(cx, |note, cx| note.begin_close(cx))
             }
+            self.start_advancing(window, cx);
         }
         cx.notify();
     }
@@ -972,6 +1023,7 @@ impl NotificationList {
                 .dismiss(&id, cx.background_executor().now())
             {
                 n.update(cx, |note, cx| note.begin_close(cx));
+                self.start_advancing(window, cx);
             }
         }
         cx.notify();
@@ -986,6 +1038,7 @@ impl NotificationList {
             if let Some(note) = self.notifications.get(&id) {
                 note.update(cx, |note, cx| note.begin_close(cx));
             }
+            self.start_advancing(window, cx);
         }
         cx.notify();
     }
@@ -1004,7 +1057,7 @@ impl Render for NotificationList {
         window: &mut gpui::Window,
         cx: &mut gpui::Context<Self>,
     ) -> impl IntoElement {
-        let size = window.viewport_size();
+        let size = window.fully_visible_bounds().size;
         let settings = &cx.theme().notification;
         let (placement, margins, width) =
             (settings.placement, settings.margins.clone(), settings.width);
@@ -1050,12 +1103,13 @@ impl Render for NotificationList {
                 .map(|this| match anchor {
                     Anchor::TopLeft => this.top(margins.top).left(margins.left),
                     Anchor::TopRight => this.top(margins.top).right(margins.right),
-                    Anchor::TopCenter => this.top(margins.top).left_0().right_0().mx_auto(),
+                    Anchor::TopCenter => this.top(margins.top).left(relative(0.5)).ml(-width / 2.),
                     Anchor::BottomLeft => this.bottom(margins.bottom).left(margins.left),
                     Anchor::BottomRight => this.bottom(margins.bottom).right(margins.right),
-                    Anchor::BottomCenter => {
-                        this.bottom(margins.bottom).left_0().right_0().mx_auto()
-                    }
+                    Anchor::BottomCenter => this
+                        .bottom(margins.bottom)
+                        .left(relative(0.5))
+                        .ml(-width / 2.),
                     Anchor::LeftCenter => this.left(margins.left).top_0().bottom_0().my_auto(),
                     Anchor::RightCenter => this.right(margins.right).top_0().bottom_0().my_auto(),
                 })
@@ -1144,7 +1198,10 @@ mod tests {
     #[test]
     fn system_tag_is_stable_and_namespaced() {
         let by_type = NotificationId::from(TypeId::of::<FooKind>());
-        assert_eq!(by_type.system_tag(), by_type.clone().system_tag());
+        assert_eq!(
+            by_type.system_tag(),
+            NotificationId::from(TypeId::of::<FooKind>()).system_tag()
+        );
         assert!(by_type.system_tag().starts_with(SYSTEM_TAG_PREFIX));
 
         let key1 = NotificationId::from((TypeId::of::<FooKind>(), ElementId::from(1usize)));
@@ -1434,6 +1491,61 @@ mod tests {
         cx.background_executor
             .advance_clock(NOTIFICATION_TRANSITION_DURATION + Duration::from_secs(5));
         cx.run_until_parked();
+        flush_dismiss(cx);
+        assert!(ids(&list, cx).is_empty());
+        assert!(!list.read_with(cx, |list, _| list.is_advancing));
+    }
+
+    #[gpui::test]
+    fn lifecycle_clock_rests_while_only_persistent_notifications_are_shown(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| cx.set_global(Theme::default()));
+        let (root, cx) = cx.add_window_view(|window, cx| TestRoot {
+            list: cx.new(|cx| NotificationList::new(window, cx)),
+            other_focus: cx.focus_handle(),
+        });
+        cx.update(|window, _| window.activate_window());
+        let list = root.read_with(cx, |root, _| root.list.clone());
+
+        list.update_in(cx, |list, window, cx| {
+            list.push(
+                Notification::info("first").id::<FooKind>().autohide(false),
+                window,
+                cx,
+            );
+            list.push(
+                Notification::info("second").id::<BarKind>().autohide(false),
+                window,
+                cx,
+            );
+        });
+        assert!(list.read_with(cx, |list, _| list.is_advancing));
+
+        // Once both have entered, nothing is left to time.
+        cx.background_executor
+            .advance_clock(NOTIFICATION_TRANSITION_DURATION + NOTIFICATION_ADVANCE_INTERVAL);
+        cx.run_until_parked();
+        assert!(!list.read_with(cx, |list, _| list.is_advancing));
+        assert_eq!(ids(&list, cx).len(), 2);
+
+        // A programmatic close restarts the clock to finish the exit.
+        list.update_in(cx, |list, window, cx| {
+            list.close(TypeId::of::<FooKind>(), window, cx);
+        });
+        assert!(list.read_with(cx, |list, _| list.is_advancing));
+        flush_dismiss(cx);
+        assert_eq!(
+            ids(&list, cx),
+            [NotificationId::from(TypeId::of::<BarKind>())]
+        );
+        assert!(!list.read_with(cx, |list, _| list.is_advancing));
+
+        // So does a dismiss requested by the notification itself.
+        let note = list.read_with(cx, |list, _| list.notifications()[0].clone());
+        note.update_in(cx, |note, window, cx| note.dismiss(window, cx));
+        cx.run_until_parked();
+        assert!(list.read_with(cx, |list, _| list.is_advancing));
         flush_dismiss(cx);
         assert!(ids(&list, cx).is_empty());
         assert!(!list.read_with(cx, |list, _| list.is_advancing));

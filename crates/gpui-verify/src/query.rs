@@ -57,7 +57,7 @@ const ARIA_ROLES: &[(&str, RoleName, &[gpui::Role])] = {
         (
             "listitem",
             RoleName::Listitem,
-            &[Role::ListItem, Role::ListBoxOption, Role::TreeItem],
+            &[Role::ListItem, Role::ListBoxOption],
         ),
         ("heading", RoleName::Heading, &[Role::Heading]),
         ("link", RoleName::Link, &[Role::Link]),
@@ -377,8 +377,7 @@ mod tests {
         }
         let error = RoleName::try_from("textfield".to_owned())
             .err()
-            .map(|error| error.to_string())
-            .unwrap_or_default();
+            .map_or_default(|error| error.to_string());
         assert!(
             error.contains("textbox") && error.contains("listboxoption"),
             "{error}"

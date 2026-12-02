@@ -59,7 +59,7 @@ fn project_source_removal_root_fails_closed_when_ownership_or_location_mismatche
     };
     let environment = HarnessEnvironment::for_home(fixture.path().join("home"));
     let roots = native_source_removal_roots(&environment, &projects, &source);
-    assert!(roots.is_empty());
+    assert_eq!(roots, [] as [std::path::PathBuf; 0]);
     assert!(!source_location_is_allowed(&source, &artifact_root, &roots));
 
     let outside_root = fixture.path().join("outside/review");

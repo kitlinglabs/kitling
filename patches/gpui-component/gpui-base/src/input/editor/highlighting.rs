@@ -39,6 +39,24 @@ pub trait InputHighlighter {
         cx: &mut Context<EditorState>,
     );
 
+    /// Apply several edits made as one change, such as typing with multiple
+    /// cursors. Each entry is an edit with the text as it stood right after
+    /// it, in the order the edits were applied.
+    ///
+    /// The default hands each edit to [`Self::update`] in turn. Override it to
+    /// reparse once for the whole change.
+    fn update_batch(
+        &mut self,
+        edits: &[(InputEdit, Rope)],
+        folding: bool,
+        window: &mut Window,
+        cx: &mut Context<EditorState>,
+    ) {
+        for (edit, text) in edits {
+            self.update(Some(*edit), text, folding, window, cx);
+        }
+    }
+
     /// Return ordered, non-overlapping style runs that fully cover `range`.
     /// Use [`HighlightStyle::default`] for text without a semantic style.
     fn styles(
@@ -49,6 +67,10 @@ pub trait InputHighlighter {
 
     fn fold_ranges(&self, text: &Rope) -> Vec<FoldRange>;
 
+    /// Return the fold ranges that touch the lines of `range`, a byte range
+    /// of `text` just edited. The editor drops every candidate on those lines
+    /// before merging these in, so a range ending on them belongs here even
+    /// when its bytes lie outside `range`.
     fn fold_ranges_for_edit(&self, range: Range<usize>, text: &Rope) -> Vec<FoldRange> {
         let _ = range;
         self.fold_ranges(text)
@@ -58,6 +80,7 @@ pub trait InputHighlighter {
 pub type InputHighlighterFactory = Rc<dyn Fn(&str) -> Option<Box<dyn InputHighlighter>>>;
 pub type SharedHighlightStyleResolver = Arc<dyn HighlightStyleResolver>;
 pub type FoldIconRenderer = Rc<dyn Fn(usize, bool) -> AnyElement>;
+pub type FoldPlaceholderRenderer = Rc<dyn Fn(usize) -> AnyElement>;
 
 /// Where in the syntax tree an offset sits, for editing decisions.
 ///
@@ -136,6 +159,12 @@ impl InputEditorStyle {
             border: or(self.border, colors.border),
             selection,
             caret: or(self.caret, foreground),
+            // A theme without an error colour still marks errors and
+            // misspelled words, in its destructive colour.
+            diagnostics: DiagnosticColors {
+                error: or(self.diagnostics.error, colors.destructive),
+                ..self.diagnostics
+            },
             ..self.clone()
         }
     }

@@ -844,8 +844,7 @@ pub(crate) const fn follow_caption(following: bool) -> &'static str {
 pub(crate) fn monogram(name: &str) -> String {
     name.chars()
         .find(|c| c.is_alphanumeric())
-        .map(|c| c.to_uppercase().collect())
-        .unwrap_or_default()
+        .map_or_default(|c| c.to_uppercase().collect())
 }
 
 /// A listed skill's facts, for its page's side panel: who made it and its numbers, each on its

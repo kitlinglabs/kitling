@@ -158,7 +158,10 @@ fn a_one_click_install_allowing_permissions_delivers_them() -> Result<(), Box<dy
     let installed = install_one_click_with(&fixture, &kind, &plugin_with_permission()?, &choices)?;
     assert_eq!(waiting(&fixture)?.count(), 0);
     let store = LibraryStore::open(fixture.library.path())?;
-    assert!(store.file_declines(installed[0].as_str())?.is_empty());
+    assert_eq!(
+        store.file_declines(installed[0].as_str())?,
+        [] as [domain::trust::FileApproval; 0]
+    );
     assert_eq!(
         store
             .file_approvals(installed[0].as_str())?
@@ -693,7 +696,10 @@ fn a_replace_that_does_not_install_puts_the_copies_back() -> Result<(), Box<dyn 
     let text = entrypoint_text(&fixture, &existing)?;
     fs::write(copy.join("SKILL.md"), &text)?;
     adopt_harness_copies(&fixture)?;
-    assert!(!resource(&fixture, &existing)?.sources.is_empty());
+    assert_ne!(
+        resource(&fixture, &existing)?.sources,
+        [] as [domain::resource::NativeSourceRef; 0]
+    );
 
     let kind = plugin_kind("plugins/release-tools", None)?;
     let snapshot = snapshot('a', &[("skills/own/SKILL.md", THEIR_OWN, false)])?;
@@ -782,7 +788,10 @@ fn skill_kitling_also_delivered(
         }),
         "Kitling delivered the skill to OpenCode: {receipts:?}"
     );
-    assert!(!resource(fixture, &existing)?.sources.is_empty());
+    assert_ne!(
+        resource(fixture, &existing)?.sources,
+        [] as [domain::resource::NativeSourceRef; 0]
+    );
     Ok((existing, copy))
 }
 

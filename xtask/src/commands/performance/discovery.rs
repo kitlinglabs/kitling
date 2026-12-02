@@ -64,8 +64,7 @@ pub(super) fn run_discovery(options: &RunOptions, validation: &FixtureValidation
         .as_ref()
         .and_then(|scan| scan.candidates.first())
         .and_then(|candidate| candidate.item.locations.first())
-        .map(|location| vec![PathBuf::from(&location.logical_path)])
-        .unwrap_or_default();
+        .map_or_default(|location| vec![PathBuf::from(&location.logical_path)]);
     let observe = || discovery_count(&environment, previous.as_ref(), &hints);
     artifact.push_event(
         EventName::FixtureValidated,

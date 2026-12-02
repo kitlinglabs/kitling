@@ -163,8 +163,8 @@ fn invalid_recovery_journals_preserve_every_artifact_byte() -> Result<(), Box<dy
         fs::write(backup.join("SKILL.md"), b"original bytes")?;
 
         let mut payload_artifact_name = artifact_name.clone();
-        let mut payload_stage_name = stage_name.clone();
-        let payload_backup_name = backup_name.clone();
+        let mut payload_stage_name = stage_name;
+        let payload_backup_name = backup_name;
         let mut directory = true;
         match case {
             InvalidCase::CrossArtifact => payload_artifact_name = "another-artifact".to_owned(),

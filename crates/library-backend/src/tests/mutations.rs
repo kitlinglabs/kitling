@@ -45,7 +45,7 @@ fn typed_resource_mutations_publish_an_updated_indexed_read_model() -> Result<()
         return Err("typed create did not complete".into());
     };
     assert_eq!(read_model.resource_count, 1);
-    assert!(!resource_id.as_str().is_empty());
+    assert_ne!(resource_id.as_str(), "");
 
     let page = coordinator.execute(LibraryCommand::ReadResourcePage {
         generation,
@@ -310,8 +310,11 @@ fn library_file_commands_cross_the_typed_engine_boundary() -> Result<(), Box<dyn
     );
     let snapshot = load_test_snapshot(&imported)?;
     assert_eq!(snapshot.resources.len(), 1);
-    assert!(snapshot.projects.is_empty());
-    assert!(snapshot.installation_receipts.is_empty());
+    assert_eq!(snapshot.projects, [] as [domain::library::Project; 0]);
+    assert_eq!(
+        snapshot.installation_receipts,
+        [] as [domain::installation::InstallationReceipt; 0]
+    );
     Ok(())
 }
 
@@ -388,7 +391,10 @@ fn detail_read_hydrates_only_the_requested_resource() -> Result<(), Box<dyn Erro
     assert_eq!(detail.resource.id, first.id);
     assert_eq!(detail.resource.entrypoint_content, "# First");
     assert_eq!(detail.targets.len(), SUPPORTED_HARNESSES.len());
-    assert!(detail.installation_receipts.is_empty());
+    assert_eq!(
+        detail.installation_receipts,
+        [] as [domain::installation::InstallationReceipt; 0]
+    );
     Ok(())
 }
 

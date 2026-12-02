@@ -378,8 +378,7 @@ fn trigger_pill(trigger: &ReportTrigger, cx: &App) -> AnyElement {
 fn diagnostics(status: Option<&LibraryStatusReadModel>, cx: &App) -> Diagnostics {
     let active = cx
         .try_global::<desktop_app::supervisor::ApplicationSupervisor>()
-        .map(|supervisor| supervisor.active_harnesses(cx))
-        .unwrap_or_default();
+        .map_or_default(|supervisor| supervisor.active_harnesses(cx));
     let harnesses = active
         .iter()
         .map(|harness| {

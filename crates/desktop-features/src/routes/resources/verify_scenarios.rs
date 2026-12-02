@@ -40,6 +40,11 @@ fn button(name: &str) -> Query {
     Query::role(RoleName::Button).named(name)
 }
 
+/// A sidebar navigation item: the sidebar is a tree.
+fn tree_item(name: &str) -> Query {
+    Query::role(RoleName::Native(gpui::Role::TreeItem)).named(name)
+}
+
 /// The sort control's name under the default order.
 const SORT_NAME: &str = "Sort by Name";
 
@@ -526,7 +531,7 @@ fn turn_off() -> Result<Vec<Scenario>, InvalidScenarioId> {
 
 /// The sidebar's item for a tag, by its accessible name ("review, 2 resources").
 fn sidebar_tag(name: &str) -> Query {
-    button(name)
+    tree_item(name)
 }
 
 /// The review tag's page, opened from Code Review's details (the compact window hides the
@@ -629,8 +634,8 @@ fn tags() -> Result<Vec<Scenario>, InvalidScenarioId> {
         // The sidebar lists the five most used tags; Show 7 more lists the rest in place.
         Scenario::new(ScenarioRoute::Resources, "tags-show-more", fixture())?
             .only_at(gpui_verify::scenario::WidthClass::Regular)
-            .act(Act::Click(button("Show 7 more")))
-            .expect(Expectation::Present(button("Show fewer")))
+            .act(Act::Click(tree_item("Show 7 more")))
+            .expect(Expectation::Present(tree_item("Show fewer")))
             .expect(Expectation::Present(sidebar_tag("testing, 1 resource")))
             .expect(Expectation::Present(sidebar_tag("writing, 3 resources"))),
     ])
@@ -1016,7 +1021,7 @@ fn harness_unreadable() -> Result<Vec<Scenario>, InvalidScenarioId> {
 /// the keyboard.
 fn suggested_projects() -> Result<Vec<Scenario>, InvalidScenarioId> {
     let suggested = || Query::role(RoleName::Native(gpui::Role::Group)).named("Suggested");
-    let row = || button("Add comfy-app, used by your agents recently");
+    let row = || tree_item("Add comfy-app, used by your agents recently");
     let dismiss = || button("Don't suggest comfy-app");
     Ok(vec![
         Scenario::new(
@@ -1029,7 +1034,7 @@ fn suggested_projects() -> Result<Vec<Scenario>, InvalidScenarioId> {
         .expect(Expectation::Present(suggested()))
         .expect(Expectation::Present(row()))
         .expect(Expectation::Present(dismiss()))
-        .expect(Expectation::Present(button("Add project"))),
+        .expect(Expectation::Present(tree_item("Add project"))),
         Scenario::new(
             ScenarioRoute::Resources,
             "suggested-project-dismissed",
@@ -1040,7 +1045,7 @@ fn suggested_projects() -> Result<Vec<Scenario>, InvalidScenarioId> {
         .act(Act::Activate(dismiss()))
         .expect(Expectation::Absent(suggested()))
         .expect(Expectation::Absent(row()))
-        .expect(Expectation::Present(button("Add project"))),
+        .expect(Expectation::Present(tree_item("Add project"))),
     ])
 }
 
@@ -1417,10 +1422,9 @@ fn details_and_views() -> Result<Vec<Scenario>, InvalidScenarioId> {
             .expect(Expectation::Present(
                 Query::role(RoleName::Menuitem).named("Add eval"),
             ))
-            // A setting in the menu is a check item, announced as checked or not checked.
+            // A setting in the menu is a toggled item, announced as checked or not checked.
             .expect(Expectation::Present(
-                Query::role(RoleName::Native(gpui::Role::MenuItemCheckBox))
-                    .named("Allow automatic invocation"),
+                Query::role(RoleName::Menuitem).named("Allow automatic invocation"),
             )),
         Scenario::new(ScenarioRoute::Resources, "add-eval-opens-sheet", fixture())?
             .act(Act::Click(row("Test Plan, Skill in the Library")))

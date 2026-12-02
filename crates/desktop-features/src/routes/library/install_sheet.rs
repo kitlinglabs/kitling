@@ -327,11 +327,9 @@ impl InstallSheet {
                 Some(match subject {
                     // An opened zip is read again from the zip.
                     SheetSubject::Install(_) if self.opened.is_some() => SheetSource::Archive {
-                        path: self
-                            .opened
-                            .as_ref()
-                            .map(|opened| opened.archive().to_string_lossy().into_owned())
-                            .unwrap_or_default(),
+                        path: self.opened.as_ref().map_or_default(|opened| {
+                            opened.archive().to_string_lossy().into_owned()
+                        }),
                     },
                     // This sheet previews folders, so the address is the folder path.
                     SheetSubject::Install(preview) => SheetSource::Folder(preview.address.clone()),

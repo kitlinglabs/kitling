@@ -68,13 +68,7 @@ fn shown_resource_count(view: &Entity<KitlingDesktop>, cx: &VisualTestContext) -
 
 /// How many notices the window shows.
 fn notice_count(cx: &mut VisualTestContext) -> usize {
-    cx.update(|window, cx| {
-        gpui_component::Root::read(window, cx)
-            .notification
-            .read(cx)
-            .notifications()
-            .len()
-    })
+    cx.update(|window, cx| window.notifications(cx).len())
 }
 
 fn selected_resource(
@@ -418,13 +412,7 @@ fn a_restore_answered_after_a_switch_does_not_reach_the_new_library(cx: &mut gpu
         assert_eq!(shown_resource_count(&view, cx), Some(0));
         assert!(listed_names(&view, cx).is_empty());
         assert_eq!(
-            cx.update(|window, cx| {
-                gpui_component::Root::read(window, cx)
-                    .notification
-                    .read(cx)
-                    .notifications()
-                    .len()
-            }),
+            cx.update(|window, cx| { window.notifications(cx).len() }),
             0,
             "the new Library shows the old restore's notice"
         );

@@ -386,8 +386,7 @@ impl LibrarySessionController {
     ) {
         let marketplace = clone
             .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default();
+            .map_or_default(|name| name.to_string_lossy().into_owned());
         match action {
             PublicationAction::UpdateItThere => self.publish_to_row(
                 skill,
@@ -463,8 +462,7 @@ impl LibrarySessionController {
         };
         let marketplace = target
             .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default();
+            .map_or_default(|name| name.to_string_lossy().into_owned());
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
             let _ = this.update_in(cx, |this, window, cx| {

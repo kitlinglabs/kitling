@@ -126,6 +126,7 @@ pub struct Dialog {
     focus: FocusHandle,
     role: Role,
     accessibility_label: Option<SharedString>,
+    accessibility_description: Option<SharedString>,
     layer: usize,
     keyboard: bool,
     overlay_closable: bool,
@@ -186,6 +187,9 @@ impl RenderOnce for DialogTrigger {
 
 macro_rules! dialog_part {
     ($(#[$meta:meta])* $name:ident, $id:literal) => {
+        dialog_part!($(#[$meta])* $name, $id, false);
+    };
+    ($(#[$meta:meta])* $name:ident, $id:literal, $occlude:literal) => {
         $(#[$meta])*
         #[derive(IntoElement)]
         pub struct $name {
@@ -224,6 +228,9 @@ macro_rules! dialog_part {
             fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
                 div()
                     .id($id)
+                    // The popup sits over the backdrop, whose press dismisses
+                    // the dialog, so it keeps presses on itself from falling through.
+                    .when($occlude, |this| this.occlude())
                     .children(self.children)
                     .refine_style(&self.style)
             }
@@ -240,7 +247,8 @@ dialog_part!(
 dialog_part!(
     /// Unstyled popup part containing dialog content.
     DialogPopup,
-    "dialog-popup"
+    "dialog-popup",
+    true
 );
 
 /// Unstyled title slot for a dialog surface.
@@ -436,6 +444,7 @@ impl Dialog {
             focus: cx.focus_handle(),
             role: Role::Dialog,
             accessibility_label: None,
+            accessibility_description: None,
             layer: 0,
             keyboard: true,
             overlay_closable: true,
@@ -500,10 +509,15 @@ impl Dialog {
         self.role = role;
         self
     }
-    /// The dialog's accessible name, usually its title, so assistive technology announces
-    /// which dialog opened.
+    /// Names the dialog for accessibility clients (its title, typically).
     pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
         self.accessibility_label = Some(label.into());
+        self
+    }
+    /// Describes the dialog for accessibility clients, read after its name.
+    #[doc(hidden)]
+    pub fn accessibility_description(mut self, description: impl Into<SharedString>) -> Self {
+        self.accessibility_description = Some(description.into());
         self
     }
     #[doc(hidden)]
@@ -571,9 +585,24 @@ impl RenderOnce for Dialog {
                     .left_0()
                     .w(viewport.width)
                     .h(viewport.height)
+                    // A popup in normal flow lands centered; `refine_style`
+                    // below lets the caller lay the host out differently.
+                    .flex()
+                    .items_center()
+                    .justify_center()
                     .role(self.role)
-                    .when_some(self.accessibility_label, |this, label| {
+                    .when_some(self.accessibility_label.clone(), |this, label| {
                         this.aria_label(label)
+                    })
+                    .when_some(self.accessibility_description.clone(), |this, text| {
+                        this.aria_description(text)
+                    })
+                    // GPUI has no `aria_modal` setter. Modal tells assistive
+                    // technology that content outside the dialog is inert; only
+                    // the topmost dialog is, so a stacked alert also leaves the
+                    // dialog below it out of reach.
+                    .when(self.topmost, |this| {
+                        this.a11y_synthetic_children(|builder| builder.parent_node().set_modal())
                     })
                     .track_focus(&self.focus)
                     .focus_trap(format!("dialog-{}", self.layer), &self.focus)
@@ -666,6 +695,30 @@ mod tests {
     use std::{cell::RefCell, rc::Rc};
 
     #[gpui::test]
+    fn a_dialog_takes_an_accessible_name(cx: &mut gpui::TestAppContext) {
+        struct Named;
+        impl Render for Named {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                div().child(
+                    Dialog::new(cx)
+                        .accessibility_label("Discard draft?")
+                        .popup(div().size(px(10.))),
+                )
+            }
+        }
+        cx.update(crate::init);
+        let (_, cx) = cx.add_window_view(|_, _| Named);
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let dialog = cx.update(|window, _| {
+            crate::test_support::snapshots(window)
+                .into_iter()
+                .find(|node| node.role() == Some(Role::Dialog))
+                .expect("a dialog node")
+        });
+        assert_eq!(dialog.label(), Some("Discard draft?"));
+    }
+
+    #[gpui::test]
     fn close_trigger_supplies_accessible_button(cx: &mut gpui::TestAppContext) {
         use gpui::{Element as _, accesskit, canvas};
         use std::sync::{Arc, Mutex};
@@ -741,11 +794,13 @@ mod tests {
                 attempts,
             }
         });
-        cx.update(|window, cx| {
+        let viewport = cx.update(|window, cx| {
             view.read(cx).focus.clone().focus(window, cx);
             window.draw(cx).clear(cx);
+            window.viewport_size()
         });
-        cx.simulate_click(point(px(20.), px(20.)), Default::default());
+        let popup_center = point(viewport.width / 2., viewport.height / 2.);
+        cx.simulate_click(popup_center, Default::default());
         cx.run_until_parked();
         assert_eq!(attempts.get(), 1);
         assert!(handle.is_open(), "on_cancel can veto pointer dismissal");
@@ -795,6 +850,48 @@ mod tests {
             &*changes.borrow(),
             &[(true, DialogChangeReason::TriggerPress)]
         );
+    }
+
+    /// The host's focus trap takes its place in the element tree, so the
+    /// dialog node (its role, its name, and focus on it) must come through
+    /// the trap, or assistive technology never hears a dialog open.
+    #[gpui::test]
+    fn the_dialog_is_a_named_node_holding_focus(cx: &mut gpui::TestAppContext) {
+        struct Harness {
+            focus: FocusHandle,
+        }
+        impl Render for Harness {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                Dialog::new(cx)
+                    .open(true)
+                    .accessibility_label("Delete 2 skills?")
+                    .focus_handle(self.focus.clone())
+                    .popup(div().size(px(100.)))
+            }
+        }
+
+        cx.update(crate::init);
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            window.force_a11y_active_for_tests(true);
+            Harness {
+                focus: cx.focus_handle(),
+            }
+        });
+        cx.update(|window, cx| {
+            view.read(cx).focus.clone().focus(window, cx);
+            window.draw(cx).clear(cx);
+        });
+
+        cx.update(|window, _| {
+            let tree = window.last_a11y_tree().expect("a tree update");
+            let (id, node) = tree
+                .nodes
+                .iter()
+                .find(|(_, node)| node.role() == Role::Dialog)
+                .expect("a dialog node");
+            assert_eq!(node.label(), Some("Delete 2 skills?"));
+            assert_eq!(tree.focus, *id);
+        });
     }
 
     /// The backdrop is the dimming surface every caller hands over as an
@@ -849,45 +946,74 @@ mod tests {
         );
     }
 
-    /// The host's focus trap takes its place in the element tree, so the
-    /// dialog node (its role, its name, and focus on it) must come through
-    /// the trap, or assistive technology never hears a dialog open.
+    /// The backdrop sits under the popup, so a press on the popup must not
+    /// reach it and dismiss the dialog.
     #[gpui::test]
-    fn the_dialog_is_a_named_node_holding_focus(cx: &mut gpui::TestAppContext) {
-        struct Harness {
-            focus: FocusHandle,
-        }
+    fn pressing_the_popup_does_not_dismiss(cx: &mut gpui::TestAppContext) {
+        struct Harness(DialogHandle);
         impl Render for Harness {
             fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
                 Dialog::new(cx)
-                    .open(true)
-                    .accessibility_label("Delete 2 skills?")
-                    .focus_handle(self.focus.clone())
-                    .popup(div().size(px(100.)))
+                    .handle(self.0.clone())
+                    .backdrop(div().absolute().size_full())
+                    .popup(DialogPopup::new().size(px(100.)))
             }
         }
 
         cx.update(crate::init);
-        let (view, cx) = cx.add_window_view(|window, cx| {
-            window.force_a11y_active_for_tests(true);
-            Harness {
-                focus: cx.focus_handle(),
-            }
+        let handle = DialogHandle::new(true);
+        let (_, cx) = cx.add_window_view({
+            let handle = handle.clone();
+            move |_, _| Harness(handle)
         });
-        cx.update(|window, cx| {
-            view.read(cx).focus.clone().focus(window, cx);
+        let viewport = cx.update(|window, cx| {
             window.draw(cx).clear(cx);
+            window.viewport_size()
         });
 
-        cx.update(|window, _| {
-            let tree = window.last_a11y_tree().expect("a tree update");
-            let (id, node) = tree
-                .nodes
-                .iter()
-                .find(|(_, node)| node.role() == Role::Dialog)
-                .expect("a dialog node");
-            assert_eq!(node.label(), Some("Delete 2 skills?"));
-            assert_eq!(tree.focus, *id);
+        cx.simulate_click(
+            point(viewport.width / 2., viewport.height / 2.),
+            Default::default(),
+        );
+        assert!(
+            handle.is_open(),
+            "a press on the popup keeps the dialog open"
+        );
+
+        cx.simulate_click(point(px(5.), px(5.)), Default::default());
+        assert!(!handle.is_open(), "a press on the backdrop still dismisses");
+    }
+
+    #[gpui::test]
+    fn the_popup_is_centered_by_default(cx: &mut gpui::TestAppContext) {
+        use gpui::{Bounds, canvas};
+        use std::cell::Cell;
+
+        struct Harness(Rc<Cell<Bounds<Pixels>>>);
+        impl Render for Harness {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let bounds = self.0.clone();
+                Dialog::new(cx).popup(
+                    canvas(move |popup, _, _| bounds.set(popup), |_, _, _, _| {}).size(px(100.)),
+                )
+            }
+        }
+
+        cx.update(crate::init);
+        let bounds = Rc::new(Cell::new(Bounds::default()));
+        let (_, cx) = cx.add_window_view({
+            let bounds = bounds.clone();
+            move |_, _| Harness(bounds)
         });
+        let viewport = cx.update(|window, cx| {
+            let viewport = window.viewport_size();
+            window.draw(cx).clear(cx);
+            viewport
+        });
+
+        assert_eq!(
+            bounds.get().center(),
+            point(viewport.width / 2., viewport.height / 2.)
+        );
     }
 }

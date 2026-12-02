@@ -1,3 +1,4 @@
+use gpui_base::LogicalStyledExt as _;
 use std::rc::Rc;
 
 use gpui::{
@@ -238,6 +239,11 @@ impl Field {
         self
     }
 
+    /// Returns whether the form field is visible.
+    pub(super) fn is_visible(&self) -> bool {
+        self.visible
+    }
+
     /// Set the required status of the form field, default is `false`.
     pub fn required(mut self, required: bool) -> Self {
         self.required = required;
@@ -318,11 +324,11 @@ impl RenderOnce for Field {
         let has_label = self.label_indent;
 
         #[inline]
-        fn wrap_div(layout: Axis) -> Div {
+        fn wrap_div(layout: Axis, cx: &App) -> Div {
             if layout.is_vertical() {
                 v_flex()
             } else {
-                h_flex()
+                h_flex().flex_row_dir(cx)
             }
         }
 
@@ -345,6 +351,7 @@ impl RenderOnce for Field {
         let a11y_description = self.a11y_description();
         let render_description = |builder: FieldBuilder, window: &mut Window, cx: &mut App| {
             div()
+                .min_w_0()
                 .text_xs()
                 .text_color(cx.theme().muted_foreground)
                 .child(builder.render(window, cx))
@@ -357,9 +364,10 @@ impl RenderOnce for Field {
             .when_some(self.col_start, |this, start| this.col_start(start))
             .when_some(self.col_end, |this, end| this.col_end(end))
             .refine_style(&self.style)
+            .when(!self.visible, |this| this.hidden())
             .child(
                 // This warp for aligning the Label + Input
-                wrap_div(layout)
+                wrap_div(layout, cx)
                     .id(self.id)
                     .test_support()
                     .when_some(a11y_label, |this, label| {
@@ -392,6 +400,7 @@ impl RenderOnce for Field {
                                 .when_some(self.label, |this, builder| {
                                     this.child(
                                         h_flex()
+                                            .flex_row_dir(cx)
                                             .gap_1()
                                             .child(
                                                 div()
@@ -407,11 +416,11 @@ impl RenderOnce for Field {
                                 }),
                         )
                     })
-                    .child(div().w_full().flex_1().children(self.children)),
+                    .child(div().w_full().flex_1().min_w_0().children(self.children)),
             )
             .child(
                 // Other
-                wrap_div(layout)
+                wrap_div(layout, cx)
                     .gap(inner_gap)
                     .when(has_label && layout.is_horizontal(), |this| {
                         this.child(
@@ -446,7 +455,6 @@ impl RenderOnce for Field {
             )
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;

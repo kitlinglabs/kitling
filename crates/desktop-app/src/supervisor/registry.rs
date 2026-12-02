@@ -1068,8 +1068,7 @@ impl LibraryRegistry {
         let keys = self
             .libraries
             .get_mut(library)
-            .map(invalidate_resource_mutation_queries)
-            .unwrap_or_default();
+            .map_or_default(invalidate_resource_mutation_queries);
         for key in keys {
             if explicit
                 && let LibraryQueryKey::ResourceDetail(id) = &key

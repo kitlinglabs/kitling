@@ -260,7 +260,7 @@ fn catalog_layout(folder: &str, value: &Value) -> Layout {
             });
         };
         let path = Path::new(path.as_str());
-        parents.push(path.parent().map(Path::to_path_buf).unwrap_or_default());
+        parents.push(path.parent().map_or_default(Path::to_path_buf));
     }
     parents.sort();
     parents.dedup();

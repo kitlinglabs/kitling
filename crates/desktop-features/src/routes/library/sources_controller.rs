@@ -853,9 +853,7 @@ impl LibrarySessionController {
         cx: &Context<Self>,
     ) {
         let authority = FetchAuthority::of_discovered(discovered.is_some());
-        let flags = discovered
-            .map(|discovered| discovered.flags)
-            .unwrap_or_default();
+        let flags = discovered.map_or_default(|discovered| discovered.flags);
         let read = Self::read_marketplace(git, source, authority, token.flag(), cx);
         cx.spawn_in(window, async move |this, cx| {
             let result = read.await;

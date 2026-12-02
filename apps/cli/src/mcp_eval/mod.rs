@@ -478,14 +478,13 @@ mod tests {
         entry
             .get("harnesses")
             .and_then(Value::as_array)
-            .map(|items| {
+            .map_or_default(|items| {
                 items
                     .iter()
                     .filter_map(Value::as_str)
                     .map(str::to_owned)
                     .collect()
             })
-            .unwrap_or_default()
     }
 
     const KINDS: [ResourceKind; 4] = [

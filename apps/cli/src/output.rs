@@ -179,16 +179,13 @@ fn harness_targets(value: &Value) -> String {
     harnesses
         .iter()
         .map(|harness| {
-            let labels = harness["targets"]
-                .as_array()
-                .map(|targets| {
-                    targets
-                        .iter()
-                        .filter_map(|target| target["label"].as_str())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                })
-                .unwrap_or_default();
+            let labels = harness["targets"].as_array().map_or_default(|targets| {
+                targets
+                    .iter()
+                    .filter_map(|target| target["label"].as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            });
             format!("{}: {labels}", scalar(&harness["id"]))
         })
         .collect::<Vec<_>>()
@@ -230,7 +227,7 @@ fn waiting(value: &Value) -> String {
 }
 
 fn cell(value: Option<&Value>) -> String {
-    let text = value.map(scalar).unwrap_or_default().replace('\n', " ");
+    let text = value.map_or_default(scalar).replace('\n', " ");
     if text.chars().count() > MAX_CELL_CHARS {
         let mut cut: String = text.chars().take(MAX_CELL_CHARS - 1).collect();
         cut.push('…');

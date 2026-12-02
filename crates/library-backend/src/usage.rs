@@ -374,7 +374,7 @@ impl SqliteLibraryBackend {
                     harness: target.harness.wire_value().to_owned(),
                     scope: target.scope.wire_value().to_owned(),
                     target_identity: identity,
-                    primary_relative_path: draft.primary_relative_path.clone(),
+                    primary_relative_path: draft.primary_relative_path,
                     tokenizer_profile: format!(
                         "{}@{}",
                         footprint.tokenizer.name, footprint.tokenizer.version

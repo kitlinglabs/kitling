@@ -135,7 +135,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn sidebar_item_is_a_named_selected_button_activated_by_enter_space_and_pointer(
+    fn sidebar_item_is_a_named_selected_tree_item_activated_by_enter_space_and_pointer(
         cx: &mut gpui::TestAppContext,
     ) {
         cx.update(gpui_component::init);
@@ -159,11 +159,11 @@ mod tests {
                 .find(|node| {
                     node.path().ends_with(&[
                         ElementId::from("primary-nav-prompts"),
-                        ElementId::from("item"),
+                        ElementId::from("sidebar-item"),
                     ])
                 })
                 .unwrap_or_else(|| panic!("the sidebar item was not rendered"));
-            assert_eq!(item.role(), Some(Role::Button));
+            assert_eq!(item.role(), Some(Role::TreeItem));
             assert_eq!(item.label(), Some("Prompts, current page"));
             assert_eq!(item.selected(), Some(true));
             assert_eq!(item.focused(), Some(true), "the item is a Tab stop");

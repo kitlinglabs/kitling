@@ -4,6 +4,7 @@ use gpui::{
     App, ClipboardItem, ElementId, IntoElement, RenderOnce, SharedString, Window,
     prelude::FluentBuilder,
 };
+use rust_i18n::t;
 
 use crate::{
     IconName, Sizable, Size,
@@ -17,7 +18,9 @@ pub struct Clipboard {
     value: SharedString,
     value_fn: Option<Rc<dyn Fn(&mut Window, &mut App) -> SharedString>>,
     on_copied: Option<Rc<dyn Fn(SharedString, &mut Window, &mut App)>>,
+    label: Option<SharedString>,
     tooltip_text: Option<SharedString>,
+    tooltip_show_delay: Option<Duration>,
     accessibility_label: Option<SharedString>,
     size: Size,
 }
@@ -37,10 +40,18 @@ impl Clipboard {
             value: SharedString::default(),
             value_fn: None,
             on_copied: None,
+            label: None,
             tooltip_text: None,
+            tooltip_show_delay: None,
             accessibility_label: None,
             size: Size::XSmall,
         }
+    }
+
+    /// Set visible text for the clipboard button.
+    pub fn label(mut self, label: impl Into<SharedString>) -> Self {
+        self.label = Some(label.into());
+        self
     }
 
     /// Set tooltip text for the clipboard button.
@@ -49,17 +60,21 @@ impl Clipboard {
         self
     }
 
-    /// Set the name a screen reader announces for the copy button, such as
-    /// "Copy path". Default is the tooltip text.
-    pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
-        self.accessibility_label = Some(label.into());
+    /// Overrides how long the pointer must rest before the tooltip shows.
+    ///
+    /// Defaults to [`gpui_base::TooltipDefaults::show_delay`].
+    pub fn tooltip_show_delay(mut self, delay: Duration) -> Self {
+        self.tooltip_show_delay = Some(delay);
         self
     }
 
-    fn a11y_label(&self) -> Option<SharedString> {
-        self.accessibility_label
-            .clone()
-            .or_else(|| self.tooltip_text.clone())
+    /// Set the name a screen reader announces. Defaults to the localized "Copy".
+    ///
+    /// The clipboard button shows only an icon, so it has no visible label to
+    /// read, and its tooltip is a hint rather than a name.
+    pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.accessibility_label = Some(label.into());
+        self
     }
 
     /// Set the value for copying to the clipboard. Default is an empty string.
@@ -97,7 +112,9 @@ impl RenderOnce for Clipboard {
         let clipboard_id = self.id.clone();
         let copied = state.read(cx).copied;
         let value_fn = self.value_fn.clone();
-        let a11y_label = self.a11y_label();
+        let accessibility_label = self
+            .accessibility_label
+            .or_else(|| self.label.is_none().then(|| t!("Copy").into()));
 
         Button::new(clipboard_id)
             .icon(if copied {
@@ -105,10 +122,16 @@ impl RenderOnce for Clipboard {
             } else {
                 IconName::Copy
             })
+            .when_some(self.label, |this, label| this.label(label))
             .ghost()
             .with_size(self.size)
-            .when_some(a11y_label, |this, label| this.accessibility_label(label))
             .when_some(self.tooltip_text, |this, text| this.tooltip(text))
+            .when_some(self.tooltip_show_delay, |this, delay| {
+                this.tooltip_show_delay(delay)
+            })
+            .when_some(accessibility_label, |this, label| {
+                this.accessibility_label(label)
+            })
             .when(!copied, |this| {
                 this.on_click({
                     let state = state.clone();
@@ -136,7 +159,7 @@ impl RenderOnce for Clipboard {
                         .detach();
 
                         if let Some(on_copied) = &on_copied {
-                            on_copied(value.clone(), window, cx);
+                            on_copied(value, window, cx);
                         }
                     }
                 })
@@ -144,33 +167,28 @@ impl RenderOnce for Clipboard {
     }
 }
 
-#[doc(hidden)]
-#[derive(Default)]
-struct ClipboardState {
-    copied: bool,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn the_copy_button_is_named_by_its_label_or_tooltip() {
-        assert_eq!(Clipboard::new("copy").a11y_label(), None);
+    fn test_clipboard_builder() {
+        let clipboard = Clipboard::new("copy").label("Copy value");
+
+        assert_eq!(clipboard.label.as_deref(), Some("Copy value"));
+        assert_eq!(clipboard.accessibility_label, None);
+
+        let clipboard = clipboard.accessibility_label("Copy current value");
         assert_eq!(
-            Clipboard::new("copy")
-                .tooltip("Copy")
-                .a11y_label()
-                .as_deref(),
-            Some("Copy")
+            clipboard.accessibility_label.as_deref(),
+            Some("Copy current value")
         );
-        assert_eq!(
-            Clipboard::new("copy")
-                .tooltip("Copy")
-                .accessibility_label("Copy path")
-                .a11y_label()
-                .as_deref(),
-            Some("Copy path")
-        );
+        assert_eq!(clipboard.label.as_deref(), Some("Copy value"));
     }
+}
+
+#[doc(hidden)]
+#[derive(Default)]
+struct ClipboardState {
+    copied: bool,
 }

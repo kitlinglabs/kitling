@@ -163,8 +163,7 @@ pub fn for_activity_root(root: &ActivityWatchRoot, event: &Event) -> Option<Watc
     // An event touching more paths than one request may carry invalidates the whole source.
     let dirty_sources = UsageSourceChange::new(root.source.clone(), relative_paths)
         .or_else(|_| UsageSourceChange::new(root.source.clone(), []))
-        .map(|change| vec![change])
-        .unwrap_or_default();
+        .map_or_default(|change| vec![change]);
     Some(WatchInvalidation {
         activity: Some(RootedRequest {
             root_changed,

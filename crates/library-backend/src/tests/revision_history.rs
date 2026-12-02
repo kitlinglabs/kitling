@@ -660,7 +660,7 @@ fn linking_a_differing_native_copy_records_no_harness_change() -> Result<(), Box
     );
     let linked = &linked.resources[0];
     assert_eq!(linked.id, resource_id.as_str());
-    assert!(!linked.sources.is_empty());
+    assert_ne!(linked.sources, [] as [domain::resource::NativeSourceRef; 0]);
     // Linking never replaces canonical bytes.
     assert_eq!(linked.bundle_digest, before.bundle_digest);
     let origins = revision_origins(library.path(), resource_id.as_str())?;

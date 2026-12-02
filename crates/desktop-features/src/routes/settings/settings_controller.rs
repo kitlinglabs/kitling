@@ -173,13 +173,7 @@ mod tests {
 
     /// How many notices the window shows.
     fn notice_count(cx: &mut gpui::VisualTestContext) -> usize {
-        cx.update(|window, cx| {
-            gpui_component::Root::read(window, cx)
-                .notification
-                .read(cx)
-                .notifications()
-                .len()
-        })
+        cx.update(|window, cx| gpui_component::WindowExt::notifications(window, cx).len())
     }
 
     fn clear_activity(

@@ -237,13 +237,7 @@ fn label_of(cx: &mut VisualTestContext, id: &str) -> Option<String> {
 
 /// How many notifications the window shows.
 fn notice_count(cx: &mut VisualTestContext) -> usize {
-    cx.update(|window, cx| {
-        gpui_component::Root::read(window, cx)
-            .notification
-            .read(cx)
-            .notifications()
-            .len()
-    })
+    cx.update(|window, cx| window.notifications(cx).len())
 }
 
 /// Permissions left waiting (the command line answered Don't allow for the user) show on the

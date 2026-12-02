@@ -1,18 +1,21 @@
 use gpui::{
-    AnyElement, App, Axis, InteractiveElement as _, IntoElement, ParentElement, SharedString,
-    Styled, Window, div, prelude::FluentBuilder as _,
+    AnyElement, App, Axis, Div, InteractiveElement as _, IntoElement, ParentElement, SharedString,
+    Stateful, Styled, Window, div, prelude::FluentBuilder as _,
 };
+use gpui_base::LogicalStyledExt as _;
 use std::{any::TypeId, ops::Deref, rc::Rc};
 
 use crate::{
-    AxisExt,
+    ActiveTheme as _, AxisExt, StyledExt as _,
+    label::Label,
     setting::{
-        AnySettingField, ElementField, RenderOptions, SettingRow,
+        AnySettingField, ElementField, RenderOptions,
         fields::{
             BoolField, DropdownField, NumberField, ResetHandler, SettingFieldRender, StringField,
         },
     },
     text::Text,
+    v_flex,
 };
 
 /// Setting item.
@@ -204,6 +207,7 @@ impl SettingItem {
     }
 
     fn render_field(
+        title: SharedString,
         field: Rc<dyn AnySettingField>,
         options: RenderOptions,
         window: &mut Window,
@@ -214,27 +218,29 @@ impl SettingItem {
         let type_id = field.deref().type_id();
         let renderer: Box<dyn SettingFieldRender> = match type_id {
             t if t == std::any::TypeId::of::<bool>() => {
-                Box::new(BoolField::new(field_type.is_switch()))
+                Box::new(BoolField::new(field_type.is_switch(), title))
             }
             t if t == TypeId::of::<f64>() && field_type.is_number_input() => {
-                Box::new(NumberField::new(field_type.number_input_options()))
+                Box::new(NumberField::new(field_type.number_input_options(), title))
             }
             t if t == TypeId::of::<SharedString>() && field_type.is_input() => {
-                Box::new(StringField::<SharedString>::new())
+                Box::new(StringField::<SharedString>::new(title))
             }
             t if t == TypeId::of::<String>() && field_type.is_input() => {
-                Box::new(StringField::<String>::new())
+                Box::new(StringField::<String>::new(title))
             }
             t if t == TypeId::of::<SharedString>() && field_type.is_dropdown() => {
                 Box::new(DropdownField::<SharedString>::new(
                     field_type.dropdown_options(),
                     field_type.dropdown_scrollable(),
+                    title,
                 ))
             }
             t if t == TypeId::of::<String>() && field_type.is_dropdown() => {
                 Box::new(DropdownField::<String>::new(
                     field_type.dropdown_options(),
                     field_type.dropdown_scrollable(),
+                    title,
                 ))
             }
             _ if field_type.is_element() => Box::new(ElementField::new(field_type.element())),
@@ -249,53 +255,75 @@ impl SettingItem {
         options: &RenderOptions,
         window: &mut Window,
         cx: &mut App,
-    ) -> AnyElement {
-        let id = SharedString::from(format!("item-{}", options.item_ix()));
-        match self {
-            SettingItem::Item {
-                title,
-                description,
-                layout,
-                disabled,
-                field,
-                ..
-            } => {
-                let layout = if options.layout().is_vertical() {
-                    Axis::Vertical
-                } else {
-                    layout
-                };
-                let accessibility_description = description.as_ref().map(|d| d.get_text(cx));
+    ) -> Stateful<Div> {
+        div()
+            .id(SharedString::from(format!("item-{}", options.item_ix())))
+            .w_full()
+            .child(match self {
+                SettingItem::Item {
+                    title,
+                    description,
+                    layout,
+                    disabled,
+                    field,
+                    ..
+                } => {
+                    let layout = if options.layout().is_vertical() {
+                        Axis::Vertical
+                    } else {
+                        layout
+                    };
 
-                SettingRow::new(id, title)
-                    .layout(layout)
-                    .disabled(disabled)
-                    .when_some(description, |this, description| {
-                        this.description(description)
-                    })
-                    .when_some(accessibility_description, |this, description| {
-                        this.accessibility_description(description)
-                    })
-                    .field(Self::render_field(
-                        field,
-                        options.with_layout(layout).with_disabled(disabled),
-                        window,
-                        cx,
-                    ))
-                    .into_any_element()
-            }
-            SettingItem::Element {
-                disabled, render, ..
-            } => div()
-                .id(id)
-                .w_full()
-                .child(
                     div()
                         .w_full()
                         .when(disabled, |this| this.opacity(0.5))
-                        .child((render)(&options.with_disabled(disabled), window, cx)),
-                )
-                .into_any_element(),
-        }
+                        .map(|this| {
+                            if layout.is_horizontal() {
+                                this.h_flex()
+                                    .flex_row_dir(cx)
+                                    .justify_between()
+                                    .items_center()
+                            } else {
+                                this.v_flex()
+                            }
+                        })
+                        .gap_3()
+                        .child(
+                            v_flex()
+                                .map(|this| {
+                                    if layout.is_horizontal() {
+                                        this.flex_1().max_w_3_5()
+                                    } else {
+                                        this.w_full()
+                                    }
+                                })
+                                .child(Label::new(title.clone()).text_sm())
+                                .when_some(description, |this, description| {
+                                    this.child(
+                                        div()
+                                            .size_full()
+                                            .text_sm()
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child(description),
+                                    )
+                                }),
+                        )
+                        .child(div().id("field").child(Self::render_field(
+                            title,
+                            field,
+                            options.with_layout(layout).with_disabled(disabled),
+                            window,
+                            cx,
+                        )))
+                        .into_any_element()
+                }
+                SettingItem::Element {
+                    disabled, render, ..
+                } => div()
+                    .w_full()
+                    .when(disabled, |this| this.opacity(0.5))
+                    .child((render)(&options.with_disabled(disabled), window, cx))
+                    .into_any_element(),
+            })
     }
 }

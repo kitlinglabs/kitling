@@ -1517,9 +1517,9 @@ mod tests {
                 scope: Scope::User,
                 since_ms,
             }];
-            skill.availability = offered
-                .map(|offered| vec![available(HarnessId::ClaudeCode, offered, Some(150))])
-                .unwrap_or_default();
+            skill.availability = offered.map_or_default(|offered| {
+                vec![available(HarnessId::ClaudeCode, offered, Some(150))]
+            });
             classify(&skill, harnesses, None, &request())
         };
         let never_used = UsageVerdict::Candidate(DeletionCandidate::NeverUsed);

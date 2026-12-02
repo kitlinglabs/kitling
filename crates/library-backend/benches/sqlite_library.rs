@@ -123,7 +123,10 @@ fn benchmark_empty_page(
                 )
                 .unwrap_or_else(|error| panic!("resource page: {error}"));
             assert_eq!(page.total_count, resource_count);
-            assert!(!page.entries.is_empty());
+            assert_ne!(
+                page.entries,
+                [] as [engine::read_models::ResourceListEntry; 0]
+            );
             black_box(page);
         });
     });
@@ -204,7 +207,10 @@ fn benchmark_page_with_insights(
                 )
                 .unwrap_or_else(|error| panic!("resource page with insights: {error}"));
             assert_eq!(page.total_count, resource_count);
-            assert!(!page.entries.is_empty());
+            assert_ne!(
+                page.entries,
+                [] as [engine::read_models::ResourceListEntry; 0]
+            );
             black_box(page);
         });
     });
@@ -219,7 +225,7 @@ fn benchmark_snapshot_serialization(
 ) {
     let encoded = serde_json::to_vec(&fixture.snapshot)
         .unwrap_or_else(|error| panic!("serialize snapshot fixture: {error}"));
-    assert!(!encoded.is_empty());
+    assert_ne!(encoded, [] as [u8; 0]);
     let mut group = c.benchmark_group(format!(
         "portable_snapshot_serialization/warm_memory/{dimensions}"
     ));
@@ -526,7 +532,7 @@ fn adoption_batch(c: &mut Criterion) {
                     panic!("adoption batch did not complete");
                 };
                 assert_eq!(adopted_count, RESOURCE_COUNT as u64);
-                assert!(failures.is_empty());
+                assert_eq!(failures, [] as [engine::mutations::MutationFailure; 0]);
             },
             BatchSize::PerIteration,
         );

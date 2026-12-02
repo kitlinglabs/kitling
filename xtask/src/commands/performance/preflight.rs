@@ -60,8 +60,7 @@ pub(super) fn native_preflight(app: Option<&Path>, timeout_ms: u64) -> NativePre
     let template_output = command_output("xcrun", &["xctrace", "list", "templates"]);
     let available_instruments = template_output
         .as_deref()
-        .map(safe_inventory_labels)
-        .unwrap_or_default();
+        .map_or_default(safe_inventory_labels);
     // `list templates` is advisory on current Xcode releases: Time Profiler
     // can be accepted by `record --template` even when it is omitted here.
     // The recording attempt is the authoritative availability check.

@@ -147,7 +147,7 @@ where
         if attempt.parents.as_slice().first() != head.as_ref() {
             return Err(ConflictError::new(
                 "The published version moved since this attempt was saved",
-                head.map(|head| head.to_string()).unwrap_or_default(),
+                head.map_or_default(|head| head.to_string()),
             )
             .into());
         }

@@ -385,8 +385,7 @@ impl GlobalSearchRoute {
     fn palette_query(&self, cx: &App) -> SharedString {
         self.command
             .as_ref()
-            .map(|command| command.read(cx).query(cx))
-            .unwrap_or_default()
+            .map_or_default(|command| command.read(cx).query(cx))
     }
 
     /// Whether the palette has been built, which waits for its first opening.

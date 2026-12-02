@@ -3,8 +3,7 @@ use std::rc::Rc;
 use gpui::{
     Anchor, AnyElement, App, Context, DismissEvent, Element, ElementId, Entity, FocusHandle,
     Focusable, GlobalElementId, InspectorElementId, InteractiveElement, IntoElement, LayoutId,
-    RenderOnce, SharedString, StyleRefinement, Styled, Window, accesskit::HasPopup,
-    prelude::FluentBuilder,
+    RenderOnce, SharedString, Styled, Window, accesskit::HasPopup, prelude::FluentBuilder,
 };
 use gpui_base::{PopoverToggle, accessible_popup_trigger};
 
@@ -26,10 +25,9 @@ pub trait DropdownMenu: Styled + Selectable + InteractiveElement + IntoElement +
         anchor: impl Into<Anchor>,
         f: impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static,
     ) -> DropdownMenuPopover<Self> {
-        let style = self.style().clone();
         let id = self.interactivity().element_id.clone();
 
-        DropdownMenuPopover::new(id.unwrap_or(0.into()), anchor, self, f).trigger_style(style)
+        DropdownMenuPopover::new(id.unwrap_or(0.into()), anchor, self, f)
     }
 }
 
@@ -39,15 +37,10 @@ impl DropdownMenu for Button {
         anchor: impl Into<Anchor>,
         f: impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static,
     ) -> DropdownMenuPopover<Self> {
-        // The popover marks its trigger selected while the menu is open; the button drops its
-        // tooltip then, so the tooltip never covers the menu.
-        self.menu_trigger = true;
-        let style = self.style().clone();
         let id = self.interactivity().element_id.clone();
         let menu_label = self.accessible_name();
 
         DropdownMenuPopover::new(id.unwrap_or(0.into()), anchor, self, f)
-            .trigger_style(style)
             .menu_label(menu_label)
             .prepare_trigger(|trigger, open, toggle| {
                 // Assistive technology hears a menu button, whether its menu
@@ -60,7 +53,6 @@ impl DropdownMenu for Button {
 #[derive(IntoElement)]
 pub struct DropdownMenuPopover<T: Selectable + IntoElement + 'static> {
     id: ElementId,
-    style: StyleRefinement,
     anchor: Anchor,
     trigger: T,
     builder: Rc<dyn Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu>,
@@ -83,7 +75,6 @@ where
     ) -> Self {
         Self {
             id: SharedString::from(format!("dropdown-menu:{:?}", id)).into(),
-            style: StyleRefinement::default(),
             anchor: anchor.into(),
             trigger,
             builder: Rc::new(builder),
@@ -93,20 +84,14 @@ where
         }
     }
 
-    fn menu_label(mut self, label: Option<SharedString>) -> Self {
-        self.menu_label = label;
-        self
-    }
-
     /// Set the anchor corner for the dropdown menu popover.
     pub fn anchor(mut self, anchor: impl Into<Anchor>) -> Self {
         self.anchor = anchor.into();
         self
     }
 
-    /// Set the style refinement for the dropdown menu trigger.
-    fn trigger_style(mut self, style: StyleRefinement) -> Self {
-        self.style = style;
+    fn menu_label(mut self, label: Option<SharedString>) -> Self {
+        self.menu_label = label;
         self
     }
 
@@ -169,11 +154,10 @@ where
                 let trigger = self.trigger;
                 let prepare = self.prepare_trigger;
                 move |open, toggle, _, _| {
-                    let selected = trigger.is_selected();
-                    prepare(trigger.selected(selected || open), open, toggle).into_any_element()
+                    let already_open = trigger.is_open();
+                    prepare(trigger.open(already_open || open), open, toggle).into_any_element()
                 }
             })
-            .trigger_style(self.style)
             .anchor(self.anchor)
             .when_some(self.on_open_change, |this, callback| {
                 this.on_open_change(move |open, window, cx| callback(open, window, cx))
@@ -202,26 +186,35 @@ where
                         menu.focus_handle(cx).focus(window, cx);
 
                         // Listen for dismiss events from the PopupMenu to close the popover.
-                        let popover_state = cx.entity();
+                        //
+                        // Hold Weak handles here, not strong clones: the listener
+                        // lives as long as `menu`, which `menu_state` owns, so a
+                        // strong capture would close the cycle
+                        // `menu_state -> menu -> listener -> menu_state` and leak
+                        // the `PopupMenu` and `DropdownMenuState` when the trigger
+                        // stops being rendered while the menu is open.
+                        let popover_state = cx.entity().downgrade();
                         window
                             .subscribe(&menu, cx, {
-                                let menu_state = menu_state.clone();
+                                let menu_state = menu_state.downgrade();
                                 move |_, _: &DismissEvent, window, cx| {
-                                    popover_state.update(cx, |state, cx| {
-                                        state.dismiss(window, cx);
-                                    });
-                                    menu_state.update(cx, |state, _| {
+                                    if let Some(popover_state) = popover_state.upgrade() {
+                                        popover_state.update(cx, |state, cx| {
+                                            state.dismiss(window, cx);
+                                        });
+                                    }
+                                    _ = menu_state.update(cx, |state, _| {
                                         state.menu = None;
                                     });
                                 }
                             })
                             .detach();
 
-                        menu.clone()
+                        menu
                     }
                 };
 
-                menu.clone()
+                menu
             })
     }
 }
@@ -257,14 +250,6 @@ impl TriggerFocus {
             id,
             build: Some(Box::new(build)),
         }
-    }
-}
-
-impl IntoElement for TriggerFocus {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
     }
 }
 
@@ -340,10 +325,10 @@ impl Element for TriggerFocus {
 mod tests {
     use super::*;
     use gpui::{
-        KeyBinding, MouseButton, ParentElement as _, Render, TestAppContext, actions, div, point,
-        px,
+        KeyBinding, MouseButton, ParentElement as _, Render, TestAppContext, WeakEntity, actions,
+        div, point, px,
     };
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
 
     actions!(dropdown_menu_test, [CopyText]);
 
@@ -375,6 +360,82 @@ mod tests {
                 )
                 .child(div().child("Status"))
         }
+    }
+
+    /// Records the `PopupMenu` the dropdown builds, so a test can observe
+    /// its release through a weak handle.
+    struct MenuProbeRoot {
+        menu: Rc<RefCell<Option<WeakEntity<PopupMenu>>>>,
+    }
+
+    impl Render for MenuProbeRoot {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let slot = self.menu.clone();
+            div().size_full().child(
+                Button::new("trigger")
+                    .label("Edit")
+                    .w(px(100.))
+                    .h(px(30.))
+                    .dropdown_menu(move |menu, _, cx| {
+                        *slot.borrow_mut() = Some(cx.weak_entity());
+                        menu.menu("Copy", Box::new(CopyText))
+                    }),
+            )
+        }
+    }
+
+    /// Opening the menu and closing the window without dismissing it must
+    /// release the `PopupMenu`: the dismiss subscription lives as long as the
+    /// menu, which `DropdownMenuState` owns, so strong captures in it formed
+    /// a cycle that no element-state collection could break. The state still
+    /// holds the menu while it is open, so the menu's release also proves the
+    /// `DropdownMenuState` was released.
+    ///
+    /// The popover must go too: it holds the deferred-popover registration
+    /// while open, and a leaked one keeps every later right-click menu
+    /// stepping aside as if a popup were still showing.
+    #[gpui::test]
+    fn open_without_dismiss_releases_the_menu(cx: &mut TestAppContext) {
+        cx.update(|cx| crate::init(cx));
+        let menu = Rc::new(RefCell::new(None::<WeakEntity<PopupMenu>>));
+
+        {
+            let (_, cx) = cx.add_window_view(|_, _| MenuProbeRoot { menu: menu.clone() });
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+
+            // Click the trigger; the menu opens and is left open.
+            cx.simulate_mouse_down(
+                point(px(10.), px(10.)),
+                MouseButton::Left,
+                Default::default(),
+            );
+            cx.run_until_parked();
+            assert!(
+                menu.borrow()
+                    .as_ref()
+                    .and_then(|menu| menu.upgrade())
+                    .is_some(),
+                "the menu must be open before the window closes"
+            );
+
+            // Close the window without dismissing the menu.
+            cx.update(|window, _| window.remove_window());
+            cx.run_until_parked();
+        }
+
+        assert!(
+            menu.borrow()
+                .as_ref()
+                .and_then(|menu| menu.upgrade())
+                .is_none(),
+            "the PopupMenu must be released with the window"
+        );
+        cx.update(|cx| {
+            assert!(
+                !gpui_base::GlobalState::is_in_deferred_context(cx),
+                "the popover's deferred registration must be released with the window"
+            )
+        });
     }
 
     #[gpui::test]

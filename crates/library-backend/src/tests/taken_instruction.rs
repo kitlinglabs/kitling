@@ -176,7 +176,10 @@ fn keep_excludes_the_taken_target() -> Result<(), Box<dyn Error>> {
         detail.excluded_target_ids,
         vec![taken.claude.id.to_string()]
     );
-    assert!(detail.taken_instruction_files.is_empty());
+    assert_eq!(
+        detail.taken_instruction_files,
+        [] as [engine::read_models::TakenInstructionFile; 0]
+    );
     assert_eq!(fs::read_to_string(taken.claude_md())?, USER_NOTES);
     Ok(())
 }
@@ -207,7 +210,10 @@ fn replace_writes_the_instruction_and_keeps_the_previous_content() -> Result<(),
     );
     assert!(fs::read_to_string(taken.claude_md())?.starts_with(CONVENTIONS.trim_end()));
     let detail = taken.detail()?;
-    assert!(detail.taken_instruction_files.is_empty());
+    assert_eq!(
+        detail.taken_instruction_files,
+        [] as [engine::read_models::TakenInstructionFile; 0]
+    );
     assert!(
         detail
             .installation_receipts
@@ -277,7 +283,10 @@ fn replace_over_another_instructions_copy_excludes_that_target_for_it() -> Resul
         target_id: taken.claude.id.to_string(),
     })??;
     assert_ne!(fs::read_to_string(taken.claude_md())?, other_copy);
-    assert!(taken.detail()?.taken_instruction_files.is_empty());
+    assert_eq!(
+        taken.detail()?.taken_instruction_files,
+        [] as [engine::read_models::TakenInstructionFile; 0]
+    );
     let CommandResult::Resource { detail, .. } =
         taken.coordinator.execute(LibraryCommand::ReadResource {
             generation: taken.coordinator.current_generation()?,
@@ -359,7 +368,10 @@ fn replace_links_to_the_delivered_codex_copy() -> Result<(), Box<dyn Error>> {
         fs::canonicalize(&codex_md)?
     );
     let detail = taken.detail()?;
-    assert!(detail.taken_instruction_files.is_empty());
+    assert_eq!(
+        detail.taken_instruction_files,
+        [] as [engine::read_models::TakenInstructionFile; 0]
+    );
     assert!(detail.installation_receipts.iter().any(|receipt| {
         receipt.target_id == taken.claude.id
             && receipt
@@ -437,7 +449,10 @@ fn a_non_empty_codex_override_is_named_in_the_detail() -> Result<(), Box<dyn Err
 #[test]
 fn a_missing_or_empty_codex_override_is_not_named() -> Result<(), Box<dyn Error>> {
     let taken = taken_fixture(false)?;
-    assert!(taken.detail()?.instruction_overrides.is_empty());
+    assert_eq!(
+        taken.detail()?.instruction_overrides,
+        [] as [engine::read_models::InstructionOverride; 0]
+    );
     for blank in ["", " \n\t\n"] {
         fs::write(taken.codex_override(), blank)?;
         assert!(
@@ -459,7 +474,10 @@ fn a_codex_override_is_not_named_for_an_instruction_kept_out_of_codex() -> Resul
         resource_id: taken.conventions.id.clone(),
         target_id: taken.codex.id.to_string(),
     })??;
-    assert!(taken.detail()?.instruction_overrides.is_empty());
+    assert_eq!(
+        taken.detail()?.instruction_overrides,
+        [] as [engine::read_models::InstructionOverride; 0]
+    );
     Ok(())
 }
 

@@ -131,8 +131,7 @@ impl SqliteLibraryBackend {
                 .files()
                 .iter()
                 .find(|file| file.relative_path == resource.entrypoint_path)
-                .map(|file| file.content.as_slice())
-                .unwrap_or_default();
+                .map_or_default(|file| file.content.as_slice());
             let values = file_capabilities(
                 resource.kind,
                 &resource.entrypoint_path,

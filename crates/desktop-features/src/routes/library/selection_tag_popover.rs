@@ -162,14 +162,13 @@ impl ResourceCollectionView {
             .model()
             .library_status_read_model
             .as_deref()
-            .map(|status| {
+            .map_or_default(|status| {
                 status
                     .tags
                     .iter()
                     .map(|tag| tag.name.clone())
                     .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
+            });
         let input = self
             .tag_popover
             .as_ref()

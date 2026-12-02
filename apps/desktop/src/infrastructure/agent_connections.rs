@@ -640,14 +640,12 @@ fn command_candidates(
     home: Option<&Path>,
     path_variable: Option<&std::ffi::OsStr>,
 ) -> Vec<PathBuf> {
-    let mut candidates: Vec<PathBuf> = path_variable
-        .map(|value| {
-            std::env::split_paths(value)
-                .filter(|directory| !directory.as_os_str().is_empty())
-                .map(|directory| directory.join(program))
-                .collect()
-        })
-        .unwrap_or_default();
+    let mut candidates: Vec<PathBuf> = path_variable.map_or_default(|value| {
+        std::env::split_paths(value)
+            .filter(|directory| !directory.as_os_str().is_empty())
+            .map(|directory| directory.join(program))
+            .collect()
+    });
     if let Some(home) = home {
         candidates.extend(home_locations.iter().map(|location| home.join(location)));
     }

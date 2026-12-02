@@ -345,15 +345,12 @@ impl<'a> MakeWriter<'a> for SharedRecords {
 
 impl SharedRecords {
     fn lines(&self) -> Vec<String> {
-        self.0
-            .lock()
-            .map(|records| {
-                String::from_utf8_lossy(&records)
-                    .lines()
-                    .map(str::to_owned)
-                    .collect()
-            })
-            .unwrap_or_default()
+        self.0.lock().map_or_default(|records| {
+            String::from_utf8_lossy(&records)
+                .lines()
+                .map(str::to_owned)
+                .collect()
+        })
     }
 }
 

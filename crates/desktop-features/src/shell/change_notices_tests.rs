@@ -102,13 +102,7 @@ fn click(cx: &mut VisualTestContext, id: &str) {
 }
 
 fn notice_count(cx: &mut VisualTestContext) -> usize {
-    cx.update(|window, cx| {
-        gpui_component::Root::read(window, cx)
-            .notification
-            .read(cx)
-            .notifications()
-            .len()
-    })
+    cx.update(|window, cx| window.notifications(cx).len())
 }
 
 /// "Claude changed backend" offers Undo, which puts back the version before the change, and
