@@ -1,11 +1,13 @@
 name: CI
 
+# Pull requests run no CI for now: verify locally (`cargo xtask verify --changed`), or run
+# this workflow by hand from the Actions tab. Pushes to main still run it.
 on:
-  pull_request:
   push:
     branches:
       - main
   workflow_call:
+  workflow_dispatch:
 
 permissions:
   contents: read
