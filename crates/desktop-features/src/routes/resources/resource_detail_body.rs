@@ -45,9 +45,9 @@ pub(super) struct DetailSummary {
     pub(super) invocation: Option<SharedString>,
     /// "3 versions · changed 2m ago", once read.
     pub(super) versions: Option<String>,
-    /// The Resource's tags, as chips that open each tag's page, plus `+ Tag`.
+    /// The Resource's tags, as chips that open each tag's page, then Add tag.
     pub(super) tags: Arc<[String]>,
-    /// State for the inline `+ Tag` popover alongside the tag chips.
+    /// State for the inline tag picker alongside the tag chips.
     pub(super) tag_picker: super::facts::DetailTagPicker,
     /// The marketplaces the Skill was added to, one row each, under Versions.
     pub(super) publications: Vec<super::facts::PublicationRow>,

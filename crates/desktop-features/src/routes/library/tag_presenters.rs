@@ -11,6 +11,10 @@ use engine::read_models::TagSummary;
 pub(crate) const TAGS: &str = "Tags";
 /// Filters › Tag, and the selection bar's button.
 pub(crate) const TAG: &str = "Tag";
+/// The details' Tags row while the Resource has no tag: quiet words that open the tag picker.
+pub(crate) const ADD_TAG_PROMPT: &str = "Add tag…";
+/// The accessible name of the details' way to the tag picker, and the `+` button's tooltip.
+pub(crate) const ADD_TAG_LABEL: &str = "Add tag";
 /// Filters › Tag › Untagged: the Resources carrying no tag, for tidying up.
 pub(crate) const UNTAGGED: &str = "Untagged";
 /// A tag page's More menu.

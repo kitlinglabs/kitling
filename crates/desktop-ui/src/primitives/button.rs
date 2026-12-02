@@ -95,6 +95,23 @@ pub fn toolbar_button(id: impl Into<ElementId>, cx: &App) -> Button {
     )
 }
 
+/// A borderless button whose words read as the muted text around them.
+///
+/// Transparent at rest, the toolbar's neutral fill on hover, when its words turn to the
+/// foreground. For a fact's value that opens something ("2 versions · changed 2m ago ›") and
+/// quiet prompts such as "Add tag…".
+pub fn quiet_button(id: impl Into<ElementId>, cx: &App) -> Button {
+    let theme = cx.theme();
+    compact(id).custom(
+        ButtonCustomVariant::new(cx)
+            .color(theme.transparent)
+            .foreground(theme.muted_foreground)
+            .hover_foreground(theme.foreground)
+            .hover(theme.secondary_hover)
+            .active(theme.secondary_active),
+    )
+}
+
 fn compact(id: impl Into<ElementId>) -> Button {
     Button::new(id)
         .small()

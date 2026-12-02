@@ -154,7 +154,7 @@ pub(crate) enum ResourceDetailEvent {
     ReviewTakenCopyProject(usize),
     /// A tag chip: open that tag's page, by the tag's position among the Resource's tags.
     ShowTag(usize),
-    /// The inline `+ Tag` popover: add or remove `tag` on the shown Resource.
+    /// The inline tag picker: add or remove `tag` on the shown Resource.
     ChangeTag {
         tag: String,
         add: bool,
@@ -171,7 +171,7 @@ pub(crate) enum ResourceDetailEvent {
     OpenInEditor,
 }
 
-/// The open inline `+ Tag` popover: which Resource it opened on, and its New tag field.
+/// The open inline tag picker: which Resource it opened on, and its New tag field.
 struct DetailTagPopover {
     resource_id: domain::identifiers::ResourceId,
     input: Entity<InputState>,
@@ -201,7 +201,7 @@ pub(crate) struct ResourceDetailView {
     /// A banner's button acted on this Resource; once that banner goes, focus moves to the
     /// heading instead of being lost with the button.
     focus_heading_after: Option<(domain::identifiers::ResourceId, Banner)>,
-    /// The inline `+ Tag` popover state while open.
+    /// The inline tag picker state while open.
     tag_popover: Option<DetailTagPopover>,
     /// What the shown detail alone determines, derived once per detail instead of every render.
     derivations: DetailDerivations,

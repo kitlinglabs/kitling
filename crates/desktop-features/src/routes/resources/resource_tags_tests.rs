@@ -156,7 +156,7 @@ fn a_tag_in_the_details_opens_its_page(cx: &mut gpui::TestAppContext) {
     assert_eq!(tag_page(&view, cx).as_deref(), Some("review"));
 }
 
-/// Inline `+ Tag` on the Resource detail pane adds a new tag and removes an existing tag in one
+/// Add tag on the Resource detail pane adds a new tag and removes an existing tag in one
 /// click, updating both the detail pane chips and the sidebar tag count immediately.
 #[gpui::test]
 fn inline_tag_editing_adds_and_removes_tags_from_detail_pane(cx: &mut gpui::TestAppContext) {
@@ -178,13 +178,17 @@ fn inline_tag_editing_adds_and_removes_tags_from_detail_pane(cx: &mut gpui::Test
         "no tags exist before inline tagging"
     );
 
-    // Open the inline `+ Tag` popover directly from the detail pane.
+    // With no tag, the way to the picker is the quiet "Add tag…", named Add tag.
     let trigger = ["resource-detail-tag-trigger".into()];
+    let prompt = drawn(&trigger, cx).unwrap_or_else(|| panic!("the Tags row offers Add tag…"));
+    assert_eq!(prompt.role(), Some(gpui::Role::Button));
+    assert_eq!(prompt.label(), Some("Add tag"));
+    // Open the inline tag picker directly from the detail pane.
     click(&trigger, cx);
     let add_btn = ["resource-detail-add-tag".into()];
     assert!(
         drawn(&add_btn, cx).is_some(),
-        "tag popover did not open after clicking + Tag"
+        "tag popover did not open after clicking Add tag"
     );
     cx.simulate_input("team");
     click(&add_btn, cx);
@@ -202,6 +206,10 @@ fn inline_tag_editing_adds_and_removes_tags_from_detail_pane(cx: &mut gpui::Test
             .label(),
         Some("team, 1 resource")
     );
+    // After a tag, it is the borderless `+`, still named Add tag.
+    let plus = drawn(&trigger, cx).unwrap_or_else(|| panic!("the Tags row keeps its `+`"));
+    assert_eq!(plus.role(), Some(gpui::Role::Button));
+    assert_eq!(plus.label(), Some("Add tag"));
 
     // Remove the tag by clicking its checkbox inside the still-open popover.
     let checkbox = [("resource-detail-tag", 0usize).into()];
@@ -312,7 +320,8 @@ fn detail_pane_displays_and_copies_invocation_and_reflects_plugin_name(
     );
 }
 
-/// Resource `More actions` includes `Show in Finder` and `Open in Editor` when local files exist.
+/// Resource `More actions` includes `Show in Finder` and `Open in Editor` when local files exist,
+/// and `Version history` always.
 #[gpui::test]
 fn detail_more_actions_offers_show_in_finder_and_open_in_editor(cx: &mut gpui::TestAppContext) {
     use crate::routes::resources::resource_presenters::{OPEN_IN_EDITOR, SHOW_IN_FINDER};
@@ -347,5 +356,9 @@ fn detail_more_actions_offers_show_in_finder_and_open_in_editor(cx: &mut gpui::T
     assert!(
         labels.iter().any(|label| label == OPEN_IN_EDITOR),
         "More actions missing {OPEN_IN_EDITOR}: {labels:?}"
+    );
+    assert!(
+        labels.iter().any(|label| label == "Version history"),
+        "More actions missing Version history: {labels:?}"
     );
 }

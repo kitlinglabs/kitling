@@ -2,7 +2,7 @@
 //! refresh and edit status, the actions menu, and the back or close control.
 
 use super::body::reader_column;
-use super::{ResourceDetailEvent, ResourceDetailView, emit_on_click};
+use super::{ResourceDetailEvent, ResourceDetailView, VERSION_HISTORY_LABEL, emit_on_click};
 use crate::actions::SaveResource;
 use crate::features::resource_components::kind_tile as resource_kind_tile;
 use crate::routes::library::publications::PublicationAction;
@@ -475,9 +475,7 @@ fn actions_menu(
         .tooltip("More actions")
         .accessibility_label("More actions")
         .dropdown_menu(move |menu, _, _| {
-            let mut has_file_section = false;
             let menu = if let Some(shown) = files_shown {
-                has_file_section = true;
                 let files_view = view.clone();
                 menu.item(
                     PopupMenuItem::new(if shown { "Hide files" } else { "Show files" }).on_click(
@@ -494,7 +492,6 @@ fn actions_menu(
                 menu
             };
             let menu = if has_local_files {
-                has_file_section = true;
                 let reveal_view = view.clone();
                 let open_view = view.clone();
                 menu.item(
@@ -512,12 +509,17 @@ fn actions_menu(
             } else {
                 menu
             };
-            let menu = if has_file_section {
-                menu.item(PopupMenuItem::separator())
-            } else {
-                menu
-            };
-            // Version history is not repeated here: the Versions fact opens it.
+            // Every Resource has a version, so Version history is always offered; the Versions
+            // fact opens it too.
+            let history_view = view.clone();
+            let menu = menu
+                .item(
+                    PopupMenuItem::new(VERSION_HISTORY_LABEL).on_click(move |_, _, cx| {
+                        let _ = history_view
+                            .update(cx, |_, cx| cx.emit(ResourceDetailEvent::ShowVersionHistory));
+                    }),
+                )
+                .item(PopupMenuItem::separator());
             let menu = if let Some(followed) = source {
                 let check_view = view.clone();
                 let folder_view = view.clone();
