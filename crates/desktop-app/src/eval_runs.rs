@@ -53,6 +53,12 @@ use crate::supervisor::{LibraryRequestHandle, SupervisorRequestError};
 /// kills its harness's process group.
 pub const EVAL_QUIT_WAIT: Duration = Duration::from_secs(2);
 
+/// How often a run going says time passed ([`EvalRunsEvent::Tick`]).
+///
+/// Its time left, "Taking longer than usual" and the Library's "about N min" move on between
+/// its trial events, which can be minutes apart.
+pub const LIVE_TICK: Duration = Duration::from_secs(20);
+
 /// What [`EvalRuns`] needs from its Library. The supervisor's [`LibraryRequestHandle`] in the
 /// app; a fake in tests.
 pub trait EvalLibrary {
@@ -243,6 +249,11 @@ impl LiveRun {
         match event {
             EvalRunEvent::Begun { started_at_ms } => self.started_at_ms = Some(started_at_ms),
             EvalRunEvent::Planned(PlannedPass { pass, cases, work }) => {
+                // A queued run is planned again once it has the lane: its first pass as it
+                // runs is what it is expected to take.
+                if pass == RunPass::First {
+                    self.first_pass = Some(work.clone());
+                }
                 self.planned.extend(work);
                 self.pass = Some((pass, cases));
             }
@@ -324,6 +335,9 @@ pub struct WaitingUpdate {
     pub failing: Option<u32>,
     /// The update's trials that never finished, when its check couldn't finish.
     pub unfinished: Option<UnfinishedTrials>,
+    /// Its check was stopped, or couldn't start, and isn't running or queued: the update waits
+    /// for the person (Run check again, or Use the update anyway).
+    pub check_stopped: bool,
 }
 
 impl WaitingUpdate {
@@ -346,6 +360,7 @@ impl WaitingUpdate {
             .collect(),
             failing: card.update_check_failing,
             unfinished: card.update_check_unfinished,
+            check_stopped: false,
         })
     }
 }
@@ -355,6 +370,8 @@ impl WaitingUpdate {
 pub enum EvalRunsEvent {
     /// A run started, moved on, or was asked to stop.
     Changed,
+    /// Time passed while a run goes ([`LIVE_TICK`]): what it says of its time left moves on.
+    Tick,
     /// A run ended, or couldn't start, with what started it: an automatic check notifies
     /// only on a regression.
     Finished {
@@ -382,6 +399,9 @@ pub struct EvalRuns {
     /// The checks already started, by (skill, version tested), so a check that can't run never
     /// loops.
     checks_started: BTreeSet<(ResourceId, String)>,
+    /// Skills whose before-update check was stopped or couldn't start, while their update
+    /// still waits on it: nothing starts it again until the person asks.
+    checks_stopped: BTreeSet<ResourceId>,
     run: Option<EvalRun>,
     /// The person's runs and automatic runs waiting behind [`Self::run`], first to start first;
     /// one taken out of the queue stays here, stopping, until its thread ends.
@@ -393,6 +413,8 @@ pub struct EvalRuns {
     waiting_updates: BTreeMap<ResourceId, WaitingUpdate>,
     /// Runs once the Library closes: the app forgets this Library's runs.
     on_closed: Option<OnClosed>,
+    /// Ticks while the run in flight goes ([`LIVE_TICK`]); `None` while idle or paused.
+    tick: Option<Task<()>>,
     _watch: Task<()>,
     _watch_lane: Task<()>,
     _quit: Subscription,
@@ -485,12 +507,14 @@ impl EvalRuns {
             checks_on: false,
             read_once: false,
             checks_started: BTreeSet::new(),
+            checks_stopped: BTreeSet::new(),
             run: None,
             queued: Vec::new(),
             next_key: 0,
             read_task: None,
             waiting_updates: BTreeMap::new(),
             on_closed: None,
+            tick: None,
             _watch: watch,
             _watch_lane: watch_lane,
             _quit: quit,
@@ -560,6 +584,7 @@ impl EvalRuns {
                         });
                     }
                 }
+                self.sync_tick(cx);
                 cx.emit(EvalRunsEvent::Changed);
                 cx.notify();
             }
@@ -569,6 +594,7 @@ impl EvalRuns {
                         resource_id: run.resource_id,
                     });
                     self.promote(cx);
+                    self.sync_tick(cx);
                     cx.notify();
                     if self.checks_on || !self.read_once {
                         self.refresh_checks(cx);
@@ -696,6 +722,34 @@ impl EvalRuns {
     pub fn check_again(&mut self, resource_id: &ResourceId) {
         self.checks_started
             .retain(|(started, _)| started != resource_id);
+        if self.checks_stopped.remove(resource_id)
+            && let Some(waiting) = self.waiting_updates.get_mut(resource_id)
+        {
+            waiting.check_stopped = false;
+        }
+    }
+
+    /// Run check again on a check that was stopped: the update still waits for it, so it
+    /// starts as soon as the overview is read again.
+    pub fn restart_stopped_check(&mut self, resource_id: &ResourceId, cx: &mut Context<Self>) {
+        self.check_again(resource_id);
+        cx.emit(EvalRunsEvent::Changed);
+        cx.notify();
+        self.refresh_checks(cx);
+    }
+
+    /// Every skill whose before-update check was stopped, or couldn't start, while its update
+    /// waits on it.
+    #[must_use]
+    pub const fn stopped_checks(&self) -> &BTreeSet<ResourceId> {
+        &self.checks_stopped
+    }
+
+    /// Whether `resource_id`'s before-update check was stopped, or couldn't start, while its
+    /// update waits on it.
+    #[must_use]
+    pub fn check_stopped(&self, resource_id: &ResourceId) -> bool {
+        self.checks_stopped.contains(resource_id)
     }
 
     /// Starts the first check that is due; while a run goes, it queues behind it.
@@ -716,6 +770,19 @@ impl EvalRuns {
                 WaitingUpdate::of(card, &models).map(|update| (card.resource_id.clone(), update))
             })
             .collect();
+        // A stopped check stays stopped while its update still waits on it.
+        self.checks_stopped.retain(|resource_id| {
+            waiting
+                .get(resource_id)
+                .is_some_and(|update| update.because == PauseReason::Checking)
+        });
+        let waiting: BTreeMap<ResourceId, WaitingUpdate> = waiting
+            .into_iter()
+            .map(|(resource_id, mut update)| {
+                update.check_stopped = self.checks_stopped.contains(&resource_id);
+                (resource_id, update)
+            })
+            .collect();
         if waiting != self.waiting_updates {
             self.waiting_updates = waiting;
             cx.emit(EvalRunsEvent::Changed);
@@ -727,6 +794,10 @@ impl EvalRuns {
             return;
         }
         for card in &overview.skills {
+            // A stopped check waits for the person's Run check again.
+            if self.checks_stopped.contains(&card.resource_id) {
+                continue;
+            }
             let Some(due) = due_check(card, &harnesses) else {
                 continue;
             };
@@ -856,6 +927,7 @@ impl EvalRuns {
         } else {
             self.run = Some(run);
         }
+        self.sync_tick(cx);
         cx.emit(EvalRunsEvent::Changed);
         cx.notify();
         true
@@ -883,6 +955,7 @@ impl EvalRuns {
                 live.pause(pause.as_ref(), at_ms);
             }
             run.paused = pause;
+            self.sync_tick(cx);
             cx.emit(EvalRunsEvent::Changed);
             cx.notify();
         }
@@ -924,6 +997,15 @@ impl EvalRuns {
             done: None,
             _task: Task::ready(()),
         });
+        cx.emit(EvalRunsEvent::Changed);
+        cx.notify();
+    }
+
+    /// Shows `resource_id`'s before-update check as stopped, without running anything: verify
+    /// scenarios show "Check stopped".
+    #[cfg(any(test, feature = "test-support", feature = "verify"))]
+    pub fn show_check_stopped(&mut self, resource_id: &ResourceId, cx: &mut Context<Self>) {
+        self.stopped_check(resource_id);
         cx.emit(EvalRunsEvent::Changed);
         cx.notify();
     }
@@ -998,19 +1080,31 @@ impl EvalRuns {
                 .as_ref()
                 .is_some_and(|live| live.started_at_ms.is_none());
         if withdrawn {
+            if trigger == EvalTrigger::BeforeUpdate {
+                self.stopped_check(&run.resource_id);
+            }
+            self.sync_tick(cx);
             cx.emit(EvalRunsEvent::Changed);
             cx.notify();
             return;
         }
-        // A before-update check decides the waiting update.
-        if let Ok(finished) = &result
-            && let Some(mutation) =
-                finished
-                    .check
-                    .follow_up(subject, finished.status, &run.resource_id)
-        {
-            self.submit(mutation, cx);
+        // A before-update check decides the waiting update; one stopped, or that couldn't
+        // start, leaves it waiting on a check that isn't running.
+        let follow_up = result.as_ref().ok().and_then(|finished| {
+            finished
+                .check
+                .follow_up(subject, finished.status, &run.resource_id)
+        });
+        match follow_up {
+            Some(mutation) => self.submit(mutation, cx),
+            None if trigger == EvalTrigger::BeforeUpdate
+                && subject == RunSubject::IncomingUpdate =>
+            {
+                self.stopped_check(&run.resource_id);
+            }
+            None => {}
         }
+        self.sync_tick(cx);
         cx.emit(EvalRunsEvent::Finished {
             resource_id: run.resource_id,
             trigger,
@@ -1021,6 +1115,42 @@ impl EvalRuns {
         if self.run.is_none() && (self.checks_on || !self.read_once) {
             self.refresh_checks(cx);
         }
+    }
+
+    /// `resource_id`'s before-update check ended without deciding its update.
+    fn stopped_check(&mut self, resource_id: &ResourceId) {
+        self.checks_stopped.insert(resource_id.clone());
+        if let Some(waiting) = self.waiting_updates.get_mut(resource_id) {
+            waiting.check_stopped = true;
+        }
+    }
+
+    /// Keeps [`LIVE_TICK`] going while the run in flight goes, and stops it while nothing goes
+    /// or the run waits (a paused run's line names when it resumes, which doesn't move).
+    fn sync_tick(&mut self, cx: &Context<Self>) {
+        let going = self
+            .run
+            .as_ref()
+            .is_some_and(|run| run.paused.is_none() && !run.stopping);
+        if !going {
+            self.tick = None;
+            return;
+        }
+        if self.tick.is_some() {
+            return;
+        }
+        self.tick = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(LIVE_TICK).await;
+                let ticked = this.update(cx, |_, cx| {
+                    cx.emit(EvalRunsEvent::Tick);
+                    cx.notify();
+                });
+                if ticked.is_err() {
+                    return;
+                }
+            }
+        }));
     }
 
     /// The lane is free of the run in flight: the first queued run (one not taken out) is in
@@ -1069,6 +1199,7 @@ impl EvalRuns {
             if let Some(run_id) = &run.run_id {
                 self.library.cancel_run(run_id);
             }
+            self.sync_tick(cx);
             cx.emit(EvalRunsEvent::Changed);
             cx.notify();
         }

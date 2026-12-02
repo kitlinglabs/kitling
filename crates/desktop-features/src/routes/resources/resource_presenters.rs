@@ -1399,6 +1399,11 @@ pub(crate) fn follow_banner(
     })
 }
 
+/// The follow banner's line while the update's check in Evals is stopped.
+pub(crate) fn check_stopped_follow(source: &str) -> String {
+    format!("{source} has an update. Its check in Evals stopped, so it hasn't applied.")
+}
+
 /// The banner's titles, which a list row also shows after where it came from.
 pub(crate) const UPDATES_PAUSED: &str = crate::routes::library::source_presenters::UPDATES_PAUSED;
 pub(crate) const UPDATE_AVAILABLE: &str = "Update available";

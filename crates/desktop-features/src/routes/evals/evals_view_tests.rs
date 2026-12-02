@@ -852,3 +852,96 @@ fn automatic_runs_notify_only_on_a_regression() {
         [true, true, false, false, false]
     );
 }
+
+/// A probe that never answers: what a slow harness's version command looks like.
+struct NeverAnswers;
+
+impl desktop_app::eval_harnesses::HarnessProbe for NeverAnswers {
+    fn probe(&self, cx: &gpui::App) -> gpui::Task<Vec<EvalHarness>> {
+        cx.background_spawn(std::future::pending())
+    }
+}
+
+/// What Set up evals shows: the form's harnesses with whether each is ticked, its model and
+/// version; `None` while it waits on its first probe.
+fn setup_rows(
+    setup: &Entity<EvalSetupView>,
+    cx: &VisualTestContext,
+) -> Option<Vec<(HarnessId, bool, String, String)>> {
+    use super::super::eval_setup::{ModelPick, SetupPage};
+    setup.read_with(cx, |setup, _| match &setup.page {
+        SetupPage::Form(form) => Some(
+            form.rows
+                .iter()
+                .map(|row| {
+                    let model = match &row.model {
+                        ModelPick::Chosen(model) => model.clone(),
+                        ModelPick::Unchosen | ModelPick::Other => String::new(),
+                    };
+                    (row.harness, row.ticked, model, row.version.clone())
+                })
+                .collect(),
+        ),
+        SetupPage::Checking => None,
+        SetupPage::NoHarness => Some(Vec::new()),
+    })
+}
+
+/// Settings › Evals never hides the saved setup behind a probe: before any probe answered it
+/// shows the saved harness on its model; with nothing saved and nothing probed it waits on its
+/// placeholder; and once a probe answered, a form opened later shows it at once.
+#[gpui::test]
+fn set_up_evals_shows_what_it_knows_before_the_probe_answers(cx: &mut gpui::TestAppContext) {
+    use super::super::eval_setup::SetupMode;
+    let (_, cx) = shell_window(cx);
+    cx.update(|_, cx| {
+        cx.set_global(desktop_app::eval_harnesses::EvalHarnesses::new(Rc::new(
+            NeverAnswers,
+        )));
+    });
+    let cold = cx.update(|_, cx| cx.new(|cx| EvalSetupView::new(None, SetupMode::Settings, cx)));
+    assert_eq!(
+        setup_rows(&cold, cx),
+        None,
+        "nothing to show yet: the placeholder"
+    );
+
+    set_up(cx);
+    let saved = cx.update(|_, cx| cx.new(|cx| EvalSetupView::new(None, SetupMode::Settings, cx)));
+    assert_eq!(
+        setup_rows(&saved, cx),
+        Some(vec![(
+            HarnessId::ClaudeCode,
+            true,
+            "sonnet".to_owned(),
+            String::new()
+        )]),
+        "the saved setup, before its version is known"
+    );
+
+    cx.update(|_, cx| {
+        desktop_app::eval_harnesses::EvalHarnesses::install_fixed(
+            vec![
+                (HarnessId::ClaudeCode, "2.1.330"),
+                (HarnessId::Codex, "0.98"),
+            ],
+            cx,
+        );
+        desktop_app::eval_harnesses::EvalHarnesses::warm(cx);
+    });
+    settle(cx);
+    let probed = cx.update(|_, cx| cx.new(|cx| EvalSetupView::new(None, SetupMode::Settings, cx)));
+    assert_eq!(
+        setup_rows(&probed, cx),
+        Some(vec![
+            (
+                HarnessId::ClaudeCode,
+                true,
+                "sonnet".to_owned(),
+                "2.1.330".to_owned()
+            ),
+            (HarnessId::Codex, false, String::new(), "0.98".to_owned()),
+        ]),
+        "the probe's answer at once, as saved"
+    );
+}

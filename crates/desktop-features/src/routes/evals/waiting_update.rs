@@ -11,9 +11,9 @@ use engine::upstream::PauseReason;
 use runtime::harness_catalog::display_name;
 
 use super::evals_presenters::{
-    RUN_CHECK_AGAIN, SEE_CASES, UNFINISHED_COUNTS_AS_FAILED, UPDATE_DIDNT_APPLY,
-    UPDATE_WAITS_TOO_CLOSE, USE_UPDATE_ANYWAY, too_close_line, update_regressed,
-    update_waits_unfinished,
+    CHECK_STOPPED, RUN_CHECK_AGAIN, SEE_CASES, UNFINISHED_COUNTS_AS_FAILED, UPDATE_DIDNT_APPLY,
+    UPDATE_WAITS_TOO_CLOSE, USE_UPDATE_ANYWAY, check_stopped_line, too_close_line,
+    update_regressed, update_waits_unfinished,
 };
 use super::run_strip::{LONGER_THAN_USUAL, clock_time, short_time};
 
@@ -120,6 +120,7 @@ pub(crate) fn library_row(
                 || "Update waits: checking".to_owned(),
                 |left| format!("Update waits: checking · about {}", short_time(left)),
             ),
+            None if waiting.check_stopped => "Update waits: check stopped".to_owned(),
             None => "Update waits: checking".to_owned(),
         },
         PauseReason::Regressed => match waiting.failing {
@@ -172,6 +173,16 @@ pub(crate) fn library_banner(
                         actions: Vec::new(),
                     }
                 }
+                // Stopped, or it couldn't start: nothing runs it until the person asks.
+                None if waiting.check_stopped => UpdateCheckBanner {
+                    title: CHECK_STOPPED.to_owned(),
+                    body: check_stopped_line(waiting.head),
+                    checking: false,
+                    actions: vec![
+                        UpdateCheckAction::RunCheckAgain,
+                        UpdateCheckAction::UseUpdateAnyway,
+                    ],
+                },
                 None => UpdateCheckBanner {
                     title,
                     body: format!("Its check runs {cases}, in {on}."),

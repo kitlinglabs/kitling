@@ -13,7 +13,8 @@ pub(crate) const RUNS: &str = "Runs";
 pub(crate) const TRIALS_AT_ONCE: &str = "Trials at once, per harness";
 pub(crate) const TRIALS_AT_ONCE_DETAIL: &str = "More is faster and reaches usage limits sooner.";
 pub(crate) const TOKEN_BUDGET: &str = "Token budget per run";
-pub(crate) const TOKEN_BUDGET_DETAIL: &str = "A run pauses when it reaches it.";
+pub(crate) const TOKEN_BUDGET_DETAIL: &str =
+    "A run pauses before its next trial once it reaches it.";
 /// The budget field's placeholder: empty is no budget.
 pub(crate) const NO_BUDGET: &str = "None";
 /// Why a typed budget isn't saved.
@@ -144,7 +145,10 @@ mod tests {
             "More is faster and reaches usage limits sooner."
         );
         assert_eq!(TOKEN_BUDGET, "Token budget per run");
-        assert_eq!(TOKEN_BUDGET_DETAIL, "A run pauses when it reaches it.");
+        assert_eq!(
+            TOKEN_BUDGET_DETAIL,
+            "A run pauses before its next trial once it reaches it."
+        );
         assert_eq!(
             trials_at_once_choices()
                 .iter()

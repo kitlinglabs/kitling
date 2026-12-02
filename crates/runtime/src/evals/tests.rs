@@ -573,7 +573,8 @@ fn a_queued_run_starts_after_the_lane_frees_and_pauses_on_a_usage_limit() -> Tes
         })
         .collect();
     // The pause is stamped when the run's thread passes it on: the fake sleep moves the clock
-    // at once, so only its bounds are fixed; the resume is stamped at the reset.
+    // at once (under load, before the stamp), so only its bounds are fixed, the reset
+    // included; the resume is stamped at the reset.
     let [
         EvalRunEvent::Paused {
             pause: paused,
@@ -586,7 +587,7 @@ fn a_queued_run_starts_after_the_lane_frees_and_pauses_on_a_usage_limit() -> Tes
     };
     assert_eq!(paused, &pause);
     assert!(
-        (1_800_000_000_000..1_800_000_600_000).contains(paused_at),
+        (1_800_000_000_000..=1_800_000_600_000).contains(paused_at),
         "{paused_at}"
     );
     assert_eq!(*resumed_at, 1_800_000_600_000);
@@ -1194,6 +1195,118 @@ fn a_run_left_running_reads_as_interrupted_with_its_trials() -> TestResult {
     Ok(())
 }
 
+/// `case`'s trial `trial_no` of `plan`'s first arm, passing, as a run records it.
+fn passing_trial(
+    plan: &EvalRunPlan,
+    fixture: &Fixture,
+    run_id: &EvalRunId,
+    trial_no: u32,
+) -> Box<EvalTrialWrite> {
+    let case = plan.request.suite.cases()[0].clone();
+    Box::new(EvalTrialWrite {
+        run_id: run_id.clone(),
+        ended_at_ms: 1_000 + i64::from(trial_no),
+        arm: EvalArmKey {
+            asked_effort: None,
+            arm: Arm::Revision(fixture.head.clone()),
+            harness: HarnessId::ClaudeCode,
+            model: "claude-sonnet-4-5".to_owned(),
+            asked_model: Some("sonnet".to_owned()),
+            harness_version: "2.1.330".to_owned(),
+            suite_digest: plan.request.suite.digest().clone(),
+            delivered_digest: plan.request.arms[0].delivered_digest(),
+        },
+        trial: EvalTrialRecord {
+            effort: None,
+            case_id: case.id.clone(),
+            kind: TrialKind::of(&case),
+            trial_no,
+            outcome: TrialOutcome::Pass,
+            metrics: domain::eval_result::TrialMetrics::default(),
+            transcript: Transcript::NotKept,
+            steps: Vec::new(),
+            case_digest: case.digest(),
+            model: Some("claude-sonnet-4-5".to_owned()),
+            judge_model: None,
+        },
+    })
+}
+
+/// A before-update check that lets its update apply records the update's own cases on the same
+/// admission, under an id of their own. Opening Evals between two of those trials reads the
+/// overview, which must not take the own-cases run for one a quit left behind: its next trial
+/// still records, and it stays running.
+#[test]
+fn the_overview_leaves_an_updates_own_cases_running_between_trials() -> TestResult {
+    let fixture = library()?;
+    let setup = fake_claude(fixture.folder.path(), &printing(&[INIT, LOAD, RESULT]))?;
+    let environment =
+        EvalEnvironment::with_harnesses(vec![setup], fixture.folder.path().join("scratch"));
+    let start = EvalRunStart {
+        depth: engine::eval_run::RunDepth::Trials(std::num::NonZeroU32::MIN.saturating_add(1)),
+        ..start_of(&fixture, None)
+    };
+    let plan = plan_library(&fixture.runtime, &start, &eval_setup(), &environment)?;
+    // The lane holds the check's admission; the own cases record under another id.
+    let lane = fixture.runtime.scheduler().eval_lane().clone();
+    let admission = lane.admit(EvalRunId::try_new("check")?, RunLabel::default())?;
+    let own_cases = EvalRunId::try_new("own-cases")?;
+    admission.recording(&own_cases);
+    execute(
+        &fixture.runtime,
+        LibraryCommand::BeginEvalRun {
+            generation: generation(&fixture.runtime)?,
+            begin: Box::new(EvalRunBegin {
+                run_id: own_cases.clone(),
+                resource_id: fixture.resource_id.clone(),
+                started_at_ms: 1_000,
+                trigger: EvalTrigger::BeforeUpdate,
+                started_by: None,
+                planned: plan.planned_cells(),
+                reused: Vec::new(),
+            }),
+        },
+    )?;
+    execute(
+        &fixture.runtime,
+        LibraryCommand::RecordEvalTrial {
+            generation: generation(&fixture.runtime)?,
+            trial: passing_trial(&plan, &fixture, &own_cases, 1),
+        },
+    )?;
+    let overview = read_overview(
+        &fixture.runtime,
+        &BTreeMap::new(),
+        &RunContext::default(),
+        0,
+    )?;
+    let latest = overview.skills[0]
+        .latest_run
+        .clone()
+        .ok_or("the head has a latest run")?;
+    assert_eq!(latest.status, EvalRunStatus::Running);
+    execute(
+        &fixture.runtime,
+        LibraryCommand::RecordEvalTrial {
+            generation: generation(&fixture.runtime)?,
+            trial: passing_trial(&plan, &fixture, &own_cases, 2),
+        },
+    )?;
+    let runs = recorded(&fixture.runtime, &fixture.resource_id)?;
+    assert_eq!(runs[0].status, EvalRunStatus::Running, "never interrupted");
+    // Once the admission ends, a run still recorded running is one a quit left behind.
+    drop(admission);
+    read_overview(
+        &fixture.runtime,
+        &BTreeMap::new(),
+        &RunContext::default(),
+        0,
+    )?;
+    let runs = recorded(&fixture.runtime, &fixture.resource_id)?;
+    assert_eq!(runs[0].status, EvalRunStatus::Interrupted);
+    Ok(())
+}
+
 /// An unreadable head says what is wrong in a plain sentence; the reader's own text is kept
 /// for the Details disclosure.
 #[test]
@@ -1710,6 +1823,104 @@ fn a_before_update_check_whose_update_hangs_never_applies_it() -> TestResult {
             updates: engine::upstream::FollowUpdates::Unfinished,
         }),
         "the update waits"
+    );
+    Ok(())
+}
+
+/// A probe answer serves every later probe while it is fresh, so a run start and its judge
+/// don't start the harness's version command again; a stale or forgotten answer is probed
+/// again, and a "not installed" answer is kept like any other.
+#[test]
+fn a_harness_probe_is_kept_while_fresh_and_asked_again_once_stale_or_forgotten() {
+    let cache = ProbeCache::default();
+    let asked = std::cell::Cell::new(0);
+    let env = |_: &str| None;
+    let not_installed = |harness: HarnessId, _: Env<'_>| {
+        asked.set(asked.get() + 1);
+        Err(ProbeError::NotInstalled {
+            harness,
+            command: "codex".to_owned(),
+        })
+    };
+    let start = std::time::Instant::now();
+    for _ in 0..3 {
+        assert!(
+            cache
+                .probe_at(HarnessId::Codex, &env, start, not_installed)
+                .is_err()
+        );
+    }
+    assert_eq!(asked.get(), 1, "one version command for three asks");
+    let _ = cache.probe_at(
+        HarnessId::Codex,
+        &env,
+        start + PROBE_FRESH_FOR,
+        not_installed,
+    );
+    assert_eq!(asked.get(), 2, "stale: asked again");
+    cache.forget();
+    let _ = cache.probe_at(
+        HarnessId::Codex,
+        &env,
+        start + PROBE_FRESH_FOR,
+        not_installed,
+    );
+    assert_eq!(asked.get(), 3, "forgotten: asked again");
+}
+
+/// A run queued behind a run of the same skill is planned again once it has the lane: what the
+/// run before it stored is reused, so a run whose every trial was stored meanwhile is up to
+/// date and starts nothing.
+#[test]
+fn a_queued_run_is_planned_again_when_its_turn_comes() -> TestResult {
+    let fixture = library()?;
+    let environment = EvalEnvironment::with_harnesses(
+        vec![fake_claude(
+            fixture.folder.path(),
+            &printing(&[INIT, LOAD, RESULT]),
+        )?],
+        fixture.folder.path().join("scratch"),
+    );
+    let plan = || {
+        plan_library(
+            &fixture.runtime,
+            &start_of(&fixture, None),
+            &eval_setup(),
+            &environment,
+        )
+    };
+    let (first, second) = (plan()?, plan()?);
+    assert!(
+        !second.is_up_to_date(),
+        "nothing stored when it was planned"
+    );
+    // Both wait behind another run, as the person's runs do.
+    let lane = fixture.runtime.scheduler().eval_lane().clone();
+    let blocker = lane.admit(EvalRunId::try_new("blocker")?, RunLabel::default())?;
+    let queue = |plan| {
+        start(
+            Arc::clone(&fixture.runtime),
+            plan,
+            environment.clone(),
+            WhenBusy::Queue,
+        )
+    };
+    let (first, second) = (queue(first)?, queue(second)?);
+    drop(blocker);
+    assert!(matches!(
+        events_until_finished(&first).pop(),
+        Some(EvalRunEvent::Finished(Ok(_)))
+    ));
+    let ended = events_until_finished(&second);
+    assert!(
+        matches!(
+            ended.as_slice(),
+            [EvalRunEvent::Finished(Err(EvalRunFailure {
+                kind: EvalRunFailureKind::UpToDate,
+                ..
+            }))]
+        ),
+        "{ended:?}"
     );
     Ok(())
 }

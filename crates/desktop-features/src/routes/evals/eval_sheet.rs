@@ -30,6 +30,8 @@ use super::evals_presenters::{about_duration, trials};
 use super::model_picker::ModelCatalogs;
 
 pub(super) const DRAFTED: &str = "Drafted from SKILL.md. Edit or remove any before saving.";
+/// Why the sheet opens on an empty case rather than drafting: nothing can draft here.
+pub(super) const NO_DRAFTER: &str = "Drafting needs Claude Code, which isn't installed here.";
 pub(super) const READING: &str = "Reading the skill…";
 pub(super) const TAKING_LONGER: &str = "Taking longer than usual.";
 pub(super) const WRITE_YOUR_OWN: &str = "Write your own cases";
@@ -526,6 +528,10 @@ impl SheetProblem {
 
 /// The sheet's state.
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag tracks its own fact about the sheet; no state combines them"
+)]
 pub(super) struct SheetModel {
     pub(super) name: String,
     /// The version Save makes.
@@ -546,6 +552,9 @@ pub(super) struct SheetModel {
     pub(super) models: SheetModels,
     /// What the Save in flight does once it lands.
     pub(super) after_save: AfterSave,
+    /// Claude Code isn't installed, so the sheet never drafts: it opens on the person's own
+    /// cases, saying why.
+    pub(super) no_drafter: bool,
 }
 
 impl SheetModel {
@@ -563,6 +572,7 @@ impl SheetModel {
             passes_when_checked: false,
             models: SheetModels::default(),
             after_save: AfterSave::default(),
+            no_drafter: false,
         }
     }
 
@@ -664,8 +674,14 @@ impl SheetModel {
     }
 
     /// The line under the title.
-    pub(super) fn subtitle(&self) -> Option<&'static str> {
-        (self.drafted && self.shows_cases()).then_some(DRAFTED)
+    pub(super) const fn subtitle(&self) -> Option<&'static str> {
+        if self.drafted && self.shows_cases() {
+            Some(DRAFTED)
+        } else if self.no_drafter && self.shows_cases() && self.saved.is_none() {
+            Some(NO_DRAFTER)
+        } else {
+            None
+        }
     }
 
     /// The busy line as shown: while reading, and while a draft is on its way, `elapsed` into

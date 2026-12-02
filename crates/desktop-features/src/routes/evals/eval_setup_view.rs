@@ -18,11 +18,13 @@ use gpui::{
 };
 use gpui_base::TestSupportExt as _;
 use gpui_component::{
-    ActiveTheme as _, IconName, Sizable as _,
+    ActiveTheme as _, Disableable as _, IconName, Sizable as _,
+    button::ButtonVariants as _,
     checkbox::Checkbox,
     h_flex,
     input::{Input, InputEvent, InputState},
     menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
+    skeleton::Skeleton,
     v_flex,
 };
 
@@ -32,7 +34,9 @@ use super::eval_setup::{
 };
 use super::model_picker::{ModelCatalog, ModelPicker, ModelValue};
 use crate::features::harness_icons::icon;
-use crate::routes::settings::settings_view::{settings_panel, settings_row_with_leading};
+use crate::routes::settings::settings_view::{
+    settings_panel, settings_panel_with_action, settings_row_with_leading,
+};
 use domain::harness::HarnessId;
 use runtime::harness_catalog::display_name;
 use runtime::preferences::eval_setup::EvalSetup;
@@ -58,13 +62,20 @@ pub(crate) struct EvalSetupView {
     pub(super) page: SetupPage,
     /// The typed model ID per slot whose menu holds Other model ID…, made when it is chosen.
     typed: BTreeMap<ModelSlot, (Entity<InputState>, Subscription)>,
+    /// The person changed the form since it showed: a probe that lands keeps their choices.
+    touched: bool,
+    /// Refresh (or Check again) is probing: its button waits.
+    refreshing: bool,
     load: Option<Task<()>>,
 }
 
 impl EventEmitter<EvalSetupEvent> for EvalSetupView {}
 
 impl EvalSetupView {
-    /// The form in `mode`; in Settings it starts from the saved setup.
+    /// The form in `mode`; in Settings it starts from the saved setup. It shows at once from
+    /// the harnesses last probed, or in Settings from the saved setup, and probes again only
+    /// once that answer is stale; only a first probe with nothing to show waits, on a
+    /// placeholder shaped like the form.
     pub(crate) fn new(
         request_handle: Option<LibraryRequestHandle>,
         mode: SetupMode,
@@ -75,22 +86,79 @@ impl EvalSetupView {
             mode,
             page: SetupPage::Checking,
             typed: BTreeMap::new(),
+            touched: false,
+            refreshing: false,
             load: None,
         };
-        view.check(cx);
+        if let Some(harnesses) = EvalHarnesses::cached(cx) {
+            view.page = view.page_of(&harnesses, None, cx);
+        } else if mode == SetupMode::Settings
+            && let (Some(setup), _) = preference_writer::current_eval_setup(cx)
+        {
+            view.page = SetupPage::saved(&setup);
+        }
+        view.load(false, cx);
         view
     }
 
-    /// Probes the harnesses and their models (on a thread of their own) and reads the harness
-    /// Usage saw used most, then shows the form; Check again does it again.
+    /// Check again: looks for the harnesses from scratch.
     pub(super) fn check(&mut self, cx: &mut Context<Self>) {
-        self.page = SetupPage::Checking;
-        self.typed.clear();
-        let probe = EvalHarnesses::probe(cx);
-        let most_used = self.request_handle.as_ref().map(|handle| {
-            let since = crate::features::relative_time::now_ms(cx).saturating_sub(USAGE_WINDOW_MS);
-            handle.read_most_used_harness(since, cx)
-        });
+        self.load(true, cx);
+    }
+
+    /// Refresh in the harness group's header: probes the harnesses and their models again,
+    /// keeping the form as it is until the answer lands.
+    pub(super) fn refresh(&mut self, cx: &mut Context<Self>) {
+        if !self.refreshing {
+            self.load(true, cx);
+        }
+    }
+
+    /// The page for `harnesses` as probed, with the harness Usage saw used most: in Settings
+    /// as saved, else as the person left the form.
+    fn page_of(
+        &self,
+        harnesses: &[runtime::evals::EvalHarness],
+        most_used: Option<HarnessId>,
+        cx: &App,
+    ) -> SetupPage {
+        let mut page = SetupPage::of(harnesses, most_used);
+        if let SetupPage::Form(form) = &mut page {
+            match &self.page {
+                SetupPage::Form(before) if self.touched => form.carry_over(before),
+                _ => {
+                    if self.mode == SetupMode::Settings
+                        && let (Some(setup), _) = preference_writer::current_eval_setup(cx)
+                    {
+                        form.seed(&setup);
+                    }
+                }
+            }
+        }
+        page
+    }
+
+    /// Probes the harnesses and their models (on a thread of their own; the kept answer while
+    /// it is fresh, unless `refresh`) and reads the harness Usage saw used most, then shows
+    /// the form. What shows meanwhile stays.
+    fn load(&mut self, refresh: bool, cx: &mut Context<Self>) {
+        self.refreshing = refresh;
+        let probe = if refresh {
+            EvalHarnesses::refresh(cx)
+        } else {
+            EvalHarnesses::probe(cx)
+        };
+        // The form already showing keeps its ticks: the harness used most only picks the
+        // first one shown.
+        let most_used = matches!(self.page, SetupPage::Checking | SetupPage::NoHarness)
+            .then(|| {
+                self.request_handle.as_ref().map(|handle| {
+                    let since =
+                        crate::features::relative_time::now_ms(cx).saturating_sub(USAGE_WINDOW_MS);
+                    handle.read_most_used_harness(since, cx)
+                })
+            })
+            .flatten();
         self.load = Some(cx.spawn(async move |this, cx| {
             let harnesses = probe.await;
             let most_used = match most_used {
@@ -101,12 +169,19 @@ impl EvalSetupView {
                 None => None,
             };
             let _ = this.update(cx, |view, cx| {
-                view.page = SetupPage::of(&harnesses, most_used);
-                if view.mode == SetupMode::Settings
-                    && let SetupPage::Form(form) = &mut view.page
-                    && let (Some(setup), _) = preference_writer::current_eval_setup(cx)
-                {
-                    form.seed(&setup);
+                view.refreshing = false;
+                let page = view.page_of(&harnesses, most_used, cx);
+                if page != view.page {
+                    // A typed model ID whose row is gone has nothing left to type into.
+                    let listed = |slot: &ModelSlot| match (slot, &page) {
+                        (ModelSlot::Harness(harness), SetupPage::Form(form)) => {
+                            form.rows.iter().any(|row| row.harness == *harness)
+                        }
+                        (ModelSlot::Drafting, SetupPage::Form(_)) => true,
+                        _ => false,
+                    };
+                    view.typed.retain(|slot, _| listed(slot));
+                    view.page = page;
                 }
                 cx.notify();
             });
@@ -129,6 +204,7 @@ impl EvalSetupView {
     ) {
         if let Some(form) = self.form_mut() {
             form.toggle(harness, ticked);
+            self.touched = true;
             self.changed(cx);
             cx.notify();
         }
@@ -148,6 +224,7 @@ impl EvalSetupView {
         }
         if let Some(form) = self.form_mut() {
             form.pick(slot, value);
+            self.touched = true;
             self.changed(cx);
             cx.notify();
         }
@@ -166,6 +243,7 @@ impl EvalSetupView {
             cx.new(|cx| InputState::new(window, cx).placeholder(copy::OTHER_MODEL_PLACEHOLDER));
         let changed = cx.subscribe(&field, |view, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
+                view.touched = true;
                 view.changed(cx);
                 cx.notify();
             }
@@ -248,7 +326,20 @@ impl EvalSetupView {
             SetupMode::Gate => copy::HARNESSES,
             SetupMode::Settings => copy::NEW_EVALS_RUN_ON,
         };
-        let harnesses = settings_panel(harnesses_title, None)
+        let refresh = app_button("eval-setup-refresh", ButtonRole::Neutral)
+            .label(if self.refreshing {
+                copy::CHECKING
+            } else {
+                copy::REFRESH
+            })
+            .icon(IconName::Redo)
+            .ghost()
+            .small()
+            .loading(self.refreshing)
+            .disabled(self.refreshing)
+            .accessibility_label(copy::REFRESH_LABEL)
+            .on_click(cx.listener(|view, _, _, cx| view.refresh(cx)));
+        let harnesses = settings_panel_with_action(harnesses_title, refresh)
             .children(form.rows.iter().map(|row| {
                 self.render_harness_row(
                     row,
@@ -365,7 +456,8 @@ impl EvalSetupView {
             .child(settings_row_with_leading(
                 SharedString::from(format!("eval-setup-harness-{}", harness.wire_value())),
                 row.name,
-                Some(row.version.clone().into()),
+                // A saved setup shows before its harnesses are probed, without versions.
+                (!row.version.is_empty()).then(|| row.version.clone().into()),
                 leading,
                 trailing,
                 cx,
@@ -401,11 +493,36 @@ impl EvalSetupView {
         )
     }
 
+    /// A first probe with nothing to show yet: both groups as placeholders shaped like the
+    /// form, so what follows the form doesn't move when the harnesses land.
+    fn render_checking(&self, cx: &Context<Self>) -> AnyElement {
+        let harnesses_title = match self.mode {
+            SetupMode::Gate => copy::HARNESSES,
+            SetupMode::Settings => copy::NEW_EVALS_RUN_ON,
+        };
+        let placeholder = |count: usize| {
+            v_flex()
+                .gap_2()
+                .children((0..count).map(|_| Skeleton::new().h(px(40.))))
+        };
+        v_flex()
+            .id("eval-setup-checking")
+            .test_support()
+            .role(Role::Status)
+            .aria_label(copy::CHECKING)
+            .gap_6()
+            .child(
+                settings_panel(harnesses_title, None)
+                    .child(busy_line("eval-setup-checking-line", copy::CHECKING, cx))
+                    .child(placeholder(2)),
+            )
+            .child(settings_panel(copy::DRAFTING, None).child(placeholder(1)))
+            .into_any_element()
+    }
+
     fn render_body(&self, cx: &Context<Self>) -> AnyElement {
         match &self.page {
-            SetupPage::Checking => {
-                busy_line("eval-setup-checking", copy::CHECKING, cx).into_any_element()
-            }
+            SetupPage::Checking => self.render_checking(cx),
             SetupPage::NoHarness => v_flex()
                 .id("eval-setup-no-harness")
                 .test_support()

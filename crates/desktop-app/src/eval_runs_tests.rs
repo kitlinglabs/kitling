@@ -855,3 +855,123 @@ fn a_paused_run_says_why_and_a_raised_budget_reaches_it(cx: &mut TestAppContext)
         None
     );
 }
+
+/// Stopping an automatic before-update check leaves its update waiting on a check that isn't
+/// running: it reads as stopped (for "Check stopped" with Run check again and Use the update
+/// anyway), nothing starts it again on its own, and Run check again starts it.
+#[gpui::test]
+fn a_stopped_before_update_check_waits_for_the_person(cx: &mut TestAppContext) {
+    use engine::upstream::PauseReason;
+    let library = Rc::new(FakeLibrary::default());
+    let (library_changed, watch) = async_channel::bounded(1);
+    *library.changes.borrow_mut() = Some(watch);
+    let mut checking = overview(EvalChecks {
+        before_update: CheckSwitch::On,
+        ..EvalChecks::default()
+    });
+    checking.skills[0].update_waiting = Some(PauseReason::Checking);
+    *library.overview.borrow_mut() = Some(checking);
+    let ends = library.queue_run("check-1");
+    let (runs, _) = eval_runs(&library, cx);
+    assert_eq!(library.started.borrow().len(), 1, "the due check starts");
+    let stopped = |runs: &Entity<EvalRuns>, cx: &mut TestAppContext| {
+        runs.read_with(cx, |runs, _| {
+            (
+                runs.check_stopped(&resource()),
+                runs.waiting_update(&resource())
+                    .is_some_and(|waiting| waiting.check_stopped),
+            )
+        })
+    };
+    assert_eq!(stopped(&runs, cx), (false, false));
+
+    // The person presses Stop: the run ends cancelled, which decides nothing.
+    runs.update(cx, EvalRuns::stop);
+    let _ = ends
+        .events
+        .try_send(EvalRunEvent::Finished(Ok(EvalRunFinished {
+            status: EvalRunStatus::Cancelled,
+            trials: 1,
+            check: CheckResult::NoRegression,
+            subject: RunSubject::IncomingUpdate,
+            took: TOOK,
+        })));
+    drop(ends);
+    cx.run_until_parked();
+    assert!(library.submitted.borrow().is_empty(), "no follow-up");
+    assert_eq!(stopped(&runs, cx), (true, true));
+    let _ = library_changed.try_send(());
+    cx.run_until_parked();
+    assert_eq!(
+        library.started.borrow().len(),
+        1,
+        "nothing starts on its own"
+    );
+    assert_eq!(
+        stopped(&runs, cx),
+        (true, true),
+        "still stopped after a read"
+    );
+
+    // Run check again: the check starts, and no longer reads as stopped.
+    let _again = library.queue_run("check-2");
+    runs.update(cx, |runs, cx| runs.restart_stopped_check(&resource(), cx));
+    cx.run_until_parked();
+    assert_eq!(library.started.borrow().len(), 2);
+    assert_eq!(stopped(&runs, cx), (false, false));
+}
+
+/// A check that couldn't start (no harness, say) is stopped too: its update never reads as
+/// being checked while nothing runs.
+#[gpui::test]
+fn a_before_update_check_that_cannot_start_reads_as_stopped(cx: &mut TestAppContext) {
+    use engine::upstream::PauseReason;
+    let library = Rc::new(FakeLibrary::default());
+    let mut checking = overview(EvalChecks {
+        before_update: CheckSwitch::On,
+        ..EvalChecks::default()
+    });
+    checking.skills[0].update_waiting = Some(PauseReason::Checking);
+    *library.overview.borrow_mut() = Some(checking);
+    // No run queued: the start answers that it couldn't.
+    let (runs, _) = eval_runs(&library, cx);
+    assert!(runs.read_with(cx, |runs, _| runs.check_stopped(&resource())));
+}
+
+/// While a run goes, time passing ticks every `LIVE_TICK` so its time left moves on between
+/// trial events; a paused run and an idle Library don't tick.
+#[gpui::test]
+fn a_run_going_ticks_and_a_paused_one_does_not(cx: &mut TestAppContext) {
+    let library = Rc::new(FakeLibrary::default());
+    *library.overview.borrow_mut() = Some(overview(EvalChecks::default()));
+    let (runs, events) = eval_runs(&library, cx);
+    let ticks = |events: &Rc<RefCell<Vec<EvalRunsEvent>>>| {
+        events
+            .borrow()
+            .iter()
+            .filter(|event| **event == EvalRunsEvent::Tick)
+            .count()
+    };
+    cx.executor().advance_clock(super::LIVE_TICK * 2);
+    cx.run_until_parked();
+    assert_eq!(ticks(&events), 0, "idle: no tick");
+    let ends = library.queue_run("run-1");
+    runs.update(cx, |runs, cx| {
+        assert!(runs.start(update_check(), TrialStats::default(), cx));
+    });
+    cx.run_until_parked();
+    cx.executor().advance_clock(super::LIVE_TICK);
+    cx.run_until_parked();
+    cx.executor().advance_clock(super::LIVE_TICK);
+    cx.run_until_parked();
+    assert_eq!(ticks(&events), 2);
+    let _ = ends.events.try_send(EvalRunEvent::Paused {
+        pause: engine::eval_run::RunPause::Budget { used: 10 },
+        at_ms: 0,
+    });
+    cx.run_until_parked();
+    cx.executor().advance_clock(super::LIVE_TICK * 3);
+    cx.run_until_parked();
+    assert_eq!(ticks(&events), 2, "paused: no tick");
+    drop(ends);
+}

@@ -19,8 +19,8 @@
 //!   every trial going and records what finished as cancelled. Closing the Library cancels too.
 //! - **Overview** ([`read_overview`]): the Evals page's cards, from the listed skills, each
 //!   skill's newest results per (arm, harness, case) and newest run, and each head Revision
-//!   ([`loaded_head`]), read once per head. A run found still running that the lane doesn't run
-//!   is marked interrupted there.
+//!   ([`loaded_head`]), read once per head. A run found still running that the lane doesn't
+//!   record now is marked interrupted there.
 //! - **Folder runs** ([`run`]) execute a plan on the caller's thread with nothing recorded:
 //!   `kitling eval <folder>` has no Library. [`write_results`] writes its counts-only records.
 //!
@@ -111,12 +111,14 @@ pub struct EvalEnvironment {
 }
 
 impl EvalEnvironment {
-    /// This process's environment, temporary folder and clock, with no token budget.
+    /// This process's environment, temporary folder and clock, with no token budget. Its
+    /// harnesses are probed through this process's [`ProbeCache`], so Set up evals, planning
+    /// and the model judge share one answer per harness while it is fresh.
     #[must_use]
     pub fn of_process() -> Self {
         Self {
             lookup: Arc::new(|name| std::env::var_os(name)),
-            probe: Arc::new(probe),
+            probe: Arc::new(|harness, env| ProbeCache::of_process().probe(harness, env, probe)),
             catalog: Arc::new(model_catalog),
             scratch_root: std::env::temp_dir(),
             waits: WaitSeams::of_process(),
@@ -168,17 +170,87 @@ impl EvalEnvironment {
     }
 }
 
+/// How long a harness's probe answer serves before the harness is probed again: an install or
+/// upgrade shows within it, or at once with [`forget_harness_probes`] (Settings › Evals'
+/// Refresh).
+pub const PROBE_FRESH_FOR: Duration = Duration::from_mins(5);
+
+/// Harness probe answers, each kept for [`PROBE_FRESH_FOR`]: a probe starts the harness's
+/// version command, which can take seconds, and every run start, judge and Set up evals asked
+/// for one before.
+#[derive(Default)]
+pub struct ProbeCache(Mutex<BTreeMap<HarnessId, HeldProbe>>);
+
+/// A harness's probe answer and when it was asked.
+type HeldProbe = (std::time::Instant, Result<HarnessSetup, ProbeError>);
+
+impl ProbeCache {
+    /// This process's cache, which [`EvalEnvironment::of_process`] probes through.
+    pub fn of_process() -> &'static Self {
+        static PROCESS: std::sync::OnceLock<ProbeCache> = std::sync::OnceLock::new();
+        PROCESS.get_or_init(Self::default)
+    }
+
+    /// `harness`'s answer: the one held while it is fresh, else `probe`'s, which is kept. The
+    /// lock isn't held while `probe` runs, so two callers may both probe a stale harness; the
+    /// later answer is kept.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the harness can't run trials, as `probe` answered.
+    pub fn probe(
+        &self,
+        harness: HarnessId,
+        env: Env<'_>,
+        probe: impl FnOnce(HarnessId, Env<'_>) -> Result<HarnessSetup, ProbeError>,
+    ) -> Result<HarnessSetup, ProbeError> {
+        self.probe_at(harness, env, std::time::Instant::now(), probe)
+    }
+
+    fn probe_at(
+        &self,
+        harness: HarnessId,
+        env: Env<'_>,
+        now: std::time::Instant,
+        probe: impl FnOnce(HarnessId, Env<'_>) -> Result<HarnessSetup, ProbeError>,
+    ) -> Result<HarnessSetup, ProbeError> {
+        if let Some((at, answer)) = self.held().get(&harness)
+            && now.saturating_duration_since(*at) < PROBE_FRESH_FOR
+        {
+            return answer.clone();
+        }
+        let answer = probe(harness, env);
+        self.held().insert(harness, (now, answer.clone()));
+        answer
+    }
+
+    /// Forgets every answer: the next probe of each harness runs its version command.
+    pub fn forget(&self) {
+        self.held().clear();
+    }
+
+    fn held(&self) -> std::sync::MutexGuard<'_, BTreeMap<HarnessId, HeldProbe>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Forgets this process's harness probes (Settings › Evals' Refresh): the next probe of each
+/// harness asks it again.
+pub fn forget_harness_probes() {
+    ProbeCache::of_process().forget();
+}
+
 /// Why a run can't be planned or started.
 #[derive(Debug, thiserror::Error)]
 pub enum EvalError {
     /// The version under test has no `evals/` cases.
-    #[error("this version has no tests: add cases under evals/")]
+    #[error("this version has no cases: add them under evals/")]
     NoTests,
     /// A chosen case isn't in the suite.
     #[error("there is no case {0}")]
     UnknownCase(CaseId),
     /// No chosen harness can run trials here; each says why.
-    #[error("no harness here can run the tests")]
+    #[error("no harness here can run the cases")]
     NoHarness { skipped: Vec<SkippedHarness> },
     /// A before-update check found no update waiting.
     #[error("no update waits for this skill")]
@@ -189,6 +261,10 @@ pub enum EvalError {
     /// The Library refused a read or the record.
     #[error("{0}")]
     Library(String),
+    /// The run began, then the Library refused one of its writes: it stopped there, keeping
+    /// what it had stored.
+    #[error("the run's results couldn't be saved: {0}")]
+    NotSaved(String),
     /// A run is already going for this Library, or it closed.
     #[error(transparent)]
     Lane(#[from] EvalLaneRefusal),
@@ -402,6 +478,17 @@ pub struct EvalRunPlan {
     /// A before-update check of an update that carries its own cases: they run after the
     /// check, as their own run, once the check lets the update apply. They never decide it.
     pub own_cases: Option<OwnCases>,
+    /// How a Library plan was made, so a run queued behind another is planned again once it
+    /// has the lane ([`start`]): what that run stored meanwhile is reused, not run twice.
+    pub replan: Option<Replan>,
+}
+
+/// What a Library plan was made from ([`plan_library`]).
+#[derive(Clone, Debug)]
+pub struct Replan {
+    start: EvalRunStart,
+    suite_from: Option<RevisionId>,
+    setup: EvalSetup,
 }
 
 /// The waiting update's own cases (its `evals/`), run after its before-update check.
@@ -674,7 +761,15 @@ fn plan_library_from(
         &stored,
         environment,
     )?;
-    Ok(EvalRunPlan { own_cases, ..plan })
+    Ok(EvalRunPlan {
+        own_cases,
+        replan: Some(Replan {
+            start: start.clone(),
+            suite_from: suite_from.cloned(),
+            setup: setup.clone(),
+        }),
+        ..plan
+    })
 }
 
 /// A before-update check of `incoming` against `head`: both run the head's suite, so the
@@ -941,11 +1036,13 @@ fn plan_arms(
                 .join(format!("kitling-eval-{}", uuid::Uuid::new_v4().simple())),
             judge,
             suite,
+            expected_trial_tokens: None,
         },
         skipped,
         work,
         library,
         own_cases: None,
+        replan: None,
     })
 }
 
@@ -1107,14 +1204,19 @@ pub struct EvalRunFailure {
 pub enum EvalRunFailureKind {
     /// Another run held the lane, or the lane closed.
     Busy,
-    /// The Library refused a read or the record.
+    /// The Library refused a read before the run began.
     Library,
-    /// The version's files or tests couldn't be loaded.
+    /// The run began, then the Library refused one of its writes: it stopped there.
+    NotSaved,
+    /// The version's files or cases couldn't be loaded.
     Skill,
     /// The run's thread couldn't start, or ended without saying how.
     Stopped,
-    /// The plan, its cases, or its harnesses couldn't run.
+    /// The plan or its cases couldn't run.
     Plan,
+    /// No chosen harness can run here: why each can't, in a sentence ("Codex isn't
+    /// installed").
+    NoHarness { reasons: Vec<String> },
     /// A harness doesn't know the model the run asked it for (Change model).
     ModelRefused(ModelRefusal),
     /// Every case already ran on what the run would run on: nothing started.
@@ -1137,13 +1239,16 @@ impl From<EvalError> for EvalRunFailure {
         let kind = match &error {
             EvalError::Lane(_) => EvalRunFailureKind::Busy,
             EvalError::Library(_) => EvalRunFailureKind::Library,
+            EvalError::NotSaved(_) => EvalRunFailureKind::NotSaved,
+            EvalError::NoHarness { skipped } => EvalRunFailureKind::NoHarness {
+                reasons: skipped.iter().map(cannot_run).collect(),
+            },
             EvalError::Skill(_) => EvalRunFailureKind::Skill,
             EvalError::Thread(_) => EvalRunFailureKind::Stopped,
             EvalError::UpToDate => EvalRunFailureKind::UpToDate,
             EvalError::ModelRefused(refusal) => EvalRunFailureKind::ModelRefused(refusal.clone()),
             EvalError::NoTests
             | EvalError::UnknownCase(_)
-            | EvalError::NoHarness { .. }
             | EvalError::NoIncomingUpdate
             | EvalError::NotALibraryRun
             | EvalError::Probe(_)
@@ -1152,6 +1257,21 @@ impl From<EvalError> for EvalRunFailure {
         Self {
             kind,
             detail: error.to_string(),
+        }
+    }
+}
+
+/// Why `skipped` can't run here, as a sentence's clause: "Codex isn't installed".
+fn cannot_run(skipped: &SkippedHarness) -> String {
+    let name = crate::harness_catalog::display_name(skipped.harness);
+    match &skipped.reason {
+        ProbeError::NotInstalled { .. } => format!("{name} isn't installed"),
+        ProbeError::TooOld { found, minimum, .. } => {
+            format!("{name} {found} is older than {minimum}, the oldest version it runs on")
+        }
+        ProbeError::NoHeadlessMode { .. } => format!("{name} can't run evals yet"),
+        ProbeError::VersionCommand { .. } | ProbeError::VersionUnreadable { .. } => {
+            format!("{name}'s version couldn't be read")
         }
     }
 }
@@ -1221,6 +1341,10 @@ pub fn start(
     if plan.is_up_to_date() {
         return Err(EvalError::UpToDate);
     }
+    let mut plan = plan;
+    if environment.budget.get().is_some() {
+        plan.request.expected_trial_tokens = expected_trial_tokens(&runtime, &plan, &target);
+    }
     let run_id = EvalRunId::try_new(uuid::Uuid::new_v4().to_string())
         .map_err(|error| EvalError::Library(error.message))?;
     let label = RunLabel {
@@ -1234,7 +1358,14 @@ pub fn start(
     let lane = runtime.scheduler().eval_lane().clone();
     let admitting = match when_busy {
         WhenBusy::Refuse => Admitting::Now(lane.admit(run_id.clone(), label)?),
-        WhenBusy::Queue => Admitting::Queued(lane.enqueue(run_id.clone(), label)?),
+        WhenBusy::Queue => {
+            let queued = lane.enqueue(run_id.clone(), label)?;
+            if lane.running().as_ref() == Some(&run_id) {
+                Admitting::Now(queued.wait()?)
+            } else {
+                Admitting::Queued(queued)
+            }
+        }
     };
     // Nobody watches an agent's run closely enough to sign a harness in for it.
     let signed_out = if target.started_by.is_some() {
@@ -1250,10 +1381,20 @@ pub fn start(
         .spawn(move || {
             // Dropped when the thread ends, however it ends, which closes `done`.
             let _done = thread_done;
-            let admission = match admitting {
-                Admitting::Now(admission) => admission,
+            let (admission, plan) = match admitting {
+                Admitting::Now(admission) => (admission, plan),
                 Admitting::Queued(queued) => match queued.wait() {
-                    Ok(admission) => admission,
+                    // It waited behind another run, maybe of the same skill: planned again now,
+                    // what that run stored is reused rather than run twice.
+                    Ok(admission) => match replanned(&runtime, plan, &environment) {
+                        Ok(plan) => (admission, plan),
+                        Err(error) => {
+                            drop(admission);
+                            let _ = sender
+                                .try_send(EvalRunEvent::Finished(Err(EvalRunFailure::from(error))));
+                            return;
+                        }
+                    },
                     Err(refusal) => {
                         let _ = sender.try_send(EvalRunEvent::Finished(Err(EvalRunFailure::from(
                             EvalError::Lane(refusal),
@@ -1296,6 +1437,65 @@ pub fn start(
     })
 }
 
+/// The tokens one of `plan`'s first-pass trials is expected to use, judges included, from the
+/// Library's measured trials: what a trial reserves of a run's token budget before any of its
+/// own has ended. `None` when the trials can't be read.
+fn expected_trial_tokens(
+    runtime: &LibraryRuntime,
+    plan: &EvalRunPlan,
+    target: &LibraryRun,
+) -> Option<u64> {
+    let stats = read_trial_stats(runtime)
+        .inspect_err(|error| tracing::warn!(%error, "no trial estimate for the token budget"))
+        .ok()?;
+    let estimate = engine::eval_estimate::estimate(
+        &plan.work,
+        &stats,
+        &target.resource_id,
+        plan.request.parallelism,
+    );
+    let trials = u64::from(estimate.trials).max(1);
+    Some(estimate.tokens.low.midpoint(estimate.tokens.high) / trials)
+}
+
+/// `plan` made again from what it was made from, now its run has the lane; a plan that
+/// reuses no stored result (Run again, a folder plan) is kept as it is.
+///
+/// # Errors
+///
+/// Returns why it can't go now: [`EvalError::UpToDate`] when the run before it stored every
+/// trial it would run, or why the plan can't be made any more.
+fn replanned(
+    runtime: &LibraryRuntime,
+    plan: EvalRunPlan,
+    environment: &EvalEnvironment,
+) -> Result<EvalRunPlan, EvalError> {
+    let Some(replan) = plan
+        .replan
+        .as_ref()
+        .filter(|replan| replan.start.stored == engine::eval_checks::StoredResults::Reuse)
+    else {
+        return Ok(plan);
+    };
+    let again = plan_library_from(
+        runtime,
+        &replan.start,
+        replan.suite_from.as_ref(),
+        &replan.setup,
+        environment,
+    )?;
+    if again.is_up_to_date() {
+        return Err(EvalError::UpToDate);
+    }
+    // The run keeps its target (who started it and why) and what a trial is expected to use.
+    let mut again = EvalRunPlan {
+        library: plan.library,
+        ..again
+    };
+    again.request.expected_trial_tokens = plan.request.expected_trial_tokens;
+    Ok(again)
+}
+
 /// A run admitted at once, or waiting its turn.
 enum Admitting {
     Now(crate::scheduling::eval_lane::EvalAdmission),
@@ -1336,6 +1536,9 @@ impl Going<'_> {
             admission,
             sender,
         } = *self;
+        // Listed as live before it is recorded running, so an overview read meanwhile never
+        // takes it for a run a quit left behind.
+        admission.recording(&run_id);
         let mut recorder = RunRecorder::begin(runtime, plan, target, run_id)?;
         if announce == Announce::Begun {
             let _ = sender.try_send(EvalRunEvent::Begun {
@@ -1367,14 +1570,18 @@ impl Going<'_> {
                         case_id: case_id.clone(),
                     });
                 }
-                EvalProgress::TrialFinished { record, transcript } => {
-                    match recorder.record(record, transcript) {
+                EvalProgress::TrialFinished {
+                    record,
+                    transcript,
+                    judge_tokens,
+                } => {
+                    match recorder.record(record, transcript, judge_tokens) {
                         Ok(trial) => {
                             let _ = sender.try_send(EvalRunEvent::TrialFinished(trial));
                         }
                         // A run that can't keep its trials stops spending on them.
                         Err(error) => {
-                            recorder.failed.get_or_insert(error);
+                            recorder.failed.get_or_insert_with(|| not_saved(error));
                             cancel.store(true, Ordering::Relaxed);
                         }
                     }
@@ -1394,7 +1601,7 @@ impl Going<'_> {
                 }
             },
         );
-        recorder.finish(&outcome)
+        recorder.finish(&outcome).map_err(not_saved)
     }
 
     /// Plans and runs the update's own cases after its check, as their own run. Whatever
@@ -1417,6 +1624,14 @@ impl Going<'_> {
     }
 }
 
+/// A Library error once a run began: its results couldn't be saved.
+fn not_saved(error: EvalError) -> EvalError {
+    match error {
+        EvalError::Library(detail) => EvalError::NotSaved(detail),
+        other => other,
+    }
+}
+
 /// Asks the Library's run `run_id` to stop (`CancelEvalRun`); `false` when it isn't the run
 /// going.
 #[must_use]
@@ -1436,6 +1651,8 @@ struct RunRecorder<'a> {
     delivered: Vec<(Arm, DeliveredDigest)>,
     /// The first trial the Library refused; the run stops there and ends with it.
     failed: Option<EvalError>,
+    /// The tokens the trials' model judges used: counted in what the run took.
+    judge_tokens: std::cell::Cell<u64>,
 }
 
 impl<'a> RunRecorder<'a> {
@@ -1473,13 +1690,20 @@ impl<'a> RunRecorder<'a> {
                     .map(|arm| (arm.arm(), arm.delivered_digest()))
                     .collect(),
                 failed: None,
+                judge_tokens: std::cell::Cell::new(0),
             }),
             _ => Err(unexpected("an eval write")),
         }
     }
 
-    /// Stores `trial` with its `transcript`, then says what the run strip counts of it.
-    fn record(&self, trial: &TrialRecord, transcript: Vec<u8>) -> Result<FinishedTrial, EvalError> {
+    /// Stores `trial` with its `transcript`, then says what the run strip counts of it: its
+    /// tokens with its judges' (`judge_tokens`), as the budget counts them.
+    fn record(
+        &self,
+        trial: &TrialRecord,
+        transcript: Vec<u8>,
+        judge_tokens: u64,
+    ) -> Result<FinishedTrial, EvalError> {
         let suite = &self.plan.request.suite;
         let kind = suite
             .case(&trial.case_id)
@@ -1528,12 +1752,18 @@ impl<'a> RunRecorder<'a> {
                 trial_no: trial.trial_no,
                 kind,
                 outcome: trial.outcome.clone(),
-                tokens: (trial.metrics.input_tokens.is_some()
-                    || trial.metrics.output_tokens.is_some())
-                .then(|| {
-                    trial.metrics.input_tokens.unwrap_or(0)
-                        + trial.metrics.output_tokens.unwrap_or(0)
-                }),
+                tokens: {
+                    self.judge_tokens
+                        .set(self.judge_tokens.get() + judge_tokens);
+                    (trial.metrics.input_tokens.is_some()
+                        || trial.metrics.output_tokens.is_some()
+                        || judge_tokens > 0)
+                        .then(|| {
+                            trial.metrics.input_tokens.unwrap_or(0)
+                                + trial.metrics.output_tokens.unwrap_or(0)
+                                + judge_tokens
+                        })
+                },
                 duration_ms: trial.metrics.duration_ms,
                 steps,
             }),
@@ -1552,7 +1782,7 @@ impl<'a> RunRecorder<'a> {
             subject: self.target.subject,
             took: RunTook {
                 duration_ms: u64::try_from(finished_at_ms - self.started_at_ms).unwrap_or(0),
-                tokens: ran.iter().fold(0, |sum, trial| {
+                tokens: ran.iter().fold(self.judge_tokens.get(), |sum, trial| {
                     sum + trial.metrics.input_tokens.unwrap_or(0)
                         + trial.metrics.output_tokens.unwrap_or(0)
                 }),
@@ -1747,11 +1977,13 @@ pub fn read_overview(
     let results = latest_results(runtime)?;
     // Read after the results: a run they show running that the lane doesn't run now was cut
     // short by a quit or crash, and its trials count as an interrupted run's.
-    let live = runtime.scheduler().eval_lane().running();
+    // Every id the run going records counts as live: a check's admission records the update's
+    // own cases under an id of their own ([`Going::run_own_cases`]).
+    let live = runtime.scheduler().eval_lane().recording();
     let stale: Vec<EvalRunId> = results
         .running
         .iter()
-        .filter(|run_id| Some(*run_id) != live.as_ref())
+        .filter(|run_id| !live.contains(run_id))
         .cloned()
         .collect();
     let results = if stale.is_empty() {

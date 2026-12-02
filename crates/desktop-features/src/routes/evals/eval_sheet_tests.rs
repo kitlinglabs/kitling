@@ -720,6 +720,33 @@ fn the_sheet_drafts_from_skill_md_into_one_list(cx: &mut gpui::TestAppContext) {
     );
 }
 
+/// Without Claude Code nothing can draft: the sheet opens straight on an empty case of the
+/// person's own, saying why in one line, and never starts a draft that could only fail.
+#[gpui::test]
+fn without_claude_code_the_sheet_opens_on_your_own_cases(cx: &mut gpui::TestAppContext) {
+    let (shell, cx) = root_shell_window(cx);
+    let asked = install_drafter(Some(Ok(drafted())), cx);
+    cx.update(|_, cx| {
+        desktop_app::eval_harnesses::EvalHarnesses::install_fixed(
+            vec![(domain::harness::HarnessId::Codex, "0.98")],
+            cx,
+        );
+    });
+    let (_, sheet) = open_sheet(&shell, source(), cx);
+    assert!(asked.borrow().is_empty(), "no draft starts");
+    sheet.read_with(cx, |sheet, _| {
+        assert!(sheet.model.shows_cases());
+        assert!(!sheet.model.drafting);
+        assert_eq!(sheet.model.subtitle(), Some(super::eval_sheet::NO_DRAFTER));
+    });
+    cx.update(|window, _| {
+        assert_eq!(
+            rendered_node(window, "eval-sheet-subtitle").label(),
+            Some(super::eval_sheet::NO_DRAFTER)
+        );
+    });
+}
+
 /// While drafting, the elapsed time shows after 5 s and "Taking longer than usual." after a
 /// minute, on the executor's clock, under a steady accessible name a screen reader announces
 /// once; Write your own cases opens the list meanwhile.

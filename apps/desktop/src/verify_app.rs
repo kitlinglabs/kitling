@@ -377,7 +377,8 @@ fn show_seeded_eval_run(
         | Seed::EvalsPaused
         | Seed::EvalsQueued
         | Seed::EvalsCheckRunning
-        | Seed::EvalsUpdateChecking => mount::SeededRunHarnesses::ClaudeCode,
+        | Seed::EvalsUpdateChecking
+        | Seed::EvalsUpdateCheckStopped => mount::SeededRunHarnesses::ClaudeCode,
         Seed::EvalsRunningSeveralHarnesses => mount::SeededRunHarnesses::ClaudeCodeAndCodex,
         _ => return,
     };
@@ -387,6 +388,10 @@ fn show_seeded_eval_run(
             if *seed == Seed::EvalsUpdateChecking {
                 let (resource_id, head) = fixture_skill(&store, "Release notes")?;
                 return Ok((resource_id, head, mount::SeededRunState::CheckingUpdate));
+            }
+            if *seed == Seed::EvalsUpdateCheckStopped {
+                let (resource_id, head) = fixture_skill(&store, "Release notes")?;
+                return Ok((resource_id, head, mount::SeededRunState::CheckStopped));
             }
             let (resource_id, head) = fixture_skill(&store, "Commit Message")?;
             let state = match seed {
@@ -443,7 +448,7 @@ fn seed_data_dir(
     let waiting = match frame.scenario.seed {
         Seed::EvalsUpdateUnfinished => Some(WaitingCheck::Unfinished),
         Seed::EvalsUpdateTooClose => Some(WaitingCheck::TooClose),
-        Seed::EvalsUpdateChecking => Some(WaitingCheck::Checking),
+        Seed::EvalsUpdateChecking | Seed::EvalsUpdateCheckStopped => Some(WaitingCheck::Checking),
         _ => None,
     };
     if let Some(waiting) = waiting {
@@ -578,6 +583,7 @@ fn plan(
         | Seed::EvalsUpdateUnfinished
         | Seed::EvalsUpdateTooClose
         | Seed::EvalsUpdateChecking
+        | Seed::EvalsUpdateCheckStopped
         | Seed::EvalsCheckRunning
         | Seed::PicksFollowed
         | Seed::ApprovalLink(_)

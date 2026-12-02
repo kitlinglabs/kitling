@@ -205,6 +205,38 @@ pub(crate) fn settings_panel(title: &'static str, description: Option<&'static s
         )
 }
 
+/// A [`settings_panel`] with `action` (a small button such as Refresh) at the end of its
+/// heading's line.
+pub(crate) fn settings_panel_with_action(
+    title: &'static str,
+    action: impl IntoElement,
+) -> GroupBox {
+    settings_group(format!("settings-section-{title}"))
+        .accessibility_label(title)
+        .title(
+            h_flex()
+                .w_full()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    div()
+                        .id("title")
+                        .test_support()
+                        .role(Role::Heading)
+                        .aria_level(2)
+                        .aria_label(title)
+                        .child(title),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .font_weight(gpui::FontWeight::NORMAL)
+                        .child(action),
+                ),
+        )
+}
+
 /// Settings → Harnesses, "Plugin name": the name field and Save, in the panel's row layout
 /// ([`super::plugin_name_settings`]). `layout` puts them beside the description, or below it
 /// where the panel is too narrow for both.
