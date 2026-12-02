@@ -37,6 +37,7 @@ use desktop_app::preference_writer;
 use desktop_app::preferences::ThemePreference;
 use desktop_ui::primitives::button::{ButtonRole, CONTROL_HEIGHT, button as app_button};
 use desktop_ui::primitives::controls::choice;
+use desktop_ui::primitives::status::announce;
 use desktop_ui::primitives::status::{Tone as StatusTone, status_line};
 use desktop_ui::tokens::{SIDEBAR_EXPANDED_WIDTH, SIDEBAR_MEASUREMENTS};
 use domain::harness::HarnessId;
@@ -828,6 +829,7 @@ impl SettingsView {
                 div()
                     .id("source-check-status")
                     .role(Role::Status)
+                    .child(announce("source-check-status", scan_status_label.clone()))
                     .aria_label(scan_status_label)
                     .when(source_scan_error, |this| this.text_color(cx.theme().danger))
                     .child(displayed_scan_status),
@@ -1232,6 +1234,7 @@ impl SettingsView {
                 .id("about-update-status")
                 .role(Role::Status)
                 .aria_label(description.clone())
+                .child(announce("about-update-status", description.clone()))
                 .child(description)
                 .into_any_element(),
         };

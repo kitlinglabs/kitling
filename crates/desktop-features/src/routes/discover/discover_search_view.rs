@@ -40,6 +40,7 @@ use crate::routes::library::library_session_controller::LibrarySessionController
 use crate::routes::resources::resource_presenters::{resource_markdown, resource_text_style};
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
 use desktop_ui::primitives::empty_state::EmptyState;
+use desktop_ui::primitives::status::announce;
 use desktop_ui::primitives::status::muted_line;
 use domain::trust::visible_text;
 use gpui::{AnyElement, Context, Role, SharedString, Window, div, prelude::*, px};
@@ -360,6 +361,7 @@ impl DiscoverView {
                     .test_support()
                     .role(Role::Status)
                     .aria_label(heading.clone())
+                    .child(announce("discover-result-count", heading.clone()))
                     .text_base()
                     .font_semibold()
                     .child(heading),

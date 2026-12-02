@@ -3,8 +3,7 @@
 Kitling gets GPUI from crates.io as the `gpui-pre-*` snapshot crates, the same ones
 `gpui-component` depends on. Two of them are vendored here with one patch. It adds the macOS
 `NSVisualEffectView` sidebar backdrop (`WindowBackgroundAppearance::Sidebar`), and the hooks
-that accessibility and `cargo xtask verify` rely on: `StatefulInteractiveElement::aria_disabled`,
-which marks a control disabled for assistive technology, `aria_hidden`, which hides a subtree
+that accessibility and `cargo xtask verify` rely on: `aria_hidden`, which hides a subtree
 from it (the window behind a dialog), `Window::focus_within`, which reads
 focus from the frame as drawn (so a control inside a cached view reports it too), and
 `WindowOptions::constrain_to_screen`, which lets verify's offscreen windows keep their size on a

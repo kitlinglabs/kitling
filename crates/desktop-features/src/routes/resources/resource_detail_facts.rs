@@ -26,6 +26,7 @@ use crate::routes::resources::resource_presenters::{
 use desktop_ui::primitives::button::{
     ButtonRole, CONTROL_HEIGHT, button as app_button, icon_button,
 };
+use desktop_ui::primitives::status::announce;
 use desktop_ui::primitives::status::{Tone, status_line};
 use gpui::{
     AnyElement, App, Entity, Pixels, Role, SharedString, WeakEntity, Window, div, prelude::*, px,
@@ -293,6 +294,7 @@ fn publication_row(
                 .test_support()
                 .role(Role::Status)
                 .aria_label(text.clone())
+                .child(announce(("resource-publication-line", index), text.clone()))
                 .items_center()
                 .gap_2()
                 .min_w_0()
@@ -959,6 +961,7 @@ fn source_status_line(
         .test_support()
         .role(Role::Status)
         .aria_label(SharedString::from(line.text.clone()))
+        .child(announce("resource-source-line", line.text.clone()))
         .items_center()
         .gap_2()
         .when(line.busy && !opening && !answering, |this| {

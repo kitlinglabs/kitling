@@ -16,6 +16,7 @@ use crate::features::resource_components::resource_kind_icon;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button, toolbar_button};
 use desktop_ui::primitives::error_state::ErrorState;
 use desktop_ui::primitives::refresh_status::RefreshStatus;
+use desktop_ui::primitives::status::announce;
 use desktop_ui::tokens;
 use domain::identifiers::ResourceId;
 use gpui::{
@@ -438,6 +439,10 @@ impl UsageView {
                     .test_support()
                     .role(Role::Status)
                     .aria_label(showing.clone())
+                    .child(announce(
+                        SharedString::from(format!("usage-trim-showing-{slug}")),
+                        showing.clone(),
+                    ))
                     .text_xs()
                     .text_color(theme.muted_foreground)
                     .child(showing),
@@ -1254,6 +1259,7 @@ fn trim_status(status: &str, cx: &App) -> AnyElement {
         .test_support()
         .role(Role::Status)
         .aria_label(SharedString::from(status.to_owned()))
+        .child(announce("usage-trim-status", status.to_owned()))
         .px_2()
         .pb_2()
         .gap_2()

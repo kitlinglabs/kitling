@@ -31,6 +31,7 @@ use crate::actions::ConfirmInstall;
 use desktop_app::catalog::ReadFailure;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
 use desktop_ui::primitives::controls::choice;
+use desktop_ui::primitives::status::announce;
 use desktop_ui::primitives::status::{busy_line, muted_line};
 use domain::harness::HarnessId;
 use domain::trust::{FileApproval, visible_text};
@@ -858,6 +859,7 @@ impl Render for InstallSheetFooter {
                         let line = unanswered_line(unanswered);
                         this.role(Role::Status)
                             .aria_label(line.clone())
+                            .child(announce("install-unanswered", line.clone()))
                             .child(muted_line("install-unanswered-text", line, cx))
                     }),
             )

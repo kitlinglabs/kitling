@@ -119,7 +119,7 @@ cd "$REPO"
 ```
 
 The manifest's `[patch.crates-io]` lines (pointed at the repository by the last `sed`) make the
-throwaway build use the same patched GPUI as Kitling; `gpui-base` needs it for `aria_disabled`
-and `Window::focus_within`. To reuse Kitling's build cache, also copy its
+throwaway build use the same patched GPUI as Kitling; `gpui-base` needs it for
+`Window::focus_within`. To reuse Kitling's build cache, also copy its
 `[profile.dev.package."*"]` section and point `CARGO_BUILD_BUILD_DIR` at the same build
 directory.

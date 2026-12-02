@@ -29,11 +29,6 @@ pub fn choice(
         .selectable_surface(SurfaceFill::Flush, checked, disabled, cx)
         .text_color(cx.theme().foreground)
         .when(checked, |this| this.border_color(cx.theme().primary))
-        // Said to assistive technology too, not only by its dimmed look.
-        .when(disabled, |this| {
-            use gpui::StatefulInteractiveElement as _;
-            this.aria_disabled(true)
-        })
 }
 
 #[cfg(test)]

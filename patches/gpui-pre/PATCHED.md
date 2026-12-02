@@ -29,12 +29,10 @@ pristine crates (`a/` is pristine, `b/` is vendored).
 - `gpui-pre/src/app/visual_test_context.rs`: `open_offscreen_window` opens its window with
   `constrain_to_screen: false`, so a `cargo xtask verify` frame keeps its size on a display
   smaller than it (a 1024x768 CI runner).
-- `gpui-pre/src/elements/div.rs`: adds `StatefulInteractiveElement::aria_disabled(bool)` and the
-  `AriaProperties::disabled` it sets, written to the accessibility node as `disabled`, so a
-  control that is drawn but cannot act says so to assistive technology (`gpui-base`'s `Button`
-  and `Switch` use it); and `aria_hidden(bool)`, written as `hidden`, which takes an element and
-  everything inside it out of the accessibility tree (Kitling hides its window content behind an
-  open dialog with it).
+- `gpui-pre/src/elements/div.rs`: adds `StatefulInteractiveElement::aria_hidden(bool)` and the
+  `AriaProperties::hidden` it sets, written to the accessibility node as `hidden`, which takes an
+  element and everything inside it out of the accessibility tree (Kitling hides its window
+  content behind an open dialog with it).
 - `gpui-pre/src/window/a11y.rs`, `window/a11y/debug.rs`, `window.rs`, `elements/div.rs`: test
   hooks (`test-support`): `Window::force_a11y_active_for_tests`, which turns accessibility on as
   a connected screen reader does, `last_a11y_tree`, the last tree update built, and
@@ -53,13 +51,6 @@ pristine crates (`a/` is pristine, `b/` is vendored).
   `set_window_creation_observer` and `report_window_creation_step`; the macOS window reports
   renderer ready, ordered front, and its first display link, which Kitling records as
   performance milestones.
-- `gpui-pre/src/elements/div.rs`, `gpui-pre/src/gpui.rs`: `StatefulInteractiveElement::aria_live`
-  and the `AriaProperties::live` it sets, written to the node as `live`; a `Role::Alert` with no
-  `aria_live` is `Assertive`, every other role opts in (Kitling's status lines are `Polite`).
-  `gpui::Live` is re-exported. One test.
-- `gpui-pre/src/elements/div.rs`: a `Div` with an id and an accessible label but no role (so it
-  has no accessibility node and its label is never read) panics in `test-support` builds and
-  logs one warning in other debug builds, naming the element and its source location.
 - `gpui-pre-macos/src/window.rs`: the AccessKit adapter attaches to `GPUIView`
   (`SubclassingAdapter::new` on the native view), the window's first responder, instead of the
   content view (`SubclassingAdapter::for_window`). AppKit resolves `AXFocusedUIElement` through

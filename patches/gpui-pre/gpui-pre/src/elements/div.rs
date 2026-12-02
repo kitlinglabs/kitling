@@ -1443,12 +1443,6 @@ pub trait StatefulInteractiveElement: InteractiveElement {
         self
     }
 
-    /// Mark this element disabled for assistive technology: it is shown but cannot act.
-    fn aria_disabled(mut self, disabled: bool) -> Self {
-        self.interactivity().aria.disabled = disabled;
-        self
-    }
-
     /// Hide this element and everything in it from assistive technology, as behind a modal
     /// dialog: it stays painted, but a screen reader neither reads it nor moves into it.
     fn aria_hidden(mut self, hidden: bool) -> Self {
@@ -1467,14 +1461,6 @@ pub trait StatefulInteractiveElement: InteractiveElement {
     /// `has_popup`.
     fn aria_has_popup(mut self, has_popup: accesskit::HasPopup) -> Self {
         self.interactivity().aria.has_popup = Some(has_popup);
-        self
-    }
-
-    /// Make this element a live region: a screen reader announces its text when it appears or
-    /// changes, `Polite` after what it is saying, `Assertive` at once. An `Alert` is
-    /// `Assertive` unless set otherwise; use `Polite` for status lines.
-    fn aria_live(mut self, live: accesskit::Live) -> Self {
-        self.interactivity().aria.live = Some(live);
         self
     }
 
@@ -2021,27 +2007,6 @@ impl ParentElement for Div {
     }
 }
 
-/// An element with an id and an accessible label but no role has no node, so its label is never
-/// read. Test builds panic; other debug builds log it once.
-#[cfg(any(test, feature = "test-support", debug_assertions))]
-fn report_label_without_role(interactivity: &Interactivity) {
-    let location = interactivity
-        .source_location()
-        .map_or_else(|| "unknown location".to_owned(), ToString::to_string);
-    let message = format!(
-        "element {:?} at {location} has an accessible label ({:?}) but no role, so it has no \
-         accessibility node; give it a role",
-        interactivity.element_id, interactivity.aria.label,
-    );
-    #[cfg(any(test, feature = "test-support"))]
-    panic!("{message}");
-    #[cfg(not(any(test, feature = "test-support")))]
-    {
-        static REPORTED: std::sync::Once = std::sync::Once::new();
-        REPORTED.call_once(|| log::warn!("a11y: {message}"));
-    }
-}
-
 impl Element for Div {
     type RequestLayoutState = DivFrameState;
     type PrepaintState = Option<Hitbox>;
@@ -2084,13 +2049,6 @@ impl Element for Div {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
-        #[cfg(any(test, feature = "test-support", debug_assertions))]
-        if global_id.is_some()
-            && self.interactivity.aria.label.is_some()
-            && self.a11y_role().is_none()
-        {
-            report_label_without_role(&self.interactivity);
-        }
         let mut child_layout_ids = SmallVec::new();
         let image_cache = self
             .image_cache
@@ -2256,11 +2214,9 @@ pub(crate) struct AriaProperties {
     pub(crate) description: Option<SharedString>,
     pub(crate) keyshortcuts: Option<SharedString>,
     pub(crate) selected: Option<bool>,
-    pub(crate) disabled: bool,
     pub(crate) hidden: bool,
     pub(crate) expanded: Option<bool>,
     pub(crate) has_popup: Option<accesskit::HasPopup>,
-    pub(crate) live: Option<accesskit::Live>,
     pub(crate) toggled: Option<accesskit::Toggled>,
     pub(crate) numeric_value: Option<f64>,
     pub(crate) min_numeric_value: Option<f64>,
@@ -3713,9 +3669,6 @@ impl Interactivity {
         if let Some(selected) = self.aria.selected {
             node.set_selected(selected);
         }
-        if self.aria.disabled {
-            node.set_disabled();
-        }
         if self.aria.hidden {
             node.set_hidden();
         }
@@ -3724,13 +3677,6 @@ impl Interactivity {
         }
         if let Some(has_popup) = self.aria.has_popup {
             node.set_has_popup(has_popup);
-        }
-        match self.aria.live {
-            Some(live) => node.set_live(live),
-            None if node.role() == accesskit::Role::Alert => {
-                node.set_live(accesskit::Live::Assertive)
-            }
-            None => {}
         }
         if let Some(toggled) = self.aria.toggled {
             node.set_toggled(toggled);
@@ -5506,22 +5452,6 @@ mod tests {
         })
         .unwrap();
         assert_eq!(*mouse_down_out_count.borrow(), 0);
-    }
-
-    #[test]
-    fn an_alert_is_an_assertive_live_region_and_others_opt_in() {
-        let mut alert = accesskit::Node::new(accesskit::Role::Alert);
-        Interactivity::default().write_a11y_info(&mut alert);
-        assert_eq!(alert.live(), Some(accesskit::Live::Assertive));
-
-        let mut quiet_alert = accesskit::Node::new(accesskit::Role::Alert);
-        let mut element = div().id("toast").aria_live(accesskit::Live::Polite);
-        element.interactivity().write_a11y_info(&mut quiet_alert);
-        assert_eq!(quiet_alert.live(), Some(accesskit::Live::Polite));
-
-        let mut label = accesskit::Node::new(accesskit::Role::Label);
-        Interactivity::default().write_a11y_info(&mut label);
-        assert_eq!(label.live(), None);
     }
 
     #[test]

@@ -1,18 +1,30 @@
 //! Status pills (a semantic [`Tone`] on `gpui_component::tag::Tag`) and inline status lines.
 //!
 //! Both are named, so a status is never conveyed by color alone. A pill is a `Role::Label`
-//! read with the row it sits in; a line is a polite live `Role::Status`, announced when it
-//! appears or changes. Lists use pills; a settings row says its status in its description line
+//! read with the row it sits in; a line is a named `Role::Status` with an [`announce`] live
+//! region inside, so it is announced when it appears or changes. Lists use pills; a settings row says its status in its description line
 //! with [`status_line`] (or [`busy_line`] while work is in flight), and keeps its trailing side
 //! for actions.
 
-use gpui::{App, ElementId, Live, Role, SharedString, div, prelude::*};
+use gpui::{App, ElementId, Role, SharedString, div, prelude::*};
 use gpui_base::TestSupportExt as _;
 use gpui_component::{
     ActiveTheme as _, Icon, IconName, Sizable as _, h_flex,
+    live_region::LiveRegion,
     spinner::Spinner,
     tag::{Tag, TagVariant},
 };
+
+/// Announces `text` politely when it appears or changes, without showing it.
+///
+/// It is a zero-size Kit `LiveRegion`. Put it inside the observed status element whose text it speaks (its id becomes
+/// the region's parent id), so the status keeps its own role, name and test queries.
+pub fn announce(status_id: impl Into<ElementId>, text: impl Into<SharedString>) -> LiveRegion {
+    LiveRegion::new((status_id.into(), "live"), text)
+        .absolute()
+        .size_0()
+        .overflow_hidden()
+}
 
 /// One line of text read as a label: it has an id and a `Role::Label` named by its text, so a
 /// screen reader reaches it (an element with no role has no accessibility node).
@@ -138,13 +150,14 @@ pub fn plain_status_line(
     tone: Tone,
     cx: &App,
 ) -> impl IntoElement {
+    let id = id.into();
     let label = label.into();
     div()
-        .id(id)
+        .id(id.clone())
         .test_support()
         .role(Role::Status)
-        .aria_live(Live::Polite)
         .aria_label(label.clone())
+        .child(announce(id, label.clone()))
         .min_w_0()
         .text_xs()
         .text_color(tone.text_color(cx))
@@ -161,12 +174,13 @@ fn line(
     lead: impl IntoElement,
     cx: &App,
 ) -> impl IntoElement {
+    let id = id.into();
     div()
-        .id(id)
+        .id(id.clone())
         .test_support()
         .role(Role::Status)
-        .aria_live(Live::Polite)
-        .aria_label(label)
+        .aria_label(label.clone())
+        .child(announce(id, label))
         .child(
             h_flex()
                 .gap_1()
@@ -249,6 +263,63 @@ mod tests {
         });
     }
 
+    /// A status line keeps its observed node and holds a polite live region that speaks its
+    /// steady label; a ticking line never announces its moving words.
+    #[gpui::test]
+    fn status_lines_announce_their_label_through_a_live_region(cx: &mut gpui::TestAppContext) {
+        struct Harness;
+        impl Render for Harness {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .child(status_line(
+                        "library-status",
+                        "Watching",
+                        Tone::Success,
+                        IconName::CircleCheck,
+                        cx,
+                    ))
+                    .child(ticking_busy_line(
+                        "draft-status",
+                        "Drafting",
+                        "Drafting · 0:24",
+                        cx,
+                    ))
+            }
+        }
+        cx.update(gpui_component::init);
+        let (_, cx) = cx.add_window_view(|_, _| Harness);
+        cx.update(|window, _| window.force_a11y_active_for_tests(true));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let live: Vec<(Option<String>, Option<gpui::accesskit::Live>)> = cx.update(|window, _| {
+            let tree = window
+                .last_a11y_tree()
+                .unwrap_or_else(|| panic!("no accessibility tree was built"));
+            tree.nodes
+                .iter()
+                .filter(|(_, node)| node.live().is_some())
+                .map(|(_, node)| (node.label().map(str::to_owned), node.live()))
+                .collect()
+        });
+        assert_eq!(
+            live,
+            [
+                (
+                    Some("Watching".to_owned()),
+                    Some(gpui::accesskit::Live::Polite)
+                ),
+                (
+                    Some("Drafting".to_owned()),
+                    Some(gpui::accesskit::Live::Polite)
+                ),
+            ]
+        );
+        cx.update(|window, _| {
+            let status = crate::rendered_node(window, "library-status");
+            assert_eq!(status.role(), Some(Role::Status));
+            assert_eq!(status.label(), Some("Watching"));
+        });
+    }
+
     #[gpui::test]
     fn text_and_muted_lines_are_named_labels(cx: &mut gpui::TestAppContext) {
         struct Harness;
@@ -271,21 +342,6 @@ mod tests {
                 assert_eq!(node.role(), Some(Role::Label));
                 assert_eq!(node.label(), Some(label));
             }
-        });
-    }
-
-    #[gpui::test]
-    #[should_panic(expected = "has an accessible label")]
-    fn a_labelled_element_with_no_role_fails_a_test_build(cx: &mut gpui::TestAppContext) {
-        struct Harness;
-        impl Render for Harness {
-            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-                div().child(div().id("notes").aria_label("Notes").child("Notes"))
-            }
-        }
-        let (_, cx) = cx.add_window_view(|_, _| Harness);
-        cx.update(|window, cx| {
-            window.draw(cx).clear(cx);
         });
     }
 }

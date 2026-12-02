@@ -19,6 +19,7 @@ use desktop_ui::primitives::button::{ButtonRole, button as app_button, toolbar_b
 use desktop_ui::primitives::empty_state::EmptyState;
 use desktop_ui::primitives::feedback::loading_panel;
 use desktop_ui::primitives::refresh_status::RefreshStatus;
+use desktop_ui::primitives::status::announce;
 use desktop_ui::primitives::status::{
     Tone, busy_line, muted_line, plain_status_line, status_line, text_line,
 };
@@ -1014,8 +1015,8 @@ impl EvalsView {
             .id("evals-run-strip")
             .test_support()
             .role(Role::Status)
-            .aria_live(gpui::Live::Polite)
             .aria_label(strip.announcement.clone())
+            .child(announce("evals-run-strip", strip.announcement.clone()))
             .gap_1p5()
             .child(
                 h_flex()

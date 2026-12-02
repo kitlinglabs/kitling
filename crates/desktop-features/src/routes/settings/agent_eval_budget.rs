@@ -19,6 +19,7 @@ use crate::routes::library::library_session_controller::{
     LibrarySessionController, LibrarySessionEvent,
 };
 use crate::shell::shell_state::WindowWidth;
+use desktop_ui::primitives::status::announce;
 use desktop_ui::primitives::status::{Tone as StatusTone, status_line};
 use gpui::{
     Axis, Context, Entity, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
@@ -371,6 +372,7 @@ impl Render for AgentEvalBudgetView {
                 .test_support()
                 .role(gpui::Role::Status)
                 .aria_label(SharedString::from(line.clone()))
+                .child(announce("agent-eval-spent-today", line.clone()))
                 .text_sm()
                 .text_color(cx.theme().muted_foreground)
                 .child(line)
