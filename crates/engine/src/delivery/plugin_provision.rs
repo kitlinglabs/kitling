@@ -75,6 +75,13 @@ pub struct ObservedPlugins {
     pub members: Vec<PluginMember>,
     /// The installed plugins that are not loaded anywhere, sorted.
     pub disabled: Vec<DisabledPlugin>,
+    /// The harnesses whose plugin records this observation read, sorted. A plugin of any other
+    /// harness is unknown, never gone: its records could not be read.
+    pub read: Vec<HarnessId>,
+    /// Each plugin installed and enabled at user scope (managed settings turning it off by
+    /// none), by harness and the id it is known by there (`release-tools@acme`), whether or not
+    /// it provides a member, sorted. Untrusted text.
+    pub user_enabled: Vec<(HarnessId, String)>,
 }
 
 /// What enabled plugins provide.
@@ -208,42 +215,83 @@ impl AdoptionCandidate {
     }
 }
 
-/// The plugins of `inventory` Kitling may bring in on its own, by harness and plugin id.
+/// A plugin a harness loads at user scope, providing at least one member.
 ///
-/// Each is loaded at user scope ([`PluginMember::user`]: enabled there, including by managed
-/// settings, and turned off by none; a Project or local install never counts), from a
-/// marketplace whose git repository the harness records, with a valid installed commit, one
-/// installed folder, and the harness's clone of the marketplace, and provides at least one
-/// member. Whether the Library already follows or declined it is the caller's to check.
+/// At user scope is [`PluginMember::user`]: enabled there, and turned off by no managed setting
+/// or trusted Project; a Project or local install never counts.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct UserPlugin {
+    pub harness: HarnessId,
+    /// The plugin's name in its marketplace: untrusted text.
+    pub plugin: String,
+    /// The marketplace's name in the harness: untrusted text.
+    pub marketplace: String,
+    /// The repository the marketplace was added from, when it is a git repository.
+    pub repository: Option<String>,
+    pub commit: Option<CommitId>,
+    pub folder: Option<PathBuf>,
+    pub marketplace_clone: Option<PathBuf>,
+}
+
+impl UserPlugin {
+    /// The id the harness knows the plugin by (`release-tools@acme`): untrusted text.
+    #[must_use]
+    pub fn id(&self) -> String {
+        format!("{}@{}", self.plugin, self.marketplace)
+    }
+
+    /// The plugin as one Kitling brings in from the harness's own files alone: when its
+    /// marketplace is a git repository and the harness records the commit it installed, one
+    /// installed folder, and its clone of the marketplace.
+    #[must_use]
+    pub fn local(&self) -> Option<AdoptionCandidate> {
+        Some(AdoptionCandidate {
+            harness: self.harness,
+            plugin: self.plugin.clone(),
+            marketplace: self.marketplace.clone(),
+            repository: self.repository.clone()?,
+            commit: self.commit.clone()?,
+            folder: self.folder.clone()?,
+            marketplace_clone: self.marketplace_clone.clone()?,
+        })
+    }
+}
+
+/// The plugins `inventory`'s members come from that are loaded at user scope, by harness and
+/// plugin id.
 #[must_use]
-pub fn adoption_candidates(inventory: &PluginInventory) -> Vec<AdoptionCandidate> {
-    let mut candidates = std::collections::BTreeMap::new();
+pub fn user_plugins(inventory: &PluginInventory) -> Vec<UserPlugin> {
+    let mut plugins = std::collections::BTreeMap::new();
     for member in inventory.members().iter().filter(|member| member.user) {
-        let (Some(repository), Some(commit), Some(folder), Some(marketplace_clone)) = (
-            &member.marketplace_repository,
-            &member.commit,
-            &member.folder,
-            &member.marketplace_clone,
-        ) else {
-            continue;
-        };
-        candidates
+        plugins
             .entry((
                 member.harness,
                 member.plugin.as_str(),
                 member.marketplace.as_str(),
             ))
-            .or_insert_with(|| AdoptionCandidate {
+            .or_insert_with(|| UserPlugin {
                 harness: member.harness,
                 plugin: member.plugin.clone(),
                 marketplace: member.marketplace.clone(),
-                repository: repository.clone(),
-                commit: commit.clone(),
-                folder: folder.clone(),
-                marketplace_clone: marketplace_clone.clone(),
+                repository: member.marketplace_repository.clone(),
+                commit: member.commit.clone(),
+                folder: member.folder.clone(),
+                marketplace_clone: member.marketplace_clone.clone(),
             });
     }
-    candidates.into_values().collect()
+    plugins.into_values().collect()
+}
+
+/// The plugins of `inventory` Kitling may bring in on its own from the harness's files.
+///
+/// They are by harness and plugin id ([`UserPlugin::local`]). Whether the Library already
+/// follows or declined one is the caller's to check.
+#[must_use]
+pub fn adoption_candidates(inventory: &PluginInventory) -> Vec<AdoptionCandidate> {
+    user_plugins(inventory)
+        .iter()
+        .filter_map(UserPlugin::local)
+        .collect()
 }
 
 /// What one plugin adoption run did.
@@ -251,8 +299,73 @@ pub fn adoption_candidates(inventory: &PluginInventory) -> Vec<AdoptionCandidate
 pub struct PluginAdoptionPass {
     /// Plugins brought in as new sources.
     pub adopted: usize,
+    /// Sources brought in earlier that took the update their harness installed.
+    pub updated: usize,
     /// Whether candidates were left for another run.
     pub remaining: bool,
+}
+
+/// Why a plugin a harness loads at user scope is not brought into the Library.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum UnfollowableReason {
+    /// Its marketplace is not a git repository (a folder, a URL, a package, or one the harness
+    /// bundles): there is nothing Kitling could follow it from.
+    NoRepository,
+    /// Its marketplace is a git repository, but the harness records no commit Kitling can read
+    /// it at, and automatic checks are off, so no check brings it in.
+    NoCommit,
+}
+
+/// A plugin a harness loads at user scope that Kitling does not bring in, and why.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct UnfollowablePlugin {
+    /// The plugin's name in its marketplace: untrusted text.
+    pub plugin: String,
+    /// The marketplace's name in the harness: untrusted text.
+    pub marketplace: String,
+    pub reason: UnfollowableReason,
+}
+
+/// What Kitling did with the plugins one harness loads at user scope.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct HarnessPluginSummary {
+    /// Plugins the Library follows (brought in, or followed before), which the harness still
+    /// loads.
+    pub in_library: usize,
+    /// Plugins Kitling does not bring in, by plugin id.
+    pub unfollowable: Vec<UnfollowablePlugin>,
+}
+
+/// A plugin whose harness records no commit Kitling can read it at, which an update check
+/// brings in from its marketplace instead (with automatic checks on).
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct AwaitingPlugin {
+    /// The repository its marketplace was added from (`github.com/acme/tools`).
+    pub repository: String,
+    /// The plugin's name in that marketplace: untrusted text.
+    pub plugin: String,
+}
+
+/// The plugins the harnesses load at user scope, as the Library sees them: what each harness's
+/// plugins came to, and the plugins the next update check brings in.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct HarnessPluginsReport {
+    /// One summary per harness that loads a plugin at user scope, by harness.
+    pub harnesses: Vec<(HarnessId, HarnessPluginSummary)>,
+    /// Plugins not yet followed or declined that only a check can bring in, sorted; none with
+    /// automatic checks off.
+    pub awaiting_check: Vec<AwaitingPlugin>,
+}
+
+impl HarnessPluginsReport {
+    /// How many plugins `harness` loads that Kitling does not bring in.
+    #[must_use]
+    pub fn unfollowable(&self, harness: HarnessId) -> usize {
+        self.harnesses
+            .iter()
+            .find(|(id, _)| *id == harness)
+            .map_or(0, |(_, summary)| summary.unfollowable.len())
+    }
 }
 
 /// The Resource's upstream source when it is a marketplace plugin: the catalog repository's
@@ -470,7 +583,7 @@ mod tests {
     fn observed(members: Vec<PluginMember>) -> PluginInventory {
         PluginInventory::Observed(ObservedPlugins {
             members,
-            disabled: Vec::new(),
+            ..ObservedPlugins::default()
         })
     }
 

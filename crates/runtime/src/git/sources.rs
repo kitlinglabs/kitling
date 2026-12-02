@@ -151,6 +151,9 @@ pub struct GitSources {
     /// Test fixtures: a stored URL fetched from a local `file://` repository instead.
     #[cfg(test)]
     remotes: Mutex<std::collections::BTreeMap<String, String>>,
+    /// Test fixtures: the folder of each fetch, in order (`""` for a repository's root).
+    #[cfg(test)]
+    fetched: Mutex<Vec<String>>,
 }
 
 impl std::fmt::Debug for GitSources {
@@ -179,6 +182,8 @@ impl GitSources {
             git: Mutex::new(None),
             #[cfg(test)]
             remotes: Mutex::default(),
+            #[cfg(test)]
+            fetched: Mutex::default(),
         }
     }
 
@@ -195,6 +200,15 @@ impl GitSources {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(url.to_owned(), remote);
+    }
+
+    /// The folder of each fetch so far, in order (`""` for a repository's root).
+    #[cfg(test)]
+    pub(crate) fn fetched_folders(&self) -> Vec<String> {
+        self.fetched
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     /// Whether `git` was ever looked for (the slot holds what was found). Opening a Library never
@@ -296,6 +310,16 @@ impl GitSources {
                 "A preview from outside Kitling may not reach a private network address".to_owned(),
             ));
         }
+        #[cfg(test)]
+        self.fetched
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(
+                source
+                    .path
+                    .as_ref()
+                    .map_or_else(String::new, ToString::to_string),
+            );
         let remote = self.remote(&source.url);
         self.with_git(caller, |git, cache| {
             git.fetch_with_progress(

@@ -506,6 +506,10 @@ pub fn read_plugins(
     }
     observed.disabled.sort();
     observed.disabled.dedup();
+    observed.read.sort();
+    observed.read.dedup();
+    observed.user_enabled.sort();
+    observed.user_enabled.dedup();
     Some(PluginRead {
         state: PluginReadState { stamps, plugins },
         plugins: observed,
@@ -642,10 +646,17 @@ impl HarnessPlugins {
         let Some(records) = (self.spec.reader.read())(self, projects) else {
             return;
         };
+        observed.read.push(self.harness);
         let mut loaded = BTreeSet::new();
         for install in records.installs.iter().take(MAX_PLUGINS) {
             if records.managed_off.contains(&install.id) {
                 continue;
+            }
+            if install.scope == InstallScope::User && records.user.get(&install.id) == Some(&true) {
+                observed.user_enabled.push((
+                    self.harness,
+                    format!("{}@{}", install.id.name, install.id.marketplace),
+                ));
             }
             // A trusted Project that turns the plugin off, or whose settings Kitling cannot
             // read, may not load it, so the user Target does not count as provided.

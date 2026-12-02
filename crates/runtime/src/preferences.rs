@@ -731,26 +731,56 @@ pub fn load_harness_configuration_from(
     }
 }
 
-/// Whether Kitling brings the plugins harnesses have installed into the Library on its own.
+/// The settings harness plugin adoption honours.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct AdoptionSettings {
+    /// Kitling brings the plugins harnesses have installed into the Library on its own.
+    pub adopt: bool,
+    /// Harness checks (`automatic_source_checks`): Kitling works on its own, so a plugin whose
+    /// harness records no commit is brought in by an update check from its marketplace.
+    pub automatic_checks: bool,
+    /// Update automatically: an update a harness installed applies to the plugin's
+    /// Resources, as an update a check finds does.
+    pub update_automatically: bool,
+}
+
+/// The settings harness plugin adoption honours.
 ///
-/// It is the setting saved in the support directory under `home` (the process `HOME` in the
-/// app; a verify frame's own home under test, so a frame never reads the real user's setting).
-/// A missing file is the default (on); an unreadable or malformed one fails closed to off.
+/// They are saved in the support directory under `home` (`None`: the process `HOME`, as in the
+/// app; a verify frame or test passes its own home, so it never reads the real user's
+/// settings). A missing file is the default (on); an unreadable or malformed one fails closed
+/// to off.
 #[must_use]
-pub fn load_adopt_harness_plugins_in(home: &Path) -> bool {
-    adopt_harness_plugins_from(&preference_file_path_in(home))
+pub fn adoption_settings(home: Option<&Path>) -> AdoptionSettings {
+    home.map(preference_file_path_in)
+        .or_else(preference_file_path)
+        .map_or(
+            AdoptionSettings {
+                adopt: true,
+                automatic_checks: true,
+                update_automatically: true,
+            },
+            |path| adoption_settings_from(&path),
+        )
 }
 
-/// [`load_adopt_harness_plugins_in`] for the process `HOME`; on when there is no settings folder.
-#[must_use]
-pub fn load_adopt_harness_plugins() -> bool {
-    preference_file_path().is_none_or(|path| adopt_harness_plugins_from(&path))
-}
-
-fn adopt_harness_plugins_from(path: &Path) -> bool {
-    match load_from(path) {
-        Ok(preferences) => preferences.adopt_harness_plugins,
-        Err(error) => error.kind() == io::ErrorKind::NotFound,
+fn adoption_settings_from(path: &Path) -> AdoptionSettings {
+    let (adopt, automatic_checks) = match load_from(path) {
+        Ok(preferences) => (
+            preferences.adopt_harness_plugins,
+            preferences.automatic_source_checks,
+        ),
+        Err(error) => {
+            let missing = error.kind() == io::ErrorKind::NotFound;
+            (missing, missing)
+        }
+    };
+    AdoptionSettings {
+        adopt,
+        automatic_checks,
+        update_automatically: load_daily_update_checks_from(
+            &path.with_file_name(DAILY_UPDATE_CHECKS_FILE_NAME),
+        ),
     }
 }
 
@@ -1266,13 +1296,13 @@ mod tests {
 
         let temporary = tempdir()?;
         let path = temporary.path().join("setup");
-        assert!(adopt_harness_plugins_from(&path));
+        assert!(adoption_settings_from(&path).adopt);
         let mut off = preferences;
         off.set_adopt_harness_plugins(false);
         save_to(&path, off)?;
-        assert!(!adopt_harness_plugins_from(&path));
+        assert!(!adoption_settings_from(&path).adopt);
         fs::write(&path, "version=11\nlifecycle=complete\n")?;
-        assert!(!adopt_harness_plugins_from(&path));
+        assert!(!adoption_settings_from(&path).adopt);
         Ok(())
     }
 

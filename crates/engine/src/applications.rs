@@ -172,7 +172,8 @@ pub trait LibraryBackend: Send {
 
     /// Brings in, as Library sources, the harness plugins the committed plugin inventory finds
     /// enabled at user scope from a git marketplace and not yet followed or declined, reading
-    /// only the harness's own files (`crate::plugin_provision::PluginAdoptionPass`).
+    /// only the harness's own files (`crate::plugin_provision::PluginAdoptionPass`). With
+    /// `update`, a source brought in from a harness takes the update that harness installed.
     ///
     /// # Errors
     ///
@@ -180,6 +181,7 @@ pub trait LibraryBackend: Send {
     fn adopt_harness_plugins(
         &mut self,
         library: &LibraryId,
+        update: bool,
         operation: &OperationContext,
     ) -> Result<OperationResult<crate::plugin_provision::PluginAdoptionPass>, Self::Error>;
 

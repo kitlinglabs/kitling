@@ -206,16 +206,24 @@ struct PassFindings {
     refreshed: bool,
 }
 
-/// Submits `mutation` through the write FIFO as the app and waits for it: the automatic resolve
-/// of Update automatically, which only the app actor may submit.
+/// Submits `mutation` through the write FIFO as the app and waits for its outcome: the
+/// automatic resolve of Update automatically, which only the app actor may submit, or a
+/// harness plugin brought in from its marketplace.
 fn submit_as_app(
     runtime: &LibraryRuntime,
     mutation: engine::mutations::LibraryMutation,
-) -> Result<(), runtime::errors::CommandFailure> {
-    runtime
+) -> Result<engine::mutations::MutationOutcome, runtime::errors::CommandFailure> {
+    match runtime
         .submit_mutation(mutation, engine::operation::Actor::app())?
-        .recv_blocking()
-        .map(|_| ())
+        .recv_blocking()?
+        .result
+    {
+        engine::commands::CommandResult::Mutation { outcome, .. } => Ok(outcome),
+        _ => Err(runtime::errors::CommandFailure {
+            class: engine::errors::FailureClass::Unexpected,
+            detail: "the Library answered a mutation with another result".to_owned(),
+        }),
+    }
 }
 
 /// Applies every offered update that waits on no edited member, as the app (Update
@@ -228,7 +236,7 @@ fn apply_updates(
     access
         .with(|update| {
             runtime::sources::apply_offered_updates(runtime, update, caller, |mutation| {
-                submit_as_app(runtime, mutation)
+                submit_as_app(runtime, mutation).map(|_| ())
             })
         })
         .unwrap_or_else(|failure| {
@@ -305,6 +313,17 @@ fn daily_pass(
                 Err(failure) => {
                     tracing::warn!(error = %failure.detail, "the followed marketplaces check failed");
                 }
+            }
+            // Git plugins whose harness records no commit Kitling can read them at come in from
+            // their marketplaces (with bringing in plugins and Harness checks on).
+            if let Err(failure) = runtime::sources::harness_plugins::adopt_awaiting_plugins(
+                runtime,
+                git,
+                now,
+                caller,
+                |mutation| submit_as_app(runtime, mutation),
+            ) {
+                tracing::warn!(error = %failure.detail, "could not bring in harness plugins from their marketplaces");
             }
         }
     }
@@ -891,7 +910,7 @@ impl SupervisorHandle {
                         &status,
                         &paths,
                         Caller::app(cancel),
-                        |mutation| submit_as_app(&runtime, mutation),
+                        |mutation| submit_as_app(&runtime, mutation).map(|_| ()),
                     )
                 })
                 .map_err(|error| {

@@ -241,8 +241,9 @@ library_commands! {
         ObservePlugins {} => Maintenance, PluginsObserved;
         /// Brings into the Library, as sources with the safe one-click defaults, the plugins the
         /// last plugin observation found enabled at user scope from a git marketplace, read
-        /// from the harness's own files alone; at most a few per run.
-        AdoptHarnessPlugins {} => Maintenance, PluginsAdopted;
+        /// from the harness's own files alone, and with `update` (Update automatically) applies
+        /// the update a harness installed to a plugin brought in from it; at most a few per run.
+        AdoptHarnessPlugins { update: bool } => Maintenance, PluginsAdopted;
         /// Observes bounded local harness activity records without reading prompts or responses.
         ObserveActivity { request: ActivityScanRequest } => Maintenance, ActivityObserved;
         /// Reads one bounded page of resource summaries for the observed generation.
@@ -608,11 +609,10 @@ fn execute_application<B: LibraryBackend>(
                 ExecutionResult::PluginsObserved { changed }
             })
         }
-        LibraryCommand::AdoptHarnessPlugins { .. } => {
-            completed(backend.adopt_harness_plugins(library, operation), |pass| {
-                ExecutionResult::PluginsAdopted { pass }
-            })
-        }
+        LibraryCommand::AdoptHarnessPlugins { update, .. } => completed(
+            backend.adopt_harness_plugins(library, update, operation),
+            |pass| ExecutionResult::PluginsAdopted { pass },
+        ),
         LibraryCommand::ObserveActivity { request, .. } => {
             if request.validate().is_err() {
                 return Err(ExecutionError::Unexpected);
