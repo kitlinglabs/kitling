@@ -185,6 +185,25 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
             id: Some("queue-summary-retry".to_owned()),
             ..Query::role(RoleName::Button)
         })),
+        // Move into Kitling opens the review sheet at once, while the 19 chosen plugins are
+        // read: it says which it is reading with the app's spinner, Add is busy, and Cancel
+        // stops the move.
+        Scenario::new(ScenarioRoute::Settings, "move-reading", Seed::MoveReading)?
+            .expect(Expectation::Present(Query::name("Add 19 plugins")))
+            .expect(Expectation::Present(Query::name(
+                "Reading 7 of 19 plugins…",
+            )))
+            .expect(Expectation::Present(button("Cancel")))
+            .expect(Expectation::Disabled(button("Add"))),
+        // While a move runs, Settings' plugins row says how it goes and Move into Kitling is
+        // busy, rather than a button that does nothing.
+        Scenario::new(
+            ScenarioRoute::Settings,
+            "move-reading-row",
+            Seed::MoveReadingRow,
+        )?
+        .act(Act::Click(tree_item("Harnesses")))
+        .expect(Expectation::Disabled(button("Move into Kitling"))),
         // A move that replaced one of the person's own skills, and where one plugin couldn't
         // move, ends in the summary sheet with Undo replace beside Close and Try again.
         Scenario::new(

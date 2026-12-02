@@ -35,6 +35,15 @@ pub(crate) fn add_title(name: &str) -> String {
     format!("Add {}", visible_text(name))
 }
 
+/// The title of a dialog adding `count` plugins, the `first` named: "Add <name>" for one,
+/// "Add 3 plugins" for a batch.
+pub(crate) fn plugins_title(count: usize, first: Option<&str>) -> String {
+    match (count, first) {
+        (1, Some(one)) => add_title(one),
+        _ => format!("Add {}", counted(count, "plugin", "plugins")),
+    }
+}
+
 /// The line under the title, from the facts known: "acme/grepika · 1 plugin · 14 items".
 pub(crate) fn add_subtitle(source: Option<&str>, plugins: usize, items: usize) -> String {
     let mut parts: Vec<String> = source.map(visible_text).into_iter().collect();
@@ -494,10 +503,10 @@ impl BatchQuestions {
 
     /// The sheet's title: "Add release-tools", or "Add 3 plugins".
     pub(crate) fn title(&self) -> String {
-        match self.sections.as_slice() {
-            [one] => add_title(&one.name),
-            many => format!("Add {}", counted(many.len(), "plugin", "plugins")),
-        }
+        plugins_title(
+            self.sections.len(),
+            self.sections.first().map(|section| section.name.as_str()),
+        )
     }
 
     /// The line under a batch's title: "3 plugins · 2 have something to decide".

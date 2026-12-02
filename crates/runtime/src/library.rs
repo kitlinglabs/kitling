@@ -610,6 +610,12 @@ const fn is_interactive_read(command: &LibraryCommand) -> bool {
             | LibraryCommand::PrepareLinkedInstallPlan { .. }
             | LibraryCommand::PrepareResourceDeletion { .. }
             | LibraryCommand::InspectRecovery { .. }
+            // An install preview reads the Library and the snapshot it is given; it writes
+            // nothing, so it never queues behind a long write or scan.
+            | LibraryCommand::ReadUpstream {
+                query: engine::upstream::UpstreamQuery::PreviewInstall { .. },
+                ..
+            }
     )
 }
 

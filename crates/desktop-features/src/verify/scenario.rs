@@ -216,6 +216,13 @@ pub enum Seed {
     /// two bring the same skill, and four ask nothing. The sandbox has no git, so the plugins
     /// are read as samples as the window opens.
     MoveBatchedReview,
+    /// [`Seed::ClaudeCodePlugins`] where a move of 19 plugins into Kitling, just chosen in the
+    /// picker, is reading its seventh plugin: the review sheet says so with Add busy. The
+    /// sandbox has no git, so the read is held as the window opens.
+    MoveReading,
+    /// [`Seed::MoveReading`] without its sheet, as when another sheet was open when it
+    /// started: Settings' Move into Kitling row says how the move goes, its action busy.
+    MoveReadingRow,
     /// [`Seed::Project`], with the Project's folder deleted after it was added, as when a
     /// repository moves.
     ProjectFolderMissing,

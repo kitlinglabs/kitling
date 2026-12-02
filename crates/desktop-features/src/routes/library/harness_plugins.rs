@@ -122,6 +122,16 @@ pub(crate) fn queue_progress(installs: bool, moving: bool, count: usize) -> Stri
     format!("{verb} {count} {noun}…")
 }
 
+/// What the review sheet says while the chosen plugins are read: "Reading 7 of 19 plugins…",
+/// or "Reading 1 plugin…" for one.
+pub(crate) fn reading_progress(current: usize, total: usize) -> String {
+    if total == 1 {
+        queue_progress(false, false, 1)
+    } else {
+        format!("Reading {current} of {total} plugins…")
+    }
+}
+
 /// Every harness that would receive one of `offers`, in the order first named.
 fn receiving(offers: &[PluginOffer]) -> Vec<HarnessId> {
     let mut harnesses = Vec::new();

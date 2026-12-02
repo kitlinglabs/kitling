@@ -16,7 +16,11 @@ use crate::routes::library::git_sheet_preview::PluginRef;
 use crate::routes::library::harness_plugins::{
     ADD_PLUGINS_TITLE, HarnessPlugins, MOVE_TITLE, PluginPicker, PluginPickerFooter,
     PluginPickerView, QueueFailure, QueueMoved, QueueSummary, QueueSummaryFooter, QueueSummaryView,
-    SummaryPlace, queue_progress,
+    SummaryPlace, queue_progress, reading_progress,
+};
+use crate::routes::library::install_questions_presenters::plugins_title;
+use crate::routes::library::install_questions_view::{
+    CancelAction, ReviewSheet, ReviewSheetFooter,
 };
 use desktop_app::agent_setup::AgentSetup;
 use desktop_app::supervisor::ApplicationSupervisor;
@@ -26,7 +30,8 @@ use domain::trust::visible_text;
 use engine::one_click::InstallChoices;
 use gpui::{AppContext as _, Context, Entity, Focusable as _, Window};
 use gpui_component::{WindowExt as _, notification::Notification};
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -114,6 +119,14 @@ pub(crate) struct PluginQueue {
     /// When this is a Try again, how the earlier queue's other plugins ended (what came over
     /// and what the person kept), so its summary still counts them against the first total.
     earlier: QueueSummary,
+    /// Each marketplace read so far, by repository (`None`: it couldn't be read), so plugins of
+    /// one marketplace read its catalog once, not once each.
+    marketplaces: HashMap<String, Option<Arc<runtime::sources::Marketplace>>>,
+    /// Whether the review sheet opens as the queue starts, saying how the reading goes, rather
+    /// than once every plugin is read (the picker's queue does).
+    opens_sheet: bool,
+    /// That sheet, while the plugins are read.
+    sheet: Option<Entity<ReviewSheet>>,
 }
 
 impl PluginQueue {
@@ -153,6 +166,9 @@ impl PluginQueue {
             moved: Vec::new(),
             carried,
             earlier: QueueSummary::default(),
+            marketplaces: HashMap::new(),
+            opens_sheet: false,
+            sheet: None,
         }
     }
 
@@ -279,6 +295,17 @@ impl PluginQueue {
     fn read_failed(&mut self, line: &str) {
         let plugin = self.current.as_ref().map_or_default(QueuePlugin::name);
         self.ended(&plugin, InstallEnd::Failed(line.to_owned()));
+    }
+
+    /// What the review sheet says while the plugins are read: "Reading 7 of 19 plugins…".
+    fn reading(&self) -> String {
+        reading_progress((self.total - self.waiting.len()).max(1), self.total)
+    }
+
+    /// The review sheet's title before the plugins are read: "Add <name>" or "Add 19 plugins".
+    fn title(&self) -> String {
+        let first = self.current.iter().chain(&self.waiting).next();
+        plugins_title(self.total, first.map(QueuePlugin::name).as_deref())
     }
 
     /// What the queue's place says while it runs: "Reading 19 plugins…", then "Moving 12
@@ -533,11 +560,11 @@ impl LibrarySessionController {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.begin_plugin_queue(
-            PluginQueue::new(chosen, moving, place, Vec::new()),
-            window,
-            cx,
-        );
+        let queue = PluginQueue {
+            opens_sheet: true,
+            ..PluginQueue::new(chosen, moving, place, Vec::new())
+        };
+        self.begin_plugin_queue(queue, window, cx);
     }
 
     /// Try again on a queue's `summary`: brings over only the plugins that failed, at `place`.
@@ -576,7 +603,69 @@ impl LibrarySessionController {
                 .update(cx, |plugins, cx| plugins.set_summary(None, cx));
         }
         self.plugin_queue = Some(queue);
+        self.open_review_sheet(window, cx);
         self.next_plugin(window, cx);
+    }
+
+    /// Opens the queue's review sheet as it starts, when it asks for one and no other sheet is
+    /// open: "Reading 1 of 19 plugins…", Add busy, and Cancel, which stops the queue. Once
+    /// every plugin is read the sheet asks its questions in place.
+    fn open_review_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(queue) = self.plugin_queue.as_ref().filter(|queue| queue.opens_sheet) else {
+            return;
+        };
+        if self.sheet_open(cx) || window.has_active_dialog(cx) {
+            return;
+        }
+        let (title, reading) = (queue.title(), queue.reading());
+        let controller = cx.entity().downgrade();
+        let on_cancel: CancelAction = Rc::new(move |window, cx| {
+            let _ = controller.update(cx, |this, cx| this.cancel_plugin_queue(window, cx));
+        });
+        let sheet = cx.new(|cx| ReviewSheet::new(title, reading, on_cancel, cx));
+        let footer = cx.new(|cx| ReviewSheetFooter::new(sheet.clone(), cx));
+        let (titled, add, cancel) = (sheet.clone(), sheet.clone(), sheet.clone());
+        open_sheet_dialog(
+            self.sheet_dialogs(),
+            super::super::sheet_dialogs::Sheet::InstallQuestions,
+            window,
+            cx,
+            sheet.clone(),
+            footer.into(),
+            move |cx| titled.read(cx).title(),
+            // Return adds once the questions show; nothing while the plugins are read.
+            move |window, cx| {
+                ReviewSheet::add(&add, window, cx);
+                false
+            },
+            move |window, cx| {
+                ReviewSheet::cancel(&cancel, window, cx);
+                false
+            },
+        );
+        sheet.read(cx).focus_handle(cx).focus(window, cx);
+        if let Some(queue) = self.plugin_queue.as_mut() {
+            queue.sheet = Some(sheet);
+        }
+    }
+
+    /// Cancel on the review sheet while the plugins are read: the queue stops, nothing is
+    /// added, and nothing more is said. A queue waiting for it starts.
+    fn cancel_plugin_queue(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_sheet(
+            super::super::sheet_dialogs::Sheet::InstallQuestions,
+            window,
+            cx,
+        );
+        if let Some(queue) = self.plugin_queue.take() {
+            queue.end();
+        }
+        self.harness_plugins
+            .update(cx, |plugins, cx| plugins.set_progress(None, cx));
+        self.collect_git_cache(cx);
+        if let Some(next) = self.later_plugin_queues.pop_front() {
+            self.begin_plugin_queue(next, window, cx);
+        }
     }
 
     /// Undo replace on Setup's Move into Kitling row: the person's own that the queue said in
@@ -627,6 +716,7 @@ impl LibrarySessionController {
             return;
         }
         if let Some((plugins, installs, turn)) = queue.begin_review() {
+            let reading = queue.sheet.take();
             self.show_queue_progress(cx);
             self.review_installs(
                 installs,
@@ -646,6 +736,7 @@ impl LibrarySessionController {
                     }
                     this.next_plugin(window, cx);
                 }),
+                reading,
                 window,
                 cx,
             );
@@ -668,11 +759,17 @@ impl LibrarySessionController {
         }
     }
 
-    /// What the Move into Kitling row says while the queue runs.
+    /// What the Move into Kitling row, and the review sheet while the plugins are read, say
+    /// while the queue runs.
     fn show_queue_progress(&self, cx: &mut Context<Self>) {
-        let Some(progress) = self.plugin_queue.as_ref().map(PluginQueue::progress) else {
+        let Some(queue) = self.plugin_queue.as_ref() else {
             return;
         };
+        if let Some(sheet) = &queue.sheet {
+            let reading = queue.reading();
+            sheet.update(cx, |sheet, cx| sheet.set_reading(reading, cx));
+        }
+        let progress = queue.progress();
         self.harness_plugins
             .update(cx, |plugins, cx| plugins.set_progress(progress, cx));
     }
@@ -684,6 +781,14 @@ impl LibrarySessionController {
         let Some(mut queue) = self.plugin_queue.take() else {
             return;
         };
+        // No plugin could be read: the review sheet gives way to how the queue went.
+        if queue.sheet.take().is_some() {
+            self.close_sheet(
+                super::super::sheet_dialogs::Sheet::InstallQuestions,
+                window,
+                cx,
+            );
+        }
         let summary = queue.summary();
         let moved = std::mem::take(&mut queue.moved);
         match queue.report {
@@ -721,11 +826,24 @@ impl LibrarySessionController {
             }
             QueuePlugin::Offered(offer) => offer,
         };
+        let Ok(plugin) = domain::upstream::UpstreamName::parse(&offer.plugin) else {
+            self.plugin_failed(PLUGIN_UNAVAILABLE, window, cx);
+            return;
+        };
         let installed_copy = offer.installed_copy.clone();
-        let url = format!("https://{}", offer.repository);
-        let (Ok(source), Ok(plugin), Some(git)) = (
+        let repository = offer.repository;
+        if let Some(read) = self
+            .plugin_queue
+            .as_ref()
+            .and_then(|queue| queue.marketplaces.get(&repository))
+            .cloned()
+        {
+            self.read_offered_plugin(read, plugin, installed_copy, turn, window, cx);
+            return;
+        }
+        let url = format!("https://{repository}");
+        let (Ok(source), Some(git)) = (
             domain::upstream::ProposedSource::parse(&url, None, None),
-            domain::upstream::UpstreamName::parse(&offer.plugin),
             GitService::get(cx),
         ) else {
             self.plugin_failed(PLUGIN_UNAVAILABLE, window, cx);
@@ -744,59 +862,82 @@ impl LibrarySessionController {
             let _ = this.update_in(cx, |this, window, cx| {
                 // Only the read the queue waits on answers: a switch ended its queue, and a
                 // queue started since is another.
-                if !this.session.same_library(started)
-                    || !this
-                        .plugin_queue
-                        .as_ref()
-                        .is_some_and(|queue| queue.is_turn(&turn))
-                {
+                if !this.session.same_library(started) {
                     return;
                 }
-                let flags = result.as_ref().ok().and_then(|marketplace| {
-                    marketplace
-                        .catalog
-                        .plugin(&plugin)
-                        .map(|entry| entry.flags.clone())
-                });
-                match (result, flags, installed_copy) {
-                    (Ok(marketplace), Some(flags), _) => {
-                        this.read_plugin(
-                            PluginRef {
-                                marketplace: Arc::new(marketplace),
-                                plugin,
-                                flags,
-                            },
-                            queue_plugin_read(turn),
-                            window,
-                            cx,
-                        );
-                    }
-                    // The marketplace dropped or renamed it: Claude Code's installed copy
-                    // moves instead, still recorded as the marketplace's plugin.
-                    (Ok(marketplace), None, Some(folder)) => {
-                        this.read_installed_plugin(
-                            PluginRef {
-                                marketplace: Arc::new(marketplace),
-                                plugin,
-                                flags: Vec::new(),
-                            },
-                            folder,
-                            queue_plugin_read(turn),
-                            window,
-                            cx,
-                        );
-                    }
-                    (result, _, _) => {
-                        if let Err(error) = &result {
-                            tracing::info!(%error, "could not read a plugin's marketplace");
-                        }
-                        this.collect_git_cache(cx);
-                        this.plugin_failed(unread_plugin_line(&result), window, cx);
-                    }
-                }
+                let Some(queue) = this
+                    .plugin_queue
+                    .as_mut()
+                    .filter(|queue| queue.is_turn(&turn))
+                else {
+                    return;
+                };
+                let read = result
+                    .inspect_err(|error| {
+                        tracing::info!(%error, "could not read a plugin's marketplace");
+                    })
+                    .ok()
+                    .map(Arc::new);
+                queue.marketplaces.insert(repository, read.clone());
+                this.read_offered_plugin(read, plugin, installed_copy, turn, window, cx);
             });
         })
         .detach();
+    }
+
+    /// Reads `plugin` from its marketplace `read` (`None`: it couldn't be read) for the queue,
+    /// or, when the marketplace dropped or renamed it, Claude Code's `installed_copy`.
+    fn read_offered_plugin(
+        &mut self,
+        read: Option<Arc<runtime::sources::Marketplace>>,
+        plugin: domain::upstream::UpstreamName,
+        installed_copy: Option<std::path::PathBuf>,
+        turn: QueueTurn,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(marketplace) = read else {
+            self.collect_git_cache(cx);
+            self.plugin_failed(COULDNT_READ_MARKETPLACE, window, cx);
+            return;
+        };
+        let flags = marketplace
+            .catalog
+            .plugin(&plugin)
+            .map(|entry| entry.flags.clone());
+        match (flags, installed_copy) {
+            (Some(flags), _) => {
+                self.read_plugin(
+                    PluginRef {
+                        marketplace,
+                        plugin,
+                        flags,
+                    },
+                    queue_plugin_read(turn),
+                    window,
+                    cx,
+                );
+            }
+            // The marketplace dropped or renamed it: Claude Code's installed copy moves
+            // instead, still recorded as the marketplace's plugin.
+            (None, Some(folder)) => {
+                self.read_installed_plugin(
+                    PluginRef {
+                        marketplace,
+                        plugin,
+                        flags: Vec::new(),
+                    },
+                    folder,
+                    queue_plugin_read(turn),
+                    window,
+                    cx,
+                );
+            }
+            (None, None) => {
+                self.collect_git_cache(cx);
+                self.plugin_failed(NO_LONGER_LISTED, window, cx);
+            }
+        }
     }
 
     /// Asks once whether Claude Code should let go of the plugins that moved whole into
@@ -977,6 +1118,42 @@ impl LibrarySessionController {
         }
     }
 
+    /// A move of 19 plugins into Kitling, just chosen in the picker, held at the read of its
+    /// seventh: its review sheet says so (when `sheet`), and so does the Move into Kitling row.
+    /// For verify scenarios: the sandbox has no git, so the read is held rather than run.
+    #[cfg(any(test, feature = "test-support", feature = "verify"))]
+    pub(crate) fn show_reading_move(
+        &mut self,
+        sheet: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let offers = (1..=19)
+            .map(|index| PluginOffer {
+                plugin: format!("plugin-{index}"),
+                repository: "github.com/acme/plugins".to_owned(),
+                has: vec![HarnessId::ClaudeCode],
+                missing: Vec::new(),
+                ids: vec![(HarnessId::ClaudeCode, format!("plugin-{index}@acme"))],
+                installed_copy: None,
+            })
+            .collect();
+        let mut queue = PluginQueue {
+            opens_sheet: sheet,
+            ..PluginQueue::new(offers, true, SummaryPlace::Sheet, Vec::new())
+        };
+        // Six read before; the seventh's read is never answered.
+        for _ in 0..6 {
+            if queue.begin_read().is_some() {
+                queue.step = QueueStep::Waiting;
+            }
+        }
+        let _ = queue.begin_read();
+        self.plugin_queue = Some(queue);
+        self.open_review_sheet(window, cx);
+        self.show_queue_progress(cx);
+    }
+
     /// A move of eight plugins into Kitling, all read, whose one review is open: review-kit
     /// asks about two taken names and tool access, release-tools about tool access,
     /// review-tools and lint-kit both bring `lint` (asked once), and four ask nothing. For
@@ -1049,15 +1226,6 @@ impl LibrarySessionController {
 const COULDNT_READ_MARKETPLACE: &str = "Couldn't read its marketplace";
 /// Why a plugin was not found in a marketplace that was read: the catalog dropped or renamed it.
 const NO_LONGER_LISTED: &str = "Its marketplace no longer lists it";
-
-/// Why a plugin whose marketplace `read` answered (without the plugin) could not be brought
-/// over, for the queue's summary.
-const fn unread_plugin_line<T, E>(read: &Result<T, E>) -> &'static str {
-    match read {
-        Ok(_) => NO_LONGER_LISTED,
-        Err(_) => COULDNT_READ_MARKETPLACE,
-    }
-}
 
 /// What runs once the queue's install of the plugin `name` ends: how it ended is recorded for
 /// the queue's one summary (no notification of its own), an install that moved it whole for
@@ -1244,7 +1412,8 @@ mod tests {
     use super::{
         InstallEnd, PluginQueue, SummaryPlace, removed_message, uninstall_detail, uninstall_title,
     };
-    use crate::routes::discover::discover_presenters::PluginOffer;
+    use crate::routes::discover::discover_presenters::{PLUGIN_UNAVAILABLE, PluginOffer};
+    use crate::routes::library::install_questions_view::ReviewSheet;
 
     use crate::test_harness::{TempLibrary, open_library, settle_library};
     use domain::harness::HarnessId;
@@ -1410,20 +1579,6 @@ mod tests {
         );
     }
 
-    /// A plugin missing from a marketplace that was read is said to be no longer listed there,
-    /// not merely not found; a marketplace that could not be read says so.
-    #[test]
-    fn a_plugin_its_marketplace_dropped_says_it_is_no_longer_listed() {
-        assert_eq!(
-            super::unread_plugin_line::<(), ()>(&Ok(())),
-            "Its marketplace no longer lists it"
-        );
-        assert_eq!(
-            super::unread_plugin_line::<(), ()>(&Err(())),
-            super::COULDNT_READ_MARKETPLACE
-        );
-    }
-
     /// The removal prompt names the plugins that moved whole and says why the ones that moved
     /// only in part stay in Claude Code.
     #[test]
@@ -1458,6 +1613,175 @@ mod tests {
         assert!(uninstall_detail(1, 0).contains("gives it to"));
         assert!(uninstall_detail(2, 0).contains("gives them to"));
         assert_eq!(removed_message(2), "Removed 2 plugins from Claude Code");
+    }
+
+    /// Plugins of a marketplace the queue already read go straight to their own files (here
+    /// "Needs git", since the test has no git), without reading its catalog again; one it no
+    /// longer lists says so, and a plugin of another marketplace still reads its own.
+    #[gpui::test]
+    fn a_marketplace_read_once_serves_each_of_its_plugins(cx: &mut gpui::TestAppContext) {
+        let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+        let (view, cx) = open_library(cx, &library);
+        let acme = |plugin: &str| PluginOffer {
+            repository: "github.com/acme/plugins".into(),
+            ..offer(plugin)
+        };
+        view.update_in(cx, |view, window, cx| {
+            view.library.update(cx, |library, cx| {
+                let mut queue = PluginQueue::new(
+                    vec![
+                        acme("tool-0"),
+                        acme("tool-1"),
+                        acme("gone"),
+                        offer("elsewhere"),
+                    ],
+                    true,
+                    SummaryPlace::InPlace,
+                    Vec::new(),
+                );
+                queue.marketplaces.insert(
+                    "github.com/acme/plugins".into(),
+                    Some(crate::routes::discover::discover_picks::tests::marketplace(
+                        2,
+                    )),
+                );
+                library.begin_plugin_queue(queue, window, cx);
+            });
+        });
+        settle_library(cx);
+        let failed = view.read_with(cx, |view, cx| {
+            view.library
+                .read(cx)
+                .harness_plugins()
+                .read(cx)
+                .summary()
+                .map(|summary| {
+                    summary
+                        .failed
+                        .iter()
+                        .map(|failure| (failure.offer.plugin.clone(), failure.line.clone()))
+                        .collect::<Vec<_>>()
+                })
+        });
+        let needs_git = crate::routes::library::install_sheet_presenters::NEEDS_GIT;
+        assert_eq!(
+            failed,
+            Some(
+                [
+                    ("tool-0", needs_git),
+                    ("tool-1", needs_git),
+                    ("gone", super::NO_LONGER_LISTED),
+                    ("elsewhere", PLUGIN_UNAVAILABLE),
+                ]
+                .map(|(plugin, line)| (plugin.to_owned(), line.to_owned()))
+                .to_vec()
+            )
+        );
+    }
+
+    /// Move opens the review sheet at once, saying how the reading goes with Add busy; Cancel
+    /// there stops the queue: the read in flight answers nothing, nothing is added or said,
+    /// and the Move into Kitling row is no longer busy.
+    #[gpui::test]
+    fn cancel_while_reading_stops_the_queue(cx: &mut gpui::TestAppContext) {
+        use crate::test_harness::dialog_layers;
+        let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+        let cache = tempfile::tempdir().unwrap_or_else(|error| panic!("{error}"));
+        let (view, cx) = open_library(cx, &library);
+        cx.update(|_, cx| {
+            desktop_app::supervisor::sources::GitService::install(Some(cache.path()), cx);
+        });
+        view.update_in(cx, |view, window, cx| {
+            view.library.update(cx, |library, cx| {
+                library.start_plugin_queue(
+                    vec![offer("one"), offer("two")],
+                    true,
+                    SummaryPlace::Sheet,
+                    window,
+                    cx,
+                );
+            });
+        });
+        // Before the read answers: the sheet is open, reading the first plugin.
+        assert_eq!(dialog_layers(cx), 1, "the review sheet opened at once");
+        assert_eq!(
+            label(cx, "review-sheet-reading").as_deref(),
+            Some("Reading 1 of 2 plugins…")
+        );
+        assert_eq!(
+            view.read_with(cx, |view, cx| view
+                .library
+                .read(cx)
+                .harness_plugins()
+                .read(cx)
+                .progress()
+                .map(str::to_owned)),
+            Some("Reading 2 plugins…".to_owned()),
+            "Settings' row says it too"
+        );
+        let sheet = view.read_with(cx, |view, cx| {
+            view.library
+                .read(cx)
+                .plugin_queue
+                .as_ref()
+                .and_then(|queue| queue.sheet.clone())
+                .unwrap_or_else(|| panic!("the queue holds its sheet"))
+        });
+        cx.update(|window, cx| ReviewSheet::cancel(&sheet, window, cx));
+        settle_library(cx);
+        assert_eq!(dialog_layers(cx), 0, "Cancel closed the sheet");
+        assert_eq!(notices(cx), 0, "a cancelled queue says nothing");
+        view.read_with(cx, |view, cx| {
+            let library = view.library.read(cx);
+            assert!(library.plugin_queue.is_none(), "the queue stopped");
+            let plugins = library.harness_plugins().read(cx);
+            assert_eq!(plugins.progress(), None, "the row is no longer busy");
+            assert!(plugins.summary().is_none(), "no summary");
+        });
+    }
+
+    /// Once every plugin is read, the sheet that said so asks the questions in place: one
+    /// dialog throughout, titled for the batch, and Return adds.
+    #[gpui::test]
+    fn the_reading_sheet_asks_in_place(cx: &mut gpui::TestAppContext) {
+        use super::super::one_click::tests::{plugin_with, preview_of};
+        use crate::test_harness::dialog_layers;
+        let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+        library
+            .create_skill("review", "# Mine\n")
+            .unwrap_or_else(|error| panic!("{error}"));
+        let previews = vec![preview_of(
+            &library,
+            plugin_with("review-kit", &[("skills/review/SKILL.md", THEIRS, false)]),
+        )];
+        let (view, cx) = open_library(cx, &library);
+        queue_from(
+            &view,
+            previews,
+            vec![offer("review-kit")],
+            SummaryPlace::InPlace,
+            true,
+            cx,
+        );
+        assert_eq!(dialog_layers(cx), 1, "one sheet, reading then asking");
+        assert!(asking(&view, cx), "the questions ask");
+        let reading = cx.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+            gpui_base::test_support::find(window, &[], &"review-sheet-reading".into()).is_some()
+        });
+        assert!(!reading, "no longer reading");
+        assert!(
+            label(cx, "install-questions-add").is_some(),
+            "the questions' own Add shows"
+        );
+        cx.simulate_keystrokes("enter");
+        settle_library(cx);
+        assert_eq!(dialog_layers(cx), 0, "Return added and closed the sheet");
+        assert!(
+            view.read_with(cx, |view, cx| view.library.read(cx).plugin_queue.is_none()),
+            "the queue ended"
+        );
     }
 
     /// The queue chosen in the old Library is reading a plugin when the window switches
@@ -1567,9 +1891,25 @@ mod tests {
         place: SummaryPlace,
         cx: &mut gpui::VisualTestContext,
     ) {
+        queue_from(view, previews, offers, place, false, cx);
+    }
+
+    /// [`queue_with`], whose review sheet opens as the queue starts when `opens_sheet`, as the
+    /// picker's does.
+    fn queue_from(
+        view: &gpui::Entity<crate::shell::desktop_shell::KitlingDesktop>,
+        previews: Vec<runtime::sources::GitPreview>,
+        offers: Vec<PluginOffer>,
+        place: SummaryPlace,
+        opens_sheet: bool,
+        cx: &mut gpui::VisualTestContext,
+    ) {
         view.update_in(cx, |view, window, cx| {
             view.library.update(cx, |library, cx| {
-                let mut queue = PluginQueue::new(offers, true, place, Vec::new());
+                let mut queue = PluginQueue {
+                    opens_sheet,
+                    ..PluginQueue::new(offers, true, place, Vec::new())
+                };
                 for git in previews {
                     let (plugin, _) = queue
                         .begin_read()

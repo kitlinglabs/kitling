@@ -811,6 +811,39 @@ pub fn show_batched_review(shell: &Entity<KitlingDesktop>, window: &mut Window, 
         .detach();
 }
 
+/// Holds a move of 19 plugins into Kitling at the read of its seventh (`show_reading_move` on
+/// the Library session) once the Library is attached, with its review sheet open when `sheet`.
+///
+/// Waiting for the attach keeps it from closing the sheet. The sandbox has no git, so the read
+/// is held rather than run.
+pub fn show_reading_move(
+    shell: &Entity<KitlingDesktop>,
+    sheet: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    use crate::routes::library::library_session_controller::LibrarySessionEvent;
+    let library = shell.read(cx).library.clone();
+    if library.read(cx).request_handle().is_some() {
+        library.update(cx, |library, cx| {
+            library.show_reading_move(sheet, window, cx);
+        });
+        return;
+    }
+    let mut pending = true;
+    window
+        .subscribe(&library, cx, move |library, event, window, cx| {
+            if let LibrarySessionEvent::Attached(_) = event
+                && std::mem::take(&mut pending)
+            {
+                library.update(cx, |library, cx| {
+                    library.show_reading_move(sheet, window, cx);
+                });
+            }
+        })
+        .detach();
+}
+
 /// Stops the process-owned registration of the Library `shell` shows, as switching Library
 /// does.
 ///

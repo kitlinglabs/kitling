@@ -26,7 +26,7 @@ use crate::routes::library::install_questions_presenters::{
     BatchAnswers, BatchQuestions, NOTHING_ADDED, add_subtitle,
 };
 use crate::routes::library::install_questions_view::{
-    BatchInstallQuestionsView, InstallQuestionsFooter,
+    BatchInstallQuestionsView, InstallQuestionsFooter, ReviewSheet,
 };
 use crate::routes::library::install_sheet_presenters::{
     ALREADY_ADDED, INSTALL_FAILED, NEEDS_GIT, OFFLINE, SOURCE_CHANGED, TRY_AGAIN,
@@ -45,7 +45,7 @@ use engine::install_preview::InstallRefusal;
 use engine::mutations::{LibraryMutation, MutationOutcome};
 use engine::one_click::{InstallChoices, NameAnswer, OneClickRefusal};
 use engine::upstream::{MemberChoice, UpstreamInstallPreview, UpstreamMemberPreview};
-use gpui::{App, AppContext as _, Context, Focusable as _, Window};
+use gpui::{App, AppContext as _, Context, Entity, Focusable as _, Window};
 use gpui_component::{WindowExt as _, button::Button, notification::Notification};
 use runtime::outcomes::{LibraryMutationFailureKind, LibraryMutationUpdate};
 use runtime::sources::{GitPreview, SourceError, SourceErrorKind};
@@ -692,18 +692,21 @@ impl LibrarySessionController {
                     (ended.then)(this, &InstallEnd::Cancelled, window, cx);
                 }
             }),
+            None,
             window,
             cx,
         );
     }
 
     /// Asks once about everything `installs` ask, in one sheet: titled "Add <name>" for one,
-    /// "Add 3 plugins" for a batch. `answered` hears each install with its choices on Add (or
-    /// at once, with the default choices, when nothing asks), or `None` on Cancel.
+    /// "Add 3 plugins" for a batch, or in place in the `reading` sheet already open while they
+    /// were read. `answered` hears each install with its choices on Add (or at once, with the
+    /// default choices, when nothing asks, and the `reading` sheet closes), or `None` on Cancel.
     pub(crate) fn review_installs(
         &mut self,
         installs: Vec<ReadInstall>,
         answered: BatchAnswered,
+        reading: Option<Entity<ReviewSheet>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -714,6 +717,9 @@ impl LibrarySessionController {
                 .collect(),
         );
         if !questions.asks_anything() {
+            if reading.is_some() {
+                self.close_sheet(Sheet::InstallQuestions, window, cx);
+            }
             let answers = BatchAnswers::new(&questions);
             answered(
                 self,
@@ -758,6 +764,13 @@ impl LibrarySessionController {
         let body =
             cx.new(|cx| BatchInstallQuestionsView::new(questions, add.clone(), cancel.clone(), cx));
         let focus = body.read(cx).focus_handle(cx);
+        if let Some(reading) = reading {
+            reading.update(cx, |sheet, cx| sheet.ask(title.to_string(), body, cx));
+            // The title is the dialog's own, drawn with the window.
+            window.refresh();
+            focus.focus(window, cx);
+            return;
+        }
         let shown = body.clone();
         let footer = cx.new(|_| InstallQuestionsFooter::new(body.clone()));
         super::open_sheet_dialog(

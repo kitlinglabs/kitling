@@ -795,14 +795,20 @@ impl HarnessesView {
     }
 
     /// The plugins a harness has that the user's others could: one row with the action, and
-    /// nothing when there are none.
+    /// nothing when there are none. While a move runs the row says how it goes ("Reading 19
+    /// plugins…") and its action is busy.
     fn render_plugins(&self, cx: &Context<Self>) -> Option<impl IntoElement> {
-        let offers = self
-            .plugins
-            .read(cx)
-            .move_offers(self.sources.read(cx).statuses());
-        let line = move_line(&offers)?;
+        let plugins = self.plugins.read(cx);
+        let offers = plugins.move_offers(self.sources.read(cx).statuses());
+        let progress = plugins.progress().map(str::to_owned);
+        let busy = progress.is_some();
+        let line = match progress {
+            Some(progress) => progress,
+            None => move_line(&offers)?,
+        };
         let add = settings_action_button("add-plugins-to-harnesses", MOVE_INTO_KITLING)
+            .loading(busy)
+            .disabled(busy)
             .on_click(cx.listener(|_, _, _, cx| cx.emit(HarnessesEvent::AddPlugins)));
         Some(
             settings_group("harness-plugins")
@@ -1282,6 +1288,17 @@ mod tests {
         cx.update(|window, _| {
             let add = rendered_node(window, "add-plugins-to-harnesses");
             assert!(add.visible(), "{add:?}");
+            assert_ne!(add.disabled(), Some(true), "{add:?}");
+        });
+        // While a move reads them, Move into Kitling is busy, not a button that silently does
+        // nothing (the row's line says how the move goes: the busy-row verify scenario).
+        plugins.update(cx, |plugins, cx| {
+            plugins.set_progress(Some("Reading 1 plugin…".to_owned()), cx);
+        });
+        settle(cx);
+        cx.update(|window, _| {
+            let add = rendered_node(window, "add-plugins-to-harnesses");
+            assert_eq!(add.disabled(), Some(true), "{add:?}");
         });
     }
 

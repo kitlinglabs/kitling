@@ -477,7 +477,7 @@ impl Git {
     }
 
     /// Fetches `reference` (see the module documentation) with `depth` commits of history and
-    /// returns its commit.
+    /// returns its commit. A full commit the cache already holds is not fetched again.
     fn fetch_reference(
         &self,
         repository: &Path,
@@ -494,6 +494,15 @@ impl Git {
         };
         let name = reference.as_str();
         if let Some(commit) = reference.commit() {
+            // A commit never changes, so one the cache already holds needs no network: a plugin
+            // pinned to the catalog commit that was just fetched reads straight from the cache.
+            if repository.join("HEAD").is_file()
+                && self
+                    .has_commit(repository, &commit, cancel)
+                    .map_err(Failure::Local)?
+            {
+                return Ok(commit);
+            }
             let fetched = fetch(name)?;
             return if fetched == commit {
                 Ok(fetched)

@@ -4286,3 +4286,63 @@ fn a_short_form_skill_resolves_to_its_folder() -> TestResult {
     );
     Ok(())
 }
+
+/// A preview reads the Library once, however many members the snapshot holds (three skills
+/// discover the harness Targets once, not once each), and never waits behind a long write or
+/// scan holding the writer gate.
+#[test]
+fn a_preview_reads_the_library_once_without_the_writer_gate() -> TestResult {
+    let temp = tempfile::tempdir()?;
+    let library = temp.path().join("library");
+    fs::create_dir_all(&library)?;
+    let runtime = Arc::new(LibraryRuntime::open(
+        resolve_library_location(&library)?,
+        HarnessConfiguration::default(),
+        HarnessEnvironment::for_home(temp.path()),
+    )?);
+    let snapshot = UpstreamSnapshot::new(
+        domain::upstream::CommitId::parse(&"a".repeat(40))?,
+        ["notes", "review", "deploy"]
+            .into_iter()
+            .map(|folder| domain::upstream::UpstreamFile {
+                path: format!("{folder}/SKILL.md"),
+                content: NOTES
+                    .replace("release-notes", &format!("{folder}-skill"))
+                    .into_bytes(),
+                executable: false,
+            })
+            .collect(),
+    )?;
+    let kind = ProposedSource::parse("https://example.invalid/acme/skills", None, None)?.kind();
+    let gate = runtime.hold_writer_gate();
+    let (sender, answer) = std::sync::mpsc::channel();
+    let reader = {
+        let runtime = Arc::clone(&runtime);
+        std::thread::spawn(move || {
+            let _ = library_backend::test_hooks::take_target_discoveries();
+            let preview = read_upstream(
+                &runtime,
+                UpstreamQuery::PreviewInstall {
+                    kind,
+                    snapshot: Box::new(snapshot),
+                    project_id: None,
+                },
+            )
+            .map(|answer| match answer {
+                UpstreamAnswer::PreviewInstall(preview) => preview.members.len(),
+                _ => 0,
+            });
+            let _ = sender.send((
+                preview,
+                library_backend::test_hooks::take_target_discoveries(),
+            ));
+        })
+    };
+    let answered = answer.recv_timeout(std::time::Duration::from_secs(30));
+    drop(gate);
+    let _ = reader.join();
+    let (members, discoveries) = answered.map_err(|_| "the preview waited for the writer gate")?;
+    assert_eq!(members.map_err(|failure| failure.detail)?, 3);
+    assert_eq!(discoveries, 1);
+    Ok(())
+}

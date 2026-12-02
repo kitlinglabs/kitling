@@ -1968,6 +1968,30 @@ fn an_offline_fetch_keeps_the_cache_and_its_pins() -> TestResult {
     Ok(())
 }
 
+/// A full commit the cache already holds reads without a fetch: with the remote gone, the commit
+/// a moment ago fetched at `HEAD` still reads, while a commit the cache lacks still fetches (and
+/// fails offline).
+#[test]
+fn a_cached_commit_reads_without_a_fetch() -> TestResult {
+    let Some(fixture) = Fixture::new("a_cached_commit_reads_without_a_fetch")? else {
+        return Ok(());
+    };
+    let commit = fixture.commit("main", &[file("skills/x/SKILL.md", "cached")])?;
+    let git = fixture.fetcher(GitLimits::STANDARD)?;
+    let cache = fixture.cache()?;
+    let fetched = fixture.fetch(&git, &cache, None, Some("skills/x"))?;
+
+    fs::rename(fixture.repository(), fixture.path("gone.git"))?;
+    let again = fixture.fetch(&git, &cache, Some(&commit), Some("skills/x"))?;
+    assert_eq!(again.snapshot, fetched.snapshot);
+    let uncached = fixture.fetch(&git, &cache, Some(&"c".repeat(40)), Some("skills/x"));
+    assert!(
+        matches!(uncached, Err(GitError::RepositoryNotFound { .. })),
+        "{uncached:?}"
+    );
+    Ok(())
+}
+
 /// A fetch reports the bytes it received as it goes, read from the pack directory the byte cap
 /// watches; a second fetch of what the cache holds reports only what it added.
 #[test]
