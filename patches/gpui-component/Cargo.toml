@@ -84,4 +84,3 @@ useless_conversion = "allow"
 [patch.crates-io]
 gpui-pre = { path = "../gpui-pre/gpui-pre" }
 gpui-pre-macos = { path = "../gpui-pre/gpui-pre-macos" }
-accesskit_macos = { path = "../accesskit_macos/accesskit_macos" }

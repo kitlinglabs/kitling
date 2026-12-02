@@ -149,9 +149,6 @@ split-debuginfo = "packed"
 [patch.crates-io]
 gpui-pre = { path = "patches/gpui-pre/gpui-pre" }
 gpui-pre-macos = { path = "patches/gpui-pre/gpui-pre-macos" }
-# accesskit_macos 0.27.2 with the VoiceOver heading fix (AXHeading).
-# See patches/accesskit_macos/README.md.
-accesskit_macos = { path = "patches/accesskit_macos/accesskit_macos" }
 
 # gpui-component v0.12.0 plus the accessibility and keyboard hooks Kitling's views use directly.
 # See patches/gpui-component/README.md.

@@ -708,6 +708,12 @@ window-creation measurements (need a release bundle); a verify scenario for the
 plugin queue's local-cache fallback; the repeat native release test described below; and the
 Ops items.
 
+**2026-12-02, accesskit_macos unpatched.** `patches/accesskit_macos` (A2's vendored crate,
+whose one remaining change mapped `Role::Heading` to `AXHeading` for VoiceOver's heading rotor) is
+removed with its `[patch.crates-io]` entry; Kitling builds upstream `accesskit_macos` 0.27.2 from
+crates.io, where a heading is an `AXGroup`. The A2 and Phase 4b notes above describe the
+vendored crate as it was.
+
 **2026-11-27, missing-copies agent.** The "Needs attention" list held Skills whose only fault
 was a Missing source left behind by the D4 review's own removal of `<slug>-2` copies, and the
 detail pane hid Missing sources, so nothing explained or cleared them. Built:

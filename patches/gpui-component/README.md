@@ -111,7 +111,6 @@ cp "$T/upstream/README.md" Cargo.lock rust-toolchain.toml "$T/"
 sed -e 's#members = \["gpui-base", "gpui-component"\]#members = ["crates/base", "crates/component"]#' \
     -e 's#{ path = "gpui-base"#{ path = "crates/base"#' \
     -e "s#{ path = \"../gpui-pre/#{ path = \"$REPO/patches/gpui-pre/#" \
-    -e "s#{ path = \"../accesskit_macos/#{ path = \"$REPO/patches/accesskit_macos/#" \
     patches/gpui-component/Cargo.toml > "$T/Cargo.toml"
 cd "$T"
 cargo test -p gpui-base -p gpui-component --lib
