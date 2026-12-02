@@ -364,6 +364,45 @@ fn settings_rerenders_only_when_the_library_status_it_shows_changes(cx: &mut gpu
     assert_eq!(notified.get(), 1, "the status changed");
 }
 
+/// The Library session, Setup, mutation and Resources state notify for far more than Settings
+/// shows; Settings re-renders only when what it shows from them changed.
+#[gpui::test]
+fn settings_ignores_notifications_that_change_nothing_it_shows(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = shell_window(cx);
+    let (settings_view, library, setup_route, mutation_state, resource_route) =
+        view.update_in(cx, |view, window, cx| {
+            let settings_view = view.settings_view(window, cx);
+            let library = view.library.read(cx);
+            (
+                settings_view,
+                view.library.clone(),
+                library.setup_route().clone(),
+                library.mutation_state().clone(),
+                view.resource_route.clone(),
+            )
+        });
+    let (notified, _subscription) = notification_counter(&settings_view, cx);
+    settle(cx);
+    notified.set(0);
+    library.update(cx, |_, cx| cx.notify());
+    setup_route.update(cx, |_, cx| cx.notify());
+    mutation_state.update(cx, |_, cx| cx.notify());
+    resource_route.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    assert_eq!(notified.get(), 0, "nothing Settings shows changed");
+
+    let ticket = mutation_state.update(cx, MutationState::begin);
+    cx.run_until_parked();
+    assert_eq!(
+        notified.get(),
+        1,
+        "Clear history is disabled while a change saves"
+    );
+    mutation_state.update(cx, |state, cx| state.finish(ticket, cx));
+    cx.run_until_parked();
+    assert_eq!(notified.get(), 2);
+}
+
 /// The Settings view shows a harness's instruction page in place of the Harnesses list, with
 /// the inline editor, and its Back button reaches the shell.
 #[gpui::test]

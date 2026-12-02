@@ -513,6 +513,43 @@ enum LogsSave {
     Failed(String),
 }
 
+/// What Settings shows from the Library session, Setup, mutation and Resources state. Each
+/// notifies for much more than this, so the view compares before it re-renders.
+#[derive(Debug, PartialEq)]
+#[allow(clippy::struct_excessive_bools)] // A snapshot compared whole, not a set of states.
+struct ShownFacts {
+    data_root: Option<std::path::PathBuf>,
+    watch_error: Option<&'static str>,
+    attached: bool,
+    source_scan_busy: bool,
+    source_scan_error: bool,
+    source_scan_status: String,
+    mutation_busy: bool,
+    detail_error: bool,
+}
+
+impl ShownFacts {
+    fn read(
+        library: &Entity<LibrarySessionController>,
+        setup_route: &Entity<SetupRoute>,
+        mutation_state: &Entity<MutationState>,
+        resource_route: &Entity<ResourceRoute>,
+        cx: &App,
+    ) -> Self {
+        let library = library.read(cx);
+        Self {
+            data_root: library.data_root().map(Path::to_path_buf),
+            watch_error: watch_error(library.session().status()),
+            attached: library.session().subscription().is_some(),
+            source_scan_busy: library.source_scan_busy(cx),
+            source_scan_error: setup_route.read(cx).session().source_scan_error().is_some(),
+            source_scan_status: library.source_scan_status_label(cx),
+            mutation_busy: mutation_state.read(cx).is_busy(),
+            detail_error: resource_route.read(cx).inspector().error().is_some(),
+        }
+    }
+}
+
 pub(crate) struct SettingsView {
     settings_route: Entity<SettingsRoute>,
     library: Entity<LibrarySessionController>,
@@ -543,6 +580,9 @@ pub(crate) struct SettingsView {
     /// Settings › Evals, built when the page opens (it probes the harnesses then) and dropped
     /// when another page shows, so each visit starts from the saved setup.
     evals: Option<Entity<super::evals_settings_view::EvalsSettingsView>>,
+    /// What this view last drew from the Library session, Setup, mutation and Resources
+    /// state; their notifications re-render it only when this changes.
+    shown_facts: ShownFacts,
     sidebar: Entity<SettingsSidebarView>,
     /// About's Save logs.
     logs: LogsSave,
@@ -622,10 +662,10 @@ impl SettingsView {
                 }
                 cx.notify();
             }),
-            cx.observe(&library, |_, _, cx| cx.notify()),
+            cx.observe(&library, |view, _, cx| view.refresh_facts(cx)),
             // Trust requests from the command line are listed on the Agent access page.
             cx.observe(&requests, |_, _, cx| cx.notify()),
-            cx.observe(&setup_route, |_, _, cx| cx.notify()),
+            cx.observe(&setup_route, |view, _, cx| view.refresh_facts(cx)),
             // The route notifies on every query and page change; this view shows only its
             // status read model (the instruction page's list).
             cx.observe(&library_route, move |_, route, cx| {
@@ -640,8 +680,8 @@ impl SettingsView {
                     cx.notify();
                 }
             }),
-            cx.observe(&mutation_state, |_, _, cx| cx.notify()),
-            cx.observe(&resource_route, |_, _, cx| cx.notify()),
+            cx.observe(&mutation_state, |view, _, cx| view.refresh_facts(cx)),
+            cx.observe(&resource_route, |view, _, cx| view.refresh_facts(cx)),
             cx.subscribe(&harnesses, |_, _, event, cx| match *event {
                 HarnessesEvent::OpenInstructions(harness) => {
                     cx.emit(SettingsEvent::OpenInstructions(harness));
@@ -649,7 +689,10 @@ impl SettingsView {
                 HarnessesEvent::AddPlugins => cx.emit(SettingsEvent::AddPlugins),
             }),
         ];
+        let shown_facts =
+            ShownFacts::read(&library, &setup_route, &mutation_state, &resource_route, cx);
         Self {
+            shown_facts,
             settings_route,
             library,
             library_route,
@@ -756,6 +799,21 @@ impl SettingsView {
 
     fn mutation_busy(&self, cx: &App) -> bool {
         self.mutation_state.read(cx).is_busy()
+    }
+
+    /// Re-renders when a notification changed something this view shows.
+    fn refresh_facts(&mut self, cx: &mut Context<Self>) {
+        let facts = ShownFacts::read(
+            &self.library,
+            &self.setup_route,
+            &self.mutation_state,
+            &self.resource_route,
+            cx,
+        );
+        if facts != self.shown_facts {
+            self.shown_facts = facts;
+            cx.notify();
+        }
     }
 
     fn change_setup(
