@@ -180,6 +180,10 @@ impl VerifyApp for KitlingVerify {
             folder: frame.data_dir.to_path_buf(),
             shown: "/Users/someone/Library/Application Support/Kitling/Library",
         });
+        // The CLI socket's path names the run's sandbox and this Mac's temporary folder.
+        cx.set_global(mount::ShownSocketPath(
+            "/Users/someone/Library/Application Support/Kitling/run/kitling.sock",
+        ));
         // Folders the frame makes unreadable, last, once nothing else in the seed can fail;
         // `unmount` makes them readable again so the next frame can reset the home.
         let mut unreadable = seed_data_dir(frame, &home)?;
@@ -500,7 +504,10 @@ fn seed_harness_homes(
     unreadable: &mut Vec<std::path::PathBuf>,
     cx: &App,
 ) -> Result<(), HookError> {
-    if !matches!(seed, Seed::HarnessUnreadable | Seed::ClaudeCodeAndCodex) {
+    if !matches!(
+        seed,
+        Seed::HarnessUnreadable | Seed::ClaudeCodeAndCodex | Seed::SharedCodexFolder
+    ) {
         return Ok(());
     }
     let home = cx
@@ -550,8 +557,9 @@ fn choose_seeded_harnesses(seed: &Seed, cx: &mut App) {
         Seed::ClaudeCodeAndCodex => &[HarnessId::ClaudeCode, HarnessId::Codex],
         // The six Kitling knows in full; the skills-only ones wait for Turn on.
         Seed::EveryHarness => &HarnessId::BUILT_IN[..6],
-        // Codex chosen, so a check reads its folder.
-        Seed::HarnessUnreadable => &[HarnessId::Codex],
+        // Codex chosen, so a check reads its folder, and Kitling writes the folder the
+        // skills-only harnesses also read.
+        Seed::HarnessUnreadable | Seed::SharedCodexFolder => &[HarnessId::Codex],
         _ => return,
     };
     let handle = cx
@@ -623,6 +631,7 @@ fn plan(
         | Seed::SourceUpdate(_)
         | Seed::HarnessEdit(_)
         | Seed::MoreHarnesses
+        | Seed::SharedCodexFolder
         | Seed::Help(_)
         | Seed::CustomHarness => MountLibrary::Opened(frame.data_dir.to_path_buf()),
         Seed::Fixture(name) => return Err(UnknownFixture(name.clone())),
@@ -1959,9 +1968,10 @@ const HERMES_SKILLS: [&str; 4] = ["deploy", "standup-notes", "review", "release-
 /// that didn't quit cleanly.
 const CRASHED_SESSION: &str = "5f0c1d2e-8a41-4c7e-9b3a-2d6f1e0a7c55";
 
-/// Writes the logs a [`Seed::Help`] frame reads and sets its What's new version seen and crash
-/// notice; every other frame has no logs, no crash notice, and the version seen its preferences
-/// hold (none in a fresh home, so What's new is only recorded).
+/// Writes the logs a [`Seed::Help`] frame reads and sets its What's new version seen, crash
+/// notice and release source; every other frame has no logs, no crash notice, the sandbox's
+/// release source, and the version seen its preferences hold (none in a fresh home, so What's
+/// new is only recorded).
 fn seed_help(seed: &Seed, home: &Path, cx: &mut App) -> Result<(), HookError> {
     let help = match seed {
         Seed::Help(help) => Some(*help),
@@ -1977,6 +1987,13 @@ fn seed_help(seed: &Seed, home: &Path, cx: &mut App) -> Result<(), HookError> {
     } else {
         desktop_app::preference_writer::reload_whats_new_seen(cx);
     }
+    let mut host = desktop_app::host::Host::get(cx);
+    host.releases = if help == Some(HelpSeed::ReleaseFeedNotPublished) {
+        Arc::new(|| Box::new(UnpublishedReleaseFeed))
+    } else {
+        desktop_app::host::Host::inert().releases
+    };
+    host.install(cx);
     desktop_app::help::CrashNotice::install(
         (help == Some(HelpSeed::CrashedLastTime)).then(|| desktop_app::help::UncleanExit {
             session_id: CRASHED_SESSION.to_owned(),
@@ -1984,6 +2001,18 @@ fn seed_help(seed: &Seed, home: &Path, cx: &mut App) -> Result<(), HookError> {
         cx,
     );
     Ok(())
+}
+
+/// [`HelpSeed::ReleaseFeedNotPublished`]'s release source: the feed answers 404, as GitHub does
+/// before the first release, in the words the updater reports it with.
+struct UnpublishedReleaseFeed;
+
+impl gpui_updater::UpdateSource for UnpublishedReleaseFeed {
+    fn fetch_latest(&self) -> gpui_updater::Result<gpui_updater::Release> {
+        Err(gpui_updater::Error::Http(
+            "GET https://api.github.com/repos/kitling/releases/releases/latest -> 404".to_owned(),
+        ))
+    }
 }
 
 /// Two sessions' logs: the one that crashed (a warning naming a folder under `home` and a
@@ -2007,14 +2036,17 @@ fn help_log(home: &Path) -> String {
 }
 
 /// Points the frame's ports at a harness spec folder in the frame's home, where Add a harness
-/// saves, and seeds the skills-only harnesses and the app [`Seed::MoreHarnesses`] and
-/// [`Seed::CustomHarness`] describe; a frame that wants none removes any an earlier seed made.
+/// saves, and seeds the skills-only harnesses and the app [`Seed::MoreHarnesses`],
+/// [`Seed::SharedCodexFolder`] and [`Seed::CustomHarness`] describe; a frame that wants none removes any an earlier seed made.
 fn seed_more_harnesses(seed: &Seed, home: &Path, cx: &mut App) -> Result<(), HookError> {
     let specs = home.join("Library/Application Support/Kitling/harnesses");
     let mut host = desktop_app::host::Host::get(cx);
     host.harness_specs = Some(specs.clone());
     host.install(cx);
-    let wanted = matches!(seed, Seed::MoreHarnesses | Seed::CustomHarness);
+    let wanted = matches!(
+        seed,
+        Seed::MoreHarnesses | Seed::SharedCodexFolder | Seed::CustomHarness
+    );
     for folder in MORE_HARNESS_FOLDERS
         .iter()
         .map(|folder| home.join(folder))

@@ -187,7 +187,21 @@ fn help() -> Result<Vec<Scenario>, InvalidScenarioId> {
             Query::role(RoleName::Native(gpui::Role::Dialog))
                 .named(whats_new_title(crate::routes::settings::whats_new::VERSION)),
         ))
-        .expect(Expectation::Present(button("Done"))),
+        // Done holds the focus, not Read all changes, so only the primary action is ringed.
+        .expect(Expectation::Focused(button("Done"))),
+        // Tab still reaches Read all changes.
+        Scenario::new(
+            ScenarioRoute::Resources,
+            "whats-new-tab",
+            Seed::Help(HelpSeed::UpdatedFromEarlier),
+        )?
+        .act(Act::keys("tab"))
+        .expect(Expectation::Focused(Query::role(RoleName::Link).named(
+            format!(
+                "{}, opens in your browser",
+                crate::routes::settings::help_presenters::READ_ALL_CHANGES
+            ),
+        ))),
     ])
 }
 

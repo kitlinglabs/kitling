@@ -861,6 +861,15 @@ pub fn release_library(shell: &Entity<KitlingDesktop>, cx: &mut App) {
     library.update(cx, |library, _| library.session_mut().switch_library());
 }
 
+/// What the verify sandbox shows in place of the CLI socket's path in Settings › About. Never
+/// set in the app.
+///
+/// The real path names the run's sandbox (hashed into the socket's name) and this Mac's
+/// temporary folder, so showing it would make every About screenshot differ.
+pub struct ShownSocketPath(pub &'static str);
+
+impl gpui::Global for ShownSocketPath {}
+
 #[cfg(test)]
 #[path = "mount_tests.rs"]
 mod tests;

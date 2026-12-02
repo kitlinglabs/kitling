@@ -360,7 +360,7 @@ each a level 2 heading: "On this Mac" (the six full harnesses, rows and switches
 "No AI harness on this Mac yet" note under the heading while none is detected), "More AI
 harnesses · skills only" (`skills_only_rows`: detected first; a detected one that is off has
 Turn on, `turn-on-harness-<id>`, which goes through `set_harness_enabled(…, true)`; one that is
-on has its switch and its folder or "Gets your skills from Codex’s folder" line; one not on
+on has its switch and its folder or "Also reads ~/.agents/skills (shared with Codex)" line; one not on
 this Mac has Get it ↗; the first `SKILLS_ONLY_SHOWN` (3), then the "Show N more" link) and
 "Your own" (the specs `custom_harness::list` reads off the foreground from
 `Host::harness_specs`, each with "Yours · <folder>", ⋯ `harness-more-<id>` with Edit and

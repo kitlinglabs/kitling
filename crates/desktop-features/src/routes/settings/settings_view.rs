@@ -60,6 +60,7 @@ use gpui_component::{
     separator::Separator,
     sidebar::{Sidebar, SidebarMenuItem},
     switch::Switch,
+    tooltip::Tooltip,
     v_flex,
 };
 use gpui_updater::UpdateStatus;
@@ -374,48 +375,50 @@ pub(crate) fn settings_row_with_leading(
         .child(div().flex_none().child(trailing))
 }
 
-/// A row whose description is a path in the monospace face, truncated, with a copy button
-/// beside it and an optional status line below.
+/// A row whose description is a path in the monospace face, with an optional status line
+/// below, and a copy button on the row's right-edge rail with the other rows' actions. The path
+/// takes the row's whole width; where it still doesn't fit it is cut in the middle, keeping
+/// both ends, and its tooltip and accessible description hold all of it.
 fn settings_path_row(
     id: &'static str,
     title: &'static str,
     path: impl Into<SharedString>,
     copy_value: Option<SharedString>,
     status: Option<gpui::AnyElement>,
-    trailing: impl IntoElement,
     cx: &App,
 ) -> SettingRow {
     let path = path.into();
+    let tooltip = path.clone();
     SettingRow::new(id, title)
+        .wide_description(true)
         .description(
             v_flex()
+                .min_w_0()
                 .gap_1()
                 .child(
-                    h_flex()
+                    div()
+                        .id(SharedString::from(format!("{id}-path")))
                         .min_w_0()
-                        .gap_1()
-                        .child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .text_xs()
-                                .font_family(cx.theme().mono_font_family.clone())
-                                .child(path.clone()),
-                        )
-                        .when_some(copy_value, |this, value| {
-                            this.child(
-                                Clipboard::new(SharedString::from(format!("{id}-copy")))
-                                    .value(value)
-                                    .tooltip("Copy path")
-                                    .accessibility_label("Copy path")
-                                    .with_size(gpui_component::Size::Small),
-                            )
-                        }),
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis_middle()
+                        .text_xs()
+                        .font_family(cx.theme().mono_font_family.clone())
+                        .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+                        .child(path.clone()),
                 )
                 .children(status),
         )
         .accessibility_description(path)
-        .field(trailing)
+        .when_some(copy_value, |row, value| {
+            row.field(
+                Clipboard::new(SharedString::from(format!("{id}-copy")))
+                    .value(value)
+                    .tooltip("Copy path")
+                    .accessibility_label("Copy path")
+                    .with_size(gpui_component::Size::Small),
+            )
+        })
 }
 
 fn settings_divider() -> Separator {
@@ -437,7 +440,7 @@ fn update_description(status: &UpdateStatus, notes: Option<SharedString>) -> Sha
         UpdateStatus::Staged(version) => {
             format!("Version {version} is ready. Restart Kitling to use it.").into()
         }
-        UpdateStatus::Errored(error) => update_error_description(error),
+        UpdateStatus::Errored(error) => UpdateProblem::from_error(error).message().into(),
         UpdateStatus::Idle => "Check for a newer version of Kitling.".into(),
         UpdateStatus::Checking => "Checking for updates".into(),
         UpdateStatus::UpToDate => "Kitling is up to date.".into(),
@@ -446,39 +449,86 @@ fn update_description(status: &UpdateStatus, notes: Option<SharedString>) -> Sha
     }
 }
 
-/// A failed update in plain words. The updater reports only its error text
-/// (`gpui_updater_core::Error`'s `Display`), so this reads the phase and cause from it: a status
-/// from the release feed (`…/releases/latest`) is the check, any other URL is the download of an
-/// asset or `SHA256SUMS`. GitHub answers 404 for a missing or private repository and 403 or 429
-/// when it limits requests. Only a failed check says "check"; the rest happen after an update
-/// was found.
-fn update_error_description(error: &str) -> SharedString {
-    let status = error
-        .strip_prefix("http error: GET ")
-        .and_then(|request| request.rsplit_once(" -> "))
-        .and_then(|(url, code)| Some((url, code.parse::<u16>().ok()?)));
-    match status {
-        Some((_, 403 | 429)) => "GitHub is limiting update requests right now. Try again later.",
-        Some((url, 404)) if url.ends_with("/releases/latest") => {
-            "Kitling’s release feed isn’t available yet. Check again after the first release."
+/// Why an update check or install did not finish, read once from the updater's error so the
+/// row's words and tone both follow the kind of failure rather than its customer copy.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum UpdateProblem {
+    /// The release feed answered 404: nothing is published yet, which is expected before the
+    /// first release rather than a failure.
+    FeedNotPublished,
+    RateLimited,
+    DownloadMissing,
+    Unsupported,
+    FailedVerification,
+    InstallFailed,
+    Unreachable,
+}
+
+impl UpdateProblem {
+    /// Reads the phase and cause from the updater's error. The updater reports only its error
+    /// text (`gpui_updater_core::Error`'s `Display`), so this is the one place that parses it: a
+    /// status from the release feed (`…/releases/latest`) is the check, any other URL is the
+    /// download of an asset or `SHA256SUMS`. GitHub answers 404 for a missing or private
+    /// repository and 403 or 429 when it limits requests.
+    fn from_error(error: &str) -> Self {
+        let status = error
+            .strip_prefix("http error: GET ")
+            .and_then(|request| request.rsplit_once(" -> "))
+            .and_then(|(url, code)| Some((url, code.parse::<u16>().ok()?)));
+        match status {
+            Some((_, 403 | 429)) => Self::RateLimited,
+            Some((url, 404)) if url.ends_with("/releases/latest") => Self::FeedNotPublished,
+            Some((_, 404)) => Self::DownloadMissing,
+            _ if error.starts_with("failed to parse release metadata")
+                || error.starts_with("no release asset matched")
+                || error.starts_with("update install is not supported") =>
+            {
+                Self::Unsupported
+            }
+            _ if error.starts_with("checksum mismatch")
+                || error.starts_with("signature verification failed")
+                || error.starts_with("verification policy not satisfied") =>
+            {
+                Self::FailedVerification
+            }
+            _ if error.starts_with("install failed") => Self::InstallFailed,
+            _ => Self::Unreachable,
         }
-        Some((_, 404)) => "The update download is missing from this release. Try again later.",
-        _ if error.starts_with("failed to parse release metadata")
-            || error.starts_with("no release asset matched")
-            || error.starts_with("update install is not supported") =>
-        {
-            "This release can’t be installed on this Mac."
-        }
-        _ if error.starts_with("checksum mismatch")
-            || error.starts_with("signature verification failed")
-            || error.starts_with("verification policy not satisfied") =>
-        {
-            "The download failed verification and wasn’t installed."
-        }
-        _ if error.starts_with("install failed") => "Couldn’t install the update.",
-        _ => "Couldn’t reach GitHub to update Kitling. Check your connection and try again.",
     }
-    .into()
+
+    /// The failure in plain words. Only a failed check says "check"; the rest happen after an
+    /// update was found.
+    const fn message(self) -> &'static str {
+        match self {
+            Self::FeedNotPublished => {
+                "Kitling’s release feed isn’t available yet. Check again after the first release."
+            }
+            Self::RateLimited => "GitHub is limiting update requests right now. Try again later.",
+            Self::DownloadMissing => {
+                "The update download is missing from this release. Try again later."
+            }
+            Self::Unsupported => "This release can’t be installed on this Mac.",
+            Self::FailedVerification => "The download failed verification and wasn’t installed.",
+            Self::InstallFailed => "Couldn’t install the update.",
+            Self::Unreachable => {
+                "Couldn’t reach GitHub to update Kitling. Check your connection and try again."
+            }
+        }
+    }
+
+    /// The tone its line takes: nothing published yet is expected before the first release, so
+    /// it reads calmly; every other problem is an error.
+    const fn tone(self) -> StatusTone {
+        match self {
+            Self::FeedNotPublished => StatusTone::Neutral,
+            Self::RateLimited
+            | Self::DownloadMissing
+            | Self::Unsupported
+            | Self::FailedVerification
+            | Self::InstallFailed
+            | Self::Unreachable => StatusTone::Error,
+        }
+    }
 }
 
 /// Settings navigation the shell carries out and records in history; an open instruction editor
@@ -1247,7 +1297,7 @@ impl SettingsView {
 
     /// Where the kitling command reaches the running app, for diagnosing a connection.
     fn render_troubleshooting_settings(cx: &Context<Self>) -> SettingsGroup {
-        let socket = runtime::ipc::default_socket_path();
+        let socket = agents_settings::socket_path(cx);
         let socket_copy = socket
             .as_deref()
             .map(|path| SharedString::from(path.display().to_string()));
@@ -1264,7 +1314,6 @@ impl SettingsView {
             agents_settings::socket_path_label(socket.as_deref()),
             socket_copy,
             state,
-            div(),
             cx,
         ))
     }
@@ -1359,14 +1408,11 @@ impl SettingsView {
         let description = update_description(&update_status, settings.update_notes(cx));
         // The description is the status, announced as it changes; a failure also reads as one.
         let status_element = match &update_status {
-            UpdateStatus::Errored(_) => status_line(
-                "about-update-status",
-                description,
-                StatusTone::Error,
-                IconName::TriangleAlert,
-                cx,
-            )
-            .into_any_element(),
+            UpdateStatus::Errored(error) => {
+                let tone = UpdateProblem::from_error(error).tone();
+                status_line("about-update-status", description, tone, tone.icon(), cx)
+                    .into_any_element()
+            }
             _ => div()
                 .id("about-update-status")
                 .role(Role::Status)
@@ -1692,7 +1738,29 @@ mod usage_history;
 
 #[cfg(test)]
 mod tests {
-    use super::update_description;
+    use super::{StatusTone, UpdateProblem, update_description};
+
+    /// A release feed with nothing published yet is expected before the first release, so it
+    /// reads calmly; a failure to reach GitHub, or any other failure, stays an error.
+    #[test]
+    fn a_feed_not_published_yet_is_calm_and_real_failures_are_errors() {
+        const FEED: &str = "https://api.github.com/repos/kitling/releases/releases/latest";
+        let not_published = UpdateProblem::from_error(&format!("http error: GET {FEED} -> 404"));
+        assert_eq!(not_published, UpdateProblem::FeedNotPublished);
+        assert_eq!(not_published.tone(), StatusTone::Neutral);
+        for error in [
+            format!("http error: GET {FEED} -> 502"),
+            format!("http error: GET {FEED} -> 403"),
+            "http error: io: Connection refused".to_owned(),
+            "install failed: permission denied".to_owned(),
+        ] {
+            assert_eq!(
+                UpdateProblem::from_error(&error).tone(),
+                StatusTone::Error,
+                "{error}"
+            );
+        }
+    }
 
     #[test]
     fn an_update_check_that_found_nothing_says_so() {

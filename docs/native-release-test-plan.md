@@ -578,7 +578,9 @@ long (only with the long sandbox `HOME`). Their product angles are kept below wh
   falls back to `$TMPDIR/kitling-<FNV-1a of support dir>.sock` when `<support>/run/kitling.sock`
   is ≥104 bytes (`socket_path_for`, test `a_too_long_support_path_falls_back_to_a_short_private_path`;
   module doc and `apps/cli/README.md` updated). Release feed 404: "Kitling’s release feed isn’t
-  available yet. Check again after the first release."
+  available yet. Check again after the first release.", in the calm neutral tone rather than
+  the error one (`UpdateProblem::FeedNotPublished`; scenario
+  `settings/about-release-feed-not-published`).
 - Setup name step: an invalid name previews the last plain one (typed, else in use) dimmed, or
   "—" (`PluginPreview`, tests `the_preview_row_keeps_its_place`,
   `an_invalid_name_previews_the_last_plain_one`).

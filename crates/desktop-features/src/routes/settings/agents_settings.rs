@@ -162,6 +162,18 @@ pub(crate) fn format_dollars(cents: Option<u64>) -> String {
     })
 }
 
+/// The CLI socket's path: the one the `kitling` command reaches, or the verify sandbox's
+/// [`crate::verify::mount::ShownSocketPath`] in its place.
+pub(crate) fn socket_path(cx: &gpui::App) -> Option<std::path::PathBuf> {
+    #[cfg(any(test, feature = "test-support", feature = "verify"))]
+    if let Some(shown) = cx.try_global::<crate::verify::mount::ShownSocketPath>() {
+        return Some(std::path::PathBuf::from(shown.0));
+    }
+    #[cfg(not(any(test, feature = "test-support", feature = "verify")))]
+    let _ = cx;
+    runtime::ipc::default_socket_path()
+}
+
 /// Where the CLI connects, for display, with the home folder as `~`; `None` when this user
 /// has no support directory.
 pub(crate) fn socket_path_label(socket: Option<&Path>) -> String {

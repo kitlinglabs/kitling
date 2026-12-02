@@ -538,6 +538,23 @@ fn help() -> Result<Vec<Scenario>, InvalidScenarioId> {
                 id: Some("report-log-lines".to_owned()),
                 ..Query::role(RoleName::Native(gpui::Role::Group))
             })),
+        // Before the first release the feed has nothing published: a check says so calmly, as a
+        // status rather than an alert, and Check now stays offered.
+        Scenario::new(
+            ScenarioRoute::Settings,
+            "about-release-feed-not-published",
+            Seed::Help(HelpSeed::ReleaseFeedNotPublished),
+        )?
+        .act(Act::Click(tree_item("About")))
+        .act(Act::Click(button("Check now")))
+        .act(Act::WaitMs(300))
+        .expect(Expectation::Present(
+            Query::role(RoleName::Native(gpui::Role::Status)).named(
+                "Kitling’s release feed isn’t available yet. Check again after the first \
+                 release.",
+            ),
+        ))
+        .expect(Expectation::Present(button("Check now"))),
         // Save logs writes the zip to the sandbox's Downloads and says so.
         about("logs-saved")?
             .act(Act::Click(button(SAVE_LOGS)))
@@ -608,6 +625,7 @@ fn add_harness(
 /// L7, L8).
 fn more_harnesses() -> Result<Vec<Scenario>, InvalidScenarioId> {
     let use_gemini = Query::role(RoleName::Switch).named("Use Gemini CLI");
+    let note = |line: &str| Query::role(RoleName::Native(gpui::Role::Note)).named(line);
     let get = |harness: &str| {
         Query::role(RoleName::Link).named(format!("Get {harness}, opens in your browser"))
     };
@@ -634,9 +652,19 @@ fn more_harnesses() -> Result<Vec<Scenario>, InvalidScenarioId> {
             .expect(Expectation::Absent(get("Gemini CLI"))),
         // The switch is the only way a skills-only harness starts getting skills.
         harnesses_page("harnesses-turned-on", Seed::MoreHarnesses)?
-            .act(Act::Click(use_gemini))
+            .act(Act::Click(use_gemini.clone()))
             .expect(Expectation::Present(Query::name(
                 "Gemini CLI enabled. Library Resources will stay available there.",
+            ))),
+        // With Codex on, Kitling writes ~/.agents/skills, which both skills-only harnesses also
+        // read: one turned on says so; one still off says turning it on manages it directly.
+        harnesses_page("harnesses-shared-folder-on", Seed::SharedCodexFolder)?
+            .act(Act::Click(use_gemini))
+            .expect(Expectation::Present(note(
+                "Also reads ~/.agents/skills (shared with Codex).",
+            )))
+            .expect(Expectation::Present(note(
+                "Reads ~/.agents/skills (shared with Codex) — toggle on to manage directly.",
             ))),
         // The sheet: three fields, Choose, and where it saves once the name makes a file name.
         harnesses_page("add-harness", Seed::MoreHarnesses)?
