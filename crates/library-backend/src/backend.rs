@@ -1122,6 +1122,23 @@ impl LibraryBackend for SqliteLibraryBackend {
         Ok(OperationResult::Completed(self.plugins.commit(plugins)))
     }
 
+    fn adopt_harness_plugins(
+        &mut self,
+        library: &LibraryId,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<engine::plugin_provision::PluginAdoptionPass>, Self::Error> {
+        let _span = tracing::info_span!(
+            "library.adopt_harness_plugins",
+            library_id = %library,
+            operation_id = operation.operation_id().get(),
+        )
+        .entered();
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        self.adopt_plugins(library, operation)
+    }
+
     fn observe_activity(
         &mut self,
         library: &LibraryId,

@@ -43,6 +43,8 @@ use crate::bundle_entries::{
     BundleLimits, EntryChecks, EntryDecision, EntryKind, EntryOptions, SkipReason,
 };
 use crate::inventory::HarnessEnvironment;
+use crate::marketplace::catalog::{CATALOG_FILES, catalog_harness, parse_catalog_for};
+use crate::marketplace::{CatalogError, MAX_CATALOG_BYTES};
 use crate::spec::{PluginsSpec, spec};
 use domain::{
     harness::HarnessId,
@@ -51,7 +53,7 @@ use domain::{
     resource::ResourceKind,
     upstream::{CommitId, UpstreamFile, UpstreamPath},
 };
-use engine::marketplace::TeamPlugin;
+use engine::marketplace::{MarketplaceCatalog, TeamPlugin};
 use engine::plugin_provision::{DisabledPlugin, ObservedPlugins, PluginMember};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::OsStr;
@@ -76,7 +78,7 @@ const MAX_ID_PART_BYTES: usize = 128;
 /// what an observation compares or reads.
 const HARNESS_MARKERS: [&str; 2] = [".in_use", ".orphaned_at"];
 
-fn is_harness_marker(name: &OsStr) -> bool {
+pub(crate) fn is_harness_marker(name: &OsStr) -> bool {
     HARNESS_MARKERS.iter().any(|marker| name == *marker)
 }
 
@@ -247,6 +249,42 @@ pub fn team_plugins(project: &Path) -> Vec<TeamPlugin> {
         .ok()
         .flatten()
         .map_or_default(|bytes| claude::team_plugins(&bytes))
+}
+
+/// The catalog of the marketplace repository `identity`, read from a harness's local clone of it.
+///
+/// The clone is Claude Code's `installLocation`, as [`PluginMember::marketplace_clone`] names it;
+/// the catalog is the first that a catalog folder holds ([`CATALOG_FILES`]), returned with that
+/// format's harness.
+///
+/// The file is read without following a link, only through real folders below `clone`, and
+/// refused over [`MAX_CATALOG_BYTES`] before it is parsed. Nothing is fetched.
+///
+/// # Errors
+///
+/// Returns [`CatalogError::Missing`] when no catalog folder holds a catalog, and the refusal of
+/// one that cannot be read safely, is too large, or is not a catalog.
+pub fn read_clone_catalog(
+    clone: &Path,
+    identity: &str,
+) -> Result<(MarketplaceCatalog, HarnessId), CatalogError> {
+    for (folder, file) in CATALOG_FILES {
+        let path = clone.join(folder).join(file);
+        crate::filesystem::confinement::validate_existing_ancestors(clone, &path)
+            .map_err(|_| CatalogError::Invalid("its folder is a link".to_owned()))?;
+        let bytes =
+            match crate::filesystem::confinement::read_record(&path, MAX_CATALOG_BYTES as u64) {
+                Ok(None) => continue,
+                Ok(Some(bytes)) => bytes,
+                Err(crate::filesystem::confinement::RecordReadError::TooLarge) => {
+                    return Err(CatalogError::TooLarge);
+                }
+                Err(_) => return Err(CatalogError::Invalid("it could not be read".to_owned())),
+            };
+        let harness = catalog_harness(folder);
+        return Ok((parse_catalog_for(&bytes, identity, harness)?, harness));
+    }
+    Err(CatalogError::Missing)
 }
 
 impl PluginId {

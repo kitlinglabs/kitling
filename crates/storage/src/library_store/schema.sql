@@ -836,6 +836,27 @@ CREATE TABLE followed_marketplaces (
     notified_at_ms INTEGER CHECK (notified_at_ms IS NULL OR notified_at_ms >= 0)
 ) STRICT;
 
+-- Harness plugins Kitling brings into the Library on its own (auto-adoption): one row per
+-- plugin a harness installs, by the harness and the plugin's id there (`release-tools@acme`),
+-- with the repository of its marketplace. `source_id` is the source that follows the plugin;
+-- removing that source (or every member of it) sets it to NULL, which declines the plugin: it
+-- is never brought in again. `harness_commit` is the plugin's commit the harness installed
+-- when last seen, and `present` whether it was installed and enabled then. Machine-local:
+-- never authority, export, or sync.
+CREATE TABLE harness_plugin_adoptions (
+    harness TEXT NOT NULL CHECK (length(CAST(harness AS BLOB)) BETWEEN 1 AND 512),
+    plugin_id TEXT NOT NULL CHECK (length(CAST(plugin_id AS BLOB)) BETWEEN 3 AND 257),
+    repository TEXT NOT NULL CHECK (length(CAST(repository AS BLOB)) BETWEEN 1 AND 1024),
+    source_id TEXT,
+    harness_commit TEXT
+        CHECK (harness_commit IS NULL OR length(CAST(harness_commit AS BLOB)) IN (40, 64)),
+    present INTEGER NOT NULL CHECK (present IN (0, 1)),
+    PRIMARY KEY (harness, plugin_id),
+    FOREIGN KEY (source_id) REFERENCES upstream_sources(source_id) ON DELETE SET NULL
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX harness_plugin_adoptions_source_idx ON harness_plugin_adoptions (source_id);
+
 CREATE TABLE operations (
     operation_id TEXT PRIMARY KEY NOT NULL,
     kind TEXT NOT NULL,

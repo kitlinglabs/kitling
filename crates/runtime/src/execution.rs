@@ -247,7 +247,7 @@ pub(crate) fn execute_scheduled_library_work(
             writes::execute_serialized_write(coordinator, work, scheduler, runtime)
         }
         ScheduledLibraryWork::Maintenance(work) => {
-            maintenance::execute_maintenance(coordinator, work)
+            maintenance::execute_maintenance(coordinator, work, scheduler, runtime)
         }
         ScheduledLibraryWork::ContentRead(request) => {
             content::execute_content_read(runtime, request)

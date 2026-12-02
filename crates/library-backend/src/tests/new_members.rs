@@ -125,6 +125,7 @@ fn install(
                 members,
                 request_id: None,
                 project_id: None,
+                origin: engine::upstream::InstallOrigin::Reviewed,
             }),
         },
     })?)
@@ -211,6 +212,7 @@ fn resolve(
                     .map_err(|refusal| refusal.to_string())?,
                 request_id: None,
                 project_id: None,
+                origin: engine::upstream::InstallOrigin::Reviewed,
             }),
         },
     })?;
@@ -243,6 +245,7 @@ fn add(
             members: added_member_reviews(&plan, paths).map_err(|refusal| refusal.to_string())?,
             request_id: None,
             project_id: None,
+            origin: engine::upstream::InstallOrigin::Reviewed,
         }),
     })
 }

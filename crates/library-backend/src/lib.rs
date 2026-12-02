@@ -58,6 +58,7 @@ mod numbered_copies;
 pub(crate) mod operation_kinds;
 mod own_delivery;
 pub mod own_writes;
+pub mod plugin_adoption;
 pub mod plugin_cache;
 mod plugin_move;
 mod project_removal;

@@ -755,7 +755,11 @@ impl SqliteLibraryBackend {
                 reviewed,
             } => {
                 let outcome = self.install_from_upstream(kind, snapshot, reviewed)?;
-                self.follow_marketplace_of(kind);
+                // A plugin Kitling brought in from a harness on its own leaves its marketplace
+                // unfollowed: following it would ask about every other plugin there.
+                if reviewed.origin == engine::upstream::InstallOrigin::Reviewed {
+                    self.follow_marketplace_of(kind);
+                }
                 outcome
             }
             LibraryMutation::ResolveUpstream {

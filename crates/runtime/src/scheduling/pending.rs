@@ -57,10 +57,12 @@ impl FairTurns {
     }
 }
 
-/// Coalesced reconcile and activity requests; each merges into at most one pending request.
+/// Coalesced reconcile, adoption, and activity requests; each merges into at most one pending
+/// request.
 #[derive(Debug, Default)]
 pub(super) struct MaintenanceSlots {
     reconcile: Option<ReconcileRequest>,
+    adopt_plugins: bool,
     activity: Option<ActivityScanRequest>,
 }
 
@@ -106,6 +108,11 @@ impl MaintenanceSlots {
         }
     }
 
+    /// Asks for a plugin adoption run; one already waiting covers it.
+    pub(super) const fn merge_adoption(&mut self) {
+        self.adopt_plugins = true;
+    }
+
     pub(super) fn has_pending_sources(&self) -> bool {
         self.reconcile
             .as_ref()
@@ -113,7 +120,7 @@ impl MaintenanceSlots {
     }
 
     pub(super) const fn is_empty(&self) -> bool {
-        self.reconcile.is_none() && self.activity.is_none()
+        self.reconcile.is_none() && !self.adopt_plugins && self.activity.is_none()
     }
 
     /// Whether an activity scan is waiting to run.
@@ -121,11 +128,16 @@ impl MaintenanceSlots {
         self.activity.is_some()
     }
 
-    /// Takes the reconcile before the activity scan.
+    /// Takes the reconcile, then the adoption run (so it follows the plugin observation it was
+    /// asked after), then the activity scan.
     pub(super) fn take(&mut self) -> Option<BackgroundLibraryMaintenance> {
         self.reconcile
             .take()
             .map(BackgroundLibraryMaintenance::Reconcile)
+            .or_else(|| {
+                std::mem::take(&mut self.adopt_plugins)
+                    .then_some(BackgroundLibraryMaintenance::AdoptPlugins)
+            })
             .or_else(|| {
                 self.activity
                     .take()
@@ -250,6 +262,11 @@ impl<M> PendingLibraryWork<M> {
     /// Coalesces a plugin observation into the pending reconcile.
     pub(super) fn enqueue_plugin_observation(&mut self) {
         self.maintenance.merge_plugins();
+    }
+
+    /// Coalesces a plugin adoption run.
+    pub(super) const fn enqueue_plugin_adoption(&mut self) {
+        self.maintenance.merge_adoption();
     }
 
     /// Coalesces activity scans while retaining the safest requested scope.

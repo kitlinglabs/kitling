@@ -108,6 +108,7 @@ pub fn add_new_members(
             members,
             request_id: None,
             project_id: None,
+            origin: engine::upstream::InstallOrigin::Reviewed,
         }),
     })?;
     Ok(())

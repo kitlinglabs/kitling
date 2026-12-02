@@ -284,6 +284,7 @@ fn new_skills(runtime: &LibraryRuntime) -> Result<(), HookError> {
                 members,
                 request_id: None,
                 project_id: None,
+                origin: engine::upstream::InstallOrigin::Reviewed,
             }),
         },
     })?;

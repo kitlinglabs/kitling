@@ -487,7 +487,10 @@ impl ScheduledLibraryWork {
         match self {
             Self::SerializedWrite(_)
             | Self::AutomaticHarnessMutation(_)
-            | Self::Maintenance(BackgroundLibraryMaintenance::Reconcile(_)) => true,
+            | Self::Maintenance(
+                BackgroundLibraryMaintenance::Reconcile(_)
+                | BackgroundLibraryMaintenance::AdoptPlugins,
+            ) => true,
             Self::Maintenance(BackgroundLibraryMaintenance::Activity(_)) => !activity_initialized,
             Self::InteractiveRead(_) | Self::ContentRead(_) | Self::HarnessReconciliation(_) => {
                 false
@@ -896,6 +899,16 @@ impl LibraryScheduler {
     pub fn enqueue_plugin_observation(&self) -> bool {
         self.admit(LibraryExecutionClass::Maintenance, |mailbox| {
             mailbox.pending.enqueue_plugin_observation();
+            true
+        })
+    }
+
+    /// Admits a run that brings in the harness plugins a committed plugin observation found
+    /// (auto-adoption); one already waiting covers it.
+    #[must_use]
+    pub fn enqueue_plugin_adoption(&self) -> bool {
+        self.admit(LibraryExecutionClass::Maintenance, |mailbox| {
+            mailbox.pending.enqueue_plugin_adoption();
             true
         })
     }

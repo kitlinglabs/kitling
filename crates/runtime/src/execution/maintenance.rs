@@ -1,6 +1,7 @@
-//! Background maintenance: indexed refresh, native-source observation, and usage activity.
+//! Background maintenance: indexed refresh, native-source observation, harness plugin
+//! adoption, and usage activity.
 
-use super::{ExecutionOutcome, log_rejected_admission};
+use super::{ExecutionOutcome, LaneRuntime, log_rejected_admission};
 use crate::outcomes::{LibrarySourceUpdate, LibraryStatusUpdate};
 use crate::scheduling::LibraryScheduler;
 use engine::{
@@ -32,6 +33,10 @@ pub enum MaintenanceOutcome {
     SourceObservationSuperseded(SupersededSources),
     /// A stale plugin observation; it is re-admitted.
     PluginObservationSuperseded,
+    /// A plugin adoption run ended; `changed` when it may have added sources and Resources, so
+    /// what shows the Library must read it again. Its delivery and any further run are already
+    /// admitted.
+    PluginsAdopted { changed: bool },
 }
 
 /// The source observation of a stale reconcile, and whether it also asked for the plugins.
@@ -93,11 +98,92 @@ pub fn requeue_plugin_fallback_retry(scheduler: &LibraryScheduler) {
 pub(crate) fn execute_maintenance(
     coordinator: &LibraryCoordinator<SqliteLibraryBackend>,
     work: BackgroundLibraryMaintenance,
+    scheduler: &LibraryScheduler,
+    runtime: &LaneRuntime,
 ) -> ExecutionOutcome {
     match work {
-        BackgroundLibraryMaintenance::Reconcile(request) => execute_reconcile(coordinator, request),
+        BackgroundLibraryMaintenance::Reconcile(request) => {
+            let outcome = execute_reconcile(coordinator, request);
+            admit_plugin_adoption(scheduler);
+            outcome
+        }
         BackgroundLibraryMaintenance::Activity(request) => execute_activity(coordinator, request),
+        BackgroundLibraryMaintenance::AdoptPlugins => {
+            execute_adoption(coordinator, scheduler, runtime)
+        }
     }
+}
+
+/// Admits a plugin adoption run after a plugin observation committed plugins Kitling may bring
+/// in, so it runs after the observation that found them.
+fn admit_plugin_adoption(scheduler: &LibraryScheduler) {
+    if scheduler.plugin_changes().take_adoption() {
+        log_rejected_admission(scheduler.enqueue_plugin_adoption(), "plugin_adoption");
+    }
+}
+
+/// Whether the user lets Kitling bring harness plugins in (Settings: on unless turned off),
+/// read where the harnesses' home keeps Kitling's settings.
+fn adoption_enabled(runtime: &LaneRuntime) -> bool {
+    runtime.harness_environment.home_dir().map_or_else(
+        crate::preferences::load_adopt_harness_plugins,
+        crate::preferences::load_adopt_harness_plugins_in,
+    )
+}
+
+/// Runs one plugin adoption run. New sources are delivered to every harness, the Library's git
+/// references are rewritten, and another run is admitted while candidates wait.
+fn execute_adoption(
+    coordinator: &LibraryCoordinator<SqliteLibraryBackend>,
+    scheduler: &LibraryScheduler,
+    runtime: &LaneRuntime,
+) -> ExecutionOutcome {
+    let unchanged =
+        ExecutionOutcome::Maintenance(MaintenanceOutcome::PluginsAdopted { changed: false });
+    if !adoption_enabled(runtime) {
+        return unchanged;
+    }
+    let generation = match coordinator.current_generation() {
+        Ok(generation) => generation,
+        Err(error) => {
+            tracing::warn!(error = %error, "plugin adoption could not read the generation");
+            return unchanged;
+        }
+    };
+    let (changed, again) = match coordinator
+        .execute(LibraryCommand::AdoptHarnessPlugins { generation })
+    {
+        Ok(CommandResult::PluginsAdopted { pass }) => (pass.adopted > 0, pass.remaining),
+        // A write committed meanwhile, so the run's result is stale, but what it installed
+        // stands: deliver it, and run again for whatever it did not reach.
+        Ok(CommandResult::Stale) => (true, true),
+        Err(CoordinatorError::Admission(AdmissionError::StaleGeneration { .. })) => (false, true),
+        Ok(CommandResult::Cancelled) => return ExecutionOutcome::Superseded,
+        Ok(_) => {
+            tracing::warn!("plugin adoption returned an unexpected result");
+            return unchanged;
+        }
+        Err(error) => {
+            tracing::warn!(error = %error, "plugin adoption is unavailable");
+            return unchanged;
+        }
+    };
+    if changed {
+        log_rejected_admission(
+            scheduler.enqueue_all_harness_reconciliation(),
+            "plugin_adoption_delivery",
+        );
+        runtime
+            .source_references
+            .rewrite(coordinator, &runtime.library_root);
+    }
+    if again {
+        log_rejected_admission(
+            scheduler.enqueue_plugin_adoption(),
+            "plugin_adoption_continuation",
+        );
+    }
+    ExecutionOutcome::Maintenance(MaintenanceOutcome::PluginsAdopted { changed })
 }
 
 fn execute_activity(

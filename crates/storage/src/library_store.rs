@@ -35,6 +35,7 @@ pub mod file_approvals;
 mod file_repair;
 pub(crate) mod file_verification;
 mod followed_marketplaces;
+pub mod harness_plugin_adoptions;
 mod index_validation;
 mod installation_history;
 mod installations;

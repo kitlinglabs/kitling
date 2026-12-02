@@ -570,6 +570,8 @@ impl SetupLifecycle {
     }
 }
 
+// Each flag is one independent setting, one line of the file.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SetupPreferences {
     pub lifecycle: SetupLifecycle,
@@ -579,6 +581,9 @@ pub struct SetupPreferences {
     /// Bit `i` is `HarnessId::BUILT_IN[i]`; files written before the skills-only harnesses
     /// held at most six bits, which still read the same.
     pub enabled_harnesses_mask: u16,
+    /// Bring the plugins harnesses have installed into the Library on their own (Option 1
+    /// auto-adoption). On unless the user turns it off.
+    pub adopt_harness_plugins: bool,
     dismissed_announcement_id: u32,
 }
 
@@ -590,6 +595,7 @@ impl Default for SetupPreferences {
             launch_at_login: false,
             harness_configuration_confirmed: false,
             enabled_harnesses_mask: 0,
+            adopt_harness_plugins: true,
             dismissed_announcement_id: 0,
         }
     }
@@ -641,6 +647,10 @@ impl SetupPreferences {
 
     pub const fn set_automatic_source_checks(&mut self, enabled: bool) {
         self.automatic_source_checks = enabled;
+    }
+
+    pub const fn set_adopt_harness_plugins(&mut self, enabled: bool) {
+        self.adopt_harness_plugins = enabled;
     }
 
     pub const fn set_launch_at_login(&mut self, enabled: bool) {
@@ -718,6 +728,29 @@ pub fn load_harness_configuration_from(
             path: path.to_path_buf(),
             source,
         }),
+    }
+}
+
+/// Whether Kitling brings the plugins harnesses have installed into the Library on its own.
+///
+/// It is the setting saved in the support directory under `home` (the process `HOME` in the
+/// app; a verify frame's own home under test, so a frame never reads the real user's setting).
+/// A missing file is the default (on); an unreadable or malformed one fails closed to off.
+#[must_use]
+pub fn load_adopt_harness_plugins_in(home: &Path) -> bool {
+    adopt_harness_plugins_from(&preference_file_path_in(home))
+}
+
+/// [`load_adopt_harness_plugins_in`] for the process `HOME`; on when there is no settings folder.
+#[must_use]
+pub fn load_adopt_harness_plugins() -> bool {
+    preference_file_path().is_none_or(|path| adopt_harness_plugins_from(&path))
+}
+
+fn adopt_harness_plugins_from(path: &Path) -> bool {
+    match load_from(path) {
+        Ok(preferences) => preferences.adopt_harness_plugins,
+        Err(error) => error.kind() == io::ErrorKind::NotFound,
     }
 }
 
@@ -895,6 +928,7 @@ fn parse(value: &str) -> io::Result<SetupPreferences> {
     let mut harness_configuration_confirmed = None;
     let mut enabled_harnesses_mask = None;
     let mut dismissed_announcement_id = None;
+    let mut adopt_harness_plugins = None;
     for line in value.lines() {
         let (key, value) = line.split_once('=').ok_or_else(|| {
             io::Error::new(io::ErrorKind::InvalidData, "invalid setup preference line")
@@ -908,6 +942,7 @@ fn parse(value: &str) -> io::Result<SetupPreferences> {
             }
             "automatic_source_checks" => automatic_source_checks = Some(parse_bool(value)?),
             "launch_at_login" => launch_at_login = Some(parse_bool(value)?),
+            "adopt_harness_plugins" => adopt_harness_plugins = Some(parse_bool(value)?),
             // Versions 7 and 8 kept harnesses pinned to the sidebar, which no longer lists
             // harnesses: the value is read past and not written again.
             "pinned_harnesses_mask" => {}
@@ -946,7 +981,9 @@ fn parse(value: &str) -> io::Result<SetupPreferences> {
     })?;
     let dismissed_announcement_id = match version {
         "5" => dismissed_announcement_id.unwrap_or(0),
-        "6" | "7" | "8" | "9" | "10" => dismissed_announcement_id.ok_or_else(missing_field)?,
+        "6" | "7" | "8" | "9" | "10" | "11" => {
+            dismissed_announcement_id.ok_or_else(missing_field)?
+        }
         _ => {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -958,11 +995,16 @@ fn parse(value: &str) -> io::Result<SetupPreferences> {
     let automatic_source_checks = automatic_source_checks.ok_or_else(missing_field)?;
     let launch_at_login = launch_at_login.ok_or_else(missing_field)?;
     let (harness_configuration_confirmed, enabled_harnesses_mask) = match version {
-        "8" | "9" | "10" => (
+        "8" | "9" | "10" | "11" => (
             harness_configuration_confirmed.ok_or_else(missing_field)?,
             enabled_harnesses_mask.ok_or_else(missing_field)?,
         ),
         _ => (false, 0),
+    };
+    // Versions before 11 had no such setting: it starts on.
+    let adopt_harness_plugins = match version {
+        "11" => adopt_harness_plugins.ok_or_else(missing_field)?,
+        _ => true,
     };
     Ok(SetupPreferences {
         lifecycle,
@@ -970,6 +1012,7 @@ fn parse(value: &str) -> io::Result<SetupPreferences> {
         launch_at_login,
         harness_configuration_confirmed,
         enabled_harnesses_mask,
+        adopt_harness_plugins,
         dismissed_announcement_id,
     })
 }
@@ -996,12 +1039,13 @@ fn save_to(path: &Path, preferences: SetupPreferences) -> io::Result<()> {
     write_atomically(
         path,
         format!(
-            "version=10\nlifecycle={}\nautomatic_source_checks={}\nlaunch_at_login={}\nharness_configuration_confirmed={}\nenabled_harnesses_mask={}\ndismissed_announcement_id={}\n",
+            "version=11\nlifecycle={}\nautomatic_source_checks={}\nlaunch_at_login={}\nharness_configuration_confirmed={}\nenabled_harnesses_mask={}\nadopt_harness_plugins={}\ndismissed_announcement_id={}\n",
             preferences.lifecycle.wire_value(),
             preferences.automatic_source_checks,
             preferences.launch_at_login,
             preferences.harness_configuration_confirmed,
             preferences.enabled_harnesses_mask,
+            preferences.adopt_harness_plugins,
             preferences.dismissed_announcement_id
         )
         .as_bytes(),
@@ -1045,7 +1089,7 @@ fn platform_preference_file_path() -> Option<PathBuf> {
 /// The preference file in the support directory under `home`, as
 /// [`platform_preference_file_path`] resolves it when `home` is the process `HOME`.
 #[cfg(target_os = "macos")]
-fn preference_file_path_in(home: &Path) -> PathBuf {
+pub(crate) fn preference_file_path_in(home: &Path) -> PathBuf {
     home.join("Library")
         .join("Application Support")
         .join("Kitling")
@@ -1053,7 +1097,7 @@ fn preference_file_path_in(home: &Path) -> PathBuf {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn preference_file_path_in(home: &Path) -> PathBuf {
+pub(crate) fn preference_file_path_in(home: &Path) -> PathBuf {
     env::var_os("XDG_CONFIG_HOME")
         .map_or_else(|| home.join(".config"), PathBuf::from)
         .join("kitling")
@@ -1076,6 +1120,7 @@ mod tests {
             launch_at_login: true,
             harness_configuration_confirmed: true,
             enabled_harnesses_mask: 3,
+            adopt_harness_plugins: false,
             dismissed_announcement_id: 3,
         };
         save_to(&path, preferences)?;
@@ -1127,6 +1172,7 @@ mod tests {
                 launch_at_login: false,
                 harness_configuration_confirmed: false,
                 enabled_harnesses_mask: 0,
+                adopt_harness_plugins: true,
                 dismissed_announcement_id: 0,
             }
         );
@@ -1178,7 +1224,7 @@ mod tests {
     }
 
     /// A version 8 file keeps its settings when the retired sidebar pins and Library prompt flag
-    /// are read past, and is written back as version 10 without them.
+    /// are read past, and is written back as version 11 without them.
     #[test]
     fn version_eight_preferences_drop_retired_fields() -> io::Result<()> {
         let temporary = tempdir()?;
@@ -1193,7 +1239,7 @@ mod tests {
 
         save_to(&path, preferences)?;
         let saved = std::fs::read_to_string(&path)?;
-        assert!(saved.starts_with("version=10\n"));
+        assert!(saved.starts_with("version=11\n"));
         assert!(!saved.contains("pinned_harnesses_mask"));
         assert!(!saved.contains("library_prompt_seen"));
         assert_eq!(load_from(&path)?, preferences);
@@ -1206,6 +1252,27 @@ mod tests {
             "version=9\nlifecycle=seen\nlibrary_prompt_seen=false\nautomatic_source_checks=true\nlaunch_at_login=false\nharness_configuration_confirmed=false\nenabled_harnesses_mask=0\ndismissed_announcement_id=0\n",
         )?;
         assert!(preferences.is_setup_unfinished());
+        Ok(())
+    }
+
+    /// A file from before the setting existed brings plugins in; a missing file does too, and
+    /// one Kitling can't read turns it off rather than guess.
+    #[test]
+    fn bringing_in_harness_plugins_starts_on_and_fails_closed() -> io::Result<()> {
+        let preferences = parse(
+            "version=10\nlifecycle=complete\nautomatic_source_checks=true\nlaunch_at_login=false\nharness_configuration_confirmed=true\nenabled_harnesses_mask=1\ndismissed_announcement_id=0\n",
+        )?;
+        assert!(preferences.adopt_harness_plugins);
+
+        let temporary = tempdir()?;
+        let path = temporary.path().join("setup");
+        assert!(adopt_harness_plugins_from(&path));
+        let mut off = preferences;
+        off.set_adopt_harness_plugins(false);
+        save_to(&path, off)?;
+        assert!(!adopt_harness_plugins_from(&path));
+        fs::write(&path, "version=11\nlifecycle=complete\n")?;
+        assert!(!adopt_harness_plugins_from(&path));
         Ok(())
     }
 
