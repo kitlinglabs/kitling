@@ -308,9 +308,8 @@ impl ResourceEditorController {
             let cancel_view = view.clone();
             let save_view = view.clone();
             dialog
-                // The dialog's title is its level-2 heading, named by the dialog's label.
+                // The plain-text title names the dialog.
                 .title("New resource")
-                .accessibility_label("New resource")
                 .w(px(RESOURCE_EDITOR_DIALOG_WIDTH))
                 .max_w(window.bounds().size.width - px(32.))
                 // Placed by the dialog layer's rule, as every dialog is: a tenth of the window

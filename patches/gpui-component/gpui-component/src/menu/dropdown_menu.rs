@@ -3,9 +3,8 @@ use std::rc::Rc;
 use gpui::{
     Anchor, AnyElement, App, Context, DismissEvent, Element, ElementId, Entity, FocusHandle,
     Focusable, GlobalElementId, InspectorElementId, InteractiveElement, IntoElement, LayoutId,
-    RenderOnce, SharedString, Styled, Window, accesskit::HasPopup, prelude::FluentBuilder,
+    RenderOnce, SharedString, Styled, Window, prelude::FluentBuilder,
 };
-use gpui_base::{PopoverToggle, accessible_popup_trigger};
 
 use crate::{Selectable, button::Button, menu::PopupMenu, popover::Popover};
 
@@ -31,24 +30,7 @@ pub trait DropdownMenu: Styled + Selectable + InteractiveElement + IntoElement +
     }
 }
 
-impl DropdownMenu for Button {
-    fn dropdown_menu_with_anchor(
-        mut self,
-        anchor: impl Into<Anchor>,
-        f: impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static,
-    ) -> DropdownMenuPopover<Self> {
-        let id = self.interactivity().element_id.clone();
-        let menu_label = self.accessible_name();
-
-        DropdownMenuPopover::new(id.unwrap_or(0.into()), anchor, self, f)
-            .menu_label(menu_label)
-            .prepare_trigger(|trigger, open, toggle| {
-                // Assistive technology hears a menu button, whether its menu
-                // is open, and opens it with Click, as a press does.
-                accessible_popup_trigger(trigger, HasPopup::Menu, open, toggle)
-            })
-    }
-}
+impl DropdownMenu for Button {}
 
 #[derive(IntoElement)]
 pub struct DropdownMenuPopover<T: Selectable + IntoElement + 'static> {
@@ -57,10 +39,6 @@ pub struct DropdownMenuPopover<T: Selectable + IntoElement + 'static> {
     trigger: T,
     builder: Rc<dyn Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu>,
     on_open_change: Option<Rc<dyn Fn(&bool, &mut Window, &mut App)>>,
-    /// Applied to the trigger each render, with whether the menu is open.
-    prepare_trigger: fn(T, bool, PopoverToggle) -> T,
-    /// The trigger's name, which names the menu ("More actions").
-    menu_label: Option<SharedString>,
 }
 
 impl<T> DropdownMenuPopover<T>
@@ -79,24 +57,12 @@ where
             trigger,
             builder: Rc::new(builder),
             on_open_change: None,
-            prepare_trigger: |trigger, _, _| trigger,
-            menu_label: None,
         }
     }
 
     /// Set the anchor corner for the dropdown menu popover.
     pub fn anchor(mut self, anchor: impl Into<Anchor>) -> Self {
         self.anchor = anchor.into();
-        self
-    }
-
-    fn menu_label(mut self, label: Option<SharedString>) -> Self {
-        self.menu_label = label;
-        self
-    }
-
-    fn prepare_trigger(mut self, prepare: fn(T, bool, PopoverToggle) -> T) -> Self {
-        self.prepare_trigger = prepare;
         self
     }
 
@@ -140,24 +106,13 @@ where
         cx: &mut App,
     ) -> Popover {
         let builder = self.builder.clone();
-        let menu_label = self.menu_label.clone();
         let menu_state =
             window.use_keyed_state(self.id.clone(), cx, |_, _| DropdownMenuState::default());
 
         Popover::new(SharedString::from(format!("popover:{}", self.id)))
             .appearance(false)
             .overlay_closable(false)
-            // The menu is the surface's control (a `Role::Menu`); a dialog
-            // around it would be announced first, unnamed.
-            .content_role(None)
-            .trigger_with({
-                let trigger = self.trigger;
-                let prepare = self.prepare_trigger;
-                move |open, toggle, _, _| {
-                    let already_open = trigger.is_open();
-                    prepare(trigger.open(already_open || open), open, toggle).into_any_element()
-                }
-            })
+            .trigger(self.trigger)
             .anchor(self.anchor)
             .when_some(self.on_open_change, |this, callback| {
                 this.on_open_change(move |open, window, cx| callback(open, window, cx))
@@ -177,7 +132,6 @@ where
                             builder(menu, window, cx)
                         });
                         menu.update(cx, |menu, cx| {
-                            menu.name_after_trigger(menu_label.clone());
                             menu.set_trigger_focus(Some(trigger_focus.clone()), cx)
                         });
                         menu_state.update(cx, |state, _| {
@@ -468,96 +422,5 @@ mod tests {
             cx.debug_bounds("kbd:ctrl-c").is_some(),
             "the shortcut hint must be painted on the same frame as its item"
         );
-    }
-
-    /// A Filters-style menu button whose top level is only submenus.
-    struct FiltersRoot;
-
-    impl Render for FiltersRoot {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            div().size_full().child(
-                Button::new("filters")
-                    .label("Filters")
-                    .w(px(100.))
-                    .h(px(30.))
-                    .dropdown_menu(|menu, window, cx| {
-                        menu.submenu("Resource", window, cx, |menu, _, _| {
-                            menu.menu("Copy", Box::new(CopyText))
-                        })
-                    }),
-            )
-        }
-    }
-
-    fn a11y_tree(cx: &mut gpui::VisualTestContext) -> gpui::accesskit::TreeUpdate {
-        cx.run_until_parked();
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        cx.update(|window, _| window.last_a11y_tree().cloned().expect("a tree update"))
-    }
-
-    fn node_named<'a>(
-        tree: &'a gpui::accesskit::TreeUpdate,
-        label: &str,
-    ) -> (gpui::accesskit::NodeId, &'a gpui::accesskit::Node) {
-        tree.nodes
-            .iter()
-            .find(|(_, node)| node.label() == Some(label))
-            .map(|(id, node)| (*id, node))
-            .unwrap_or_else(|| panic!("no node named {label:?}"))
-    }
-
-    fn press(cx: &mut gpui::VisualTestContext, node: gpui::accesskit::NodeId) {
-        cx.update(|window, cx| {
-            window.dispatch_a11y_action(
-                gpui::accesskit::ActionRequest {
-                    action: gpui::AccessibleAction::Click,
-                    target_tree: gpui::accesskit::TreeId::ROOT,
-                    target_node: node,
-                    data: None,
-                },
-                cx,
-            )
-        });
-    }
-
-    /// The menu button says it opens a menu and whether it is open, and
-    /// assistive technology's press opens it; a submenu item can be pressed
-    /// too, and opens its submenu.
-    #[gpui::test]
-    fn menu_button_and_submenu_items_are_pressable(cx: &mut TestAppContext) {
-        use gpui::accesskit::HasPopup;
-
-        cx.update(crate::init);
-        let (_, cx) = cx.add_window_view(|window, _| {
-            window.force_a11y_active_for_tests(true);
-            FiltersRoot
-        });
-        let tree = a11y_tree(cx);
-        let (filters, node) = node_named(&tree, "Filters");
-        assert!(node.supports_action(gpui::AccessibleAction::Click));
-        assert_eq!(node.has_popup(), Some(HasPopup::Menu));
-        assert_eq!(node.is_expanded(), Some(false));
-
-        press(cx, filters);
-        let tree = a11y_tree(cx);
-        assert_eq!(node_named(&tree, "Filters").1.is_expanded(), Some(true));
-        assert!(
-            tree.nodes
-                .iter()
-                .all(|(_, node)| node.role() != gpui::Role::Dialog),
-            "the open menu is not wrapped in a dialog"
-        );
-        let (resource, node) = node_named(&tree, "Resource");
-        assert!(node.supports_action(gpui::AccessibleAction::Click));
-        assert_eq!(node.has_popup(), Some(HasPopup::Menu));
-        assert!(
-            tree.nodes.iter().all(|(_, node)| node.label() != Some("Copy")),
-            "the submenu is closed until pressed"
-        );
-
-        press(cx, resource);
-        let tree = a11y_tree(cx);
-        assert_eq!(node_named(&tree, "Resource").1.is_expanded(), Some(true));
-        node_named(&tree, "Copy");
     }
 }

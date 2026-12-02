@@ -221,10 +221,9 @@ fn run_popover_scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
     Ok(vec![
         // Run eval opens the popover anchored to it, on standard (the skill has a result).
         run_popover("run-popover")?
-            .expect(Expectation::Present(native(
-                gpui::Role::Dialog,
-                "Run eval on v2",
-            )))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Heading).named("Run eval on v2"),
+            ))
             .expect(Expectation::Present(
                 Query::role(RoleName::Radio).named("Standard · 2 to 3 per case"),
             ))

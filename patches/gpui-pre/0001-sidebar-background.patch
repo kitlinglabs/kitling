@@ -104,10 +104,10 @@ index e017195..0b878ef 100644
      ///
      /// Best-effort: some platforms cannot retract a notification once shown,
 diff --git a/gpui-pre/src/elements/div.rs b/gpui-pre/src/elements/div.rs
-index 754a975..12e66b9 100644
+index 754a975..553f396 100644
 --- a/gpui-pre/src/elements/div.rs
 +++ b/gpui-pre/src/elements/div.rs
-@@ -1443,12 +1443,27 @@ pub trait StatefulInteractiveElement: InteractiveElement {
+@@ -1443,6 +1443,13 @@ pub trait StatefulInteractiveElement: InteractiveElement {
          self
      }
  
@@ -121,31 +121,15 @@ index 754a975..12e66b9 100644
      /// Set the expanded state for this element.
      fn aria_expanded(mut self, expanded: bool) -> Self {
          self.interactivity().aria.expanded = Some(expanded);
-         self
-     }
- 
-+    /// Says that activating this element opens a popup of the given kind (a
-+    /// menu button's menu, say), written to the accessibility node as
-+    /// `has_popup`.
-+    fn aria_has_popup(mut self, has_popup: accesskit::HasPopup) -> Self {
-+        self.interactivity().aria.has_popup = Some(has_popup);
-+        self
-+    }
-+
-     /// Set the toggled state for this element.
-     fn aria_toggled(mut self, toggled: accesskit::Toggled) -> Self {
-         self.interactivity().aria.toggled = Some(toggled);
-@@ -2199,7 +2214,9 @@ pub(crate) struct AriaProperties {
+@@ -2199,6 +2206,7 @@ pub(crate) struct AriaProperties {
      pub(crate) description: Option<SharedString>,
      pub(crate) keyshortcuts: Option<SharedString>,
      pub(crate) selected: Option<bool>,
 +    pub(crate) hidden: bool,
      pub(crate) expanded: Option<bool>,
-+    pub(crate) has_popup: Option<accesskit::HasPopup>,
      pub(crate) toggled: Option<accesskit::Toggled>,
      pub(crate) numeric_value: Option<f64>,
-     pub(crate) min_numeric_value: Option<f64>,
-@@ -3652,9 +3669,15 @@ impl Interactivity {
+@@ -3652,6 +3660,9 @@ impl Interactivity {
          if let Some(selected) = self.aria.selected {
              node.set_selected(selected);
          }
@@ -154,12 +138,6 @@ index 754a975..12e66b9 100644
 +        }
          if let Some(expanded) = self.aria.expanded {
              node.set_expanded(expanded);
-         }
-+        if let Some(has_popup) = self.aria.has_popup {
-+            node.set_has_popup(has_popup);
-+        }
-         if let Some(toggled) = self.aria.toggled {
-             node.set_toggled(toggled);
          }
 diff --git a/gpui-pre/src/platform/test/platform.rs b/gpui-pre/src/platform/test/platform.rs
 index 04ebbe9..cef7053 100644
@@ -452,7 +430,7 @@ index c50af73..863cb88 100644
  
  /// Builder API for synthetic children. See the docs for
 diff --git a/gpui-pre/src/window.rs b/gpui-pre/src/window.rs
-index 3c0e551..ed7119f 100644
+index 3c0e551..ad788a5 100644
 --- a/gpui-pre/src/window.rs
 +++ b/gpui-pre/src/window.rs
 @@ -1673,6 +1673,7 @@ impl Window {
@@ -501,7 +479,7 @@ index 3c0e551..ed7119f 100644
      /// Mark the window as dirty at the platform level.
      pub fn set_window_edited(&mut self, edited: bool) {
          self.platform_window.set_edited(edited);
-@@ -7663,6 +7681,30 @@ impl Window {
+@@ -7663,6 +7681,23 @@ impl Window {
          self.a11y.debug_tree_json()
      }
  
@@ -520,13 +498,6 @@ index 3c0e551..ed7119f 100644
 +    pub fn force_a11y_active_for_tests(&mut self, active: bool) {
 +        self.a11y.forced_active = active;
 +        self.refresh();
-+    }
-+
-+    /// Handles `request` as if assistive technology had sent it to this
-+    /// window, as the platform adapter's action callback does.
-+    #[cfg(all(any(test, feature = "test-support"), not(target_family = "wasm")))]
-+    pub fn dispatch_a11y_action(&mut self, request: accesskit::ActionRequest, cx: &mut App) {
-+        self.handle_a11y_action(request, cx);
 +    }
 +
      /// Register a listener for an accessibility action on a specific node.

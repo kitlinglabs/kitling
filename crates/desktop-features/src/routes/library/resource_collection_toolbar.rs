@@ -773,7 +773,6 @@ impl ResourceCollectionView {
     ) -> impl IntoElement {
         TabBar::new("resource-layout-switcher")
             .segmented()
-            .accessibility_label("Library view")
             .when_some(
                 RESOURCE_LAYOUTS
                     .iter()

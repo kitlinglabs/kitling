@@ -206,13 +206,13 @@ impl AgentSetupView {
     fn render_client_choice(&self, cx: &Context<Self>) -> RadioGroup {
         let is_dark = cx.theme().mode.is_dark();
         RadioGroup::new("mcp-client-group")
-            .accessibility_label("AI harness")
+            .aria_label("AI harness")
             .axis(Axis::Horizontal)
             .flex()
             // Five harnesses do not fit one row at compact width.
             .flex_wrap()
             .gap_1()
-            .radios(McpClient::ALL.map(|client| {
+            .children(McpClient::ALL.map(|client| {
                 let select = cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.select_client(client, cx);
                 });

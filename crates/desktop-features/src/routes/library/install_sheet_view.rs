@@ -196,11 +196,11 @@ impl InstallSheetView {
             .child(div().text_sm().child(label))
             .child(
                 RadioGroup::new(("install-question", id))
-                    .accessibility_label(accessible)
+                    .aria_label(accessible)
                     .axis(Axis::Horizontal)
                     .flex()
                     .gap_1()
-                    .radios(
+                    .children(
                         options
                             .into_iter()
                             .enumerate()
@@ -544,11 +544,11 @@ impl InstallSheetView {
                 .child(div().text_sm().child(label))
                 .child(
                     RadioGroup::new("install-name-clash-answer")
-                        .accessibility_label(accessible)
+                        .aria_label(accessible)
                         .axis(Axis::Horizontal)
                         .flex()
                         .gap_1()
-                        .radios(options.into_iter().enumerate().map(
+                        .children(options.into_iter().enumerate().map(
                             |(index, (value, text, unavailable_option))| {
                                 let sheet = self.sheet.clone();
                                 choice(

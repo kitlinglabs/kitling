@@ -1456,14 +1456,6 @@ pub trait StatefulInteractiveElement: InteractiveElement {
         self
     }
 
-    /// Says that activating this element opens a popup of the given kind (a
-    /// menu button's menu, say), written to the accessibility node as
-    /// `has_popup`.
-    fn aria_has_popup(mut self, has_popup: accesskit::HasPopup) -> Self {
-        self.interactivity().aria.has_popup = Some(has_popup);
-        self
-    }
-
     /// Set the toggled state for this element.
     fn aria_toggled(mut self, toggled: accesskit::Toggled) -> Self {
         self.interactivity().aria.toggled = Some(toggled);
@@ -2216,7 +2208,6 @@ pub(crate) struct AriaProperties {
     pub(crate) selected: Option<bool>,
     pub(crate) hidden: bool,
     pub(crate) expanded: Option<bool>,
-    pub(crate) has_popup: Option<accesskit::HasPopup>,
     pub(crate) toggled: Option<accesskit::Toggled>,
     pub(crate) numeric_value: Option<f64>,
     pub(crate) min_numeric_value: Option<f64>,
@@ -3674,9 +3665,6 @@ impl Interactivity {
         }
         if let Some(expanded) = self.aria.expanded {
             node.set_expanded(expanded);
-        }
-        if let Some(has_popup) = self.aria.has_popup {
-            node.set_has_popup(has_popup);
         }
         if let Some(toggled) = self.aria.toggled {
             node.set_toggled(toggled);

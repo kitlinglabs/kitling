@@ -33,10 +33,9 @@ pristine crates (`a/` is pristine, `b/` is vendored).
   `AriaProperties::hidden` it sets, written to the accessibility node as `hidden`, which takes an
   element and everything inside it out of the accessibility tree (Kitling hides its window
   content behind an open dialog with it).
-- `gpui-pre/src/window/a11y.rs`, `window/a11y/debug.rs`, `window.rs`, `elements/div.rs`: test
-  hooks (`test-support`): `Window::force_a11y_active_for_tests`, which turns accessibility on as
-  a connected screen reader does, `last_a11y_tree`, the last tree update built, and
-  `dispatch_a11y_action`; and `aria_has_popup`, written to the node as `has_popup`. A cached view
+- `gpui-pre/src/window/a11y.rs`, `window/a11y/debug.rs`, `window.rs`: test hooks
+  (`test-support`): `Window::force_a11y_active_for_tests`, which turns accessibility on as a
+  connected screen reader does, and `last_a11y_tree`, the last tree update built. A cached view
   that hits its cache is not painted, so upstream drops its accessibility nodes from that frame;
   Kitling draws its cached panes uncached while accessibility is active instead
   (`desktop_ui::primitives::cached_view::cached_unless_a11y`).

@@ -120,7 +120,6 @@ impl LibrarySessionController {
             let cancel = cancel.clone();
             dialog
                 .title(title.clone())
-                .accessibility_label(title.clone())
                 .w(px(PROJECT_TRUST_SHEET_WIDTH))
                 .px(px(28.))
                 .py(px(28.))

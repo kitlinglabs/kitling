@@ -295,12 +295,7 @@ impl ToastStack {
     pub fn new(id: impl Into<ElementId>, state: ToastStackState) -> Self {
         let id = id.into();
         Self {
-            // A named region, so a screen reader can find the toasts; `aria_label` renames it.
-            base: div()
-                .id(id.clone())
-                .role(Role::Region)
-                .aria_label("Notifications")
-                .test_support(),
+            base: div().id(id.clone()).test_support(),
             id,
             style: StyleRefinement::default(),
             state,

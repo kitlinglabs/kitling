@@ -74,7 +74,6 @@ impl ContextView {
             let mutation = mutation.clone();
             dialog
                 .title(title)
-                .accessibility_label(title)
                 .w(px(440.))
                 .close_button(false)
                 .overlay_closable(false)

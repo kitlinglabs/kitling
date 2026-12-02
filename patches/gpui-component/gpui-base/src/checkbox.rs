@@ -710,8 +710,5 @@ mod tests {
         assert_eq!(mixed.toggled(), Some(Toggled::Mixed));
         assert!(unchecked.supports_action(accesskit::Action::Click));
         assert!(!disabled.supports_action(accesskit::Action::Click));
-        // A disabled checkbox says so (aria-disabled), not only by refusing Click.
-        assert!(disabled.is_disabled());
-        assert!(!unchecked.is_disabled());
     }
 }

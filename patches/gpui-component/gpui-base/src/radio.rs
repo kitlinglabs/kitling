@@ -245,16 +245,11 @@ impl RenderOnce for Radio {
                         .tab_stop(tab_stop && !disabled),
                 )
             })
-            // A checked radio stays pressable: assistive technology offers
-            // its press on the selected choice too, and pressing it changes
-            // nothing.
             .when_some(
-                (!disabled).then_some(on_change).flatten(),
+                (!disabled && !checked).then_some(on_change).flatten(),
                 |this, on_change| {
                     this.on_click(move |event, window, cx| {
-                        if !checked {
-                            on_change(true, event, window, cx);
-                        }
+                        on_change(!checked, event, window, cx);
                     })
                 },
             )

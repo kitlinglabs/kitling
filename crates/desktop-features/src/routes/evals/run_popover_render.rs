@@ -40,10 +40,6 @@ impl EvalsView {
         let view = cx.weak_entity();
         let toggled = view.clone();
         let model = self.run_popover.as_ref().map(|open| Rc::clone(&open.model));
-        let label = model.as_ref().map_or_else(
-            || SharedString::from(copy::RUN),
-            |model| model.title.clone(),
-        );
         Popover::new("evals-run-popover")
             .open(self.run_popover.is_some())
             .anchor(gpui::Anchor::TopRight)
@@ -59,8 +55,7 @@ impl EvalsView {
                     }
                 });
             })
-            .accessibility_label(label)
-            .accessible_trigger(button)
+            .trigger(button)
             // Focus moves into the body, where Return starts the primary button.
             .track_focus(&self.run_popover_focus)
             .content({
@@ -215,11 +210,11 @@ fn popover_content(
 
 fn depth_choices(model: &RunPopover, view: &WeakEntity<EvalsView>, cx: &App) -> AnyElement {
     RadioGroup::new("evals-run-popover-depth")
-        .accessibility_label(run_popover::TRIALS_ROW)
+        .aria_label(run_popover::TRIALS_ROW)
         .flex()
         .flex_col()
         .gap_1()
-        .radios(model.depths.iter().enumerate().map(|(index, option)| {
+        .children(model.depths.iter().enumerate().map(|(index, option)| {
             let (view, depth) = (view.clone(), option.value);
             choice(
                 ("evals-run-popover-depth-option", index),
@@ -242,11 +237,11 @@ fn depth_choices(model: &RunPopover, view: &WeakEntity<EvalsView>, cx: &App) -> 
 
 fn case_choices(model: &RunPopover, view: &WeakEntity<EvalsView>, cx: &App) -> AnyElement {
     RadioGroup::new("evals-run-popover-cases")
-        .accessibility_label(run_popover::CASES_ROW)
+        .aria_label(run_popover::CASES_ROW)
         .flex()
         .flex_col()
         .gap_1()
-        .radios(model.cases.iter().enumerate().map(|(index, option)| {
+        .children(model.cases.iter().enumerate().map(|(index, option)| {
             let (view, cases) = (view.clone(), option.value);
             choice(
                 ("evals-run-popover-cases-option", index),

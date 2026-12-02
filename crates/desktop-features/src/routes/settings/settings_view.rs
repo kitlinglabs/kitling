@@ -1136,11 +1136,11 @@ impl SettingsView {
     fn render_theme_choice(&self, cx: &Context<Self>) -> RadioGroup {
         let selected = self.settings_route.read(cx).preferences().theme;
         RadioGroup::new("theme-preference-group")
-            .accessibility_label("Theme")
+            .aria_label("Theme")
             .axis(Axis::Horizontal)
             .flex()
             .gap_1()
-            .radios(ThemePreference::ALL.map(|preference| {
+            .children(ThemePreference::ALL.map(|preference| {
                 let select = cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.set_theme_preference(preference, window, cx);
                 });

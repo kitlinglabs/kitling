@@ -508,7 +508,6 @@ pub(crate) fn open(
     window.open_dialog(cx, move |dialog, _, cx| {
         dialog
             .title(REPORT_A_PROBLEM)
-            .accessibility_label(REPORT_A_PROBLEM)
             .w(px(SHEET_WIDTH))
             .px(px(28.))
             .py(px(28.))

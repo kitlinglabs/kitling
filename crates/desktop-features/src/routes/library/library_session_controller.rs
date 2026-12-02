@@ -85,8 +85,7 @@ pub(crate) fn open_sheet_dialog<V: gpui::Render>(
         let cancel = on_cancel.clone();
         let title = title(cx);
         dialog
-            .title(title.clone())
-            .accessibility_label(title)
+            .title(title)
             .w(px(SHEET_WIDTH))
             .px(px(28.))
             .py(px(28.))

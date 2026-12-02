@@ -59,21 +59,6 @@ impl RadioGroup {
         self.axis = axis;
         self
     }
-
-    /// Names the group for assistive technology (its `aria-label`).
-    pub fn accessibility_label(self, label: impl Into<gpui::SharedString>) -> Self {
-        self.aria_label(label)
-    }
-
-    /// Adds a radio to the group; the group gives it its keyboard behavior.
-    pub fn radio(self, radio: crate::Radio) -> Self {
-        self.child(radio)
-    }
-
-    /// Adds radios to the group; see [`Self::radio`].
-    pub fn radios(self, radios: impl IntoIterator<Item = crate::Radio>) -> Self {
-        self.children(radios)
-    }
 }
 
 /// A radio registered with its group during the group's layout, in tree order.

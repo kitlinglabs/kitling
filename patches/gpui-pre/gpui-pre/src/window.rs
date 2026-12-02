@@ -7698,13 +7698,6 @@ impl Window {
         self.refresh();
     }
 
-    /// Handles `request` as if assistive technology had sent it to this
-    /// window, as the platform adapter's action callback does.
-    #[cfg(all(any(test, feature = "test-support"), not(target_family = "wasm")))]
-    pub fn dispatch_a11y_action(&mut self, request: accesskit::ActionRequest, cx: &mut App) {
-        self.handle_a11y_action(request, cx);
-    }
-
     /// Register a listener for an accessibility action on a specific node.
     /// The listener will be called when a screen reader requests the given
     /// action on the node identified by `node_id`.

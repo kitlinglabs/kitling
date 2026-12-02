@@ -62,7 +62,6 @@ pub(crate) const LOADING_INSTRUCTIONS: &str = "Loading instructions";
 pub(crate) const COULDNT_LOAD_INSTRUCTIONS: &str = "Couldn't load the instructions";
 /// Under instructions cut to the size a detail shows; the source link has them all.
 pub(crate) const INSTRUCTIONS_SHORTENED: &str = "Shortened here. The source has the rest.";
-pub(crate) const CATEGORIES: &str = "Categories";
 
 pub(crate) const PLUGINS: &str = "Plugins";
 /// The marketplace header's button.
@@ -798,8 +797,6 @@ pub(crate) fn no_matches_title(noun: &str, query: &str) -> String {
     format!("No {noun} match “{}”", visible_text(query))
 }
 
-/// The search's filter by kind, for `VoiceOver`.
-pub(crate) const SHOW_KIND: &str = "Show";
 /// The empty filtered search's way back to every kind of result.
 pub(crate) const SHOW_ALL: &str = "Show all results";
 

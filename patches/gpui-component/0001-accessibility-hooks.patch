@@ -164,116 +164,8 @@ index eba8dec..16d4c1d 100644
      #[gpui::test]
      fn disabled_button_is_inert_and_blocks_parent_activation(cx: &mut TestAppContext) {
          let (cx, button_clicks, parent_clicks, _) = harness(cx, true);
-diff --git a/gpui-base/src/checkbox.rs b/gpui-base/src/checkbox.rs
-index 71981d5..a4247d8 100644
---- a/gpui-base/src/checkbox.rs
-+++ b/gpui-base/src/checkbox.rs
-@@ -710,5 +710,8 @@ mod tests {
-         assert_eq!(mixed.toggled(), Some(Toggled::Mixed));
-         assert!(unchecked.supports_action(accesskit::Action::Click));
-         assert!(!disabled.supports_action(accesskit::Action::Click));
-+        // A disabled checkbox says so (aria-disabled), not only by refusing Click.
-+        assert!(disabled.is_disabled());
-+        assert!(!unchecked.is_disabled());
-     }
- }
-diff --git a/gpui-base/src/dialog.rs b/gpui-base/src/dialog.rs
-index dd80663..f6e5560 100644
---- a/gpui-base/src/dialog.rs
-+++ b/gpui-base/src/dialog.rs
-@@ -257,6 +257,7 @@ pub struct DialogTitle {
-     base: gpui::Div,
-     style: StyleRefinement,
-     children: SmallVec<[AnyElement; 2]>,
-+    accessibility_label: Option<SharedString>,
- }
- 
- impl DialogTitle {
-@@ -265,8 +266,17 @@ impl DialogTitle {
-             base: div(),
-             style: StyleRefinement::default(),
-             children: SmallVec::new(),
-+            accessibility_label: None,
-         }
-     }
-+
-+    /// Exposes the title to assistive technology as the dialog's level 2
-+    /// heading, named `label` (its text: a heading is never named by its
-+    /// children). Without a label it is plain text.
-+    pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
-+        self.accessibility_label = Some(label.into());
-+        self
-+    }
- }
- 
- impl Default for DialogTitle {
-@@ -286,8 +296,13 @@ impl ParentElement for DialogTitle {
- }
- impl RenderOnce for DialogTitle {
-     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
--        self.base
--            .id("dialog-title")
-+        let title = self.base.id("dialog-title");
-+        let title = match self.accessibility_label {
-+            Some(label) => title.role(Role::Heading).aria_level(2).aria_label(label),
-+            None => title,
-+        };
-+        title
-+            .test_support()
-             .children(self.children)
-             .refine_style(&self.style)
-     }
-@@ -837,6 +852,48 @@ mod tests {
-         );
-     }
- 
-+    /// The host's focus trap takes its place in the element tree, so the
-+    /// dialog node (its role, its name, and focus on it) must come through
-+    /// the trap, or assistive technology never hears a dialog open.
-+    #[gpui::test]
-+    fn the_dialog_is_a_named_node_holding_focus(cx: &mut gpui::TestAppContext) {
-+        struct Harness {
-+            focus: FocusHandle,
-+        }
-+        impl Render for Harness {
-+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-+                Dialog::new(cx)
-+                    .open(true)
-+                    .accessibility_label("Delete 2 skills?")
-+                    .focus_handle(self.focus.clone())
-+                    .popup(div().size(px(100.)))
-+            }
-+        }
-+
-+        cx.update(crate::init);
-+        let (view, cx) = cx.add_window_view(|window, cx| {
-+            window.force_a11y_active_for_tests(true);
-+            Harness {
-+                focus: cx.focus_handle(),
-+            }
-+        });
-+        cx.update(|window, cx| {
-+            view.read(cx).focus.clone().focus(window, cx);
-+            window.draw(cx).clear(cx);
-+        });
-+
-+        cx.update(|window, _| {
-+            let tree = window.last_a11y_tree().expect("a tree update");
-+            let (id, node) = tree
-+                .nodes
-+                .iter()
-+                .find(|(_, node)| node.role() == Role::Dialog)
-+                .expect("a dialog node");
-+            assert_eq!(node.label(), Some("Delete 2 skills?"));
-+            assert_eq!(tree.focus, *id);
-+        });
-+    }
-+
-     /// The backdrop is the dimming surface every caller hands over as an
-     /// `absolute()` element, so it has to have the host's box to resolve
-     /// against — a collapsed wrapper leaves it zero-sized and invisible.
 diff --git a/gpui-base/src/lib.rs b/gpui-base/src/lib.rs
-index 496208a..c37c310 100644
+index 496208a..48ae386 100644
 --- a/gpui-base/src/lib.rs
 +++ b/gpui-base/src/lib.rs
 @@ -66,6 +66,7 @@ mod radio_group;
@@ -284,15 +176,6 @@ index 496208a..c37c310 100644
  mod scroll_bounce;
  mod scrollable_mask;
  mod scrollbar;
-@@ -164,7 +165,7 @@ pub use observe::{ObservedElement, ObservedTextElement, TestSupportExt, TestText
- pub use otp_input::{OtpEvent, OtpInput, OtpState};
- pub use pagination::{Pagination, PaginationItem, PaginationState};
- pub use plot::PlotMotion;
--pub use popover::{Popover, PopoverState};
-+pub use popover::{Popover, PopoverState, PopoverToggle, accessible_popup_trigger};
- pub use popup::{POPUP_PRIORITY, Popup, logical_anchor};
- pub use positioner::{Align, Positioner, ResolvedPosition};
- pub use progress::{Progress, ProgressIndicator, ProgressTrack};
 @@ -181,6 +182,7 @@ pub use resizable::{
      resizable_panel, resize_handle, v_resizable,
  };
@@ -309,217 +192,8 @@ index 496208a..c37c310 100644
      layout_direction::init(cx);
      dialog::init(cx);
      focus_trap::init(cx);
-diff --git a/gpui-base/src/popover.rs b/gpui-base/src/popover.rs
-index 91b8fb2..5ba36e4 100644
---- a/gpui-base/src/popover.rs
-+++ b/gpui-base/src/popover.rs
-@@ -1,14 +1,16 @@
- use std::rc::Rc;
- 
- use gpui::{
--    Anchor, AnyElement, App, Context, DismissEvent, ElementId, EventEmitter, FocusHandle,
--    Focusable, InteractiveElement as _, IntoElement, KeyBinding, MouseButton, ParentElement as _,
--    Render, RenderOnce, Role, StatefulInteractiveElement as _, StyleRefinement, Styled,
--    Subscription, Window, div, prelude::FluentBuilder as _,
-+    AccessibleAction, Anchor, AnyElement, App, Context, DismissEvent, ElementId, Entity,
-+    EntityId, EventEmitter, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
-+    KeyBinding, MouseButton, ParentElement as _, Render, RenderOnce, Role, SharedString,
-+    StatefulInteractiveElement, StyleRefinement, Styled, Subscription, Window,
-+    accesskit::HasPopup, div, prelude::FluentBuilder as _,
- };
- 
- use crate::{
-     DeferredPopover, GlobalState, Popup, ResolvedPosition, Selectable, StyledExt as _,
-+    TestSupportExt as _,
-     actions::{Cancel, Confirm},
- };
- 
-@@ -225,7 +227,39 @@ impl Render for PopoverState {
- 
- impl EventEmitter<DismissEvent> for PopoverState {}
- 
--type TriggerBuilder = Box<dyn FnOnce(bool, &Window, &App) -> AnyElement>;
-+/// Opens or closes a popover from its trigger, as a press on the trigger does.
-+#[derive(Clone)]
-+pub struct PopoverToggle {
-+    state: Entity<PopoverState>,
-+    parent_view_id: EntityId,
-+}
-+
-+impl PopoverToggle {
-+    pub fn toggle(&self, window: &mut Window, cx: &mut App) {
-+        self.state
-+            .update(cx, |state, cx| state.toggle_open(window, cx));
-+        cx.notify(self.parent_view_id);
-+    }
-+}
-+
-+/// Tells assistive technology that `trigger` opens a popup of `kind` and
-+/// whether it is `open`, and lets its Click (VoiceOver's press) toggle the
-+/// popover, as a mouse press on the trigger does.
-+pub fn accessible_popup_trigger<T: StatefulInteractiveElement>(
-+    trigger: T,
-+    kind: HasPopup,
-+    open: bool,
-+    toggle: PopoverToggle,
-+) -> T {
-+    trigger
-+        .aria_has_popup(kind)
-+        .aria_expanded(open)
-+        .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
-+            toggle.toggle(window, cx)
-+        })
-+}
-+
-+type TriggerBuilder = Box<dyn FnOnce(bool, PopoverToggle, &Window, &App) -> AnyElement>;
- type ContentBuilder =
-     Box<dyn FnOnce(&mut PopoverState, &mut Window, &mut Context<PopoverState>) -> AnyElement>;
- 
-@@ -250,6 +284,8 @@ pub struct Popover {
-     mouse_button: MouseButton,
-     overlay_closable: bool,
-     on_open_change: Option<OpenChangeHandler>,
-+    content_role: Option<Role>,
-+    accessibility_label: Option<SharedString>,
- }
- 
- impl Popover {
-@@ -269,9 +305,27 @@ impl Popover {
-             mouse_button: MouseButton::Left,
-             overlay_closable: true,
-             on_open_change: None,
-+            content_role: Some(Role::Dialog),
-+            accessibility_label: None,
-         }
-     }
- 
-+    /// What the open surface is to assistive technology: a non-modal
-+    /// [`Role::Dialog`] by default. `None` leaves the surface out of the
-+    /// tree, for content that is its own control (a menu is a
-+    /// [`Role::Menu`]), so it is not announced twice.
-+    pub fn content_role(mut self, role: Option<Role>) -> Self {
-+        self.content_role = role;
-+        self
-+    }
-+
-+    /// Names the open surface, as assistive technology announces it when it
-+    /// takes focus. A dialog surface must be named.
-+    pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
-+        self.accessibility_label = Some(label.into());
-+        self
-+    }
-+
-     pub fn anchor(mut self, anchor: impl Into<Anchor>) -> Self {
-         self.anchor = anchor.into();
-         self
-@@ -308,18 +362,38 @@ impl Popover {
-     where
-         T: Selectable + IntoElement + 'static,
-     {
--        self.trigger = Some(Box::new(|is_open, _, _| {
-+        self.trigger = Some(Box::new(|is_open, _, _, _| {
-             let open = trigger.is_open();
-             trigger.open(open || is_open).into_any_element()
-         }));
-         self
-     }
- 
--    /// Supplies a trigger builder for higher-level presentation facades.
-+    /// [`Self::trigger`] for a trigger assistive technology can operate: it
-+    /// says it opens a dialog, whether it is open, and opens it on Click.
-+    pub fn accessible_trigger<T>(mut self, trigger: T) -> Self
-+    where
-+        T: Selectable + StatefulInteractiveElement + IntoElement + 'static,
-+    {
-+        self.trigger = Some(Box::new(|is_open, toggle, _, _| {
-+            let open = trigger.is_open();
-+            accessible_popup_trigger(
-+                trigger.open(open || is_open),
-+                HasPopup::Dialog,
-+                is_open,
-+                toggle,
-+            )
-+            .into_any_element()
-+        }));
-+        self
-+    }
-+
-+    /// Supplies a trigger builder for higher-level presentation facades. It
-+    /// gets whether the popover is open and a [`PopoverToggle`] for it.
-     #[doc(hidden)]
-     pub fn trigger_with(
-         mut self,
--        trigger: impl FnOnce(bool, &Window, &App) -> AnyElement + 'static,
-+        trigger: impl FnOnce(bool, PopoverToggle, &Window, &App) -> AnyElement + 'static,
-     ) -> Self {
-         self.trigger = Some(Box::new(trigger));
-         self
-@@ -392,7 +466,11 @@ impl RenderOnce for Popover {
-             return div().id("empty").into_any_element();
-         };
-         let parent_view_id = window.current_view();
--        let popup = Popup::new(self.id, trigger(open, window, cx))
-+        let toggle = PopoverToggle {
-+            state: state.clone(),
-+            parent_view_id,
-+        };
-+        let popup = Popup::new(self.id, trigger(open, toggle, window, cx))
-             .refine_style(&self.style)
-             .anchor(self.anchor)
-             .offset(self.offset)
-@@ -426,10 +504,14 @@ impl RenderOnce for Popover {
- 
-         let content = div()
-             .id("content")
--            // A popover surface is a non-modal dialog: it takes focus and is
--            // dismissed with Escape, which is what this role tells assistive
--            // technology to expect.
--            .role(Role::Dialog)
-+            .test_support()
-+            // A popover surface is a non-modal dialog by default: it takes
-+            // focus and is dismissed with Escape, which is what this role
-+            // tells assistive technology to expect.
-+            .when_some(self.content_role, |this, role| this.role(role))
-+            .when_some(self.accessibility_label, |this, label| {
-+                this.aria_label(label)
-+            })
-             .occlude()
-             .tab_group()
-             .track_focus(&focus_handle)
-@@ -535,7 +617,7 @@ mod tests {
-             let changes = self.changes.clone();
-             Popover::new("base-popover")
-                 .default_open(self.default_open)
--                .trigger_with(|_, _, _| div().child("Open").into_any_element())
-+                .trigger_with(|_, _, _, _| div().child("Open").into_any_element())
-                 .content(|_, _, _| {
-                     div()
-                         .debug_selector(|| "base-popover-content".into())
-diff --git a/gpui-base/src/radio.rs b/gpui-base/src/radio.rs
-index 96b85f3..44cfbf3 100644
---- a/gpui-base/src/radio.rs
-+++ b/gpui-base/src/radio.rs
-@@ -245,11 +245,16 @@ impl RenderOnce for Radio {
-                         .tab_stop(tab_stop && !disabled),
-                 )
-             })
-+            // A checked radio stays pressable: assistive technology offers
-+            // its press on the selected choice too, and pressing it changes
-+            // nothing.
-             .when_some(
--                (!disabled && !checked).then_some(on_change).flatten(),
-+                (!disabled).then_some(on_change).flatten(),
-                 |this, on_change| {
-                     this.on_click(move |event, window, cx| {
--                        on_change(!checked, event, window, cx);
-+                        if !checked {
-+                            on_change(true, event, window, cx);
-+                        }
-                     })
-                 },
-             )
 diff --git a/gpui-base/src/radio_group.rs b/gpui-base/src/radio_group.rs
-index afd9a0e..515070e 100644
+index afd9a0e..dc6cb3c 100644
 --- a/gpui-base/src/radio_group.rs
 +++ b/gpui-base/src/radio_group.rs
 @@ -8,7 +8,7 @@ use gpui::{
@@ -531,29 +205,7 @@ index afd9a0e..515070e 100644
  
  pub(crate) type ChangeHandler = Rc<dyn Fn(bool, &ClickEvent, &mut Window, &mut App)>;
  
-@@ -59,6 +59,21 @@ impl RadioGroup {
-         self.axis = axis;
-         self
-     }
-+
-+    /// Names the group for assistive technology (its `aria-label`).
-+    pub fn accessibility_label(self, label: impl Into<gpui::SharedString>) -> Self {
-+        self.aria_label(label)
-+    }
-+
-+    /// Adds a radio to the group; the group gives it its keyboard behavior.
-+    pub fn radio(self, radio: crate::Radio) -> Self {
-+        self.child(radio)
-+    }
-+
-+    /// Adds radios to the group; see [`Self::radio`].
-+    pub fn radios(self, radios: impl IntoIterator<Item = crate::Radio>) -> Self {
-+        self.children(radios)
-+    }
- }
- 
- /// A radio registered with its group during the group's layout, in tree order.
-@@ -300,6 +315,7 @@ impl RenderOnce for RadioGroup {
+@@ -300,6 +300,7 @@ impl RenderOnce for RadioGroup {
                  .on_key_down(key_handler)
                  .children(children)
                  .refine_style(&style)
@@ -1153,24 +805,10 @@ index 1aebb59..898f254 100644
      fn long_inline_code_wraps_in_mixed_flow() {
          use super::super::inline::test_fonts::{BODY, MONO, WideMonoTextSystem};
 diff --git a/gpui-base/src/toast.rs b/gpui-base/src/toast.rs
-index 36e4798..7d5debe 100644
+index 36e4798..271a288 100644
 --- a/gpui-base/src/toast.rs
 +++ b/gpui-base/src/toast.rs
-@@ -295,7 +295,12 @@ impl ToastStack {
-     pub fn new(id: impl Into<ElementId>, state: ToastStackState) -> Self {
-         let id = id.into();
-         Self {
--            base: div().id(id.clone()).test_support(),
-+            // A named region, so a screen reader can find the toasts; `aria_label` renames it.
-+            base: div()
-+                .id(id.clone())
-+                .role(Role::Region)
-+                .aria_label("Notifications")
-+                .test_support(),
-             id,
-             style: StyleRefinement::default(),
-             state,
-@@ -374,18 +379,10 @@ fn stack_geometry(
+@@ -374,18 +374,10 @@ fn stack_geometry(
          .copied()
          .fold(px(0.), |sum, height| sum + height)
          + gap * count.saturating_sub(1) as f32;
@@ -1192,7 +830,7 @@ index 36e4798..7d5debe 100644
      let offsets = heights
          .iter()
          .enumerate()
-@@ -401,7 +398,7 @@ fn stack_geometry(
+@@ -401,7 +393,7 @@ fn stack_geometry(
                  newer_height + gap * rank as f32
              };
              let collapsed = if anchored_bottom {
@@ -1201,7 +839,7 @@ index 36e4798..7d5debe 100644
              } else {
                  peek * rank as f32
              };
-@@ -433,6 +430,7 @@ impl RenderOnce for ToastStack {
+@@ -433,6 +425,7 @@ impl RenderOnce for ToastStack {
              .iter()
              .map(|id| measured_by_id.get(id).copied().unwrap_or(px(0.)))
              .collect::<Vec<_>>();
@@ -1209,7 +847,7 @@ index 36e4798..7d5debe 100644
          let measured = self.state.heights.clone();
          let peek = self.motion.collapsed_peek;
          let gap = self.motion.expanded_gap;
-@@ -535,14 +533,24 @@ impl RenderOnce for ToastStack {
+@@ -535,14 +528,24 @@ impl RenderOnce for ToastStack {
                      .when(!expanded && rank >= collapsed_visible, |this| {
                          this.invisible()
                      })
@@ -1241,7 +879,7 @@ index 36e4798..7d5debe 100644
              });
  
          let hovered_state = self.state.hovered.clone();
-@@ -757,6 +765,25 @@ mod tests {
+@@ -757,6 +760,25 @@ mod tests {
          );
      }
  
@@ -1267,7 +905,7 @@ index 36e4798..7d5debe 100644
      #[test]
      fn stack_geometry_anchors_newest_item_and_supports_variable_heights() {
          let heights = [px(40.), px(60.), px(80.)];
-@@ -768,26 +795,26 @@ mod tests {
+@@ -768,26 +790,26 @@ mod tests {
              vec![(px(24.), px(164.)), (px(12.), px(92.)), (px(0.), px(0.))]
          );
  
@@ -1303,7 +941,7 @@ index 36e4798..7d5debe 100644
      }
  
      #[gpui::test]
-@@ -992,12 +1019,16 @@ mod tests {
+@@ -992,12 +1014,16 @@ mod tests {
              initial_y
          );
  
@@ -1321,7 +959,7 @@ index 36e4798..7d5debe 100644
              "middle={middle_y:?}, initial={initial_y:?}"
          );
  
-@@ -1005,7 +1036,7 @@ mod tests {
+@@ -1005,7 +1031,7 @@ mod tests {
          cx.update(|window, cx| window.draw(cx).clear(cx));
          assert_eq!(
              cx.debug_bounds("bottom-first-toast").unwrap().origin.y,
@@ -1330,22 +968,6 @@ index 36e4798..7d5debe 100644
          );
      }
  }
-diff --git a/gpui-base/src/tooltip.rs b/gpui-base/src/tooltip.rs
-index 52518cf..bdf23a3 100644
---- a/gpui-base/src/tooltip.rs
-+++ b/gpui-base/src/tooltip.rs
-@@ -287,6 +287,11 @@ impl TooltipOverlay {
-         }));
-     }
- 
-+    /// Whether a tooltip is showing or waiting out its show delay.
-+    pub fn is_open(&self) -> bool {
-+        self.content.is_some() || self.show_task.is_some()
-+    }
-+
-     pub fn hide(&mut self, cx: &mut Context<Self>) {
-         let changed = self.content.is_some()
-             || self.previous_bounds.is_some()
 diff --git a/gpui-component/Cargo.toml b/gpui-component/Cargo.toml
 index 52db01c..649891e 100644
 --- a/gpui-component/Cargo.toml
@@ -1467,61 +1089,8 @@ index 232bf54..3e3f542 100644
 +        });
 +    }
 +}
-diff --git a/gpui-component/src/breadcrumb.rs b/gpui-component/src/breadcrumb.rs
-index b7d369f..2bd4276 100644
---- a/gpui-component/src/breadcrumb.rs
-+++ b/gpui-component/src/breadcrumb.rs
-@@ -12,8 +12,10 @@ use gpui_base::{A11yDisabledExt as _, LayoutDirection, LogicalStyledExt as _};
- /// A breadcrumb navigation element.
- #[derive(IntoElement)]
- pub struct Breadcrumb {
-+    id: ElementId,
-     style: StyleRefinement,
-     items: Vec<BreadcrumbItem>,
-+    accessibility_label: SharedString,
- }
- 
- /// Item for the [`Breadcrumb`].
-@@ -120,11 +122,27 @@ impl Breadcrumb {
-     /// Create a new breadcrumb.
-     pub fn new() -> Self {
-         Self {
-+            id: "breadcrumb".into(),
-             items: Vec::new(),
-             style: StyleRefinement::default(),
-+            accessibility_label: "Breadcrumb".into(),
-         }
-     }
- 
-+    /// Set the element ID of the breadcrumb, default is `"breadcrumb"`. It scopes the positional
-+    /// IDs of the items, so give each breadcrumb in a window its own.
-+    pub fn id(mut self, id: impl Into<ElementId>) -> Self {
-+        self.id = id.into();
-+        self
-+    }
-+
-+    /// Set the name a screen reader announces for the breadcrumb's list, default is
-+    /// `"Breadcrumb"`.
-+    pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
-+        self.accessibility_label = label.into();
-+        self
-+    }
-+
-     /// Add an [`BreadcrumbItem`] to the breadcrumb.
-     pub fn child(mut self, item: impl Into<BreadcrumbItem>) -> Self {
-         self.items.push(item.into());
-@@ -176,6 +194,9 @@ impl RenderOnce for Breadcrumb {
-         }
- 
-         h_flex()
-+            .id(self.id)
-+            .role(Role::List)
-+            .aria_label(self.accessibility_label)
-             .flex_row_dir(cx)
-             .gap_1p5()
-             .text_sm()
 diff --git a/gpui-component/src/button/button.rs b/gpui-component/src/button/button.rs
-index 8c6261d..7d860fd 100644
+index 8c6261d..efc0ae2 100644
 --- a/gpui-component/src/button/button.rs
 +++ b/gpui-component/src/button/button.rs
 @@ -14,7 +14,7 @@ use crate::{
@@ -1533,16 +1102,10 @@ index 8c6261d..7d860fd 100644
      prelude::FluentBuilder as _, relative, transparent_white,
  };
  
-@@ -505,6 +505,19 @@ impl Button {
+@@ -505,6 +505,13 @@ impl Button {
          self
      }
  
-+    /// The name assistive technology reads for the button: its accessibility label, else its
-+    /// label.
-+    pub(crate) fn accessible_name(&self) -> Option<SharedString> {
-+        self.accessibility_label.clone().or_else(|| self.label.clone())
-+    }
-+
 +    /// Sets whether Enter and Space activate the focused button even when an ancestor key
 +    /// context binds those keys. See [`gpui_base::Button::claim_activation_keys`].
 +    pub fn claim_activation_keys(mut self, claim: bool) -> Self {
@@ -1553,7 +1116,7 @@ index 8c6261d..7d860fd 100644
      /// Expose whether the disclosure controlled by this button is expanded.
      ///
      /// When unset, the button does not expose an expanded state. This is
-@@ -644,6 +657,9 @@ impl InteractiveElement for Button {
+@@ -644,6 +651,9 @@ impl InteractiveElement for Button {
      }
  }
  
@@ -1563,7 +1126,7 @@ index 8c6261d..7d860fd 100644
  impl RenderOnce for Button {
      fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
          let style: ButtonVariant = self.variant;
-@@ -654,6 +670,14 @@ impl RenderOnce for Button {
+@@ -654,6 +664,14 @@ impl RenderOnce for Button {
          let loading = self.loading;
          let tooltip_placement = self.tooltip_placement;
          let tooltip_show_delay = self.tooltip_show_delay;
@@ -1641,44 +1204,16 @@ index 058837f..d57ba91 100644
          let is_focused = focus_handle.is_focused(window);
  
          let unchecked_border = cx.theme().input;
-diff --git a/gpui-component/src/dialog/alert_dialog.rs b/gpui-component/src/dialog/alert_dialog.rs
-index d52dbf9..35a2792 100644
---- a/gpui-component/src/dialog/alert_dialog.rs
-+++ b/gpui-component/src/dialog/alert_dialog.rs
-@@ -168,11 +168,21 @@ impl AlertDialog {
-     /// Sets the title of the alert dialog.
-     #[track_caller]
-     ///
-+    /// Names the alert dialog for assistive technology, when its title is not plain text. A plain-text
-+    /// title set later replaces it.
-+    pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
-+        self.base.accessible_title = Some(label.into());
-+        self
-+    }
-+
-     /// A plain-text title (`&str`, `String` or `SharedString`) also names the
-     /// alert dialog for assistive technology.
-     pub fn title(mut self, title: impl IntoElement + 'static) -> Self {
-         self.debug_assert_no_trigger();
--        self.base.accessible_title = super::dialog::plain_text(&title);
-+        // An element title keeps a name set with `accessibility_label`.
-+        if let Some(name) = super::dialog::plain_text(&title) {
-+            self.base.accessible_title = Some(name);
-+        }
-         self.title = Some(title.into_any_element());
-         self
-     }
 diff --git a/gpui-component/src/dialog/dialog.rs b/gpui-component/src/dialog/dialog.rs
-index 2a385aa..ed5725b 100644
+index 2a385aa..1999817 100644
 --- a/gpui-component/src/dialog/dialog.rs
 +++ b/gpui-component/src/dialog/dialog.rs
-@@ -443,10 +443,21 @@ impl Dialog {
+@@ -443,6 +443,13 @@ impl Dialog {
  
      /// Sets the title of the dialog.
      ///
-+    /// Names the dialog for assistive technology, and makes its title a level 2 heading of
-+    /// that name. Use it when the title is not plain text; a plain-text title names the dialog
-+    /// on its own. A plain-text title set later replaces it.
++    /// Names a dialog that has no plain-text title for assistive technology.
++    /// A plain-text title set later replaces it.
 +    pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
 +        self.accessible_title = Some(label.into());
 +        self
@@ -1687,23 +1222,7 @@ index 2a385aa..ed5725b 100644
      /// A plain-text title (`&str`, `String` or `SharedString`) also names the
      /// dialog for assistive technology.
      pub fn title(mut self, title: impl IntoElement + 'static) -> Self {
--        self.accessible_title = plain_text(&title);
-+        // An element title keeps a name set with `accessibility_label`.
-+        if let Some(name) = plain_text(&title) {
-+            self.accessible_title = Some(name);
-+        }
-         self.title = Some(title.into_any_element());
-         self
-     }
-@@ -690,6 +701,7 @@ impl Dialog {
- 
- impl RenderOnce for Dialog {
-     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-+        let title_label = self.accessible_title.clone();
-         if let Some(trigger) = self.trigger.take() {
-             return self.render_trigger(trigger, window, cx);
-         }
-@@ -708,9 +720,8 @@ impl RenderOnce for Dialog {
+@@ -708,9 +715,8 @@ impl RenderOnce for Dialog {
              );
          // The dialog keeps this much of the viewport clear around its edges,
          // so a small window shrinks the surface instead of letting it run off
@@ -1715,7 +1234,7 @@ index 2a385aa..ed5725b 100644
          let margin = cx.theme().spacing_tokens().lg;
          let layer_offset = px(self.stack_depth as f32 * 16.);
          let (anchor, y) = if self.props.centered {
-@@ -733,7 +744,14 @@ impl RenderOnce for Dialog {
+@@ -733,7 +739,14 @@ impl RenderOnce for Dialog {
              .width
              .min((view_size.width - margin * 2.).max(px(0.)));
          let x = (view_size.width - width) / 2.;
@@ -1731,37 +1250,6 @@ index 2a385aa..ed5725b 100644
  
          let base_size = window.text_style().font_size;
          let rem_size = window.rem_size();
-@@ -868,6 +886,12 @@ impl RenderOnce for Dialog {
-                                                 .when_some(self.title, |this, title| {
-                                                     this.child(
-                                                         DialogTitle::new()
-+                                                            .when_some(
-+                                                                title_label.clone(),
-+                                                                |this, label| {
-+                                                                    this.accessibility_label(label)
-+                                                                },
-+                                                            )
-                                                             .pl(paddings.left)
-                                                             .pr(paddings.right)
-                                                             .child(title),
-diff --git a/gpui-component/src/dialog/title.rs b/gpui-component/src/dialog/title.rs
-index b6200ac..b0d7586 100644
---- a/gpui-component/src/dialog/title.rs
-+++ b/gpui-component/src/dialog/title.rs
-@@ -22,6 +22,13 @@ impl DialogTitle {
-             children: vec![],
-         }
-     }
-+
-+    /// Exposes the title to assistive technology as the dialog's level 2
-+    /// heading named `label`; see [`BaseDialogTitle::accessibility_label`].
-+    pub fn accessibility_label(mut self, label: impl Into<gpui::SharedString>) -> Self {
-+        self.base = self.base.accessibility_label(label);
-+        self
-+    }
- }
- 
- impl ParentElement for DialogTitle {
 diff --git a/gpui-component/src/empty.rs b/gpui-component/src/empty.rs
 index b7aca89..8b7f823 100644
 --- a/gpui-component/src/empty.rs
@@ -2404,232 +1892,6 @@ index 69759cb..1713938 100644
 +        assert!(notified.get() > 0);
 +    }
 +}
-diff --git a/gpui-component/src/menu/dropdown_menu.rs b/gpui-component/src/menu/dropdown_menu.rs
-index b261a48..95862f7 100644
---- a/gpui-component/src/menu/dropdown_menu.rs
-+++ b/gpui-component/src/menu/dropdown_menu.rs
-@@ -3,8 +3,9 @@ use std::rc::Rc;
- use gpui::{
-     Anchor, AnyElement, App, Context, DismissEvent, Element, ElementId, Entity, FocusHandle,
-     Focusable, GlobalElementId, InspectorElementId, InteractiveElement, IntoElement, LayoutId,
--    RenderOnce, SharedString, Styled, Window, prelude::FluentBuilder,
-+    RenderOnce, SharedString, Styled, Window, accesskit::HasPopup, prelude::FluentBuilder,
- };
-+use gpui_base::{PopoverToggle, accessible_popup_trigger};
- 
- use crate::{Selectable, button::Button, menu::PopupMenu, popover::Popover};
- 
-@@ -30,7 +31,24 @@ pub trait DropdownMenu: Styled + Selectable + InteractiveElement + IntoElement +
-     }
- }
- 
--impl DropdownMenu for Button {}
-+impl DropdownMenu for Button {
-+    fn dropdown_menu_with_anchor(
-+        mut self,
-+        anchor: impl Into<Anchor>,
-+        f: impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static,
-+    ) -> DropdownMenuPopover<Self> {
-+        let id = self.interactivity().element_id.clone();
-+        let menu_label = self.accessible_name();
-+
-+        DropdownMenuPopover::new(id.unwrap_or(0.into()), anchor, self, f)
-+            .menu_label(menu_label)
-+            .prepare_trigger(|trigger, open, toggle| {
-+                // Assistive technology hears a menu button, whether its menu
-+                // is open, and opens it with Click, as a press does.
-+                accessible_popup_trigger(trigger, HasPopup::Menu, open, toggle)
-+            })
-+    }
-+}
- 
- #[derive(IntoElement)]
- pub struct DropdownMenuPopover<T: Selectable + IntoElement + 'static> {
-@@ -39,6 +57,10 @@ pub struct DropdownMenuPopover<T: Selectable + IntoElement + 'static> {
-     trigger: T,
-     builder: Rc<dyn Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu>,
-     on_open_change: Option<Rc<dyn Fn(&bool, &mut Window, &mut App)>>,
-+    /// Applied to the trigger each render, with whether the menu is open.
-+    prepare_trigger: fn(T, bool, PopoverToggle) -> T,
-+    /// The trigger's name, which names the menu ("More actions").
-+    menu_label: Option<SharedString>,
- }
- 
- impl<T> DropdownMenuPopover<T>
-@@ -57,6 +79,8 @@ where
-             trigger,
-             builder: Rc::new(builder),
-             on_open_change: None,
-+            prepare_trigger: |trigger, _, _| trigger,
-+            menu_label: None,
-         }
-     }
- 
-@@ -66,6 +90,16 @@ where
-         self
-     }
- 
-+    fn menu_label(mut self, label: Option<SharedString>) -> Self {
-+        self.menu_label = label;
-+        self
-+    }
-+
-+    fn prepare_trigger(mut self, prepare: fn(T, bool, PopoverToggle) -> T) -> Self {
-+        self.prepare_trigger = prepare;
-+        self
-+    }
-+
-     /// Add a callback to be called when the menu opens or closes.
-     ///
-     /// The `&bool` parameter is the **new open state**.
-@@ -106,13 +140,24 @@ where
-         cx: &mut App,
-     ) -> Popover {
-         let builder = self.builder.clone();
-+        let menu_label = self.menu_label.clone();
-         let menu_state =
-             window.use_keyed_state(self.id.clone(), cx, |_, _| DropdownMenuState::default());
- 
-         Popover::new(SharedString::from(format!("popover:{}", self.id)))
-             .appearance(false)
-             .overlay_closable(false)
--            .trigger(self.trigger)
-+            // The menu is the surface's control (a `Role::Menu`); a dialog
-+            // around it would be announced first, unnamed.
-+            .content_role(None)
-+            .trigger_with({
-+                let trigger = self.trigger;
-+                let prepare = self.prepare_trigger;
-+                move |open, toggle, _, _| {
-+                    let already_open = trigger.is_open();
-+                    prepare(trigger.open(already_open || open), open, toggle).into_any_element()
-+                }
-+            })
-             .anchor(self.anchor)
-             .when_some(self.on_open_change, |this, callback| {
-                 this.on_open_change(move |open, window, cx| callback(open, window, cx))
-@@ -132,6 +177,7 @@ where
-                             builder(menu, window, cx)
-                         });
-                         menu.update(cx, |menu, cx| {
-+                            menu.name_after_trigger(menu_label.clone());
-                             menu.set_trigger_focus(Some(trigger_focus.clone()), cx)
-                         });
-                         menu_state.update(cx, |state, _| {
-@@ -423,4 +469,95 @@ mod tests {
-             "the shortcut hint must be painted on the same frame as its item"
-         );
-     }
-+
-+    /// A Filters-style menu button whose top level is only submenus.
-+    struct FiltersRoot;
-+
-+    impl Render for FiltersRoot {
-+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-+            div().size_full().child(
-+                Button::new("filters")
-+                    .label("Filters")
-+                    .w(px(100.))
-+                    .h(px(30.))
-+                    .dropdown_menu(|menu, window, cx| {
-+                        menu.submenu("Resource", window, cx, |menu, _, _| {
-+                            menu.menu("Copy", Box::new(CopyText))
-+                        })
-+                    }),
-+            )
-+        }
-+    }
-+
-+    fn a11y_tree(cx: &mut gpui::VisualTestContext) -> gpui::accesskit::TreeUpdate {
-+        cx.run_until_parked();
-+        cx.update(|window, cx| window.draw(cx).clear(cx));
-+        cx.update(|window, _| window.last_a11y_tree().cloned().expect("a tree update"))
-+    }
-+
-+    fn node_named<'a>(
-+        tree: &'a gpui::accesskit::TreeUpdate,
-+        label: &str,
-+    ) -> (gpui::accesskit::NodeId, &'a gpui::accesskit::Node) {
-+        tree.nodes
-+            .iter()
-+            .find(|(_, node)| node.label() == Some(label))
-+            .map(|(id, node)| (*id, node))
-+            .unwrap_or_else(|| panic!("no node named {label:?}"))
-+    }
-+
-+    fn press(cx: &mut gpui::VisualTestContext, node: gpui::accesskit::NodeId) {
-+        cx.update(|window, cx| {
-+            window.dispatch_a11y_action(
-+                gpui::accesskit::ActionRequest {
-+                    action: gpui::AccessibleAction::Click,
-+                    target_tree: gpui::accesskit::TreeId::ROOT,
-+                    target_node: node,
-+                    data: None,
-+                },
-+                cx,
-+            )
-+        });
-+    }
-+
-+    /// The menu button says it opens a menu and whether it is open, and
-+    /// assistive technology's press opens it; a submenu item can be pressed
-+    /// too, and opens its submenu.
-+    #[gpui::test]
-+    fn menu_button_and_submenu_items_are_pressable(cx: &mut TestAppContext) {
-+        use gpui::accesskit::HasPopup;
-+
-+        cx.update(crate::init);
-+        let (_, cx) = cx.add_window_view(|window, _| {
-+            window.force_a11y_active_for_tests(true);
-+            FiltersRoot
-+        });
-+        let tree = a11y_tree(cx);
-+        let (filters, node) = node_named(&tree, "Filters");
-+        assert!(node.supports_action(gpui::AccessibleAction::Click));
-+        assert_eq!(node.has_popup(), Some(HasPopup::Menu));
-+        assert_eq!(node.is_expanded(), Some(false));
-+
-+        press(cx, filters);
-+        let tree = a11y_tree(cx);
-+        assert_eq!(node_named(&tree, "Filters").1.is_expanded(), Some(true));
-+        assert!(
-+            tree.nodes
-+                .iter()
-+                .all(|(_, node)| node.role() != gpui::Role::Dialog),
-+            "the open menu is not wrapped in a dialog"
-+        );
-+        let (resource, node) = node_named(&tree, "Resource");
-+        assert!(node.supports_action(gpui::AccessibleAction::Click));
-+        assert_eq!(node.has_popup(), Some(HasPopup::Menu));
-+        assert!(
-+            tree.nodes.iter().all(|(_, node)| node.label() != Some("Copy")),
-+            "the submenu is closed until pressed"
-+        );
-+
-+        press(cx, resource);
-+        let tree = a11y_tree(cx);
-+        assert_eq!(node_named(&tree, "Resource").1.is_expanded(), Some(true));
-+        node_named(&tree, "Copy");
-+    }
- }
-diff --git a/gpui-component/src/menu/popup_menu.rs b/gpui-component/src/menu/popup_menu.rs
-index 286a5d9..1be0478 100644
---- a/gpui-component/src/menu/popup_menu.rs
-+++ b/gpui-component/src/menu/popup_menu.rs
-@@ -490,6 +490,13 @@ impl PopupMenu {
-     /// label of the control that opens it.
-     ///
-     /// A submenu is named after its item unless this is set.
-+    /// Names the menu after its trigger ("More actions"), unless it has a name of its own.
-+    pub(crate) fn name_after_trigger(&mut self, label: Option<SharedString>) {
-+        if self.accessibility_label.is_none() {
-+            self.accessibility_label = label;
-+        }
-+    }
-+
-     pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
-         self.accessibility_label = Some(label.into());
-         self
 diff --git a/gpui-component/src/notification.rs b/gpui-component/src/notification.rs
 index 306f4ca..ae59b85 100644
 --- a/gpui-component/src/notification.rs
@@ -2869,129 +2131,6 @@ index 306f4ca..ae59b85 100644
      /// A stack's element id must not depend on how many other placements are
      /// mounted: a changing id drops the element state of the whole subtree,
      /// which replays each notification's enter animation.
-diff --git a/gpui-component/src/popover.rs b/gpui-component/src/popover.rs
-index a4f417f..51e6756 100644
---- a/gpui-component/src/popover.rs
-+++ b/gpui-component/src/popover.rs
-@@ -1,7 +1,8 @@
- use gpui::{
-     Anchor, Animation, AnimationExt as _, AnyElement, App, Bounds, Context, Div, ElementId,
-     FocusHandle, InteractiveElement as _, IntoElement, MouseButton, ParentElement, PathBuilder,
--    Pixels, Point, RenderOnce, Stateful, StyleRefinement, Styled, Window, canvas, point,
-+    Pixels, Point, RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement,
-+    StyleRefinement, Styled, Window, accesskit::HasPopup, canvas, point,
-     prelude::FluentBuilder as _, px,
- };
- use std::{cell::Cell, rc::Rc, time::Duration};
-@@ -14,7 +15,7 @@ use crate::{
-     v_flex,
- };
- use gpui_base::Placement;
--use gpui_base::Popover as BasePopover;
-+use gpui_base::{Popover as BasePopover, PopoverToggle, accessible_popup_trigger};
- pub use gpui_base::PopoverState;
- 
- pub(crate) fn init(_: &mut App) {}
-@@ -115,7 +116,7 @@ pub struct Popover {
-     default_open: bool,
-     open: Option<bool>,
-     tracked_focus_handle: Option<FocusHandle>,
--    trigger: Option<Box<dyn FnOnce(bool, &Window, &App) -> AnyElement + 'static>>,
-+    trigger: Option<Box<dyn FnOnce(bool, PopoverToggle, &Window, &App) -> AnyElement + 'static>>,
-     content: Option<
-         Rc<
-             dyn Fn(&mut PopoverState, &mut Window, &mut Context<PopoverState>) -> AnyElement
-@@ -130,6 +131,8 @@ pub struct Popover {
-     appearance: bool,
-     overlay_closable: bool,
-     on_open_change: Option<Rc<dyn Fn(&bool, &mut Window, &mut App)>>,
-+    content_role: Option<Role>,
-+    accessibility_label: Option<SharedString>,
- }
- 
- impl Popover {
-@@ -153,9 +156,25 @@ impl Popover {
-             default_open: false,
-             open: None,
-             on_open_change: None,
-+            content_role: Some(Role::Dialog),
-+            accessibility_label: None,
-         }
-     }
- 
-+    /// What the open surface is to assistive technology, a [`Role::Dialog`]
-+    /// by default; see [`gpui_base::Popover::content_role`].
-+    pub fn content_role(mut self, role: Option<Role>) -> Self {
-+        self.content_role = role;
-+        self
-+    }
-+
-+    /// Names the open surface for assistive technology. A dialog surface
-+    /// must be named.
-+    pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
-+        self.accessibility_label = Some(label.into());
-+        self
-+    }
-+
-     /// Set the anchor corner of the popover, default is [`Anchor::TopLeft`].
-     ///
-     /// This names the popover's own anchor, not a corner of the trigger.
-@@ -201,13 +220,43 @@ impl Popover {
-     where
-         T: Selectable + IntoElement + 'static,
-     {
--        self.trigger = Some(Box::new(|is_open, _, _| {
-+        self.trigger = Some(Box::new(|is_open, _, _, _| {
-             let open = trigger.is_open();
-             trigger.open(open || is_open).into_any_element()
-         }));
-         self
-     }
- 
-+    /// Set a trigger assistive technology can operate: it says it opens a
-+    /// dialog and whether it is open, and opens the popover on Click
-+    /// (VoiceOver's press). Use it for a button that opens the popover.
-+    pub fn accessible_trigger<T>(mut self, trigger: T) -> Self
-+    where
-+        T: Selectable + StatefulInteractiveElement + IntoElement + 'static,
-+    {
-+        self.trigger = Some(Box::new(|is_open, toggle, _, _| {
-+            let open = trigger.is_open();
-+            accessible_popup_trigger(
-+                trigger.open(open || is_open),
-+                HasPopup::Dialog,
-+                is_open,
-+                toggle,
-+            )
-+            .into_any_element()
-+        }));
-+        self
-+    }
-+
-+    /// Set a trigger builder that gets whether the popover is open and a
-+    /// [`PopoverToggle`] for it.
-+    pub(crate) fn trigger_with(
-+        mut self,
-+        trigger: impl FnOnce(bool, PopoverToggle, &Window, &App) -> AnyElement + 'static,
-+    ) -> Self {
-+        self.trigger = Some(Box::new(trigger));
-+        self
-+    }
-+
-     /// Set the default open state of the popover, default is `false`.
-     ///
-     /// This is only used to initialize the open state of the popover.
-@@ -415,6 +464,10 @@ impl RenderOnce for Popover {
-                         )
-                     })
-             })
-+            .content_role(self.content_role)
-+            .when_some(self.accessibility_label, |this, label| {
-+                this.accessibility_label(label)
-+            })
-             .when_some(self.trigger, |this, trigger| this.trigger_with(trigger))
-             .when_some(trigger_style, |this, style| this.refine_style(&style))
-             .when_some(self.open, |this, open| this.open(open))
 diff --git a/gpui-component/src/root.rs b/gpui-component/src/root.rs
 index e69ff91..41f5e6b 100644
 --- a/gpui-component/src/root.rs
@@ -3737,23 +2876,6 @@ index 29664d5..002d41f 100644
      #[gpui::test]
      fn reduced_motion_spinner_is_static_and_requests_no_frame(cx: &mut TestAppContext) {
          cx.update(|cx| cx.set_reduce_motion(true));
-diff --git a/gpui-component/src/tab/tab_bar.rs b/gpui-component/src/tab/tab_bar.rs
-index 1357d1a..9b240c7 100644
---- a/gpui-component/src/tab/tab_bar.rs
-+++ b/gpui-component/src/tab/tab_bar.rs
-@@ -175,6 +175,12 @@ impl TabBar {
-     }
- 
-     /// Set the selected index of the TabBar.
-+    /// Names the tab list for assistive technology (its `aria-label`).
-+    pub fn accessibility_label(mut self, label: impl Into<gpui::SharedString>) -> Self {
-+        self.base = self.base.aria_label(label);
-+        self
-+    }
-+
-     pub fn selected_index(mut self, index: usize) -> Self {
-         self.selected_index = Some(index);
-         self
 diff --git a/gpui-component/src/table/table.rs b/gpui-component/src/table/table.rs
 index b312d94..f390173 100644
 --- a/gpui-component/src/table/table.rs

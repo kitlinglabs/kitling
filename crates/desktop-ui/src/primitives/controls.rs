@@ -8,7 +8,7 @@ use super::selectable_surface::{SelectableSurface as _, SurfaceFill};
 
 /// A selectable option tile: an unstyled `gpui_base::Radio` in Kitling's tile treatment.
 ///
-/// Put options in a `gpui_base::RadioGroup` with `radios(...)`: the group gives them one Tab
+/// Put options in a `gpui_base::RadioGroup` with `children(...)`: the group gives them one Tab
 /// stop and wrapping arrow, Home, and End navigation that moves the selection. The radio
 /// itself owns the role, name, checked state, and Enter or Space activation; a disabled
 /// option is skipped and never calls `on_change`. Callers add content and layout. An unchecked
@@ -48,10 +48,10 @@ mod tests {
             let selected = self.selected.get();
             div().tab_group().child(
                 RadioGroup::new("format-group")
-                    .accessibility_label("Content format")
+                    .aria_label("Content format")
                     .axis(Axis::Horizontal)
                     .flex()
-                    .radios(
+                    .children(
                         ["Text", "Markdown", "XML", "JSON"]
                             .into_iter()
                             .enumerate()

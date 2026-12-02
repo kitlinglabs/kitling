@@ -182,7 +182,6 @@ impl UsageView {
                         controls.child(
                             TabBar::new("usage-period")
                                 .segmented()
-                                .accessibility_label(copy::PERIOD_CONTROL)
                                 .when_some(
                                     PERIODS.iter().position(|period| *period == self.period),
                                     TabBar::selected_index,
@@ -307,7 +306,6 @@ impl UsageView {
             let theme = cx.theme();
             TabBar::new("usage-trim-tabs")
                 .underline()
-                .accessibility_label(copy::TRIM_TABS)
                 .when_some(
                     shown.and_then(|shown| kinds.iter().position(|kind| *kind == shown.kind)),
                     TabBar::selected_index,

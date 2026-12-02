@@ -363,8 +363,7 @@ fn check_box(
                 }
             });
         })
-        .accessibility_label(ask.as_ref().map_or(label, |ask| ask.title))
-        .accessible_trigger(checkbox.on_click(move |_, _, cx| {
+        .trigger(checkbox.on_click(move |_, _, cx| {
             let _ = ticked.update(cx, |view, cx| view.ask_automatic_run(check, cx));
         }))
         // Focus moves into the ask, where Cancel and Turn on are a Tab away.
@@ -675,8 +674,7 @@ impl EvalsView {
                 .on_open_change(move |open, _, cx| {
                     let _ = toggled.update(cx, |view, cx| view.set_picker_open(*open, cx));
                 })
-                .accessibility_label(copy::ADD_EVAL)
-                .accessible_trigger(
+                .trigger(
                     app_button("evals-add-eval", ButtonRole::Neutral)
                         .label(copy::ADD_EVAL)
                         .icon(IconName::Plus),

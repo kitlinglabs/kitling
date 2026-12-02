@@ -283,12 +283,12 @@ impl BatchInstallQuestionsView {
             .collect::<Vec<_>>();
         row.child(
             RadioGroup::new(("install-questions-clash", index))
-                .accessibility_label(name)
+                .aria_label(name)
                 .axis(Axis::Horizontal)
                 .flex()
                 .flex_none()
                 .gap_1()
-                .radios(radios),
+                .children(radios),
         )
         .into_any_element()
     }
@@ -338,12 +338,12 @@ impl BatchInstallQuestionsView {
                     .child(
                         div().px(px(14.)).pb(px(10.)).child(
                             RadioGroup::new(("install-questions-shared", row))
-                                .accessibility_label(label)
+                                .aria_label(label)
                                 .axis(Axis::Horizontal)
                                 .flex()
                                 .flex_wrap()
                                 .gap_1()
-                                .radios(radios),
+                                .children(radios),
                         ),
                     )
                     .into_any_element(),

@@ -168,21 +168,11 @@ impl AlertDialog {
     /// Sets the title of the alert dialog.
     #[track_caller]
     ///
-    /// Names the alert dialog for assistive technology, when its title is not plain text. A plain-text
-    /// title set later replaces it.
-    pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
-        self.base.accessible_title = Some(label.into());
-        self
-    }
-
     /// A plain-text title (`&str`, `String` or `SharedString`) also names the
     /// alert dialog for assistive technology.
     pub fn title(mut self, title: impl IntoElement + 'static) -> Self {
         self.debug_assert_no_trigger();
-        // An element title keeps a name set with `accessibility_label`.
-        if let Some(name) = super::dialog::plain_text(&title) {
-            self.base.accessible_title = Some(name);
-        }
+        self.base.accessible_title = super::dialog::plain_text(&title);
         self.title = Some(title.into_any_element());
         self
     }

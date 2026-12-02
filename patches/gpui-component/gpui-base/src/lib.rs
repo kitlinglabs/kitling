@@ -165,7 +165,7 @@ pub use observe::{ObservedElement, ObservedTextElement, TestSupportExt, TestText
 pub use otp_input::{OtpEvent, OtpInput, OtpState};
 pub use pagination::{Pagination, PaginationItem, PaginationState};
 pub use plot::PlotMotion;
-pub use popover::{Popover, PopoverState, PopoverToggle, accessible_popup_trigger};
+pub use popover::{Popover, PopoverState};
 pub use popup::{POPUP_PRIORITY, Popup, logical_anchor};
 pub use positioner::{Align, Positioner, ResolvedPosition};
 pub use progress::{Progress, ProgressIndicator, ProgressTrack};

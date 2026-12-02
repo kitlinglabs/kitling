@@ -20,7 +20,7 @@ use super::discover_picks::{InstructionsState, ResultInstall};
 use super::discover_presenters::{
     CHECK_PLUGINS, CLEAR_SEARCH, COULDNT_LOAD_INSTRUCTIONS, INSTRUCTIONS, INSTRUCTIONS_SHORTENED,
     KITLING_PICKS, LOADING_INSTRUCTIONS, NO_MATCHES_HINT, NOT_REVIEWED_BY_KITLING,
-    READ_BEFORE_INSTALL, RESULTS, SHOW_ALL, SHOW_KIND, SHOW_PLUGINS, bundle_number, bundle_preview,
+    READ_BEFORE_INSTALL, RESULTS, SHOW_ALL, SHOW_PLUGINS, bundle_number, bundle_preview,
     collection_line, detail_facts, entry_kind_line, install_entry_text, install_result_label,
     instructions_link, marketplace_address, no_matches_title, plugin_collection_line, plugin_fit,
     plugin_page, popular_label, popular_title, result_label, results_heading, show_plugins_label,
@@ -370,7 +370,6 @@ impl DiscoverView {
                 TabBar::new("discover-filter")
                     .segmented()
                     .small()
-                    .accessibility_label(SHOW_KIND)
                     .when_some(
                         ResultFilter::ALL
                             .iter()

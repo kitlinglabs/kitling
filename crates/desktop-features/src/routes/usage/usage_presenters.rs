@@ -29,7 +29,6 @@ pub(crate) const PERIODS: [ActivityWindow; 3] = [
 pub(crate) const LISTING_WARNING_PERCENT: u64 = 85;
 
 pub(crate) const PAGE_TITLE: &str = "Usage";
-pub(crate) const PERIOD_CONTROL: &str = "Period";
 pub(crate) const LOADING: &str = "Loading usage";
 pub(crate) const UPDATING: &str = "Updating";
 /// A refresh failed while the last answer still shows, where "Updating…" sits.
@@ -51,8 +50,6 @@ pub(crate) const NAME_COLUMN: &str = "Name";
 pub(crate) const TYPE_COLUMN: &str = "Type";
 /// The trim table's ⋯ column, named for screen readers only.
 pub(crate) const ACTIONS_COLUMN: &str = "Actions";
-/// The trim table's tabs, for screen readers.
-pub(crate) const TRIM_TABS: &str = "Filter by use";
 pub(crate) const INSTRUCTIONS_DESCRIPTION: &str = "Applied in full at the start of every session";
 /// The trim list's per-use column: its numbers are tokens, as each cell's words say.
 pub(crate) const EACH_USE_COLUMN: &str = "Tokens each use";

@@ -464,8 +464,7 @@ fn tags_row(
                 }
             });
         })
-        .accessibility_label(TAGS)
-        .accessible_trigger(trigger)
+        .trigger(trigger)
         .content(move |_, _, cx| {
             let Some(input) = &input else {
                 return div().into_any_element();

@@ -287,11 +287,6 @@ impl TooltipOverlay {
         }));
     }
 
-    /// Whether a tooltip is showing or waiting out its show delay.
-    pub fn is_open(&self) -> bool {
-        self.content.is_some() || self.show_task.is_some()
-    }
-
     pub fn hide(&mut self, cx: &mut Context<Self>) {
         let changed = self.content.is_some()
             || self.previous_bounds.is_some()

@@ -152,7 +152,6 @@ impl ResourceRoute {
         window.open_dialog(cx, move |dialog, _, _| {
             dialog
                 .title(title.clone())
-                .accessibility_label(title.clone())
                 .w(px(328.))
                 .close_button(false)
                 .child(picker.clone())
@@ -215,7 +214,6 @@ impl ResourceRoute {
             let from = tag.name.clone();
             dialog
                 .title(RENAME_TAG)
-                .accessibility_label(RENAME_TAG)
                 .w(px(360.))
                 .close_button(false)
                 .child(

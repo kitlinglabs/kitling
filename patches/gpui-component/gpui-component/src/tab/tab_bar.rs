@@ -175,12 +175,6 @@ impl TabBar {
     }
 
     /// Set the selected index of the TabBar.
-    /// Names the tab list for assistive technology (its `aria-label`).
-    pub fn accessibility_label(mut self, label: impl Into<gpui::SharedString>) -> Self {
-        self.base = self.base.aria_label(label);
-        self
-    }
-
     pub fn selected_index(mut self, index: usize) -> Self {
         self.selected_index = Some(index);
         self

@@ -594,7 +594,6 @@ impl LibrarySessionController {
             let cancel = on_cancel.clone();
             alert
                 .title(title.clone())
-                .accessibility_label(title.clone())
                 .w(gpui::px(super::SHEET_WIDTH))
                 .child(body.clone())
                 .footer(gpui::div())
