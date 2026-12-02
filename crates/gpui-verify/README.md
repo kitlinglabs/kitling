@@ -14,11 +14,9 @@ change on its own: one command, a machine-readable verdict, and screenshots as e
   path variable the app reads, and wraps the platform so URLs, Finder, the clipboard, and the
   Keychain are never reached. Every frame starts from a pristine copy of the data and `HOME`.
 - **Frame rules** on every frame: every interactive control is named and lies inside the
-  viewport. The AccessKit tree's rules (`ax`) check focus, operability, names (headings,
-  dialogs, alerts, status regions, table cells and headers), live alerts, and that a labelled
-  element has a role. On macOS the pixel runner also walks what `NSAccessibility` serves
-  (`ax_native`): the focused element is the tree's focus, not the window (a dialog, `AXWindow`
-  with subrole `AXDialog`, is not the window); every role is an `AX` role; every menu is named.
+  viewport; headings, dialogs, alerts and status regions are named; no name carries decoration
+  glyphs or Markdown markup; a labelled element has a role; and an alert never shows beside an
+  empty state. All of them read gpui-base's snapshot, not the platform's accessibility tree.
 
 `gpui-verify-xtask` is the matching `cargo xtask verify` orchestrator: gates scoped to the
 change by default (fmt, clippy on the changed packages and the plain workspace build, the tests

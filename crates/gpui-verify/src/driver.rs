@@ -13,9 +13,8 @@
 //! Expectations and frame rules are checked on the last frame, except
 //! [`Expectation::Never`], which is checked on every frame drawn ([`NeverWatch`]).
 
-use crate::ax;
 use crate::execute::{self, ActError, Moment, NeverWatch};
-use crate::frame::{FrameNode, contradiction_failures, rule_failures};
+use crate::frame::{FrameNode, contradiction_failures, naming_failures, rule_failures};
 use crate::report::Failure;
 use crate::scenario::{Act, Expectation};
 use gpui::{
@@ -233,10 +232,9 @@ pub struct Checked {
 /// ([`contradiction_failures`]). A failed act is reported as a failure named after the act; the
 /// remaining acts and the expectations are skipped, but the frame rules still run.
 ///
-/// Accessibility is on for the whole run ([`ax::activate`]), as with a screen reader attached, so
-/// the last frame's AccessKit tree is checked too ([`ax::tree_rule_failures`]), and then drawn
-/// once more with no input between to check that its node ids hold
-/// ([`ax::stability_failures`]).
+/// The frame rules are [`rule_failures`], [`naming_failures`] and [`contradiction_failures`],
+/// all over the snapshot. Accessibility is not forced on, so cached views render as they do
+/// without a screen reader attached.
 ///
 /// # Errors
 ///
@@ -249,7 +247,6 @@ pub fn check(
 ) -> Result<Checked, WindowGone> {
     let mut failures = Vec::new();
     let mut watch = NeverWatch::new(expect);
-    driver.update_window(|window, _| ax::activate(window))?;
     let mut queued = settle_watching(driver, &mut watch, Moment::BeforeActs)?;
     let mut acted = true;
     for (index, act) in acts.iter().enumerate() {
@@ -294,33 +291,8 @@ pub fn check(
         failures.extend(watch.failures());
     }
     failures.extend(rule_failures(&nodes, viewport));
+    failures.extend(naming_failures(&nodes));
     failures.extend(contradiction_failures(&nodes, is_empty_state));
-    let (tree, observed, origins, unroled, window_focused) =
-        driver.update_window(|window, cx| {
-            (
-                ax::last_tree(window),
-                ax::observed(window),
-                ax::origins(window),
-                ax::labelled_without_role(window),
-                window.focused(cx).is_some(),
-            )
-        })?;
-    failures.extend(ax::unroled_label_failures(&unroled));
-    if let Some(tree) = tree {
-        failures.extend(ax::tree_rule_failures(
-            &tree,
-            &observed,
-            &origins,
-            window_focused,
-        ));
-        let again = driver.update_window(|window, cx| {
-            window.draw(cx).clear(cx);
-            ax::last_tree(window)
-        })?;
-        if let Some(again) = again {
-            failures.extend(ax::stability_failures(&tree, &again));
-        }
-    }
     Ok(Checked {
         failures,
         settled,

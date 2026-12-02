@@ -417,12 +417,6 @@ impl<R, S, F> Frame<'_, R, S, F> {
         )?;
         line.settled = checked.settled;
         line.failures = checked.failures;
-        // What macOS serves VoiceOver, after `accesskit_macos` mapped the tree checked above.
-        #[cfg(target_os = "macos")]
-        line.failures
-            .extend(cx.update_window(window, |_, window, _| {
-                crate::ax_native::frame_failures(window)
-            })?);
         line.a11y_summary = a11y_summary(&checked.nodes);
         if self.shots == Shots::Capture {
             line.shot = Some(self.capture(cx, window)?);

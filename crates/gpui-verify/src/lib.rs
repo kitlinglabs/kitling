@@ -21,9 +21,6 @@
 #![cfg(any(test, feature = "test-support"))]
 
 pub mod app;
-pub mod ax;
-#[cfg(target_os = "macos")]
-pub mod ax_native;
 pub mod cli;
 pub mod driver;
 pub mod execute;
