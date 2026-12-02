@@ -122,17 +122,11 @@ fn admit_plugin_adoption(scheduler: &LibraryScheduler) {
     }
 }
 
-/// Whether the user lets Kitling bring harness plugins in (Settings: on unless turned off),
-/// read where the harnesses' home keeps Kitling's settings.
-fn adoption_enabled(runtime: &LaneRuntime) -> bool {
-    runtime.harness_environment.home_dir().map_or_else(
-        crate::preferences::load_adopt_harness_plugins,
-        crate::preferences::load_adopt_harness_plugins_in,
-    )
-}
-
-/// Runs one plugin adoption run. New sources are delivered to every harness, the Library's git
-/// references are rewritten, and another run is admitted while candidates wait.
+/// Runs one plugin adoption run, when the user lets Kitling bring harness plugins in (Settings:
+/// on unless turned off; read where the harnesses' home keeps Kitling's settings). An update a
+/// harness installed applies only with Update automatically on. New sources and updated
+/// Resources are delivered to every harness, the Library's git references are rewritten, and
+/// another run is admitted while candidates wait.
 fn execute_adoption(
     coordinator: &LibraryCoordinator<SqliteLibraryBackend>,
     scheduler: &LibraryScheduler,
@@ -140,7 +134,8 @@ fn execute_adoption(
 ) -> ExecutionOutcome {
     let unchanged =
         ExecutionOutcome::Maintenance(MaintenanceOutcome::PluginsAdopted { changed: false });
-    if !adoption_enabled(runtime) {
+    let settings = crate::preferences::adoption_settings(runtime.harness_environment.home_dir());
+    if !settings.adopt {
         return unchanged;
     }
     let generation = match coordinator.current_generation() {
@@ -150,10 +145,13 @@ fn execute_adoption(
             return unchanged;
         }
     };
-    let (changed, again) = match coordinator
-        .execute(LibraryCommand::AdoptHarnessPlugins { generation })
-    {
-        Ok(CommandResult::PluginsAdopted { pass }) => (pass.adopted > 0, pass.remaining),
+    let (changed, again) = match coordinator.execute(LibraryCommand::AdoptHarnessPlugins {
+        generation,
+        update: settings.update_automatically,
+    }) {
+        Ok(CommandResult::PluginsAdopted { pass }) => {
+            (pass.adopted + pass.updated > 0, pass.remaining)
+        }
         // A write committed meanwhile, so the run's result is stale, but what it installed
         // stands: deliver it, and run again for whatever it did not reach.
         Ok(CommandResult::Stale) => (true, true),

@@ -4346,3 +4346,217 @@ fn a_preview_reads_the_library_once_without_the_writer_gate() -> TestResult {
     assert_eq!(discoveries, 1);
     Ok(())
 }
+
+/// How many of `folders` are a marketplace catalog folder: one catalog read each.
+fn catalog_reads(folders: &[String]) -> usize {
+    folders
+        .iter()
+        .filter(|folder| CATALOG_FILES.iter().any(|(catalog, _)| folder == catalog))
+        .count()
+}
+
+/// One pass of checks reads each marketplace's catalog once, however many of its plugins the
+/// Library follows: two plugins of one marketplace cost one catalog read and one fetch each.
+#[test]
+fn a_check_pass_reads_each_marketplace_catalog_once() -> TestResult {
+    let Some(fixture) = Fixture::new("a_check_pass_reads_each_marketplace_catalog_once")? else {
+        return Ok(());
+    };
+    write_market(&fixture, "1.0.0", NOTES)?;
+    fixture.write(
+        ".claude-plugin/marketplace.json",
+        r#"{"name": "acme-plugins", "plugins": [
+            { "name": "release-tools", "source": "./plugins/release-tools" },
+            { "name": "review-tools", "source": "./plugins/review-tools" }
+        ]}"#,
+        false,
+    )?;
+    fixture.write("plugins/review-tools/skills/review/SKILL.md", REVIEW, false)?;
+    fixture.commit("market")?;
+    let cancel = no_cancel();
+    let market = read_marketplace(&fixture.sources, &source(None)?, Caller::app(&cancel))?;
+    for name in ["release-tools", "review-tools"] {
+        let preview = preview_plugin(
+            fixture.runtime(),
+            &fixture.sources,
+            &market,
+            &plugin(name)?,
+            None,
+            Caller::app(&cancel),
+        )?;
+        install(&fixture, &preview, &[])?;
+    }
+    let before = fixture.sources.fetched_folders().len();
+
+    let statuses = check_where(
+        fixture.runtime(),
+        access(&fixture),
+        10,
+        Caller::app(&cancel),
+        |statuses| statuses.iter().collect(),
+    )?;
+
+    assert_eq!(statuses.len(), 2);
+    assert!(
+        statuses.iter().all(|status| status
+            .last_check
+            .as_ref()
+            .is_some_and(|check| check.error_kind.is_none())),
+        "both were checked: {statuses:?}"
+    );
+    let pass = fixture.sources.fetched_folders().split_off(before);
+    assert_eq!(catalog_reads(&pass), 1, "one catalog read: {pass:?}");
+    assert_eq!(
+        pass.iter()
+            .filter(|folder| folder.starts_with("plugins/"))
+            .count(),
+        2,
+        "one fetch per plugin: {pass:?}"
+    );
+    Ok(())
+}
+
+/// Claude Code installed `release-tools` from the fixture marketplace and enabled it, recording
+/// no commit and no clone of the marketplace, and the plugins were observed.
+fn claude_installed_without_commit(fixture: &Fixture) -> TestResult {
+    let home = fixture.temp.path().join("home");
+    let cache = home.join(".claude/plugins/cache/acme-plugins/release-tools/1.0.0");
+    fs::create_dir_all(cache.join("skills/notes"))?;
+    fs::write(cache.join("skills/notes/SKILL.md"), NOTES)?;
+    fs::write(
+        home.join(".claude/plugins/installed_plugins.json"),
+        format!(
+            "{{\"version\": 2, \"plugins\": {{\"release-tools@acme-plugins\": [{{\"scope\": \
+             \"user\", \"installPath\": {:?}}}]}}}}",
+            cache.display().to_string()
+        ),
+    )?;
+    fs::write(
+        home.join(".claude/plugins/known_marketplaces.json"),
+        "{\"acme-plugins\": {\"source\": {\"source\": \"github\", \"repo\": \"acme/skills\"}}}",
+    )?;
+    fs::write(
+        home.join(".claude/settings.json"),
+        "{\"enabledPlugins\": {\"release-tools@acme-plugins\": true}}",
+    )?;
+    fixture
+        .runtime()
+        .harness_configuration()
+        .replace(true, [HarnessId::ClaudeCode, HarnessId::Cursor]);
+    fixture.runtime().request_plugin_observation();
+    fixture.runtime().run_until_idle();
+    Ok(())
+}
+
+/// Brings in, as a check pass does, the plugins only a check can bring in.
+fn adopt_awaiting(fixture: &Fixture) -> Result<usize, Box<dyn std::error::Error>> {
+    let cancel = no_cancel();
+    let adopted = harness_plugins::adopt_awaiting_plugins(
+        fixture.runtime(),
+        &fixture.sources,
+        10,
+        Caller::app(&cancel),
+        |mutation| mutate_as(fixture, mutation, Actor::app()),
+    )?;
+    fixture.runtime().run_until_idle();
+    Ok(adopted)
+}
+
+/// A git plugin whose harness records no commit is not brought in from the harness's files:
+/// a check pass brings it in from its marketplace instead, at the marketplace's commit, with
+/// its marketplace not followed, counted as checked, and recorded for its harness so a second
+/// pass brings in nothing.
+#[test]
+fn a_plugin_its_harness_records_no_commit_for_is_brought_in_by_a_check() -> TestResult {
+    let Some(fixture) =
+        Fixture::new("a_plugin_its_harness_records_no_commit_for_is_brought_in_by_a_check")?
+    else {
+        return Ok(());
+    };
+    write_market(&fixture, "1.0.0", NOTES)?;
+    let commit = fixture.commit("market")?;
+    claude_installed_without_commit(&fixture)?;
+    assert!(source_statuses(fixture.runtime())?.is_empty());
+    assert_eq!(
+        harness_plugins::harness_plugins(fixture.runtime())?.awaiting_check,
+        [engine::plugin_provision::AwaitingPlugin {
+            repository: "github.com/acme/skills".into(),
+            plugin: "release-tools".into(),
+        }]
+    );
+
+    assert_eq!(adopt_awaiting(&fixture)?, 1);
+
+    let statuses = source_statuses(fixture.runtime())?;
+    let [status] = statuses.as_slice() else {
+        return Err(format!("expected one source: {statuses:?}").into());
+    };
+    assert_eq!(status.source.pin.commit.as_str(), commit);
+    assert!(matches!(
+        status.source.kind,
+        UpstreamSourceKind::Marketplace { .. }
+    ));
+    assert!(due_sources(&statuses, 10).is_empty(), "counted as checked");
+    let store = storage::library_store::LibraryStore::open(fixture.library())?;
+    assert!(
+        store.followed_marketplaces()?.is_empty(),
+        "its marketplace is not followed"
+    );
+    let [row] = store
+        .harness_plugin_adoptions()?
+        .try_into()
+        .map_err(|_| "one row")?;
+    assert_eq!(row.harness, HarnessId::ClaudeCode);
+    assert_eq!(row.plugin_id, "release-tools@acme-plugins");
+    assert_eq!(row.source_id.as_deref(), Some(status.source.id.as_str()));
+    let report = harness_plugins::harness_plugins(fixture.runtime())?;
+    assert!(report.awaiting_check.is_empty());
+    assert_eq!(report.harnesses[0].1.in_library, 1);
+
+    let fetched = fixture.sources.fetched_folders().len();
+    assert_eq!(adopt_awaiting(&fixture)?, 0);
+    assert_eq!(
+        fixture.sources.fetched_folders().len(),
+        fetched,
+        "nothing fetched"
+    );
+    Ok(())
+}
+
+/// With Harness checks off, Kitling fetches nothing on its own: a git plugin whose harness
+/// records no commit stays out and counts as one Kitling can't follow.
+#[test]
+fn with_harness_checks_off_a_plugin_without_a_commit_is_counted_not_fetched() -> TestResult {
+    let Some(fixture) =
+        Fixture::new("with_harness_checks_off_a_plugin_without_a_commit_is_counted_not_fetched")?
+    else {
+        return Ok(());
+    };
+    write_market(&fixture, "1.0.0", NOTES)?;
+    fixture.commit("market")?;
+    let settings = crate::preferences::preference_file_path_in(&fixture.temp.path().join("home"));
+    fs::create_dir_all(settings.parent().ok_or("a settings folder")?)?;
+    fs::write(
+        &settings,
+        "version=11\nlifecycle=complete\nautomatic_source_checks=false\nlaunch_at_login=false\n\
+         harness_configuration_confirmed=true\nenabled_harnesses_mask=3\n\
+         adopt_harness_plugins=true\ndismissed_announcement_id=0\n",
+    )?;
+    claude_installed_without_commit(&fixture)?;
+
+    assert_eq!(adopt_awaiting(&fixture)?, 0);
+
+    assert!(fixture.sources.fetched_folders().is_empty());
+    assert!(source_statuses(fixture.runtime())?.is_empty());
+    let report = harness_plugins::harness_plugins(fixture.runtime())?;
+    assert!(report.awaiting_check.is_empty());
+    assert_eq!(
+        report.harnesses[0].1.unfollowable,
+        [engine::plugin_provision::UnfollowablePlugin {
+            plugin: "release-tools".into(),
+            marketplace: "acme-plugins".into(),
+            reason: engine::plugin_provision::UnfollowableReason::NoCommit,
+        }]
+    );
+    Ok(())
+}

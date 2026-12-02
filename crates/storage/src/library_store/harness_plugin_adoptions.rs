@@ -115,6 +115,50 @@ impl LibraryStore {
             .map_err(|source| sqlite_error("record a harness plugin adoption", source))
     }
 
+    /// Records whether the harness plugin `plugin_id` of `harness` was installed and enabled
+    /// when last seen. Returns whether a row changed.
+    ///
+    /// # Errors
+    ///
+    /// Returns a storage error.
+    pub fn record_harness_plugin_present(
+        &self,
+        harness: HarnessId,
+        plugin_id: &str,
+        present: bool,
+    ) -> Result<bool, LibraryError> {
+        self.connection
+            .execute(
+                "UPDATE harness_plugin_adoptions SET present = ?3
+                 WHERE harness = ?1 AND plugin_id = ?2 AND present != ?3",
+                params![harness.wire_value(), plugin_id, present],
+            )
+            .map(|updated| updated == 1)
+            .map_err(|source| sqlite_error("record a harness plugin's presence", source))
+    }
+
+    /// Records `commit` as the commit of `plugin_id` its harness installed, which the source
+    /// that follows it is at.
+    ///
+    /// # Errors
+    ///
+    /// Returns a storage error.
+    pub fn record_harness_plugin_commit(
+        &self,
+        harness: HarnessId,
+        plugin_id: &str,
+        commit: &CommitId,
+    ) -> Result<(), LibraryError> {
+        self.connection
+            .execute(
+                "UPDATE harness_plugin_adoptions SET harness_commit = ?3
+                 WHERE harness = ?1 AND plugin_id = ?2",
+                params![harness.wire_value(), plugin_id, commit.as_str()],
+            )
+            .map(|_| ())
+            .map_err(|source| sqlite_error("record a harness plugin's commit", source))
+    }
+
     /// Every marketplace plugin source the Library follows, oldest first.
     ///
     /// # Errors

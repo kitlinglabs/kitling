@@ -42,6 +42,7 @@
 //!   source just added.
 
 use domain::harness::HarnessId;
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -816,9 +817,37 @@ fn plugin_preview(
     })
 }
 
-/// The plugin source `stored` as its catalog defines it now: the catalog read again and the
-/// plugin's entry resolved, within the plugin's own repository (fetched by the URL the source
-/// already uses, so its cache stays the one the Library references).
+/// The marketplace catalogs one pass read, by catalog and whether it was read anonymously, so a
+/// pass reads each marketplace's catalog at most once however many of its plugins it checks. A
+/// failed read is kept too: a marketplace that can't be reached is tried once a pass.
+#[derive(Default)]
+pub(crate) struct Catalogs(HashMap<(ProposedSource, bool), Result<Marketplace, SourceError>>);
+
+impl Catalogs {
+    /// The catalog at the marketplace root `source`, read for the first plugin of it this pass
+    /// asks about ([`read_marketplace`]).
+    ///
+    /// # Errors
+    ///
+    /// Returns why the catalog could not be read, as its first read failed.
+    pub(crate) fn read(
+        &mut self,
+        git: &GitSources,
+        source: &ProposedSource,
+        caller: Caller<'_>,
+    ) -> Result<&Marketplace, SourceError> {
+        self.0
+            .entry((source.clone(), caller.anonymous))
+            .or_insert_with(|| read_marketplace(git, source, caller))
+            .as_ref()
+            .map_err(Clone::clone)
+    }
+}
+
+/// The plugin source `stored` as its catalog defines it now: the catalog read again (once a
+/// pass, through `catalogs`) and the plugin's entry resolved, within the plugin's own repository
+/// (fetched by the URL the source already uses, so its cache stays the one the Library
+/// references).
 ///
 /// # Errors
 ///
@@ -828,6 +857,7 @@ fn current_plugin(
     git: &GitSources,
     stored: &UpstreamSourceKind,
     caller: Caller<'_>,
+    catalogs: &mut Catalogs,
 ) -> Result<UpstreamSourceKind, SourceError> {
     let UpstreamSourceKind::Marketplace {
         catalog,
@@ -838,8 +868,8 @@ fn current_plugin(
     else {
         return Err(SourceError::Unsupported);
     };
-    let marketplace = read_marketplace(git, catalog, caller)?;
-    let (location, entry) = locate_plugin(&marketplace, plugin)?;
+    let marketplace = catalogs.read(git, catalog, caller)?;
+    let (location, entry) = locate_plugin(marketplace, plugin)?;
     if location.url.identity() != stored_location.url.identity() {
         return Err(SourceError::Moved(location.kind().identity()));
     }
@@ -1099,6 +1129,7 @@ fn newest_pin(
     access: UpdateAccess<'_>,
     status: &UpstreamSourceStatus,
     caller: Caller<'_>,
+    catalogs: &mut Catalogs,
 ) -> Result<Option<FoundUpdate>, SourceError> {
     let pin = &status.source.pin;
     let every_member = || {
@@ -1133,7 +1164,7 @@ fn newest_pin(
         }
         kind @ UpstreamSourceKind::Marketplace { .. } => {
             let git = git()?;
-            let current = current_plugin(git, kind, caller)?;
+            let current = current_plugin(git, kind, caller, catalogs)?;
             let snapshot = fetch_plugin(git, &current, caller)?.0.snapshot;
             (current, snapshot)
         }
@@ -1241,7 +1272,26 @@ pub fn check_source(
     now_ms: i64,
     caller: Caller<'_>,
 ) -> Result<Result<Option<UpstreamPin>, UpdateCheckFailure>, CommandFailure> {
-    let outcome = match newest_pin(runtime, access, status, caller) {
+    check_one(
+        runtime,
+        access,
+        status,
+        now_ms,
+        caller,
+        &mut Catalogs::default(),
+    )
+}
+
+/// [`check_source`] in a pass that reads each marketplace's catalog once, through `catalogs`.
+fn check_one(
+    runtime: &LibraryRuntime,
+    access: UpdateAccess<'_>,
+    status: &UpstreamSourceStatus,
+    now_ms: i64,
+    caller: Caller<'_>,
+    catalogs: &mut Catalogs,
+) -> Result<Result<Option<UpstreamPin>, UpdateCheckFailure>, CommandFailure> {
+    let outcome = match newest_pin(runtime, access, status, caller, catalogs) {
         Err(SourceError::Unsupported) => return Ok(Ok(None)),
         // A cancelled check learned nothing about the source: nothing is recorded.
         Err(error @ SourceError::Git(GitError::Cancelled)) => {
@@ -1290,7 +1340,10 @@ pub fn check_due(
 }
 
 /// Checks the sources `select` picks, one at a time, and returns the sources as they stand
-/// after. A cancelled pass stops between checks.
+/// after.
+///
+/// The pass reads each marketplace's catalog once, however many of its plugins it checks. A
+/// cancelled pass stops between checks.
 ///
 /// # Errors
 ///
@@ -1303,12 +1356,13 @@ pub fn check_where(
     select: impl for<'a> Fn(&'a [UpstreamSourceStatus]) -> Vec<&'a UpstreamSourceStatus>,
 ) -> Result<Vec<UpstreamSourceStatus>, CommandFailure> {
     let statuses = source_statuses(runtime)?;
+    let mut catalogs = Catalogs::default();
     for status in select(&statuses) {
         if caller.cancel.load(Ordering::Relaxed) {
             break;
         }
         // Recorded; the statuses read below show it.
-        let _checked = check_source(runtime, access, status, now_ms, caller)?;
+        let _checked = check_one(runtime, access, status, now_ms, caller, &mut catalogs)?;
     }
     source_statuses(runtime)
 }
@@ -1385,7 +1439,7 @@ pub fn read_update(
             // (the catalog cannot be read or moved the plugin elsewhere, or the pin cannot be
             // read there) where it was, so an update found before can still be reviewed from
             // the cache. A move to another repository is never read: a check records it.
-            if let Ok(current) = current_plugin(git, &kind, caller)
+            if let Ok(current) = current_plugin(git, &kind, caller, &mut Catalogs::default())
                 && current != kind
                 && let Ok(snapshot) = read_plugin_pin(git, &current, incoming, caller)
             {
@@ -1899,6 +1953,7 @@ impl SourceReferences {
     }
 }
 
+pub mod harness_plugins;
 pub mod new_members;
 
 #[cfg(test)]

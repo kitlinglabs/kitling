@@ -371,6 +371,9 @@ impl SqliteLibraryBackend {
             UpstreamQuery::InstalledPlugins => UpstreamAnswer::InstalledPlugins(
                 engine::plugin_provision::installed_plugins(&self.plugins.peek()),
             ),
+            UpstreamQuery::HarnessPlugins { automatic_checks } => {
+                UpstreamAnswer::HarnessPlugins(self.harness_plugins_report(*automatic_checks)?)
+            }
             UpstreamQuery::FollowedMarketplaces => {
                 UpstreamAnswer::FollowedMarketplaces(self.with_projection_index_store(
                     storage::library_store::LibraryStore::followed_marketplaces,
@@ -454,7 +457,7 @@ impl SqliteLibraryBackend {
 
     /// The three-way plan of every member against `snapshot` read as `kind`: the stored kind,
     /// or one it may relocate to, as the resolve reads it.
-    fn plan_upstream_update(
+    pub(super) fn plan_upstream_update(
         &self,
         source_id: &UpstreamSourceId,
         kind: &UpstreamSourceKind,

@@ -4,6 +4,7 @@
 use super::*;
 use engine::commands::{CommandResult, LibraryCommand};
 use engine::plugin_provision::PluginAdoptionPass;
+use std::collections::BTreeMap;
 use storage::library_store::harness_plugin_adoptions::HarnessPluginAdoption;
 use storage::library_store::upstream_sources::StoredUpstreamSource;
 
@@ -73,12 +74,23 @@ impl AdoptionFixture {
     /// them: the cache folder (with a session's `.in_use` marker), the clone listing each one,
     /// and `enabled` in the user's settings (`None` leaves the plugin out of them).
     fn install(&self, plugins: &[(&str, Files<'_>, Option<bool>)]) -> Result<(), Box<dyn Error>> {
+        self.install_at(COMMIT, plugins)
+    }
+
+    /// [`Self::install`] at `commit`, each plugin in a cache folder of its own for that commit,
+    /// as an update installs it.
+    fn install_at(
+        &self,
+        commit: &str,
+        plugins: &[(&str, Files<'_>, Option<bool>)],
+    ) -> Result<(), Box<dyn Error>> {
         let clone = self.claude("plugins/marketplaces/acme");
         let mut records = serde_json::Map::new();
         let mut entries = Vec::new();
         let mut enabled = serde_json::Map::new();
+        let version = &commit[..7];
         for (name, files, enable) in plugins {
-            let folder = self.claude(&format!("plugins/cache/acme/{name}/1.0.0"));
+            let folder = self.claude(&format!("plugins/cache/acme/{name}/{version}"));
             for (path, text) in *files {
                 Self::write(&folder.join(path), text)?;
             }
@@ -88,8 +100,8 @@ impl AdoptionFixture {
                 json!([{
                     "scope": "user",
                     "installPath": folder,
-                    "version": "1.0.0",
-                    "gitCommitSha": COMMIT,
+                    "version": version,
+                    "gitCommitSha": commit,
                 }]),
             );
             entries.push(json!({ "name": name, "source": format!("./plugins/{name}") }));
@@ -121,8 +133,13 @@ impl AdoptionFixture {
         )
     }
 
-    /// Observes the plugins, then runs one adoption run.
+    /// Observes the plugins, then runs one adoption run with Update automatically on.
     fn adopt(&self) -> Result<PluginAdoptionPass, Box<dyn Error>> {
+        self.adopt_with(true)
+    }
+
+    /// Observes the plugins, then runs one adoption run; `update` is Update automatically.
+    fn adopt_with(&self, update: bool) -> Result<PluginAdoptionPass, Box<dyn Error>> {
         self.coordinator.execute(LibraryCommand::ObservePlugins {
             generation: self.coordinator.current_generation()?,
         })?;
@@ -130,6 +147,7 @@ impl AdoptionFixture {
             self.coordinator
                 .execute(LibraryCommand::AdoptHarnessPlugins {
                     generation: self.coordinator.current_generation()?,
+                    update,
                 })?
         else {
             return Err("the adoption run did not complete".into());
@@ -147,6 +165,155 @@ impl AdoptionFixture {
 
     fn rows(&self) -> Result<Vec<HarnessPluginAdoption>, Box<dyn Error>> {
         Ok(self.store()?.harness_plugin_adoptions()?)
+    }
+
+    /// Each member of `source` with the Targets automatic delivery skips for it, leaving out
+    /// members that skip none.
+    fn exclusions(
+        &self,
+        source: &StoredUpstreamSource,
+    ) -> Result<BTreeMap<String, Vec<String>>, Box<dyn Error>> {
+        let store = self.store()?;
+        let mut exclusions = BTreeMap::new();
+        for member in &source.members {
+            let targets = store.delivery_exclusions(member.resource_id.as_str())?;
+            if !targets.is_empty() {
+                exclusions.insert(member.resource_id.as_str().to_owned(), targets);
+            }
+        }
+        Ok(exclusions)
+    }
+
+    /// The ids of `harness`'s user Targets.
+    fn user_targets(&self, harness: HarnessId) -> Vec<String> {
+        harnesses::inventory::discover_targets(&[], &HarnessEnvironment::for_home(self.home.path()))
+            .into_iter()
+            .filter(|target| {
+                target.harness == harness && target.scope == domain::resource::Scope::User
+            })
+            .map(|target| target.id.to_string())
+            .collect()
+    }
+
+    /// The one source, as the Library shows it.
+    fn status(&self) -> Result<engine::upstream::UpstreamSourceStatus, Box<dyn Error>> {
+        let [source] = self.sources()?.try_into().map_err(|_| "one source")?;
+        match self.read(engine::upstream::UpstreamQuery::Source {
+            source_id: source.id,
+        })? {
+            engine::upstream::UpstreamAnswer::Source(status) => Ok(status),
+            _ => Err("no source status".into()),
+        }
+    }
+
+    fn read(
+        &self,
+        query: engine::upstream::UpstreamQuery,
+    ) -> Result<engine::upstream::UpstreamAnswer, Box<dyn Error>> {
+        let CommandResult::Upstream { answer } =
+            self.coordinator.execute(LibraryCommand::ReadUpstream {
+                generation: self.coordinator.current_generation()?,
+                query,
+            })?
+        else {
+            return Err("the upstream read did not complete".into());
+        };
+        Ok(*answer)
+    }
+
+    fn report(
+        &self,
+        automatic_checks: bool,
+    ) -> Result<engine::plugin_provision::HarnessPluginsReport, Box<dyn Error>> {
+        match self.read(engine::upstream::UpstreamQuery::HarnessPlugins { automatic_checks })? {
+            engine::upstream::UpstreamAnswer::HarnessPlugins(report) => Ok(report),
+            _ => Err("no harness plugins report".into()),
+        }
+    }
+
+    fn resource(&self, id: &str) -> Result<domain::resource::Resource, Box<dyn Error>> {
+        Ok(load_test_snapshot(self.library.path())?
+            .resources
+            .into_iter()
+            .find(|resource| resource.id == id)
+            .ok_or("resource missing")?)
+    }
+
+    /// Edits the agent `reviewer` in the Library.
+    fn edit_reviewer(&self, id: &ResourceId, content: &str) -> Result<(), Box<dyn Error>> {
+        self.coordinator.execute(LibraryCommand::Mutate {
+            generation: self.coordinator.current_generation()?,
+            mutation: LibraryMutation::UpdateResource {
+                input: UpdateResourceInput {
+                    id: id.clone(),
+                    name: "reviewer".into(),
+                    description: "Reviews code".into(),
+                    content: content.into(),
+                    tags: Vec::new(),
+                    invocation_policy: domain::resource::InvocationPolicy::default(),
+                },
+                precondition: current_precondition(&self.coordinator, id)?,
+            },
+        })?;
+        Ok(())
+    }
+
+    /// An update check moved the one source to `release-tools` at `commit` holding `files`,
+    /// and the update applied, as Update automatically applies one.
+    fn take_checked_update(&self, commit: &str, files: Files<'_>) -> Result<(), Box<dyn Error>> {
+        let folder = self.home.path().join("upstream").join(commit);
+        for (path, text) in files {
+            Self::write(&folder.join(path), text)?;
+        }
+        let copy = harnesses::folder_import::read_installed_plugin(&folder, None)?;
+        let snapshot = domain::upstream::UpstreamSnapshot::new(
+            domain::upstream::CommitId::parse(commit)?,
+            copy.files,
+        )?;
+        let [source] = self.sources()?.try_into().map_err(|_| "one source")?;
+        let kind = domain::upstream::UpstreamSourceKind::Marketplace {
+            catalog: domain::upstream::ProposedSource::parse(
+                "https://github.com/acme/tools",
+                None,
+                None,
+            )?,
+            plugin: domain::upstream::UpstreamName::parse("release-tools")?,
+            location: domain::upstream::ProposedSource::parse(
+                "https://github.com/acme/tools",
+                Some(commit),
+                Some("plugins/release-tools"),
+            )?,
+            definition: None,
+        };
+        let engine::upstream::UpstreamAnswer::PlanUpdate(plan) =
+            self.read(engine::upstream::UpstreamQuery::PlanUpdate {
+                source_id: source.id.clone(),
+                kind: kind.clone(),
+                snapshot: Box::new(snapshot.clone()),
+            })?
+        else {
+            return Err("no plan".into());
+        };
+        self.coordinator.execute(LibraryCommand::Mutate {
+            generation: self.coordinator.current_generation()?,
+            mutation: LibraryMutation::ResolveUpstream {
+                source_id: source.id,
+                snapshot: Box::new(snapshot.clone()),
+                members: engine::source_review::update_answers(&plan).resolutions,
+                reviewed: Box::new(engine::upstream::ReviewedUpstream {
+                    kind,
+                    base_pin: Some(plan.pin.clone()),
+                    commit: snapshot.commit.clone(),
+                    upstream_digest: snapshot.upstream_digest,
+                    members: engine::upstream::declined_reviews(&plan)
+                        .map_err(|refusal| refusal.to_string())?,
+                    request_id: None,
+                    project_id: None,
+                    origin: engine::upstream::InstallOrigin::Reviewed,
+                }),
+            },
+        })?;
+        Ok(())
     }
 
     fn names(&self) -> Result<Vec<String>, Box<dyn Error>> {
@@ -211,6 +378,7 @@ fn an_enabled_plugin_becomes_a_source_from_the_harness_files() -> Result<(), Box
         pass,
         PluginAdoptionPass {
             adopted: 1,
+            updated: 0,
             remaining: false
         }
     );
@@ -368,7 +536,7 @@ fn a_removed_source_declines_the_plugin_and_runs_repeat_nothing() -> Result<(), 
 fn a_plugin_already_followed_is_recorded_without_a_change() -> Result<(), Box<dyn Error>> {
     let fixture = AdoptionFixture::new()?;
     fixture.install(&[("release-tools", RELEASE_TOOLS, Some(true))])?;
-    let folder = fixture.claude("plugins/cache/acme/release-tools/1.0.0");
+    let folder = fixture.claude("plugins/cache/acme/release-tools/f8c5e7a");
     let copy = harnesses::folder_import::read_installed_plugin(&folder, None)?;
     let snapshot = domain::upstream::UpstreamSnapshot::new(
         domain::upstream::CommitId::parse(COMMIT)?,
@@ -438,6 +606,14 @@ fn a_plugin_already_followed_is_recorded_without_a_change() -> Result<(), Box<dy
             .collect::<Vec<_>>()
     };
     assert_eq!(digests(&after), digests(&before));
+
+    // Claude Code touches its records again with the plugin still there: the row it started
+    // with stays, and nothing is excluded anywhere.
+    fixture.install(&[("release-tools", RELEASE_TOOLS, Some(true))])?;
+    assert_eq!(fixture.adopt()?, PluginAdoptionPass::default());
+    let [row] = fixture.rows()?.try_into().map_err(|_| "one row")?;
+    assert!(row.present);
+    assert!(fixture.exclusions(&moved)?.is_empty());
     Ok(())
 }
 
@@ -490,6 +666,7 @@ fn a_run_brings_in_a_few_plugins_at_a_time() -> Result<(), Box<dyn Error>> {
         fixture.adopt()?,
         PluginAdoptionPass {
             adopted: crate::plugin_adoption::MAX_ADOPTIONS_PER_RUN,
+            updated: 0,
             remaining: true
         }
     );
@@ -497,12 +674,325 @@ fn a_run_brings_in_a_few_plugins_at_a_time() -> Result<(), Box<dyn Error>> {
         fixture.adopt()?,
         PluginAdoptionPass {
             adopted: 1,
+            updated: 0,
             remaining: false
         }
     );
     assert_eq!(
         fixture.sources()?.len(),
         crate::plugin_adoption::MAX_ADOPTIONS_PER_RUN + 1
+    );
+    Ok(())
+}
+
+const COMMIT_2: &str = "2222222222222222222222222222222222222222";
+const COMMIT_3: &str = "3333333333333333333333333333333333333333";
+const COMMIT_4: &str = "4444444444444444444444444444444444444444";
+
+/// `release-tools` at a later commit, with `notes` as its skill and `review` as its agent's
+/// body.
+fn release_tools_with(
+    notes: &'static str,
+    review: &'static str,
+) -> Vec<(&'static str, &'static str)> {
+    vec![
+        (".claude-plugin/plugin.json", r#"{"name": "release-tools"}"#),
+        ("skills/release-notes/SKILL.md", notes),
+        ("agents/reviewer.md", review),
+        ("commands/ship.md", SHIP),
+    ]
+}
+
+const NOTES_2: &str = "---\nname: release-notes\ndescription: Write release notes\nallowed-tools: Bash\n---\n\n# Notes, second\n";
+const REVIEWER_2: &str =
+    "---\nname: reviewer\ndescription: Reviews code\n---\n\nReview it twice.\n";
+
+/// The member of `status` at `path`.
+fn member<'a>(
+    status: &'a engine::upstream::UpstreamSourceStatus,
+    path: &str,
+) -> Result<&'a engine::upstream::UpstreamMemberStatus, Box<dyn Error>> {
+    Ok(status
+        .members
+        .iter()
+        .find(|member| {
+            member
+                .upstream_path
+                .as_ref()
+                .is_some_and(|member_path| member_path.as_str() == path)
+        })
+        .ok_or("no such member")?)
+}
+
+/// Claude Code updating a plugin it was brought in from updates the source from Claude Code's
+/// new files, with Update automatically on: an unedited member takes the update, and one the
+/// user edited keeps its copy while the update waits on it ("Needs you"). Nothing is fetched.
+#[test]
+fn a_harness_update_updates_unedited_members_and_waits_on_edited_ones() -> Result<(), Box<dyn Error>>
+{
+    let fixture = AdoptionFixture::new()?;
+    fixture.install(&[("release-tools", RELEASE_TOOLS, Some(true))])?;
+    assert_eq!(fixture.adopt()?.adopted, 1);
+    let before = fixture.status()?;
+    let notes = member(&before, "skills/release-notes")?.resource_id.clone();
+    let reviewer = member(&before, "agents/reviewer.md")?.resource_id.clone();
+    fixture.edit_reviewer(&reviewer, "Review it my way.\n")?;
+
+    let next = release_tools_with(NOTES_2, REVIEWER_2);
+    fixture.install_at(COMMIT_2, &[("release-tools", &next, Some(true))])?;
+
+    // Update automatically off: the update waits for Update.
+    assert_eq!(fixture.adopt_with(false)?, PluginAdoptionPass::default());
+    assert_eq!(fixture.status()?.source.pin.commit.as_str(), COMMIT);
+
+    assert_eq!(
+        fixture.adopt()?,
+        PluginAdoptionPass {
+            adopted: 0,
+            updated: 1,
+            remaining: false
+        }
+    );
+    let after = fixture.status()?;
+    assert_eq!(after.source.pin.commit.as_str(), COMMIT_2);
+    assert!(
+        fixture
+            .resource(notes.as_str())?
+            .entrypoint_content
+            .contains("# Notes, second"),
+        "the unedited skill takes the update"
+    );
+    assert!(
+        fixture
+            .resource(reviewer.as_str())?
+            .entrypoint_content
+            .contains("my way"),
+        "the edited agent keeps its copy"
+    );
+    assert_eq!(
+        member(&after, "agents/reviewer.md")?.updates,
+        engine::upstream::FollowState::UpdateWaiting(engine::upstream::WaitingBecause::Edited)
+    );
+    assert_eq!(
+        member(&after, "skills/release-notes")?.updates,
+        engine::upstream::FollowState::Following
+    );
+    assert!(
+        !after
+            .last_check
+            .as_ref()
+            .ok_or("checked")?
+            .due(storage::library_store::file_approvals::now_ms()),
+        "no check is due at once"
+    );
+    let [row] = fixture.rows()?.try_into().map_err(|_| "one row")?;
+    assert_eq!(
+        row.harness_commit,
+        Some(domain::upstream::CommitId::parse(COMMIT_2)?)
+    );
+    // A later run with nothing new updates nothing.
+    assert_eq!(fixture.adopt()?, PluginAdoptionPass::default());
+    Ok(())
+}
+
+/// Once an update check moved the source to another commit, Claude Code's own copy never takes
+/// it back: an update Claude Code installs waits until Claude Code has the source's commit,
+/// and from there its updates apply again.
+#[test]
+fn a_pin_a_check_moved_is_never_taken_back_by_the_harness() -> Result<(), Box<dyn Error>> {
+    let fixture = AdoptionFixture::new()?;
+    fixture.install(&[("release-tools", RELEASE_TOOLS, Some(true))])?;
+    assert_eq!(fixture.adopt()?.adopted, 1);
+    let checked = release_tools_with(NOTES_2, REVIEWER);
+    fixture.take_checked_update(COMMIT_3, &checked)?;
+    assert_eq!(fixture.status()?.source.pin.commit.as_str(), COMMIT_3);
+
+    // Claude Code installs another commit than the source's: nothing changes.
+    let other = release_tools_with(NOTES, REVIEWER_2);
+    fixture.install_at(COMMIT_2, &[("release-tools", &other, Some(true))])?;
+    assert_eq!(fixture.adopt()?, PluginAdoptionPass::default());
+    assert_eq!(fixture.status()?.source.pin.commit.as_str(), COMMIT_3);
+    let [row] = fixture.rows()?.try_into().map_err(|_| "one row")?;
+    assert_eq!(
+        row.harness_commit,
+        Some(domain::upstream::CommitId::parse(COMMIT)?)
+    );
+
+    // Claude Code catches up to the source's commit: the row follows it, nothing is updated.
+    fixture.install_at(COMMIT_3, &[("release-tools", &checked, Some(true))])?;
+    assert_eq!(fixture.adopt()?, PluginAdoptionPass::default());
+    let [row] = fixture.rows()?.try_into().map_err(|_| "one row")?;
+    assert_eq!(
+        row.harness_commit,
+        Some(domain::upstream::CommitId::parse(COMMIT_3)?)
+    );
+
+    // From there, Claude Code's next update applies.
+    let newest = release_tools_with(NOTES_2, REVIEWER_2);
+    fixture.install_at(COMMIT_4, &[("release-tools", &newest, Some(true))])?;
+    assert_eq!(fixture.adopt()?.updated, 1);
+    assert_eq!(fixture.status()?.source.pin.commit.as_str(), COMMIT_4);
+    Ok(())
+}
+
+/// Uninstalling a plugin from Claude Code keeps its Resources in the Library and excludes only
+/// Claude Code's user Target, so Kitling never starts writing its own copy there; other
+/// harnesses keep theirs. Records Claude Code can't read say nothing, and installing it again
+/// brings in no second copy.
+#[test]
+fn an_uninstalled_plugin_leaves_only_its_harness() -> Result<(), Box<dyn Error>> {
+    let fixture = AdoptionFixture::new()?;
+    fs::create_dir_all(fixture.home.path().join(".cursor"))?;
+    fixture.install(&[("release-tools", RELEASE_TOOLS, Some(true))])?;
+    assert_eq!(fixture.adopt()?.adopted, 1);
+    let [source] = fixture.sources()?.try_into().map_err(|_| "one source")?;
+    let claude = fixture.user_targets(HarnessId::ClaudeCode);
+    assert!(!claude.is_empty());
+    assert!(!fixture.user_targets(HarnessId::Cursor).is_empty());
+
+    // Claude Code's records can't be read: nothing is known about the plugin.
+    AdoptionFixture::write(&fixture.claude("plugins/installed_plugins.json"), "{")?;
+    assert_eq!(fixture.adopt()?, PluginAdoptionPass::default());
+    assert!(fixture.rows()?[0].present);
+    assert!(fixture.exclusions(&source)?.is_empty());
+
+    fixture.install(&[])?;
+    assert_eq!(fixture.adopt()?, PluginAdoptionPass::default());
+
+    assert!(!fixture.rows()?[0].present);
+    let excluded = fixture.exclusions(&source)?;
+    assert_eq!(excluded.len(), source.members.len(), "every member");
+    assert!(
+        excluded.values().all(|targets| *targets == claude),
+        "only Claude Code's user Target: {excluded:?}"
+    );
+    assert_eq!(
+        fixture.names()?,
+        ["release-notes", "reviewer", "ship"],
+        "the Resources stay in the Library"
+    );
+
+    // Installed again: the same source, no second copy, and the exclusion stays.
+    fixture.install(&[("release-tools", RELEASE_TOOLS, Some(true))])?;
+    assert_eq!(fixture.adopt()?, PluginAdoptionPass::default());
+    assert_eq!(fixture.sources()?.len(), 1);
+    assert_eq!(fixture.names()?, ["release-notes", "reviewer", "ship"]);
+    assert!(fixture.rows()?[0].present);
+    assert_eq!(fixture.exclusions(&source)?, excluded);
+    Ok(())
+}
+
+/// Turning a plugin off in Claude Code leaves Claude Code alone just as uninstalling it does.
+#[test]
+fn a_plugin_turned_off_leaves_only_its_harness() -> Result<(), Box<dyn Error>> {
+    let fixture = AdoptionFixture::new()?;
+    fixture.install(&[("release-tools", RELEASE_TOOLS, Some(true))])?;
+    assert_eq!(fixture.adopt()?.adopted, 1);
+    let [source] = fixture.sources()?.try_into().map_err(|_| "one source")?;
+
+    fixture.install(&[("release-tools", RELEASE_TOOLS, Some(false))])?;
+    assert_eq!(fixture.adopt()?, PluginAdoptionPass::default());
+
+    assert!(!fixture.rows()?[0].present);
+    let claude = fixture.user_targets(HarnessId::ClaudeCode);
+    let excluded = fixture.exclusions(&source)?;
+    assert_eq!(excluded.len(), source.members.len());
+    assert!(excluded.values().all(|targets| *targets == claude));
+    Ok(())
+}
+
+/// The report says how many plugins each harness's Library follows and which it can't follow:
+/// one from a marketplace that is not a git repository never, and a git one whose record holds
+/// no commit only when Harness checks are off; on, it waits for the next check instead.
+#[test]
+fn the_report_names_the_plugins_kitling_cannot_follow() -> Result<(), Box<dyn Error>> {
+    let fixture = AdoptionFixture::new()?;
+    let cache = |plugin: &str| fixture.claude(&format!("plugins/cache/{plugin}"));
+    for plugin in ["acme/release-tools/1", "acme/pg/1", "dev/local-tools/1"] {
+        AdoptionFixture::write(&cache(plugin).join("skills/notes/SKILL.md"), NOTES)?;
+    }
+    let clone = fixture.claude("plugins/marketplaces/acme");
+    AdoptionFixture::write(
+        &clone.join(".claude-plugin/marketplace.json"),
+        &json!({ "name": "acme", "plugins": [
+            { "name": "release-tools", "source": "./plugins/release-tools" },
+            { "name": "pg", "source": "./plugins/pg" },
+        ]})
+        .to_string(),
+    )?;
+    AdoptionFixture::write(
+        &fixture.claude("plugins/known_marketplaces.json"),
+        &json!({
+            "acme": {
+                "source": { "source": "github", "repo": "acme/tools" },
+                "installLocation": clone,
+            },
+            "dev": { "source": { "source": "directory", "path": "/Users/me/dev" } },
+        })
+        .to_string(),
+    )?;
+    AdoptionFixture::write(
+        &fixture.claude("plugins/installed_plugins.json"),
+        &json!({ "version": 2, "plugins": {
+            "release-tools@acme": [{
+                "scope": "user",
+                "installPath": cache("acme/release-tools/1"),
+                "gitCommitSha": COMMIT,
+            }],
+            "pg@acme": [{ "scope": "user", "installPath": cache("acme/pg/1") }],
+            "local-tools@dev": [{ "scope": "user", "installPath": cache("dev/local-tools/1") }],
+        }})
+        .to_string(),
+    )?;
+    AdoptionFixture::write(
+        &fixture.claude("settings.json"),
+        &json!({ "enabledPlugins": {
+            "release-tools@acme": true,
+            "pg@acme": true,
+            "local-tools@dev": true,
+        }})
+        .to_string(),
+    )?;
+
+    assert_eq!(fixture.adopt()?.adopted, 1, "only the plugin with a commit");
+
+    let local_tools = engine::plugin_provision::UnfollowablePlugin {
+        plugin: "local-tools".into(),
+        marketplace: "dev".into(),
+        reason: engine::plugin_provision::UnfollowableReason::NoRepository,
+    };
+    let checking = fixture.report(true)?;
+    assert_eq!(
+        checking.harnesses,
+        [(
+            HarnessId::ClaudeCode,
+            engine::plugin_provision::HarnessPluginSummary {
+                in_library: 1,
+                unfollowable: vec![local_tools.clone()],
+            }
+        )]
+    );
+    assert_eq!(
+        checking.awaiting_check,
+        [engine::plugin_provision::AwaitingPlugin {
+            repository: "github.com/acme/tools".into(),
+            plugin: "pg".into(),
+        }]
+    );
+
+    let not_checking = fixture.report(false)?;
+    assert!(not_checking.awaiting_check.is_empty());
+    assert_eq!(not_checking.unfollowable(HarnessId::ClaudeCode), 2);
+    assert_eq!(
+        not_checking.harnesses[0].1.unfollowable,
+        [
+            local_tools,
+            engine::plugin_provision::UnfollowablePlugin {
+                plugin: "pg".into(),
+                marketplace: "acme".into(),
+                reason: engine::plugin_provision::UnfollowableReason::NoCommit,
+            },
+        ]
     );
     Ok(())
 }

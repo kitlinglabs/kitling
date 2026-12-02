@@ -1066,7 +1066,7 @@ impl LibraryBackend for SqliteLibraryBackend {
             &self.runtime_evidence,
         );
         // A change is recorded in the runtime's `PluginChanges`; the flag returned is not needed.
-        let _ = self.plugins.commit(plugins);
+        let _ = self.commit_plugins(plugins);
         // Discovery diagnostics are handled by automatic adoption and later source scans,
         // not by a user review queue. Keep actionable Library/recovery attention separate.
         Ok(OperationResult::Completed(SourceRefreshOutcome {
@@ -1119,12 +1119,13 @@ impl LibraryBackend for SqliteLibraryBackend {
         if operation.is_cancelled() {
             return Ok(OperationResult::Cancelled);
         }
-        Ok(OperationResult::Completed(self.plugins.commit(plugins)))
+        Ok(OperationResult::Completed(self.commit_plugins(plugins)))
     }
 
     fn adopt_harness_plugins(
         &mut self,
         library: &LibraryId,
+        update: bool,
         operation: &OperationContext,
     ) -> Result<OperationResult<engine::plugin_provision::PluginAdoptionPass>, Self::Error> {
         let _span = tracing::info_span!(
@@ -1136,7 +1137,7 @@ impl LibraryBackend for SqliteLibraryBackend {
         if operation.is_cancelled() {
             return Ok(OperationResult::Cancelled);
         }
-        self.adopt_plugins(library, operation)
+        self.adopt_plugins(library, update, operation)
     }
 
     fn observe_activity(

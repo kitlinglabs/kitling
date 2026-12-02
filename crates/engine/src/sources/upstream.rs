@@ -749,6 +749,11 @@ pub enum UpstreamQuery {
     /// The plugins the user has installed in a harness, as last observed. Reads no file. Only
     /// the app asks: no protocol request does.
     InstalledPlugins,
+    /// What Kitling did with the plugins the harnesses load at user scope, as last observed:
+    /// how many each harness's Library follows, which it can't follow and why, and which only
+    /// an update check brings in. `automatic_checks` says whether Harness checks are on (so
+    /// such a check runs on its own). Reads no harness file. Only the app asks.
+    HarnessPlugins { automatic_checks: bool },
     /// The marketplaces this Library follows, oldest first. Only the app asks.
     FollowedMarketplaces,
     /// The Skills this Library published into marketplace clones, newest first. Only the app
@@ -772,6 +777,7 @@ pub enum UpstreamAnswer {
     Projects(Vec<domain::library::Project>),
     ProjectTargets(Vec<crate::install_preview::PreviewTarget>),
     InstalledPlugins(Vec<crate::plugin_provision::InstalledPlugin>),
+    HarnessPlugins(crate::plugin_provision::HarnessPluginsReport),
     FollowedMarketplaces(Vec<crate::marketplace_follow::FollowedMarketplace>),
     Publications(Vec<crate::publication::Publication>),
     KnownMembers(std::collections::BTreeSet<Option<UpstreamPath>>),
@@ -793,6 +799,7 @@ impl UpstreamAnswer {
             | (Self::Projects(_), UpstreamQuery::Projects)
             | (Self::ProjectTargets(_), UpstreamQuery::ProjectTargets { .. })
             | (Self::InstalledPlugins(_), UpstreamQuery::InstalledPlugins)
+            | (Self::HarnessPlugins(_), UpstreamQuery::HarnessPlugins { .. })
             | (Self::FollowedMarketplaces(_), UpstreamQuery::FollowedMarketplaces)
             | (Self::Publications(_), UpstreamQuery::Publications)
             | (Self::KnownMembers(_), UpstreamQuery::KnownMembers { .. })
