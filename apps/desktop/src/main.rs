@@ -246,6 +246,7 @@ fn main() {
         .detach();
         desktop_app::diagnostics::event(desktop_app::diagnostics::Milestone::AppRunEntered);
         gpui_component::init(cx);
+        desktop_ui::primitives::button::init(cx);
         desktop_app::diagnostics::event(desktop_app::diagnostics::Milestone::ComponentInitComplete);
         cx.set_app_identity("ai.kitling.desktop", "Kitling");
         // A saved but unreadable preference fails closed: automatic delivery writes to no

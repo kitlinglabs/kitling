@@ -19,6 +19,7 @@ use desktop_ui::primitives::button::{
     ButtonRole, CONTROL_HEIGHT, button as app_button, icon_button,
 };
 use desktop_ui::primitives::controls::choice;
+use desktop_ui::primitives::setting_row::SettingRow;
 use desktop_ui::primitives::status::{Tone, status_line};
 use gpui::{
     Axis, ClickEvent, Context, Entity, IntoElement, Render, SharedString, Subscription, Task,
@@ -27,7 +28,7 @@ use gpui::{
 use gpui_base::RadioGroup;
 use gpui_component::{
     ActiveTheme as _, Disableable as _, IconName, Sizable as _, clipboard::Clipboard, h_flex,
-    setting::SettingRow, v_flex,
+    v_flex,
 };
 
 /// The closed disclosure that holds a connected harness's setup command.

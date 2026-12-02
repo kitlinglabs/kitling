@@ -195,7 +195,7 @@ impl DiscoverView {
                         Some(ResultInstall::Fetching { key, .. }) if *key == result.key
                     );
                     if fetching {
-                        spinner(GETTING_FILES)
+                        spinner(SharedString::from(format!("{id}-fetching")), GETTING_FILES)
                     } else {
                         Self::chevron(cx)
                     }
@@ -571,7 +571,12 @@ impl DiscoverView {
         let button = h_flex()
             .gap(px(8.))
             .items_center()
-            .when(fetching, |this| this.child(spinner(GETTING_FILES)))
+            .when(fetching, |this| {
+                this.child(spinner(
+                    SharedString::from(format!("{id}-fetching")),
+                    GETTING_FILES,
+                ))
+            })
             .child(
                 app_button(
                     SharedString::from(format!("{id}-install")),

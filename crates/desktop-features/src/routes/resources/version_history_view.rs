@@ -14,7 +14,9 @@ use crate::routes::resources::version_history::{
     VersionHistoryItem, VersionListState, VersionUse, WAITING_UPDATE_ROW, binary_file_line,
     diff_line_text, file_change_summary, same_text_line, version_accessible_name,
 };
+use desktop_ui::primitives::button::ClaimActivationKeys as _;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
+use desktop_ui::primitives::roving_focus::RovingFocus;
 use engine::revision_changes::{
     ChangedLine, ContentChanges, FileChanges, RevisionChanges, TextChanges,
 };
@@ -22,7 +24,7 @@ use gpui::{
     App, Axis, Context, IntoElement, ListAlignment, ListState, Render, Role, SharedString, Window,
     div, list, prelude::*, px,
 };
-use gpui_base::{RovingFocus, TestSupportExt as _};
+use gpui_base::TestSupportExt as _;
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Sizable as _, StyledExt, alert::Alert, h_flex,
     scroll::ScrollableElement as _, spinner::Spinner, v_flex,

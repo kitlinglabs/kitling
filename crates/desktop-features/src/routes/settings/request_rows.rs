@@ -4,6 +4,7 @@
 //! being lost once that notification is gone. Review opens the request's own review (Add from
 //! Git, or the install review); Dismiss or Don't allow removes it without running anything.
 
+use super::settings_view::SettingsGroup;
 use super::settings_view::{settings_panel, settings_row_with_leading};
 use crate::routes::library::install_sheet_presenters::DONT_ALLOW;
 use crate::routes::library::library_requests::RequestKey;
@@ -17,9 +18,7 @@ use domain::content_proposal::ContentProposal;
 use domain::trust::visible_text;
 use gpui::{App, Entity, Role, SharedString, prelude::*};
 use gpui_base::TestSupportExt as _;
-use gpui_component::{
-    Disableable as _, Icon, IconName, Sizable as _, group_box::GroupBox, h_flex, v_flex,
-};
+use gpui_component::{Disableable as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 
 /// Which requests a page lists.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -62,7 +61,7 @@ pub(crate) fn request_rows(
     list: RequestList,
     library: &Entity<LibrarySessionController>,
     cx: &App,
-) -> Option<GroupBox> {
+) -> Option<SettingsGroup> {
     let requests = library.read(cx).requests().read(cx);
     let waiting = match list {
         RequestList::Sources => requests.sources().cloned().collect::<Vec<_>>(),

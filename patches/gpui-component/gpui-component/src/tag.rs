@@ -1,11 +1,8 @@
 use crate::{ColorName, Sizable, Size, StyledExt, theme::ActiveTheme as _};
 use gpui::{
-    AbsoluteLength, AnyElement, App, ElementId, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
-    StyleRefinement, Styled, Window, div, prelude::FluentBuilder as _, relative, rems,
-    transparent_white,
+    AbsoluteLength, AnyElement, App, Hsla, IntoElement, ParentElement, RenderOnce, StyleRefinement,
+    Styled, Window, div, prelude::FluentBuilder as _, relative, rems, transparent_white,
 };
-use gpui_base::TestSupportExt as _;
 
 /// The variant of the Tag.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -125,9 +122,6 @@ impl TagVariant {
 /// Only support: Medium, Small
 #[derive(IntoElement)]
 pub struct Tag {
-    id: Option<ElementId>,
-    role: Role,
-    accessibility_label: Option<SharedString>,
     style: StyleRefinement,
     variant: TagVariant,
     outline: bool,
@@ -139,9 +133,6 @@ impl Tag {
     /// Create a new Tag.
     pub fn new() -> Self {
         Self {
-            id: None,
-            role: Role::Status,
-            accessibility_label: None,
             style: StyleRefinement::default(),
             variant: TagVariant::default(),
             outline: false,
@@ -218,27 +209,6 @@ impl Tag {
         self.rounded = Some(rems(1.).into());
         self
     }
-
-    /// Set the element ID of the tag, default is None.
-    ///
-    /// A tag with an ID is exposed to accessibility clients with its
-    /// [`Tag::role`] and [`Tag::accessibility_label`].
-    pub fn id(mut self, id: impl Into<ElementId>) -> Self {
-        self.id = Some(id.into());
-        self
-    }
-
-    /// Set the accessibility role of a tag with an ID, default is [`Role::Status`].
-    pub fn role(mut self, role: Role) -> Self {
-        self.role = role;
-        self
-    }
-
-    /// Set the name a screen reader announces for a tag with an ID.
-    pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
-        self.accessibility_label = Some(label.into());
-        self
-    }
 }
 
 impl Sizable for Tag {
@@ -277,17 +247,7 @@ impl RenderOnce for Tag {
             .into(),
         );
 
-        let has_id = self.id.is_some();
-
         div()
-            .id(self.id.unwrap_or("tag".into()))
-            .test_support()
-            .when(has_id, |this| {
-                this.role(self.role)
-                    .when_some(self.accessibility_label, |this, label| {
-                        this.aria_label(label)
-                    })
-            })
             .flex()
             .items_center()
             .border_1()
@@ -307,32 +267,5 @@ impl RenderOnce for Tag {
             .rounded(rounded)
             .refine_style(&self.style)
             .children(self.children)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use gpui::{Element as _, TestAppContext, accesskit};
-
-    #[gpui::test]
-    fn a_tag_with_an_id_is_a_named_status(cx: &mut TestAppContext) {
-        let window = cx.add_empty_window();
-        window.update(|window, cx| {
-            crate::init(cx);
-            let tag = Tag::success()
-                .id("sync-status")
-                .accessibility_label("Synced")
-                .child("Synced")
-                .render(window, cx)
-                .into_element();
-            let mut node = accesskit::Node::new(Role::Unknown);
-            tag.write_a11y_info(&mut node);
-            assert_eq!(tag.a11y_role(), Some(Role::Status));
-            assert_eq!(node.label(), Some("Synced"));
-
-            let plain = Tag::new().child("Draft").render(window, cx).into_element();
-            assert_eq!(plain.a11y_role(), None);
-        });
     }
 }

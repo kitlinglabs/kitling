@@ -37,6 +37,7 @@ use desktop_app::preference_writer;
 use desktop_app::preferences::ThemePreference;
 use desktop_ui::primitives::button::{ButtonRole, CONTROL_HEIGHT, button as app_button};
 use desktop_ui::primitives::controls::choice;
+use desktop_ui::primitives::setting_row::SettingRow;
 use desktop_ui::primitives::status::announce;
 use desktop_ui::primitives::status::{Tone as StatusTone, status_line};
 use desktop_ui::tokens::{SIDEBAR_EXPANDED_WIDTH, SIDEBAR_MEASUREMENTS};
@@ -57,7 +58,6 @@ use gpui_component::{
     notification::Notification,
     scroll::ScrollableElement as _,
     separator::Separator,
-    setting::SettingRow,
     sidebar::{Sidebar, SidebarMenuItem},
     switch::Switch,
     v_flex,
@@ -169,19 +169,75 @@ pub(crate) fn settings_page(
 
 /// The filled box of rows every Settings group draws in. A page with only one group uses it
 /// bare; otherwise [`settings_panel`] adds a heading.
-pub(crate) fn settings_group(id: impl Into<SharedString>) -> GroupBox {
-    GroupBox::new().id(id.into()).fill().gap_2().title_style(
-        gpui::StyleRefinement::default()
-            .px_1()
-            .text_sm()
-            .font_weight(gpui::FontWeight::SEMIBOLD),
-    )
+pub(crate) fn settings_group(id: impl Into<SharedString>) -> SettingsGroup {
+    SettingsGroup {
+        id: id.into(),
+        label: None,
+        group: GroupBox::new().fill().gap_2().title_style(
+            gpui::StyleRefinement::default()
+                .px_1()
+                .text_sm()
+                .font_weight(gpui::FontWeight::SEMIBOLD),
+        ),
+    }
+}
+
+/// A Settings `GroupBox` inside an observed element carrying its id, and, once
+/// [`Self::accessibility_label`] names it, `Role::Group` and that name. Children, title and
+/// styles go to the `GroupBox`; the full-width wrapper sits where the box did.
+#[derive(IntoElement)]
+pub(crate) struct SettingsGroup {
+    id: SharedString,
+    label: Option<SharedString>,
+    group: GroupBox,
+}
+
+impl SettingsGroup {
+    /// Names the group for assistive technology, usually after its heading.
+    pub(crate) fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.label = Some(label.into());
+        self
+    }
+
+    /// The heading drawn above the box of rows.
+    pub(crate) fn title(mut self, title: impl IntoElement) -> Self {
+        self.group = self.group.title(title);
+        self
+    }
+}
+
+impl ParentElement for SettingsGroup {
+    fn extend(&mut self, elements: impl IntoIterator<Item = gpui::AnyElement>) {
+        self.group.extend(elements);
+    }
+}
+
+impl gpui::Styled for SettingsGroup {
+    fn style(&mut self) -> &mut gpui::StyleRefinement {
+        self.group.style()
+    }
+}
+
+impl RenderOnce for SettingsGroup {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        div()
+            .id(self.id)
+            .test_support()
+            .when_some(self.label, |this, label| {
+                this.role(Role::Group).aria_label(label)
+            })
+            .w_full()
+            .child(self.group)
+    }
 }
 
 /// A titled settings group: a small, secondary heading just above its box of rows, as native
 /// grouped forms draw it, so the heading never outranks the rows it labels. It is a group named
 /// by its title, with the title as a level 2 heading.
-pub(crate) fn settings_panel(title: &'static str, description: Option<&'static str>) -> GroupBox {
+pub(crate) fn settings_panel(
+    title: &'static str,
+    description: Option<&'static str>,
+) -> SettingsGroup {
     settings_group(format!("settings-section-{title}"))
         .accessibility_label(title)
         .title(
@@ -211,7 +267,7 @@ pub(crate) fn settings_panel(title: &'static str, description: Option<&'static s
 pub(crate) fn settings_panel_with_action(
     title: &'static str,
     action: impl IntoElement,
-) -> GroupBox {
+) -> SettingsGroup {
     settings_group(format!("settings-section-{title}"))
         .accessibility_label(title)
         .title(
@@ -865,7 +921,7 @@ impl SettingsView {
     }
 
     /// Automatic checks and the last check, apart from the Library's own settings.
-    fn render_harness_checks_settings(&self, cx: &Context<Self>) -> GroupBox {
+    fn render_harness_checks_settings(&self, cx: &Context<Self>) -> SettingsGroup {
         let refresh_available = self.library.read(cx).data_root().is_some();
         settings_panel("Harness checks", None)
             .child(settings_row(
@@ -890,7 +946,7 @@ impl SettingsView {
             .child(self.render_data_refresh_status(refresh_available, cx))
     }
 
-    fn render_launch_at_login_settings(&self, cx: &Context<Self>) -> GroupBox {
+    fn render_launch_at_login_settings(&self, cx: &Context<Self>) -> SettingsGroup {
         settings_panel("Startup", None)
             .child(settings_row(
                 "launch-at-login-group",
@@ -974,7 +1030,7 @@ impl SettingsView {
 
     /// The Library section. Where the Library lives is not a choice, so the row says it is kept
     /// on this Mac and offers Show in Finder; its path is in the error screen's details.
-    fn render_library_settings(&self, cx: &Context<Self>) -> GroupBox {
+    fn render_library_settings(&self, cx: &Context<Self>) -> SettingsGroup {
         settings_panel("Library", None)
             .child(
                 SettingRow::new("library-location-group", "Your Library")
@@ -1027,7 +1083,7 @@ impl SettingsView {
     /// the user can undo, and adding tools or sources still asks. Below it, whether they may
     /// run evals, and while they may, whether they may read transcripts and on what budget.
     /// Connecting agents is the agent setup view's sections below.
-    fn render_agents_settings(&self, cx: &Context<Self>) -> GroupBox {
+    fn render_agents_settings(&self, cx: &Context<Self>) -> SettingsGroup {
         let preferences = self.settings_route.read(cx).preferences();
         let policy = preferences.agent_writes;
         let policy_error = preferences.agent_writes_error.clone();
@@ -1109,7 +1165,7 @@ impl SettingsView {
     }
 
     /// Where the kitling command reaches the running app, for diagnosing a connection.
-    fn render_troubleshooting_settings(cx: &Context<Self>) -> GroupBox {
+    fn render_troubleshooting_settings(cx: &Context<Self>) -> SettingsGroup {
         let socket = runtime::ipc::default_socket_path();
         let socket_copy = socket
             .as_deref()
@@ -1162,7 +1218,7 @@ impl SettingsView {
     }
 
     /// Appearance has one setting, so its group has no heading of its own.
-    fn render_appearance_settings(&self, cx: &Context<Self>) -> GroupBox {
+    fn render_appearance_settings(&self, cx: &Context<Self>) -> SettingsGroup {
         let resolved_label = if cx.theme().mode.is_dark() {
             "dark"
         } else {
@@ -1316,7 +1372,7 @@ impl SettingsView {
     }
 
     /// About's Help group: Report a problem, and Save logs with what it did.
-    fn render_help_settings(&self, cx: &Context<Self>) -> GroupBox {
+    fn render_help_settings(&self, cx: &Context<Self>) -> SettingsGroup {
         let report = settings_row(
             "about-report-row",
             help::REPORT_A_PROBLEM,

@@ -33,11 +33,6 @@ descriptions in `test_support` snapshots.
 
 `gpui-base`:
 
-- `src/roving_focus.rs` (new), `src/lib.rs`: `RovingFocus`, a single-Tab-stop keyboard model for
-  composite controls Kitling builds itself (the version history list).
-- `src/button.rs`, `src/lib.rs`: `Button::claim_activation_keys(bool)`. A claiming button gets the
-  `ButtonActivation` key context, where `init` binds Enter and Space to `NoAction`, so the press
-  reaches the button's keyboard click instead of an ancestor binding.
 - `src/radio_group.rs`: the group is observed by `test_support`, so tests and verify find it by
   id.
 - `src/test_support.rs`: snapshots leave out elements hidden from assistive technology
@@ -53,8 +48,8 @@ descriptions in `test_support` snapshots.
 
 `gpui-component`:
 
-- `src/button/button.rs`: `Button::claim_activation_keys`, `impl StatefulInteractiveElement for
-  Button` (so GPUI's `aria_*` builders work on it), and a trigger's tooltip is dismissed while its
+- `src/button/button.rs`: `impl StatefulInteractiveElement for Button` (so GPUI's `aria_*`
+  builders work on it), and a trigger's tooltip is dismissed while its
   popover or menu is open.
 - `src/dialog/dialog.rs`: `Dialog::accessibility_label` names a dialog that has no plain-text
   title (upstream names a dialog only from a plain-text `title`).
@@ -71,19 +66,19 @@ descriptions in `test_support` snapshots.
 - `src/sidebar/menu.rs`, `src/sidebar/group.rs`: `SidebarMenuItem::id` (a stable element ID in
   place of the positional one) and `SidebarGroup::show_label(bool)`.
 - `src/table/table.rs`: `TableHead::accessibility_label` and `TableCell::accessibility_label`.
-- `src/setting/section.rs` (new), `src/setting/mod.rs`: `SettingPanel` and `SettingRow`, the
-  presentation of a setting group and row for settings outside a `Settings` page. (Upstream's own
-  `SettingSection` is a navigation section of pages, hence the name.)
 - `src/form/field.rs`, `src/form/tests.rs`: `Field::id`, `Field::error` (a `Role::Alert` row),
   `accessibility_label` and `accessibility_description`.
-- `src/alert.rs`, `src/tag.rs`, `src/empty.rs`, `src/group_box.rs`, `src/spinner.rs`,
-  `src/skeleton.rs`, `src/checkbox.rs`, `src/input/state.rs`: accessible names, roles and
-  observation (an `Alert` is named and observed by `test_support`, so verify's `alert` queries
-  and the alert-beside-empty-state rule see it; `Tag`/`Empty` roles, a named `Spinner`, `GroupBox`
-  role and label), `Skeleton` holding still under reduced motion, `Checkbox::track_focus`, and
-  `AnyInputState::set_value`/`set_placeholder`.
+- `src/alert.rs`, `src/skeleton.rs`, `src/checkbox.rs`: an `Alert` is named and observed by
+  `test_support`, so verify's `alert` queries and the alert-beside-empty-state rule see it;
+  `Skeleton` holds still under reduced motion; `Checkbox::track_focus`.
 - `src/title_bar.rs`: a fullscreen macOS window keeps no left padding for the traffic lights.
 - `Cargo.toml`, `src/theme/registry.rs`: the `theme-watch` feature (see [Features](#features)).
+
+Kitling owns, in `crates/desktop-ui/src/primitives/`, what earlier versions of this patch added
+for it on public API: `RovingFocus` (`roving_focus.rs`), `SettingRow` (`setting_row.rs`),
+`ClaimActivationKeys` and its Enter and Space bindings (`button.rs`), `AnyInputStateExt`
+(`input_state.rs`), and observed wrappers that name a `Tag` pill, an `Empty` or `GroupBox`
+surface, or a busy `Spinner` (`status.rs`, `empty_state.rs`, `feedback.rs`).
 
 ## Features
 

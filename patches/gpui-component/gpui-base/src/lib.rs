@@ -66,7 +66,6 @@ mod radio_group;
 mod reduce_motion;
 mod resizable;
 mod root;
-mod roving_focus;
 mod scroll_bounce;
 mod scrollable_mask;
 mod scrollbar;
@@ -182,7 +181,6 @@ pub use resizable::{
     resizable_panel, resize_handle, v_resizable,
 };
 pub use root::{Root, RootPlugin};
-pub use roving_focus::RovingFocus;
 pub use scroll_bounce::{ScrollBounce, ScrollBounceMotion};
 pub use scrollable_mask::{
     HorizontalScrollClaim, RoundedFrameCover, ScrollableMask, last_horizontal_scroll_claim,
@@ -260,7 +258,6 @@ pub fn init(cx: &mut App) {
     let _ = Theme::global_mut(cx);
     GlobalState::init(cx);
     reduce_motion::init(cx);
-    button::init(cx);
     layout_direction::init(cx);
     dialog::init(cx);
     focus_trap::init(cx);

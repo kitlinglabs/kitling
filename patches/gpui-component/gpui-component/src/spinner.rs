@@ -1,10 +1,8 @@
 use crate::{Icon, IconName, Sizable, Size};
 use gpui::{
-    Animation, AnimationExt as _, App, Hsla, InteractiveElement as _, IntoElement, ParentElement,
-    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Transformation,
-    Window, div, ease_in_out, percentage, prelude::FluentBuilder as _,
+    Animation, AnimationExt as _, App, Hsla, IntoElement, ParentElement, RenderOnce, Styled as _,
+    Transformation, Window, div, ease_in_out, percentage, prelude::FluentBuilder as _,
 };
-use gpui_base::TestSupportExt as _;
 use instant::Duration;
 
 /// A cycling loading spinner.
@@ -15,7 +13,6 @@ pub struct Spinner {
     speed: Duration,
     easing: Box<dyn Fn(f32) -> f32>,
     color: Option<Hsla>,
-    accessibility_label: Option<SharedString>,
 }
 
 impl Spinner {
@@ -27,7 +24,6 @@ impl Spinner {
             easing: Box::new(ease_in_out),
             icon: Icon::new(IconName::Loader),
             color: None,
-            accessibility_label: None,
         }
     }
 
@@ -44,13 +40,6 @@ impl Spinner {
     /// Set the icon color.
     pub fn color(mut self, color: Hsla) -> Self {
         self.color = Some(color);
-        self
-    }
-
-    /// Expose the spinner to accessibility clients as a busy indicator with
-    /// this name, such as "Loading prompts". Default is None, a decorative spinner.
-    pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
-        self.accessibility_label = Some(label.into());
         self
     }
 
@@ -71,11 +60,6 @@ impl Sizable for Spinner {
 impl RenderOnce for Spinner {
     fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
         div()
-            .id("spinner")
-            .test_support()
-            .when_some(self.accessibility_label, |this, label| {
-                this.role(Role::ProgressIndicator).aria_label(label)
-            })
             .child(
                 self.icon
                     .with_size(self.size)
@@ -101,26 +85,6 @@ mod tests {
         fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
             Spinner::new()
         }
-    }
-
-    #[gpui::test]
-    fn a_labelled_spinner_is_a_named_progress_indicator(cx: &mut TestAppContext) {
-        use gpui::{Element as _, accesskit};
-
-        let window = cx.add_empty_window();
-        window.update(|window, cx| {
-            let spinner = Spinner::new()
-                .accessibility_label("Loading prompts")
-                .render(window, cx)
-                .into_element();
-            let mut node = accesskit::Node::new(Role::Unknown);
-            spinner.write_a11y_info(&mut node);
-            assert_eq!(spinner.a11y_role(), Some(Role::ProgressIndicator));
-            assert_eq!(node.label(), Some("Loading prompts"));
-
-            let decorative = Spinner::new().render(window, cx).into_element();
-            assert_eq!(decorative.a11y_role(), None);
-        });
     }
 
     #[gpui::test]

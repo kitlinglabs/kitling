@@ -29,6 +29,8 @@ use crate::routes::library::sources_state::{SourceActionFailure, SourcesLoad, So
 use desktop_app::github_session::{GitHubSession, GitHubState};
 use desktop_app::preference_writer::{set_update_automatically, update_automatically};
 use desktop_ui::primitives::button::{ButtonRole, button as app_button, toolbar_button};
+use desktop_ui::primitives::feedback::busy_indicator;
+use desktop_ui::primitives::setting_row::SettingRow;
 use desktop_ui::primitives::status::muted_line;
 use domain::resource::ResourceKind;
 use domain::trust::visible_text;
@@ -40,7 +42,6 @@ use gpui_base::TestSupportExt as _;
 use gpui_component::{
     Disableable as _, Icon, IconName, Sizable as _,
     menu::{DropdownMenu as _, PopupMenuItem},
-    setting::SettingRow,
     skeleton::Skeleton,
     spinner::Spinner,
     switch::Switch,
@@ -245,11 +246,11 @@ impl SourcesSettingsView {
             .gap_2()
             .items_center()
             .when(line.busy, |this| {
-                this.child(
-                    Spinner::new()
-                        .xsmall()
-                        .accessibility_label(line.status.clone()),
-                )
+                this.child(busy_indicator(
+                    "github-row-busy",
+                    line.status.clone(),
+                    Spinner::new().xsmall(),
+                ))
             })
             .when_some(line.code.as_deref(), |this, code| {
                 this.child(code_chip(code, cx))
@@ -416,7 +417,11 @@ impl SourcesSettingsView {
                             gpui_component::h_flex()
                                 .gap_2()
                                 .when_some(busy, |this, busy| {
-                                    this.child(Spinner::new().xsmall().accessibility_label(busy))
+                                    this.child(busy_indicator(
+                                        ("source-row-busy", index),
+                                        busy,
+                                        Spinner::new().xsmall(),
+                                    ))
                                 })
                                 .children(fix)
                                 .children(new_members)

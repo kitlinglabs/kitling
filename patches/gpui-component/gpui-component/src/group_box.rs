@@ -1,9 +1,7 @@
 use gpui::{
     AnyElement, App, Background, ElementId, InteractiveElement as _, IntoElement, ParentElement,
-    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled,
-    Window, div, prelude::FluentBuilder, relative,
+    RenderOnce, StyleRefinement, Styled, Window, div, prelude::FluentBuilder, relative,
 };
-use gpui_base::TestSupportExt as _;
 use smallvec::SmallVec;
 
 use crate::{ActiveTheme, StyledExt as _, v_flex};
@@ -63,8 +61,6 @@ impl GroupBoxVariant {
 #[derive(IntoElement)]
 pub struct GroupBox {
     id: Option<ElementId>,
-    role: Option<Role>,
-    accessibility_label: Option<SharedString>,
     variant: GroupBoxVariant,
     style: StyleRefinement,
     title_style: StyleRefinement,
@@ -79,8 +75,6 @@ impl GroupBox {
     pub fn new() -> Self {
         Self {
             id: None,
-            role: None,
-            accessibility_label: None,
             variant: GroupBoxVariant::default(),
             style: StyleRefinement::default(),
             title_style: StyleRefinement::default(),
@@ -100,21 +94,6 @@ impl GroupBox {
     /// Set the title of the group box, default is None.
     pub fn title(mut self, title: impl IntoElement) -> Self {
         self.title = Some(title.into_any_element());
-        self
-    }
-
-    /// Set the accessibility role of the group box, default is None.
-    ///
-    /// A group box with an [`accessibility_label`](Self::accessibility_label)
-    /// defaults to [`Role::Group`].
-    pub fn role(mut self, role: Role) -> Self {
-        self.role = Some(role);
-        self
-    }
-
-    /// Set the name a screen reader announces for the group box, usually its title.
-    pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
-        self.accessibility_label = Some(label.into());
         self
     }
 
@@ -167,17 +146,8 @@ impl RenderOnce for GroupBox {
             GroupBoxVariant::Outline => (None, Some(cx.theme().border), true),
         };
 
-        let role = self
-            .role
-            .or_else(|| self.accessibility_label.as_ref().map(|_| Role::Group));
-
         v_flex()
             .id(self.id.unwrap_or("group-box".into()))
-            .test_support()
-            .when_some(role, |this, role| this.role(role))
-            .when_some(self.accessibility_label, |this, label| {
-                this.aria_label(label)
-            })
             .w_full()
             .when(has_paddings, |this| this.gap_3())
             .when(!has_paddings, |this| this.gap_4())
@@ -221,35 +191,6 @@ impl RenderOnce for GroupBox {
 
 #[cfg(test)]
 mod test {
-    #[gpui::test]
-    fn a_labelled_group_box_is_a_named_group(cx: &mut gpui::TestAppContext) {
-        use super::GroupBox;
-        use gpui::{Element as _, IntoElement as _, RenderOnce as _, Role, accesskit};
-
-        let window = cx.add_empty_window();
-        window.update(|window, cx| {
-            crate::init(cx);
-            let group = GroupBox::new()
-                .accessibility_label("Library")
-                .render(window, cx)
-                .into_element();
-            let mut node = accesskit::Node::new(Role::Unknown);
-            group.write_a11y_info(&mut node);
-            assert_eq!(group.a11y_role(), Some(Role::Group));
-            assert_eq!(node.label(), Some("Library"));
-
-            let status = GroupBox::new()
-                .role(Role::Status)
-                .accessibility_label("Loading")
-                .render(window, cx)
-                .into_element();
-            assert_eq!(status.a11y_role(), Some(Role::Status));
-
-            let plain = GroupBox::new().render(window, cx).into_element();
-            assert_eq!(plain.a11y_role(), None);
-        });
-    }
-
     #[test]
     fn test_group_variant_from_str() {
         use super::GroupBoxVariant;

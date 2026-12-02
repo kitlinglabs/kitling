@@ -23,6 +23,7 @@ use desktop_app::resource_edit_session::drafts::new_app_draft_id;
 use desktop_app::supervisor::ApplicationSupervisor;
 use desktop_app::workspace_selection::WorkspaceSelection;
 use desktop_ui::primitives::cached_view::cached_unless_a11y;
+use desktop_ui::primitives::input_state::AnyInputStateExt as _;
 use domain::harness::HarnessId;
 use domain::identifiers::ResourceId;
 use domain::{

@@ -52,6 +52,7 @@ use crate::debounce::Debounced;
 use crate::features::collection_route::search_field;
 use crate::routes::library::git_sheet_preview::PluginRef;
 use crate::routes::library::install_sheet_presenters::{INSTALL_BUSY, RETRY};
+use desktop_ui::primitives::feedback::busy_indicator;
 
 /// Discover's band while offline: what still shows, and what waits for a connection.
 pub(super) const OFFLINE_DETAIL: &str =
@@ -294,11 +295,8 @@ pub(super) fn status_line(id: &'static str, label: String, text: String, cx: &Ap
 }
 
 /// The spinner of work that ran past 300 ms, with its accessible label.
-pub(super) fn spinner(label: &'static str) -> AnyElement {
-    Spinner::new()
-        .small()
-        .accessibility_label(label)
-        .into_any_element()
+pub(super) fn spinner(id: impl Into<gpui::ElementId>, label: &'static str) -> AnyElement {
+    busy_indicator(id, label, Spinner::new().small()).into_any_element()
 }
 
 impl DiscoverView {

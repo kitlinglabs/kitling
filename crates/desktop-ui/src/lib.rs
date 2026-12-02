@@ -44,12 +44,10 @@ pub fn press(cx: &mut gpui::VisualTestContext, key: &str) {
 /// the accessibility role and name its surface needs.
 #[cfg(test)]
 mod library_widget_tests {
-    use gpui::{Context, IntoElement, ParentElement as _, Render, Role, SharedString, Window, div};
-    use gpui_component::{
-        form,
-        group_box::GroupBoxVariants as _,
-        setting::{SettingPanel, SettingRow},
-    };
+    use gpui::{Context, IntoElement, ParentElement as _, Render, Role, Window, div};
+    use gpui_component::form;
+
+    use crate::primitives::setting_row::SettingRow;
 
     use super::rendered_node;
 
@@ -59,16 +57,10 @@ mod library_widget_tests {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             div()
                 .child(
-                    SettingPanel::new(SharedString::from("settings-section-Theme"))
-                        .fill()
-                        .title("Theme")
-                        .description("Follow macOS or keep a fixed appearance.")
-                        .child(
-                            SettingRow::new("theme-preference-row", "Application theme")
-                                .description("Light")
-                                .accessibility_description("Light")
-                                .field(div()),
-                        ),
+                    SettingRow::new("theme-preference-row", "Application theme")
+                        .description("Light")
+                        .accessibility_description("Light")
+                        .field(div()),
                 )
                 .child(
                     form::field()
@@ -87,10 +79,6 @@ mod library_widget_tests {
         let (_, cx) = cx.add_window_view(|_, _| Harness);
         cx.update(|window, cx| {
             window.draw(cx).clear(cx);
-            let section = rendered_node(window, "settings-section-Theme");
-            assert_eq!(section.role(), Some(Role::Group));
-            assert_eq!(section.label(), Some("Theme"));
-
             let row = rendered_node(window, "theme-preference-row");
             assert_eq!(row.role(), Some(Role::Group));
             assert_eq!(row.label(), Some("Application theme"));

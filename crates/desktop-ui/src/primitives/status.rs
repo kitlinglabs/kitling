@@ -193,9 +193,13 @@ fn line(
 }
 
 /// A status pill, read as a label with the row it sits in.
-pub fn badge(id: impl Into<ElementId>, label: impl Into<SharedString>, tone: Tone) -> Tag {
+pub fn badge(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    tone: Tone,
+) -> gpui_base::ObservedElement<gpui::Stateful<gpui::Div>> {
     let label = label.into();
-    pill(id, label.clone(), tone).child(label)
+    pill(id, label.clone(), tag(tone).child(label))
 }
 
 /// A status pill led by `icon` ("Added" with a check): the icon is drawn, the label is read.
@@ -204,18 +208,34 @@ pub fn icon_badge(
     label: impl Into<SharedString>,
     tone: Tone,
     icon: IconName,
-) -> Tag {
+) -> gpui_base::ObservedElement<gpui::Stateful<gpui::Div>> {
     let label = label.into();
-    pill(id, label.clone(), tone)
-        .child(Icon::new(icon).xsmall())
-        .child(label)
+    pill(
+        id,
+        label.clone(),
+        tag(tone).child(Icon::new(icon).xsmall()).child(label),
+    )
 }
 
-fn pill(id: impl Into<ElementId>, label: SharedString, tone: Tone) -> Tag {
-    Tag::new()
+/// `tag` inside an observed `Role::Label` named `label`. The wrapper is a non-growing row, so
+/// it is exactly the pill's size and sits where the pill did.
+fn pill(
+    id: impl Into<ElementId>,
+    label: SharedString,
+    tag: Tag,
+) -> gpui_base::ObservedElement<gpui::Stateful<gpui::Div>> {
+    div()
         .id(id)
+        .test_support()
         .role(Role::Label)
-        .accessibility_label(label)
+        .aria_label(label)
+        .flex()
+        .flex_none()
+        .child(tag)
+}
+
+fn tag(tone: Tone) -> Tag {
+    Tag::new()
         .with_variant(tone.tag_variant())
         .outline()
         .small()

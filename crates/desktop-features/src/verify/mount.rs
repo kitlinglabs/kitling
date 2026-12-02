@@ -78,6 +78,7 @@ pub(crate) fn test_shell(
 pub(crate) fn init(cx: &mut App) {
     if !cx.has_global::<gpui_component::Theme>() {
         gpui_component::init(cx);
+        desktop_ui::primitives::button::init(cx);
     }
     cx.set_reduce_motion(true);
 }

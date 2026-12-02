@@ -505,13 +505,6 @@ impl Button {
         self
     }
 
-    /// Sets whether Enter and Space activate the focused button even when an ancestor key
-    /// context binds those keys. See [`gpui_base::Button::claim_activation_keys`].
-    pub fn claim_activation_keys(mut self, claim: bool) -> Self {
-        self.base = self.base.claim_activation_keys(claim);
-        self
-    }
-
     /// Expose whether the disclosure controlled by this button is expanded.
     ///
     /// When unset, the button does not expose an expanded state. This is

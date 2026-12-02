@@ -1223,11 +1223,17 @@ fn section_heading(id: &'static str, heading: &'static str) -> impl IntoElement 
 }
 
 fn panel(id: &'static str, content: impl IntoElement, cx: &App) -> AnyElement {
-    GroupBox::new()
+    // Observed by its id; full width, as the `GroupBox` is, so it sits where the box did.
+    div()
         .id(id)
-        .fill()
-        .content_style(tokens::panel_content_style(cx.theme()))
-        .child(content)
+        .test_support()
+        .w_full()
+        .child(
+            GroupBox::new()
+                .fill()
+                .content_style(tokens::panel_content_style(cx.theme()))
+                .child(content),
+        )
         .into_any_element()
 }
 

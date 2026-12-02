@@ -24,6 +24,7 @@ use crate::routes::setup::setup_sources_view::{MovePlugins, SetupSourcesView};
 use crate::shell::shell_state::ShellState;
 use desktop_app::navigation::Route;
 use desktop_app::setup::{SetupAction, SetupAdoptionProgress, SetupState};
+use desktop_ui::primitives::button::ClaimActivationKeys as _;
 use desktop_ui::primitives::button::{ButtonRole, binding_keystroke, button as app_button};
 use desktop_ui::primitives::heading::heading;
 use desktop_ui::primitives::selectable_surface::{SelectableSurface as _, SurfaceFill};

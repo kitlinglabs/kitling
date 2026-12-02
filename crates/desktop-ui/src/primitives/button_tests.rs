@@ -5,10 +5,7 @@ use crate::{press, rendered_node};
 mod test_actions {
     gpui::actions!(button_tests, [OpenSelected]);
 }
-use gpui::{
-    Context, InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Render, Role,
-    Window, div,
-};
+use gpui::{Context, IntoElement, KeyBinding, ParentElement as _, Render, Role, Window, div};
 use gpui_component::{
     IconName,
     menu::{DropdownMenu as _, PopupMenuItem},
@@ -43,6 +40,7 @@ fn icon_button_is_a_named_focusable_button_activated_by_enter_and_space(
 ) {
     cx.update(|cx| {
         gpui_component::init(cx);
+        init(cx);
         cx.bind_keys([KeyBinding::new("enter", OpenSelected, Some("List"))]);
     });
     let activations = Rc::new(Cell::new(0));

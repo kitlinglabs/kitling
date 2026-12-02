@@ -213,7 +213,7 @@ impl Render for ProjectTrustSheetView {
                         vec![
                             h_flex()
                                 .gap(px(8.))
-                                .child(Spinner::new().accessibility_label(label.clone()))
+                                .child(Spinner::new())
                                 .child(muted_line("project-trust-loading", label, cx))
                                 .into_any_element(),
                         ],

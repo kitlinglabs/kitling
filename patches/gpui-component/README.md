@@ -1,8 +1,9 @@
 # Vendored gpui-component with accessibility hooks
 
 Kitling uses `gpui-component` (GPUI Kit) v0.12.0. Two of its crates are vendored here with the
-accessibility and keyboard hooks Kitling's views need, so the views use the library widgets
-directly instead of wrapping them:
+few hooks Kitling cannot build on Kit's public API (test observation, stacked dialogs, toast and
+dialog layout fixes, table and field labels). What Kitling can build on public API lives in
+`crates/desktop-ui/src/primitives/` instead:
 
 - [gpui-component/](./gpui-component): `gpui-component` 0.12.0 (styled components)
 - [gpui-base/](./gpui-base): `gpui-base` 0.12.0 (unstyled behavior primitives)
