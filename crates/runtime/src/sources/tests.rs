@@ -1732,8 +1732,7 @@ fn a_plugin_gets_credentials_only_from_the_catalogs_own_host_and_owner() -> Test
         Ok(preview.preview.members[0]
             .upstream_path
             .as_ref()
-            .map(ToString::to_string)
-            .unwrap_or_default())
+            .map_or_default(ToString::to_string))
     };
     assert_eq!(
         member("sibling")?,
@@ -1811,8 +1810,7 @@ fn a_plugin_of_a_discovered_marketplace_is_fetched_anonymously() -> TestResult {
         Ok(preview.preview.members[0]
             .upstream_path
             .as_ref()
-            .map(ToString::to_string)
-            .unwrap_or_default())
+            .map_or_default(ToString::to_string))
     };
     assert_eq!(
         member(&followed)?,
@@ -3253,7 +3251,7 @@ fn a_non_app_preview_is_anonymous_and_says_one_thing_on_failure() -> TestResult 
             )
             .error
             .map(|error| error.message),
-            Some(error.message.clone())
+            Some(error.message)
         );
     }
     // Positive control: the app's own preview keeps the user's configuration and says why.

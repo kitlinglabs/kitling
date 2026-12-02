@@ -443,8 +443,7 @@ impl RunView {
             quality: self
                 .candidate_facts
                 .as_ref()
-                .map(|facts| facts.quality.clone())
-                .unwrap_or_default(),
+                .map_or_default(|facts| facts.quality.clone()),
             security: self
                 .candidate_facts
                 .as_ref()
@@ -1623,22 +1622,19 @@ impl Host {
         let (suite, files) = self.published_suite(&resolved, actor)?;
         let views = suite_views(&files);
         let agent = is_agent(actor);
-        let folders: Vec<CaseId> = suite
-            .as_ref()
-            .map(|suite| {
-                suite
-                    .cases()
-                    .iter()
-                    .filter(|case| {
-                        views.iter().any(|file| {
-                            file.relative_path == format!("evals/{}/prompt.md", case.id)
-                                || file.relative_path == format!("evals/{}/case.yaml", case.id)
-                        })
+        let folders: Vec<CaseId> = suite.as_ref().map_or_default(|suite| {
+            suite
+                .cases()
+                .iter()
+                .filter(|case| {
+                    views.iter().any(|file| {
+                        file.relative_path == format!("evals/{}/prompt.md", case.id)
+                            || file.relative_path == format!("evals/{}/case.yaml", case.id)
                     })
-                    .map(|case| case.id.clone())
-                    .collect()
-            })
-            .unwrap_or_default();
+                })
+                .map(|case| case.id.clone())
+                .collect()
+        });
         let existing = |id: &CaseId| suite.as_ref().and_then(|suite| suite.case(id));
         // An agent may change only tuning cases it added; everything else waits for the user.
         let own = |id: &CaseId| {
@@ -2144,14 +2140,12 @@ fn roles(
             let parents = |revision: &RevisionId| {
                 loaded
                     .get(revision)
-                    .map(|(read, _)| read.revision.parents.as_slice().to_vec())
-                    .unwrap_or_default()
+                    .map_or_default(|(read, _)| read.revision.parents.as_slice().to_vec())
             };
             let created = |revision: &RevisionId| {
                 loaded
                     .get(revision)
-                    .map(|(read, _)| read.revision.created_at.clone())
-                    .unwrap_or_default()
+                    .map_or_default(|(read, _)| read.revision.created_at.clone())
             };
             if parents(first).contains(second) {
                 (Some(first.clone()), Some(second.clone()))

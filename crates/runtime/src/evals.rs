@@ -580,10 +580,7 @@ impl EvalRunPlan {
         let facts = subject.and_then(revision_facts);
         let baseline_facts = baseline.and_then(revision_facts);
         summarize(&SummaryInput {
-            quality: facts
-                .as_ref()
-                .map(|facts| facts.quality.clone())
-                .unwrap_or_default(),
+            quality: facts.as_ref().map_or_default(|facts| facts.quality.clone()),
             security: facts
                 .as_ref()
                 .map_or(engine::eval_scoring::SecurityLevel::None, |facts| {

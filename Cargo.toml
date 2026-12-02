@@ -25,7 +25,7 @@ exclude = ["patches"]
 
 [workspace.package]
 edition = "2024"
-rust-version = "1.98"
+rust-version = "1.100"
 version = "0.1.0"
 license = "MIT"
 publish = false
@@ -98,6 +98,9 @@ pedantic = { level = "deny", priority = -1 }
 nursery = { level = "warn", priority = -1 }
 expect_used = "deny"
 unwrap_used = "deny"
+# New in pedantic with Rust 1.100. The tests assert emptiness with `assert!(x.is_empty())` in
+# about 320 places; moving them to `assert_eq!` is a separate change.
+assert_is_empty = "allow"
 
 # No debug info for workspace crates in dev and test builds. With it, macOS runs `dsymutil` on
 # every link: 60 s of a 100 s `desktop-features` test build (measured 2026-11-30), and 800–900 MB

@@ -560,8 +560,7 @@ fn plugin_names_and_confusable_spellings_are_flagged() -> Result<(), CatalogErro
     let flags = |plugin: &str| {
         catalog
             .plugin(&name(plugin))
-            .map(|entry| entry.flags.clone())
-            .unwrap_or_default()
+            .map_or_default(|entry| entry.flags.clone())
     };
     assert_eq!(flags("helper"), [CatalogFlag::ClaimsOfficial]);
     assert_eq!(flags("anthropic-tools"), [CatalogFlag::ClaimsOfficial]);

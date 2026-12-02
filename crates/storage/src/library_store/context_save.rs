@@ -198,9 +198,7 @@ impl LibraryStore {
                 id.clone(),
                 note.path.clone(),
                 name,
-                current
-                    .map(|document| document.description.clone())
-                    .unwrap_or_default(),
+                current.map_or_default(|document| document.description.clone()),
                 format,
                 note.body.clone(),
                 context_digest(&note.body),

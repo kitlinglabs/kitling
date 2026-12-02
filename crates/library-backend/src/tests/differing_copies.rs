@@ -367,7 +367,10 @@ fn using_kitlings_version_keeps_the_copy_as_a_version_and_updates_it() -> Result
         )?,
         "the copy is kept as a version"
     );
-    assert!(fixture.detail()?.taken_copies.is_empty());
+    assert_eq!(
+        fixture.detail()?.taken_copies,
+        [] as [engine::read_models::TakenCopy; 0]
+    );
     fixture.edit_library(LIBRARY_SKILL)?;
     fixture.deliver_automatically()?;
     let delivered = fs::read_to_string(fixture.home.path().join(CODEX_COPY).join("SKILL.md"))?;
@@ -394,7 +397,10 @@ fn keeping_theirs_stops_listing_the_copy() -> Result<(), Box<dyn Error>> {
             },
         })?;
     }
-    assert!(fixture.detail()?.taken_copies.is_empty());
+    assert_eq!(
+        fixture.detail()?.taken_copies,
+        [] as [engine::read_models::TakenCopy; 0]
+    );
     assert_eq!(
         fs::read_to_string(fixture.home.path().join(CODEX_COPY).join("SKILL.md"))?,
         USER_SKILL
@@ -441,7 +447,7 @@ fn using_kitlings_version_moves_a_copy_beside_the_plugin_into_it() -> Result<(),
             &harnesses::fingerprint::sha256(USER_SKILL.as_bytes()),
         )?
     );
-    assert!(fixture.own_copy_targets()?.is_empty());
+    assert_eq!(fixture.own_copy_targets()?, [] as [std::string::String; 0]);
     Ok(())
 }
 

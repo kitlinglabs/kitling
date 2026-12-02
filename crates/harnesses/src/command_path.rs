@@ -11,13 +11,11 @@ use std::path::{Path, PathBuf};
 /// `PATH`.
 #[must_use]
 pub fn find_command(name: &str, path: Option<&OsStr>, home: Option<&Path>) -> Option<PathBuf> {
-    let mut folders: Vec<PathBuf> = path
-        .map(|path| {
-            std::env::split_paths(path)
-                .filter(|folder| folder.is_absolute())
-                .collect()
-        })
-        .unwrap_or_default();
+    let mut folders: Vec<PathBuf> = path.map_or_default(|path| {
+        std::env::split_paths(path)
+            .filter(|folder| folder.is_absolute())
+            .collect()
+    });
     if let Some(home) = home {
         folders.push(home.join(".local/bin"));
         folders.push(home.join(".claude/local"));

@@ -225,7 +225,10 @@ fn refresh_does_not_recover_a_live_operation_in_another_backend_clone() -> Resul
         let CommandResult::Completed { read_model, .. } = result else {
             return Err("refresh did not complete".into());
         };
-        assert!(read_model.recovery_operations.is_empty());
+        assert_eq!(
+            read_model.recovery_operations,
+            [] as [engine::recovery::RecoveryOperationSummary; 0]
+        );
     }
     backend.with_index_store(|store| {
         store.update_operation("live-adoption", OperationLedgerState::TargetWritten, None)?;

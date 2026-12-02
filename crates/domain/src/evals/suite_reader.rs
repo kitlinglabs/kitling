@@ -28,7 +28,7 @@ use crate::harness::HarnessId;
 
 /// Why a suite could not be read.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
-#[error("{}{message}", case.as_ref().map(|case| format!("case {case}: ")).unwrap_or_default())]
+#[error("{}{message}", case.as_ref().map_or_default(|case| format!("case {case}: ")))]
 pub struct SuiteReadError {
     /// The case at fault, when one is.
     pub case: Option<String>,

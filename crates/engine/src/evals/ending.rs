@@ -63,11 +63,7 @@ pub fn classify(
         .any(|event| matches!(event, TrialEvent::TurnEnded));
     let ended_normally = turn_ended && observation.harness_error().is_none();
     if !ended_normally {
-        let said = observation
-            .harness_error()
-            .map(str::to_owned)
-            .unwrap_or_default()
-            + stderr;
+        let said = observation.harness_error().map_or_default(str::to_owned) + stderr;
         let lower = said.to_lowercase();
         if phrases
             .login

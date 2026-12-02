@@ -230,7 +230,7 @@ fn commit_authority_with_changes<I: IdGenerator>(
     let capsules = upstream
         .as_ref()
         .map_or(&[][..], |upstream| upstream.capsules);
-    let upstream_rows = upstream.map(|upstream| upstream.rows).unwrap_or_default();
+    let upstream_rows = upstream.map_or_default(|upstream| upstream.rows);
     let has_capsules = !capsules.is_empty();
     if writes.is_empty() && !has_capsules && removals.is_empty() {
         return Err(AuthoringError::RecoveryRequired(

@@ -64,6 +64,10 @@
 //! key = "disable-model-invocation"
 //! denied = "true"
 //! ```
+#![expect(
+    clippy::empty_enums,
+    reason = "serde's `Deserialize` derive for `HeadlessAuth` generates an empty helper enum"
+)]
 
 pub mod codec;
 pub(crate) mod policy;

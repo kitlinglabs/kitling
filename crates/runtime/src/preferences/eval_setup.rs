@@ -260,8 +260,7 @@ impl EvalSetup {
             self.drafting_model,
             self.trials_at_once.get(),
             self.run_token_budget
-                .map(|tokens| tokens.to_string())
-                .unwrap_or_default(),
+                .map_or_default(|tokens| tokens.to_string()),
         );
         text
     }

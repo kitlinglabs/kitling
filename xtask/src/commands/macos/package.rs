@@ -133,8 +133,7 @@ mod tests {
         };
         let message = ensure_catalog_published(&config)
             .err()
-            .map(|error| error.to_string())
-            .unwrap_or_default();
+            .map_or_default(|error| error.to_string());
         assert!(message.contains("public keys"), "{message}");
         assert!(message.contains("placeholder"), "{message}");
     }

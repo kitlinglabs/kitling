@@ -322,7 +322,7 @@ fn replace_takes_a_command_of_another_format_and_delivers_it_everywhere()
     assert_eq!(after.id, before.id);
     assert_eq!(after.format, RepresentationFormat::ClaudeCommandMarkdown);
     assert_eq!(after.entrypoint_content, SEARCH);
-    assert!(after.sources.is_empty());
+    assert_eq!(after.sources, [] as [domain::resource::NativeSourceRef; 0]);
     assert!(matches!(
         latest_origin(&fixture, &search)?,
         Some(RevisionOrigin::ReceivedFromUpstream { .. })

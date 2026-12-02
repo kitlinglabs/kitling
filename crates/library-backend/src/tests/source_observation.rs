@@ -181,7 +181,10 @@ fn disabled_harnesses_are_detected_without_deeper_source_discovery() -> Result<(
         .ok_or("Cursor summary was not published")?;
 
     assert!(cursor.detected);
-    assert!(result.candidates.is_empty());
+    assert_eq!(
+        result.candidates,
+        [] as [engine::read_models::SourceRefreshCandidate; 0]
+    );
     assert!(!result.watch_roots.contains(&home.join(".cursor")));
     Ok(())
 }
@@ -484,7 +487,10 @@ fn detection_loss_pauses_deepseek_source_observation_without_marking_it_missing(
     let CommandResult::SourceRefresh { result, .. } = observation else {
         return Err("DeepSeek source observation did not complete".into());
     };
-    assert!(result.missing_sources.is_empty());
+    assert_eq!(
+        result.missing_sources,
+        [] as [engine::read_models::MissingTrackedSource; 0]
+    );
 
     let snapshot = load_test_snapshot(library.path())?;
     assert_eq!(snapshot.resources.len(), 1);
@@ -1045,8 +1051,7 @@ fn warnings_logged(run: impl FnOnce()) -> Vec<String> {
     warnings
         .0
         .lock()
-        .map(|warnings| warnings.clone())
-        .unwrap_or_default()
+        .map_or_default(|warnings| warnings.clone())
 }
 
 /// A dangling link in a harness folder is reported once, with its path, not on every scan, and
@@ -1131,7 +1136,10 @@ fn source_inventory_full_fallback_handles_deletion_and_ambiguous_dirty_roots()
     fs::remove_dir_all(&renamed)?;
     let after_delete =
         inventory.refresh(&snapshot, &environment, &SourceRefreshRequest::full_scan())?;
-    assert!(after_delete.candidates.is_empty());
+    assert_eq!(
+        after_delete.candidates,
+        [] as [domain::discovery::DiscoveryCandidate; 0]
+    );
 
     let before_counts = inventory.scan_counts().clone();
     let after_ambiguous = inventory.refresh(
@@ -1139,7 +1147,10 @@ fn source_inventory_full_fallback_handles_deletion_and_ambiguous_dirty_roots()
         &environment,
         &SourceRefreshRequest::dirty_roots(vec![home.path().join("unknown-root")]),
     )?;
-    assert!(after_ambiguous.candidates.is_empty());
+    assert_eq!(
+        after_ambiguous.candidates,
+        [] as [domain::discovery::DiscoveryCandidate; 0]
+    );
     assert!(
         inventory
             .scan_counts()

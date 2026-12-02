@@ -475,7 +475,7 @@ fn verified_current_installation_is_a_noop_but_missing_receipts_and_edits_are_no
         "2026-09-05T00:00:00Z",
     )?;
     let noop = plan_install(&resource, &bundle, &target, Some(&installed))?;
-    assert!(noop.changes.is_empty());
+    assert_eq!(noop.changes, [] as [domain::installation::FileChange; 0]);
     assert_eq!(
         apply_install(
             &resource,
@@ -487,10 +487,9 @@ fn verified_current_installation_is_a_noop_but_missing_receipts_and_edits_are_no
         )?,
         installed
     );
-    assert!(
-        !plan_install(&resource, &bundle, &target, None)?
-            .changes
-            .is_empty()
+    assert_ne!(
+        plan_install(&resource, &bundle, &target, None)?.changes,
+        [] as [domain::installation::FileChange; 0]
     );
     let path = PathBuf::from(&installed.artifact_root).join("SKILL.md");
     let file = fs::File::open(&path)?;
@@ -511,10 +510,9 @@ fn verified_current_installation_is_a_noop_but_missing_receipts_and_edits_are_no
         ),
         Err(HarnessError::TargetChanged(_))
     ));
-    assert!(
-        !plan_install(&resource, &bundle, &target, Some(&installed))?
-            .changes
-            .is_empty()
+    assert_ne!(
+        plan_install(&resource, &bundle, &target, Some(&installed))?.changes,
+        [] as [domain::installation::FileChange; 0]
     );
     Ok(())
 }

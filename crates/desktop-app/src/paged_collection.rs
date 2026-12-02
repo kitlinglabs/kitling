@@ -214,10 +214,7 @@ impl<P: CollectionPageContents> PagedCollection<P> {
     }
 
     pub fn entries(&self) -> &[P::Entry] {
-        self.page
-            .as_deref()
-            .map(P::page_entries)
-            .unwrap_or_default()
+        self.page.as_deref().map_or_default(P::page_entries)
     }
 
     #[must_use]

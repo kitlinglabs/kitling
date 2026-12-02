@@ -1006,7 +1006,7 @@ impl SqliteLibraryBackend {
                     artifact.artifact_id == artifact_id
                 },
             ) {
-                if existing.expected_fingerprint != Some(expected_fingerprint.clone()) {
+                if existing.expected_fingerprint != Some(expected_fingerprint) {
                     block_disagreeing_artifact(existing);
                 }
                 merge_deletion_review(existing, state, reason);

@@ -257,7 +257,10 @@ fn a_copy_gone_beside_another_live_copy_is_forgotten() -> Result<(), Box<dyn Err
             .all(|source| source.status == SourceStatus::InSync),
         "{sources:?}"
     );
-    assert!(exclusions_of(library.path(), "impact")?.is_empty());
+    assert_eq!(
+        exclusions_of(library.path(), "impact")?,
+        [] as [std::string::String; 0]
+    );
     let status = coordinator.read_model()?;
     assert_eq!(status.attention_count, 0);
     assert_eq!(status.attention_resource_count, 0);
@@ -282,9 +285,12 @@ fn deleting_a_harness_only_copy_stops_sending_it_there() -> Result<(), Box<dyn E
     observe(&coordinator)?;
 
     let cursor = user_target_ids(home.path(), HarnessId::Cursor);
-    assert!(!cursor.is_empty());
+    assert_ne!(cursor, [] as [std::string::String; 0]);
     assert_eq!(exclusions_of(library.path(), "gone")?, cursor);
-    assert!(exclusions_of(library.path(), "kept")?.is_empty());
+    assert_eq!(
+        exclusions_of(library.path(), "kept")?,
+        [] as [std::string::String; 0]
+    );
     let status = coordinator.read_model()?;
     assert_eq!(status.attention_count, 0);
     assert_eq!(status.attention_resource_count, 0);
@@ -417,7 +423,10 @@ fn untracked_broken_link_remains_a_diagnostic_without_freezing_the_harness()
         "---\nname: tracked\ndescription: Tracked\n---\n\n# Edited\n",
     )?;
     let result = observe(&coordinator)?;
-    assert!(result.missing_sources.is_empty());
+    assert_eq!(
+        result.missing_sources,
+        [] as [engine::read_models::MissingTrackedSource; 0]
+    );
     assert!(
         result.report.diagnostics.iter().any(|diagnostic| {
             diagnostic.kind == domain::discovery::DiscoveryDiagnosticKind::BrokenSymlink
@@ -469,7 +478,10 @@ fn missing_source_that_reappears_recovers_its_status() -> Result<(), Box<dyn Err
     fs::create_dir_all(&skill)?;
     fs::write(skill.join("SKILL.md"), original)?;
     let restored = observe(&coordinator)?;
-    assert!(restored.missing_sources.is_empty());
+    assert_eq!(
+        restored.missing_sources,
+        [] as [engine::read_models::MissingTrackedSource; 0]
+    );
     assert_eq!(
         source_status(library.path(), HarnessId::Cursor)?,
         SourceStatus::InSync
@@ -489,7 +501,10 @@ fn missing_source_that_reappears_recovers_its_status() -> Result<(), Box<dyn Err
         "---\nname: returning\ndescription: Returning\n---\n\n# Different\n",
     )?;
     let changed = observe(&coordinator)?;
-    assert!(changed.missing_sources.is_empty());
+    assert_eq!(
+        changed.missing_sources,
+        [] as [engine::read_models::MissingTrackedSource; 0]
+    );
     assert_eq!(
         source_status(library.path(), HarnessId::Cursor)?,
         SourceStatus::InSync
@@ -736,7 +751,10 @@ fn an_unmounted_project_marks_only_its_sources_missing_and_removes_nothing()
     let status = coordinator.read_model()?;
     assert_eq!(status.attention_count, 0);
     assert_eq!(status.attention_resource_count, 0);
-    assert!(exclusions_of(library.path(), "project-skill")?.is_empty());
+    assert_eq!(
+        exclusions_of(library.path(), "project-skill")?,
+        [] as [std::string::String; 0]
+    );
     assert_unmounted_targets(
         &coordinator,
         &environment,

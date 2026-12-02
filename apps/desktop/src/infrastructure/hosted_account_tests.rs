@@ -13,9 +13,7 @@ fn not_cancelled() -> BrowserAuthCancel {
 }
 
 fn pairs(url: &str) -> Vec<(String, String)> {
-    Url::parse(url)
-        .map(|url| url.query_pairs().into_owned().collect())
-        .unwrap_or_default()
+    Url::parse(url).map_or_default(|url| url.query_pairs().into_owned().collect())
 }
 
 fn owned(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
@@ -102,8 +100,7 @@ fn sign_in_sends_pkce_s256_and_one_redirect_uri_and_reads_userinfo()
     let verifier = form
         .iter()
         .find(|(key, _)| key == "code_verifier")
-        .map(|(_, value)| value.clone())
-        .unwrap_or_default();
+        .map_or_default(|(_, value)| value.clone());
     assert!((43..=128).contains(&verifier.len()), "{verifier}");
     assert_eq!(pkce_challenge(&verifier), challenge, "S256 of the verifier");
     assert_eq!(

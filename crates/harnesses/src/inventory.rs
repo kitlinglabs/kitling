@@ -431,10 +431,9 @@ pub fn native_source_removal_roots(
             .project_id
             .as_deref()
             .and_then(|project_id| projects.iter().find(|project| project.id == project_id))
-            .map(|project| {
+            .map_or_default(|project| {
                 spec(source.harness).project_source_removal_roots(Path::new(&project.path))
-            })
-            .unwrap_or_default(),
+            }),
     }
 }
 

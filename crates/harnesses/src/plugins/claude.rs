@@ -33,8 +33,7 @@ pub(super) fn read(plugins: &HarnessPlugins, projects: &[Project]) -> Option<Plu
         .marketplaces
         .as_deref()
         .and_then(|relative| read_record(&plugins.path(relative)).ok().flatten())
-        .map(|bytes| marketplaces(&bytes))
-        .unwrap_or_default();
+        .map_or_default(|bytes| marketplaces(&bytes));
     let user = read_record(&plugins.path(&plugins.spec.user_settings))
         .ok()
         .flatten()
@@ -88,9 +87,7 @@ fn install(id: &PluginId, record: &Value) -> Option<RecordedInstall> {
 }
 
 fn marketplaces(bytes: &[u8]) -> BTreeMap<String, String> {
-    serde_json::from_slice::<Value>(bytes)
-        .map(|value| marketplace_repositories(&value))
-        .unwrap_or_default()
+    serde_json::from_slice::<Value>(bytes).map_or_default(|value| marketplace_repositories(&value))
 }
 
 /// Each marketplace's repository identity, from a `known_marketplaces.json` object or a
@@ -146,8 +143,7 @@ pub(super) fn team_plugins(bytes: &[u8]) -> Vec<super::TeamPlugin> {
     };
     let declared = settings
         .get("extraKnownMarketplaces")
-        .map(marketplace_repositories)
-        .unwrap_or_default();
+        .map_or_default(marketplace_repositories);
     let mut plugins = enablement(&settings)
         .into_iter()
         .filter(|(_, enabled)| *enabled)

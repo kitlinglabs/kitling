@@ -424,7 +424,10 @@ fn deleting_through_a_link_outside_kitlings_folders_removes_only_the_link()
     let target_bytes = tree(&target)?;
     adopt(&fixture, observe(&fixture)?)?;
     let resource = resource_named(&fixture, "socratic-reasoning")?;
-    assert!(!resource.sources.is_empty());
+    assert_ne!(
+        resource.sources,
+        [] as [domain::resource::NativeSourceRef; 0]
+    );
 
     let CommandResult::ResourceDeletionPlan { plan, .. } =
         fixture

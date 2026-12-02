@@ -153,7 +153,10 @@ impl Delivered {
         fixture.deliver()?;
         fixture.observe()?;
         assert_eq!(fixture.library_text()?, content);
-        assert!(fixture.detail()?.taken_copies.is_empty());
+        assert_eq!(
+            fixture.detail()?.taken_copies,
+            [] as [engine::read_models::TakenCopy; 0]
+        );
         Ok(fixture)
     }
 
@@ -499,7 +502,10 @@ fn an_edit_to_kitlings_copy_becomes_a_version_after_a_quiet_period_and_reaches_e
         fixture.status(HarnessId::ClaudeCode)?,
         Some(InstallationStatus::InSync)
     );
-    assert!(fixture.detail()?.taken_copies.is_empty());
+    assert_eq!(
+        fixture.detail()?.taken_copies,
+        [] as [engine::read_models::TakenCopy; 0]
+    );
     let CommandResult::Page { page, .. } =
         fixture
             .coordinator
@@ -580,7 +586,10 @@ fn leftovers_and_line_endings_are_no_edit() -> Result<(), Box<dyn Error>> {
         fixture.status(HarnessId::ClaudeCode)?,
         Some(InstallationStatus::InSync)
     );
-    assert!(fixture.detail()?.taken_copies.is_empty());
+    assert_eq!(
+        fixture.detail()?.taken_copies,
+        [] as [engine::read_models::TakenCopy; 0]
+    );
     Ok(())
 }
 
@@ -680,7 +689,10 @@ fn an_edit_to_a_copy_that_holds_less_keeps_what_it_cannot_hold() -> Result<(), B
             ..
         })
     ));
-    assert!(fixture.detail()?.taken_copies.is_empty());
+    assert_eq!(
+        fixture.detail()?.taken_copies,
+        [] as [engine::read_models::TakenCopy; 0]
+    );
     Ok(())
 }
 
@@ -771,7 +783,10 @@ fn an_edit_and_a_newer_version_changing_different_files_merge() -> Result<(), Bo
         "{:?}",
         resource.files
     );
-    assert!(fixture.detail()?.taken_copies.is_empty());
+    assert_eq!(
+        fixture.detail()?.taken_copies,
+        [] as [engine::read_models::TakenCopy; 0]
+    );
     fixture.deliver()?;
     assert_eq!(fixture.copy_text(HarnessId::Cursor)?, EDITED_SKILL);
     assert!(fixture.copy(HarnessId::Codex)?.join("notes.md").is_file());
@@ -818,7 +833,10 @@ fn copies_edited_differently_ask_and_keeping_one_writes_it_over_the_other()
         )?,
         "Cursor's edit is kept as a version"
     );
-    assert!(fixture.detail()?.taken_copies.is_empty());
+    assert_eq!(
+        fixture.detail()?.taken_copies,
+        [] as [engine::read_models::TakenCopy; 0]
+    );
     Ok(())
 }
 
@@ -849,7 +867,10 @@ fn an_unreadable_copy_asks_and_kitlings_version_moves_it_to_the_trash() -> Resul
     let trashed = fixture.home.path().join("Trash/code-review/SKILL.md");
     assert_eq!(fs::read_to_string(trashed)?, BROKEN_SKILL);
     assert_eq!(fixture.version_count()?, 1, "nothing to keep as a version");
-    assert!(fixture.detail()?.taken_copies.is_empty());
+    assert_eq!(
+        fixture.detail()?.taken_copies,
+        [] as [engine::read_models::TakenCopy; 0]
+    );
     Ok(())
 }
 
@@ -862,7 +883,10 @@ fn fixing_an_unreadable_copy_takes_it_in() -> Result<(), Box<dyn Error>> {
     fixture.edit_copy(HarnessId::ClaudeCode, EDITED_SKILL)?;
     fixture.observe_after_quiet()?;
     assert_eq!(fixture.library_text()?, EDITED_SKILL);
-    assert!(fixture.detail()?.taken_copies.is_empty());
+    assert_eq!(
+        fixture.detail()?.taken_copies,
+        [] as [engine::read_models::TakenCopy; 0]
+    );
     Ok(())
 }
 
@@ -884,7 +908,10 @@ fn with_agent_writes_off_an_edit_asks() -> Result<(), Box<dyn Error>> {
     fixture.agent_writes.store(true, Ordering::SeqCst);
     fixture.observe()?;
     assert_eq!(fixture.library_text()?, EDITED_SKILL);
-    assert!(fixture.detail()?.taken_copies.is_empty());
+    assert_eq!(
+        fixture.detail()?.taken_copies,
+        [] as [engine::read_models::TakenCopy; 0]
+    );
     Ok(())
 }
 
@@ -903,7 +930,10 @@ fn keeping_an_edit_takes_it_in_with_agent_writes_off() -> Result<(), Box<dyn Err
         target_ids: vec![claude.target_id.to_string()],
     })?;
     assert_eq!(fixture.library_text()?, EDITED_SKILL);
-    assert!(fixture.detail()?.taken_copies.is_empty());
+    assert_eq!(
+        fixture.detail()?.taken_copies,
+        [] as [engine::read_models::TakenCopy; 0]
+    );
     Ok(())
 }
 
@@ -1042,7 +1072,10 @@ fn using_the_copys_version_makes_it_the_head() -> Result<(), Box<dyn Error>> {
         Some(InstallationStatus::InSync)
     );
     assert_eq!(fixture.copy_text(HarnessId::Cursor)?, USER_SKILL);
-    assert!(fixture.detail()?.taken_copies.is_empty());
+    assert_eq!(
+        fixture.detail()?.taken_copies,
+        [] as [engine::read_models::TakenCopy; 0]
+    );
 
     fixture.deliver()?;
     assert_eq!(fixture.copy_text(HarnessId::Codex)?, USER_SKILL);
@@ -1076,7 +1109,10 @@ fn using_kitlings_version_keeps_the_edited_copy_and_writes_over_it() -> Result<(
             .map(|receipt| receipt.status),
         Some(InstallationStatus::InSync)
     );
-    assert!(fixture.detail()?.taken_copies.is_empty());
+    assert_eq!(
+        fixture.detail()?.taken_copies,
+        [] as [engine::read_models::TakenCopy; 0]
+    );
     Ok(())
 }
 
@@ -1096,7 +1132,10 @@ fn keeping_theirs_forgets_the_edited_copys_receipt() -> Result<(), Box<dyn Error
         fs::read_to_string(fixture.cursor_copy().join("SKILL.md"))?,
         USER_SKILL
     );
-    assert!(fixture.detail()?.taken_copies.is_empty());
+    assert_eq!(
+        fixture.detail()?.taken_copies,
+        [] as [engine::read_models::TakenCopy; 0]
+    );
     fixture.deliver()?;
     assert_eq!(fixture.observe()?.attention_count, 0);
     fixture.edit_library(LIBRARY_SKILL)?;
@@ -1143,7 +1182,10 @@ fn an_edit_to_a_tracked_copy_holding_the_head_is_adopted_and_delivered()
     );
     assert_eq!(origins[0], origins[1]);
     fixture.assert_sources_hold_the_head(AGENTS_COPY)?;
-    assert!(fixture.detail()?.taken_copies.is_empty());
+    assert_eq!(
+        fixture.detail()?.taken_copies,
+        [] as [engine::read_models::TakenCopy; 0]
+    );
 
     assert!(fixture.deliver()? > 0);
     assert_eq!(fixture.copy_text(HarnessId::ClaudeCode)?, EDITED_SKILL);
@@ -1152,7 +1194,10 @@ fn an_edit_to_a_tracked_copy_holding_the_head_is_adopted_and_delivered()
         EDITED_SKILL
     );
     assert_eq!(fixture.observe()?.attention_count, 0);
-    assert!(fixture.detail()?.taken_copies.is_empty());
+    assert_eq!(
+        fixture.detail()?.taken_copies,
+        [] as [engine::read_models::TakenCopy; 0]
+    );
     Ok(())
 }
 
@@ -1189,7 +1234,10 @@ fn an_app_updating_its_skill_in_a_shared_folder_updates_every_harness() -> Resul
         assert_eq!(fixture.library_text()?, *version);
         assert_eq!(fixture.copy_text(HarnessId::ClaudeCode)?, *version);
         assert_eq!(fixture.observe()?.attention_count, 0);
-        assert!(fixture.detail()?.taken_copies.is_empty());
+        assert_eq!(
+            fixture.detail()?.taken_copies,
+            [] as [engine::read_models::TakenCopy; 0]
+        );
     }
     Ok(())
 }

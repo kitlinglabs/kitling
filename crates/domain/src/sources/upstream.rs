@@ -1699,10 +1699,7 @@ mod tests {
             let parsed = SourceUrl::parse(url)?;
             assert_eq!(
                 parsed.short_name(),
-                identity
-                    .split_once('/')
-                    .map(|(_, rest)| rest)
-                    .unwrap_or_default(),
+                identity.split_once('/').map_or_default(|(_, rest)| rest),
                 "{url}"
             );
             assert_eq!(parsed.identity(), identity, "{url}");

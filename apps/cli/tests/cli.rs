@@ -383,8 +383,7 @@ fn tool_result(response: &Value) -> Result<Value, Box<dyn std::error::Error>> {
     // One text block, and a resource link only when the result carries one.
     let links = result["content"]
         .as_array()
-        .map(|content| content[1..].to_vec())
-        .unwrap_or_default();
+        .map_or_default(|content| content[1..].to_vec());
     match &structured["resource_link"] {
         Value::Null => assert!(links.is_empty(), "{result}"),
         link => {
@@ -547,7 +546,7 @@ fn prompt_get_reads_by_slug_and_prints_the_body() -> TestResult {
     assert_eq!(read["data"]["name"], "Code review");
     let missing = fixture.run(&["prompt", "get", "missing", "--body"])?;
     assert_ne!(missing.status.code(), Some(0));
-    assert!(missing.stdout.is_empty());
+    assert_eq!(missing.stdout, [] as [u8; 0]);
     Ok(())
 }
 
@@ -958,8 +957,7 @@ fn mcp_loads_contexts_and_offers_to_save_them() -> TestResult {
     let text_of = |id| {
         reply(&responses, id)["result"]["messages"][0]["content"]["text"]
             .as_str()
-            .map(str::to_owned)
-            .unwrap_or_default()
+            .map_or_default(str::to_owned)
     };
     let save = text_of(5);
     assert!(

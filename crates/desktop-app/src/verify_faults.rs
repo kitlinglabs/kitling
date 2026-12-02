@@ -423,8 +423,7 @@ mod tests {
         );
         let error = serde_json::from_str::<ReadFault>(r#"{"read":"usage","answer":"fail"}"#)
             .err()
-            .map(|error| error.to_string())
-            .unwrap_or_default();
+            .map_or_default(|error| error.to_string());
         assert!(error.contains("unknown read \"usage\""), "{error}");
         Ok(())
     }

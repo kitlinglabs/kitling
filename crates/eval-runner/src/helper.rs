@@ -119,8 +119,7 @@ impl ClaudeHelper {
         let arguments = harnesses::spec::spec(HarnessId::ClaudeCode)
             .headless
             .as_ref()
-            .map(|spec| spec.helper_arguments(&self.model, schema))
-            .unwrap_or_default();
+            .map_or_default(|spec| spec.helper_arguments(&self.model, schema));
         if arguments.is_empty() {
             return Err(HelperError::NoHelperArguments);
         }

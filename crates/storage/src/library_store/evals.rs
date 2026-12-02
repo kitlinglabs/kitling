@@ -1465,14 +1465,13 @@ impl LibraryStore {
         let case_digests: BTreeMap<&str, CaseDigest> = content
             .as_ref()
             .and_then(|content| content.suite.as_ref())
-            .map(|suite| {
+            .map_or_default(|suite| {
                 suite
                     .cases()
                     .iter()
                     .map(|case| (case.id.as_str(), case.digest()))
                     .collect()
-            })
-            .unwrap_or_default();
+            });
         let mut trials = Vec::new();
         for (case, outcomes) in &run.cases {
             for (trial, word) in outcomes.iter().enumerate() {

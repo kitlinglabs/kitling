@@ -406,12 +406,10 @@ impl SqliteLibraryBackend {
                 resource_id: member.resource_id.clone(),
                 name: resource
                     .as_ref()
-                    .map(|resource| resource.name.clone())
-                    .unwrap_or_default(),
+                    .map_or_default(|resource| resource.name.clone()),
                 description: resource
                     .as_ref()
-                    .map(|resource| resource.description.clone())
-                    .unwrap_or_default(),
+                    .map_or_default(|resource| resource.description.clone()),
                 kind: resource.map(|resource| resource.kind),
                 upstream_path: member.upstream_path.clone(),
                 locally_modified,
@@ -1143,15 +1141,15 @@ impl SqliteLibraryBackend {
                 .ok_or_else(|| invalid("every member needs a plan", "members"))?;
             let decisions = member_decisions(update, &resolution.answers)
                 .map_err(|error| invalid(remote_text(&error.to_string()), "decisions"))?;
-            let (allowed, declined) = reviewed
-                .member(read.upstream_path.as_ref())
-                .map(|member| {
-                    (
-                        member.review.allowed.clone(),
-                        member.review.declined.clone(),
-                    )
-                })
-                .unwrap_or_default();
+            let (allowed, declined) =
+                reviewed
+                    .member(read.upstream_path.as_ref())
+                    .map_or_default(|member| {
+                        (
+                            member.review.allowed.clone(),
+                            member.review.declined.clone(),
+                        )
+                    });
             let (_, bundle) = read
                 .preview
                 .map_err(|refusal| invalid(refusal.to_string(), "members"))?;

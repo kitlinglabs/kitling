@@ -62,11 +62,9 @@ fn shared_claude_codex_policy_has_one_stable_bundle() -> Result<(), Box<dyn std:
         );
         for harness in [HarnessId::ClaudeCode, HarnessId::Codex, HarnessId::Cursor] {
             let target = target(home.path(), harness)?;
-            assert!(
-                gateway
-                    .render(&resource, &bundle, &target, None)?
-                    .changes
-                    .is_empty()
+            assert_eq!(
+                gateway.render(&resource, &bundle, &target, None)?.changes,
+                [] as [domain::installation::FileChange; 0]
             );
         }
         resource.update_invocation_policy(domain::resource::InvocationPolicy {
@@ -248,7 +246,7 @@ fn existing_managed_installation_is_not_rebound_to_a_separate_shared_source()
     }
     let plan = gateway.render(&resource, &bundle, &target, Some(&receipt))?;
     assert!(plan.shared_source.is_none());
-    assert!(plan.changes.is_empty());
+    assert_eq!(plan.changes, [] as [domain::installation::FileChange; 0]);
     assert_eq!(fs::read(shared.join("SKILL.md"))?, OLD_CONTENT.as_bytes());
     let mut wrong_receipt = receipt.clone();
     wrong_receipt.harness = HarnessId::ClaudeCode;
@@ -307,7 +305,10 @@ fn shared_gateway_updates_one_physical_source_and_preserves_alias()
     // An existing receipt for the shared physical source must keep shared delivery.
     let alias_plan = gateway.render(&resource, &bundle, &target, Some(&receipt))?;
     assert!(alias_plan.shared_source.is_some());
-    assert!(alias_plan.changes.is_empty());
+    assert_eq!(
+        alias_plan.changes,
+        [] as [domain::installation::FileChange; 0]
+    );
 
     let no_op = gateway.render(&resource, &bundle, &target, None)?;
     assert!(

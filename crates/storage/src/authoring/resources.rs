@@ -386,8 +386,7 @@ where
         // The revision records the file it came from by name; the machine path stays local.
         let origin_path = path
             .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default();
+            .map_or_default(|name| name.to_string_lossy().into_owned());
         let kind = if path
             .file_name()
             .and_then(|name| name.to_str())

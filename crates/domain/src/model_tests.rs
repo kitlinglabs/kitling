@@ -69,8 +69,8 @@ fn resource_draft(generation: u64) -> Result<ResourceDraft, ValidationError> {
 fn resource_draft_round_trips_incomplete_but_bounded_editor_state()
 -> Result<(), Box<dyn std::error::Error>> {
     let draft = resource_draft(7)?;
-    assert!(draft.name().is_empty());
-    assert!(draft.content().is_empty());
+    assert_eq!(draft.name(), "");
+    assert_eq!(draft.content(), "");
     assert_eq!(draft.generation().value(), 7);
     assert_eq!(
         draft.base_revision_id().map(RevisionId::as_str),

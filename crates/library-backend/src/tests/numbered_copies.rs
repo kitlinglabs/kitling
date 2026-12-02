@@ -106,7 +106,10 @@ fn a_numbered_copy_with_other_content_is_not_offered() -> Result<(), Box<dyn Err
     )?;
     let coordinator = adopted_library(home.path(), library.path())?;
 
-    assert!(offered(&coordinator)?.is_empty());
+    assert_eq!(
+        offered(&coordinator)?,
+        [] as [engine::read_models::NumberedCopy; 0]
+    );
     assert!(home.path().join(".codex/skills/impact-2/SKILL.md").exists());
     Ok(())
 }

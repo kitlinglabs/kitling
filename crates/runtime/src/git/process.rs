@@ -231,8 +231,7 @@ impl GitProgram {
         let search = environment
             .iter()
             .find(|(name, _)| name == "PATH")
-            .map(|(_, value)| value.clone())
-            .unwrap_or_default();
+            .map_or_default(|(_, value)| value.clone());
         let path = find_program(&search, "git").ok_or(GitError::Missing)?;
         // The ssh path goes into a shell command line, so only plain path characters pass.
         let ssh = ssh_program

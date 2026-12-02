@@ -364,9 +364,8 @@ impl HostedAccountClient {
             .map_err(|_| AccountClientError::Transport)?;
         let status = response.status().as_u16();
         if matches!(status, 400 | 401) {
-            let error = read_json::<OAuthErrorResponse>(&mut response)
-                .map(|body| body.error)
-                .unwrap_or_default();
+            let error =
+                read_json::<OAuthErrorResponse>(&mut response).map_or_default(|body| body.error);
             return Err(rejected(status, &error));
         }
         let issued_at = unix_now();

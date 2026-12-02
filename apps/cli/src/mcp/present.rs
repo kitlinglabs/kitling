@@ -401,8 +401,7 @@ mod tests {
         assert!(description.ends_with('…'));
         let mut keys = concise
             .as_object()
-            .map(|fields| fields.keys().cloned().collect::<Vec<_>>())
-            .unwrap_or_default();
+            .map_or_default(|fields| fields.keys().cloned().collect::<Vec<_>>());
         keys.sort_unstable();
         assert_eq!(keys, ["description", "harnesses", "kind", "name", "slug"]);
         assert_eq!(
@@ -488,7 +487,7 @@ mod tests {
         let line = "x".repeat(1_000);
         let cut = part(&line, 0, 10);
         assert!(!cut.text.is_empty() && cut.next.is_some());
-        assert!(part(&text, 10_000, 30).text.is_empty());
+        assert_eq!(part(&text, 10_000, 30).text, "");
     }
 
     /// Text from an upstream source, a file outside Kitling, an import or an agent carries one

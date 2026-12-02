@@ -67,8 +67,7 @@ pub fn portable_source_path(
         };
     }
     path.file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default()
+        .map_or_default(|name| name.to_string_lossy().into_owned())
 }
 
 /// Provenance attached to one current portable resource state.

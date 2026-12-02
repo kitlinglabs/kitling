@@ -207,10 +207,9 @@ fn activity_observation_backfills_a_missing_current_footprint() -> Result<(), Bo
         ),
     )?;
     let store = LibraryStore::open(root.path())?;
-    assert!(
-        store
-            .current_token_footprints(&resource.id, &resource.bundle_digest)?
-            .is_empty()
+    assert_eq!(
+        store.current_token_footprints(&resource.id, &resource.bundle_digest)?,
+        [] as [storage::library_store::ResourceTokenFootprint; 0]
     );
     assert!(store.has_missing_current_token_footprints()?);
     drop(store);
@@ -303,7 +302,10 @@ fn token_footprint_mutation_refresh_only_verifies_the_affected_resource()
     let retained = backend.with_index_store(|store| {
         store.current_token_footprints(&unaffected.id, &unaffected.bundle_digest)
     })?;
-    assert!(!retained.is_empty());
+    assert_ne!(
+        retained,
+        [] as [storage::library_store::ResourceTokenFootprint; 0]
+    );
     let input = UpdateResourceInput {
         invocation_policy: domain::resource::InvocationPolicy::default(),
         id: resources[0].id.clone(),
@@ -333,7 +335,10 @@ fn token_footprint_mutation_refresh_only_verifies_the_affected_resource()
     let current = backend.with_index_store(|store| {
         store.current_token_footprints(&changed.id, &changed.bundle_digest)
     })?;
-    assert!(!current.is_empty());
+    assert_ne!(
+        current,
+        [] as [storage::library_store::ResourceTokenFootprint; 0]
+    );
     assert!(
         current
             .iter()
@@ -345,12 +350,11 @@ fn token_footprint_mutation_refresh_only_verifies_the_affected_resource()
             store.current_token_footprints(&unaffected.id, &unaffected.bundle_digest)
         })?
     );
-    assert!(
-        backend
-            .with_index_store(|store| {
-                store.current_token_footprints(&resources[0].id, &resources[0].bundle_digest)
-            })?
-            .is_empty()
+    assert_eq!(
+        backend.with_index_store(|store| {
+            store.current_token_footprints(&resources[0].id, &resources[0].bundle_digest)
+        })?,
+        [] as [storage::library_store::ResourceTokenFootprint; 0]
     );
     fs::write(canonical_path(&changed), "invalid selected bytes")?;
     assert!(
@@ -386,7 +390,10 @@ fn adoption_token_footprints_preserve_unrelated_cache_rows() -> Result<(), Box<d
     let mut retained = backend.with_index_store(|store| {
         store.current_token_footprints(&unrelated.id, &unrelated.bundle_digest)
     })?;
-    assert!(!retained.is_empty());
+    assert_ne!(
+        retained,
+        [] as [storage::library_store::ResourceTokenFootprint; 0]
+    );
     for footprint in &mut retained {
         footprint.primary_relative_path = "obsolete/SKILL.md".into();
     }
@@ -422,12 +429,11 @@ fn adoption_token_footprints_preserve_unrelated_cache_rows() -> Result<(), Box<d
             adopted.id.clone()
         )]
     );
-    assert!(
-        !backend
-            .with_index_store(|store| {
-                store.current_token_footprints(&adopted.id, &adopted.bundle_digest)
-            })?
-            .is_empty()
+    assert_ne!(
+        backend.with_index_store(|store| {
+            store.current_token_footprints(&adopted.id, &adopted.bundle_digest)
+        })?,
+        [] as [storage::library_store::ResourceTokenFootprint; 0]
     );
     Ok(())
 }
@@ -752,10 +758,9 @@ fn sessions_are_counted_once_per_window_and_cleared_with_history() -> Result<(),
     );
 
     store.clear_activity_history(now)?;
-    assert!(
-        store
-            .usage_session_counts(ActivityWindow::Lifetime, now)?
-            .is_empty()
+    assert_eq!(
+        store.usage_session_counts(ActivityWindow::Lifetime, now)?,
+        [] as [engine::insights::activity::HarnessSessionCount; 0]
     );
     drop(store);
     // A session that started before the history baseline is not recorded again.
@@ -1244,8 +1249,8 @@ fn context_snapshots_keep_one_row_per_day_and_go_with_history() -> Result<(), Bo
     );
 
     store.clear_activity_history(now)?;
-    assert!(rows()?.is_empty());
-    assert!(baselines(&store, ActivityWindow::Lifetime)?.is_empty());
+    assert_eq!(rows()?, [] as [(std::string::String, i64, i64); 0]);
+    assert_eq!(baselines(&store, ActivityWindow::Lifetime)?, [] as [u64; 0]);
     Ok(())
 }
 

@@ -319,7 +319,7 @@ mod tests {
             "the snapshot reads no record"
         );
         assert!(cache.observe(&fixture.environment, &ACTIVE, &[]));
-        assert!(cache.snapshot().skills().is_empty());
+        assert_eq!(cache.snapshot().skills(), []);
         Ok(())
     }
 
@@ -362,9 +362,9 @@ mod tests {
         let cancelled = cache.read(&fixture.environment, &ACTIVE, &[]);
         assert!(cancelled.is_some());
         drop(cancelled);
-        assert!(!cache.snapshot().skills().is_empty());
+        assert_ne!(cache.snapshot().skills(), []);
         assert!(cache.observe(&fixture.environment, &ACTIVE, &[]));
-        assert!(cache.snapshot().skills().is_empty());
+        assert_eq!(cache.snapshot().skills(), []);
         Ok(())
     }
 
@@ -373,7 +373,7 @@ mod tests {
         let fixture = fixture()?;
         let unconsulted = PluginCache::default();
         assert!(!unconsulted.observe(&fixture.environment, &ACTIVE, &[]));
-        assert!(!unconsulted.snapshot().skills().is_empty());
+        assert_ne!(unconsulted.snapshot().skills(), []);
 
         let consulted = PluginCache::default();
         assert_eq!(*consulted.snapshot(), PluginInventory::NotObserved);
@@ -440,13 +440,13 @@ mod tests {
         assert_eq!(changes.failures(), 0);
         assert!(!changes.in_fallback());
         assert!(!changes.claim_fallback_retry());
-        assert!(!cache.snapshot().skills().is_empty());
+        assert_ne!(cache.snapshot().skills(), []);
 
         // Once observed, failures keep the last inventory.
         for _ in 0..MAX_PLUGIN_OBSERVATION_FAILURES {
             assert!(!cache.record_failure());
         }
-        assert!(!cache.snapshot().skills().is_empty());
+        assert_ne!(cache.snapshot().skills(), []);
         Ok(())
     }
 }

@@ -875,17 +875,14 @@ fn resource_list_entry_from_row(
     let total_context_tokens = u64_from_i64_sql(row.get::<_, Option<i64>>(11)?.unwrap_or(0), 11)?;
     let confirmed_loads = u64_from_i64_sql(row.get::<_, Option<i64>>(12)?.unwrap_or(0), 12)?;
     let inferred_loads = u64_from_i64_sql(row.get::<_, Option<i64>>(13)?.unwrap_or(0), 13)?;
-    let observed_harnesses = row
-        .get::<_, Option<String>>(14)?
-        .map(|value| {
-            let mut wires = value.split(',').collect::<Vec<_>>();
-            wires.sort_unstable();
-            wires
-                .into_iter()
-                .filter_map(|wire| HarnessId::parse(wire).ok())
-                .collect()
-        })
-        .unwrap_or_default();
+    let observed_harnesses = row.get::<_, Option<String>>(14)?.map_or_default(|value| {
+        let mut wires = value.split(',').collect::<Vec<_>>();
+        wires.sort_unstable();
+        wires
+            .into_iter()
+            .filter_map(|wire| HarnessId::parse(wire).ok())
+            .collect()
+    });
     let current_instruction_tokens = row
         .get::<_, Option<i64>>(15)?
         .map(|value| u64_from_i64_sql(value, 15))

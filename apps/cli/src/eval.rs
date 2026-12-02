@@ -465,8 +465,7 @@ fn text_report(
                 "✗"
             };
             let interval = wilson(case.counts.passes(), case.counts.tries())
-                .map(|interval| format!(" ({})", eval_words::interval(interval)))
-                .unwrap_or_default();
+                .map_or_default(|interval| format!(" ({})", eval_words::interval(interval)));
             let mut line = format!(
                 "    {mark} {:<28} {}{interval}",
                 case.case_id.as_str(),

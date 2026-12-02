@@ -212,8 +212,7 @@ pub fn team_plugins(project: &Path) -> Vec<TeamPlugin> {
     read_project_record(project, &settings)
         .ok()
         .flatten()
-        .map(|bytes| claude::team_plugins(&bytes))
-        .unwrap_or_default()
+        .map_or_default(|bytes| claude::team_plugins(&bytes))
 }
 
 impl PluginId {

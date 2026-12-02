@@ -1132,7 +1132,7 @@ fn newest_pin(
     answer_folders_at_pin(runtime, access, status, caller)?;
     let planned = planned_changes(runtime, status, &kind, &fetched);
     if fetched.upstream_digest == pin.upstream_digest {
-        let new_members = planned.map(|(_, new)| new).unwrap_or_default();
+        let new_members = planned.map_or_default(|(_, new)| new);
         return Ok((!new_members.is_empty()).then(|| FoundUpdate {
             pin: pin.clone(),
             changed_members: Vec::new(),
