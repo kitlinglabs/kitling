@@ -185,6 +185,11 @@ fn deliver_command_to_claude_code(
     let environment = HarnessEnvironment::for_home(home);
 
     let coordinator = adopt_home(earlier, &environment)?;
+    // Claude Code loads Commands from plugins, so an install there waits for the first plugin
+    // observation, as the app's host runs it when a Library opens.
+    coordinator.execute(LibraryCommand::ObservePlugins {
+        generation: coordinator.current_generation()?,
+    })?;
     let mut snapshot = load_test_snapshot(earlier)?;
     apply_harness_inventory(&mut snapshot, &environment);
     let [command] = snapshot.resources.as_slice() else {
