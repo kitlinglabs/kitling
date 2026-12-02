@@ -1313,3 +1313,54 @@ fn a_return_reads_again_only_once_the_overview_is_stale(cx: &mut gpui::TestAppCo
     away_and_back(cx);
     assert_eq!(reads(cx), first + 2, "a minute later reads again");
 }
+
+/// The id of the focused element, as last drawn: the deepest node reporting focus, since a
+/// container holding the focus reports it too.
+fn focused_id(cx: &mut VisualTestContext) -> Option<gpui::ElementId> {
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_base::test_support::snapshots(window)
+            .iter()
+            .filter(|node| node.focused() == Some(true))
+            .max_by_key(|node| node.path().len())
+            .and_then(|node| node.path().last().cloned())
+    })
+}
+
+/// The selection bar is a toolbar: Left and Right move between Keep and Delete, wrapping at
+/// either end, while Tab still enters and leaves through its buttons.
+#[gpui::test]
+fn the_selection_bar_moves_focus_with_the_arrow_keys(cx: &mut gpui::TestAppContext) {
+    let (shell, cx) = shell_window(cx);
+    show_usage(&shell, cx);
+    let view = usage_view(&shell, cx);
+    view.update(cx, |view, cx| {
+        view.show_overview_for_test(overview_with_candidates(), 0, cx);
+    });
+    settle(cx);
+    let ids = candidate_ids(&view, cx);
+    view.update(cx, |view, cx| view.set_selected(&ids[0], true, cx));
+    settle(cx);
+    cx.update(|window, _| {
+        assert_eq!(
+            rendered_node(window, "usage-selection-bar").role(),
+            Some(Role::Toolbar)
+        );
+    });
+    let keep = gpui::ElementId::from("usage-selection-keep");
+    let delete = gpui::ElementId::from("usage-selection-delete");
+    for _ in 0..120 {
+        if focused_id(cx).as_ref() == Some(&keep) {
+            break;
+        }
+        cx.update(gpui::Window::focus_next);
+    }
+    assert_eq!(focused_id(cx), Some(keep.clone()), "Tab reaches Keep");
+
+    cx.simulate_keystrokes("right");
+    assert_eq!(focused_id(cx), Some(delete.clone()));
+    cx.simulate_keystrokes("right");
+    assert_eq!(focused_id(cx), Some(keep), "Right wraps to the first");
+    cx.simulate_keystrokes("left");
+    assert_eq!(focused_id(cx), Some(delete), "Left wraps to the last");
+}

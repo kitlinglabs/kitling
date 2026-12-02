@@ -4174,3 +4174,54 @@ fn panes_keep_their_accessibility_nodes_on_a_frame_they_did_not_re_render(
     cx.update(|window, cx| window.draw(cx).clear(cx));
     assert_eq!(nodes(cx), first);
 }
+
+/// The Library's selection bar is a toolbar: once two Resources are selected, Left and Right
+/// move focus between its controls and stay inside it.
+#[gpui::test]
+fn the_library_selection_bar_moves_focus_with_the_arrow_keys(cx: &mut gpui::TestAppContext) {
+    let (view, _, cx) = mount(cx, Route::Resources, 3, ShellFrame::uncached);
+    cx.update(|_, cx| cx.bind_keys(crate::keymap::app_key_bindings()));
+    settle(cx);
+    view.update_in(cx, |view, window, cx| {
+        view.focus_library_collection(window, cx);
+    });
+    settle(cx);
+    cx.simulate_keystrokes("down shift-down");
+    settle(cx);
+    let in_bar = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            gpui_base::test_support::snapshots(window)
+                .iter()
+                .filter(|node| node.focused() == Some(true))
+                .max_by_key(|node| node.path().len())
+                .map(|node| {
+                    (
+                        node.path().last().cloned(),
+                        node.path()
+                            .contains(&gpui::ElementId::from("resource-selection-bar")),
+                    )
+                })
+        })
+    };
+    cx.update(|window, _| {
+        assert_eq!(
+            desktop_ui::rendered_node(window, "resource-selection-bar").role(),
+            Some(gpui::Role::Toolbar)
+        );
+    });
+    for _ in 0..200 {
+        if in_bar(cx).is_some_and(|(_, inside)| inside) {
+            break;
+        }
+        cx.update(gpui::Window::focus_next);
+    }
+    let (first, inside) = in_bar(cx).unwrap_or_else(|| panic!("nothing is focused"));
+    assert!(inside, "Tab reaches the selection bar");
+    cx.simulate_keystrokes("right");
+    let (second, inside) = in_bar(cx).unwrap_or_else(|| panic!("nothing is focused"));
+    assert!(inside, "Right stays in the bar");
+    assert_ne!(first, second, "Right moves to the next control");
+    cx.simulate_keystrokes("left");
+    assert_eq!(in_bar(cx).map(|(id, _)| id), Some(first), "Left moves back");
+}

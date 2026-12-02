@@ -24,7 +24,7 @@ use gpui::{
     AnyElement, App, Context, FontWeight, Hsla, IntoElement, Render, Role, SharedString, Window,
     div, prelude::*, px, relative,
 };
-use gpui_base::TestSupportExt as _;
+use gpui_base::{TestSupportExt as _, Toolbar};
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _,
     alert::Alert,
@@ -864,23 +864,23 @@ impl UsageView {
         }));
         TableRow::new().child(
             TableCell::new().w_full().child(
-                h_flex()
-                    .id(keyed_id(
-                        "usage-row-actions",
-                        row.resource_id.as_str().to_owned(),
-                    ))
-                    .test_support()
-                    .role(Role::Toolbar)
-                    .aria_label(SharedString::from(format!("Actions for {name}")))
-                    .w_full()
-                    .py_1()
-                    .gap_2()
-                    .justify_end()
-                    .children(keep)
-                    .child(edit)
-                    .child(open)
-                    .children(turn_off)
-                    .child(delete),
+                Toolbar::new(keyed_id(
+                    "usage-row-actions",
+                    row.resource_id.as_str().to_owned(),
+                ))
+                .flex()
+                .flex_row()
+                .items_center()
+                .aria_label(SharedString::from(format!("Actions for {name}")))
+                .w_full()
+                .py_1()
+                .gap_2()
+                .justify_end()
+                .children(keep)
+                .child(edit)
+                .child(open)
+                .children(turn_off)
+                .child(delete),
             ),
         )
     }
@@ -894,10 +894,10 @@ impl UsageView {
         let busy = self.is_busy(cx);
         let keep_view = cx.weak_entity();
         let delete_view = cx.weak_entity();
-        h_flex()
-            .id("usage-selection-bar")
-            .test_support()
-            .role(Role::Toolbar)
+        Toolbar::new("usage-selection-bar")
+            .flex()
+            .flex_row()
+            .items_center()
             .aria_label(summary.clone())
             .w_full()
             .pt_3()
