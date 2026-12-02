@@ -165,7 +165,7 @@ previous Revision.
 | Delivery into any home folder | `HarnessEnvironment::for_home` (`crates/harnesses/src/inventory.rs:134`) |
 | Data-driven harness specs with config-dir env vars | `crates/harnesses/src/spec/builtin/*.toml` (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `DSH_HOME`, …) |
 | Skill-load evidence from transcripts | `observe_activity_page` (`crates/harnesses/src/activity.rs:299`), `ActivityConfidence::{Confirmed, Inferred}` |
-| Finding and running the `claude` binary | `find_claude`, `uninstall_plugin` (`crates/runtime/src/harness_cli.rs`); the lookup itself is `harnesses::command_path::find_command` |
+| Finding and running the `claude` binary | `harnesses::command_path::find_command` (used by `eval_runner::probe`) |
 | Scheduler lanes that keep long work off interactive reads | `crates/runtime/src/scheduling.rs` |
 | Pausing a followed Resource's updates, and going back to a version | `PauseReason`, `FollowUpdates` (`crates/engine/src/upstream.rs:253`) |
 | Machine-local tables | `crates/storage/src/library_store/schema.sql` (schema **v31**, `schema.rs:12`; edited in place until the first release) |
@@ -660,8 +660,7 @@ eval_checks(resource_id PK, on_save, before_update, kept_revision_id)   -- the u
     `events::EventSink` (one load per trial, bounded text, workspace-relative paths).
   - `harnesses::trial::delivery`: the Revision delivered into the trial home.
 
-  `harness_cli.rs` keeps the uninstall command; the binary lookup is
-  `harnesses::command_path::find_command`.
+  The binary lookup is `harnesses::command_path::find_command`.
 
 ## Checks on save and before an update
 
@@ -1195,9 +1194,9 @@ section.
 - Tests:
   - An `EvalResultV1` round-trips through canonical JSON with a stable id and holds no prompt
     output or path.
-  - Fake harness binaries (shell scripts that print recorded stream-json and JSONL; the existing
-    `fake_claude` test pattern in `harness_cli.rs`) cover load, no load, crash, timeout and an
-    auth error. The last three must be `Infrastructure`.
+  - Fake harness binaries (shell scripts that print recorded stream-json and JSONL; the
+    `fake_harness` pattern in `crates/eval-runner/src/tests.rs`) cover load, no load, crash,
+    timeout and an auth error. The last three must be `Infrastructure`.
   - The child environment holds no variable outside the allowlist.
   - The sandbox argument is always present.
   - Cancel kills the child.

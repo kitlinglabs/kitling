@@ -63,10 +63,10 @@ machines without a usable GPU still verify behavior.
   installed by `mount::prepare_app` as `desktop_app::host::Host`). Every app entry point that
   would reach the machine beyond the sandbox goes through a port, and the sandbox's adapter does
   nothing or fails with "unavailable in the verify sandbox": "Install" for the `kitling` command (never links `/usr/local/bin/kitling` or
-  asks for administrator rights), "Connect" for Claude Code (never runs `claude mcp add`), Claude
-  Code plugin uninstall (never runs `claude plugin uninstall`), "Open config file", the command
-  line tools install (`xcode-select --install`), the system browser, the account service (an
-  offline client: restore finds it unreachable and sign-in fails at once), and update checks
+  asks for administrator rights), "Connect" for Claude Code (never runs `claude mcp add`), "Open
+  config file", the command line tools install (`xcode-select --install`), the system browser,
+  the account service (an offline client: restore finds it unreachable and sign-in fails at
+  once), and update checks
   (fail at once, so nothing is downloaded or installed). The `kitling` command is looked for only
   under the sandbox `HOME`, so the Settings frame never depends on the machine's
   `/usr/local/bin`. Codex's "Connect" writes its `config.toml` under the sandbox `HOME`.

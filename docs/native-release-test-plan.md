@@ -178,8 +178,9 @@ Left: **P3**.
   review each plugin installs with `install_with_choices`; a stale answer fails into the summary
   (the existing conflict path), nothing is asked twice. A queue started while another runs waits
   (`later_plugin_queues`) instead of ending it. Setup's `install_setup_plugins` builds
-  `PluginQueue::setup` (the old `install_next_setup_plugin` is gone). The Move into Kitling row
-  shows "Reading 19 plugins…" / "Moving 12 plugins…" while it runs (`HarnessPlugins::progress`).
+  `PluginQueue::setup` (the old `install_next_setup_plugin` is gone). The plugin move row on
+  Settings › Harnesses showed "Reading 19 plugins…" / "Moving 12 plugins…" while it ran
+  (`HarnessPlugins::progress`; the move flow was removed on 2026-12-02, see below).
 - One sheet: `review_installs` builds `BatchQuestions` (presenters) from every `ReadInstall`;
   `install_read` (single installs everywhere) goes through it with one section and renders as
   before. `BatchInstallQuestionsView` (replaces `InstallQuestionsView`): per-plugin sections
@@ -716,6 +717,15 @@ removed with its `[patch.crates-io]` entry; Kitling builds upstream `accesskit_m
 crates.io, where a heading is an `AXGroup`. The A2 and Phase 4b notes above describe the
 vendored crate as it was.
 
+**2026-12-02, plugin move removed.** Kitling now brings the plugins Claude Code and Codex load
+at user scope into the Library on its own and leaves them installed in their harness
+(PRs #11–#14; architecture.md, Harness plugins). The S1 plugin move is gone: Setup's and
+Settings › Harnesses' move rows, the harness-added picker, the uninstall prompt and the
+runtime's `claude plugin uninstall` call, `QueuePlugin::Offered`, and the `settings/move-*` and
+`setup/move-*` scenarios. `PluginQueue` (Read all → Review once → Install,
+one batch sheet, Undo replace) stays for Setup's marketplace sources step and a Project's team
+plugins. The S1 notes above and below describe the move as it was built.
+
 **2026-11-27, missing-copies agent.** The "Needs attention" list held Skills whose only fault
 was a Missing source left behind by the D4 review's own removal of `<slug>-2` copies, and the
 detail pane hid Missing sources, so nothing explained or cleared them. Built:
@@ -782,7 +792,8 @@ refreshes.
   them or into Missing sources; don't count them toward attention
   (`authority_metadata.rs:36-48`).
 - Also reconsider the automatic move itself: it deletes user copies with no consent on any
-  refresh. Proposed: only as part of an explicit "Move into Kitling".
+  refresh. Proposed: only as part of an explicit plugin move (that flow was removed on
+  2026-12-02; see Status).
 - Tests: `library-backend/src/tests/plugin_move.rs` `synced_skills_are_never_moved_or_removed`
   (synced copy + manifest unchanged after `install_into_plugin()` + `refresh()`, attention 0);
   `tests/upstream.rs` Replace sibling; harness test that the deletion view is Blocked for
@@ -853,7 +864,7 @@ plus the resource itself 4–5 times.
 
 ## Phase 2: flows that fail or mislead (P1)
 
-**S1. Setup "Move N plugins".**
+**S1. Setup's plugin move** (removed on 2026-12-02 with the whole move flow; see Status).
 - *Replace refused for Kitling's own deliveries* ("A copy of a skill in OpenCode changed while
   moving", deterministic): `native_copy_removal` (`plugin_move.rs:126-157`) rejects any artifact
   with receipts, and `upstream.rs:715` reports it as `copy_changed`. Fix: accept artifacts whose
