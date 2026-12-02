@@ -173,17 +173,16 @@ mod tests {
         }
     }
 
-    /// Opening a confirmation moves accessibility focus onto it, so a screen reader announces
-    /// it by its message instead of falling back to the window; Escape still answers it.
+    /// Opening a confirmation moves keyboard focus onto it, a named alert dialog, so it is
+    /// announced by its message instead of the window; Escape still answers it.
     #[gpui::test]
-    fn an_open_confirmation_holds_accessibility_focus(cx: &mut TestAppContext) {
+    fn an_open_confirmation_holds_focus(cx: &mut TestAppContext) {
         cx.update(|cx| {
             gpui_component::init(cx);
             cx.set_prompt_builder(render_prompt);
         });
         let (_, cx) = cx.add_window_view(|_, _| Page);
         let mut answer = cx.update(|window, cx| {
-            window.force_a11y_active_for_tests(true);
             window.prompt(
                 PromptLevel::Critical,
                 "Clear usage history?",
@@ -197,21 +196,14 @@ mod tests {
         });
         cx.run_until_parked();
         cx.update(|window, cx| window.draw(cx).clear(cx));
-        let focused = cx.update(|window, _| {
-            let tree = window
-                .last_a11y_tree()
-                .unwrap_or_else(|| panic!("no accessibility tree was built"));
-            tree.nodes
-                .iter()
-                .find(|(id, _)| *id == tree.focus)
-                .map(|(_, node)| (node.role(), node.label().map(str::to_owned)))
-        });
+        let prompt = cx.update(|window, _| desktop_ui::rendered_node(window, "prompt"));
         assert_eq!(
-            focused,
-            Some((
-                accesskit::Role::AlertDialog,
-                Some("Clear usage history?".to_owned())
-            ))
+            (prompt.role(), prompt.label(), prompt.focused()),
+            (
+                Some(accesskit::Role::AlertDialog),
+                Some("Clear usage history?"),
+                Some(true)
+            )
         );
         cx.simulate_keystrokes("escape");
         assert_eq!(answer.try_recv().ok().flatten(), Some(0));

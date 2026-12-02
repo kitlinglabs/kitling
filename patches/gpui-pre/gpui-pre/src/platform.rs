@@ -1120,28 +1120,6 @@ pub enum FrameRequestSource {
     LocalSchedule,
 }
 
-/// One element as the platform's accessibility API serves it.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct NativeA11yElement {
-    /// The platform role string (`AXButton` on macOS), if the element has one.
-    pub role: Option<String>,
-    /// The platform subrole string (`AXDialog` for a dialog, whose role on macOS is
-    /// `AXWindow`), if the element has one.
-    pub subrole: Option<String>,
-    /// The element's name (on macOS its title, else its label), when not blank.
-    pub name: Option<String>,
-}
-
-/// What the platform's accessibility API serves for a window: the element it reports focused
-/// and every element below the window's view, in document order.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct NativeA11ySnapshot {
-    /// The element reported focused; `None` when nothing is.
-    pub focused: Option<NativeA11yElement>,
-    /// Every element below the window's view.
-    pub elements: Vec<NativeA11yElement>,
-}
-
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Default)]
 #[expect(missing_docs)]
 pub struct RequestFrameOptions {
@@ -1574,13 +1552,6 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
 
     /// Inform the adapter of updated window bounds.
     fn a11y_update_window_bounds(&self) {}
-
-    /// What the platform's accessibility API serves for this window, read back the way a
-    /// screen reader reads it, so tests can check the platform mapping. `None` where the
-    /// platform cannot be asked.
-    fn native_a11y_snapshot(&self) -> Option<NativeA11ySnapshot> {
-        None
-    }
 
     #[cfg(any(test, feature = "test-support", feature = "bench-support"))]
     fn as_test(&mut self) -> Option<&mut TestWindow> {

@@ -257,7 +257,6 @@ pub struct DialogTitle {
     base: gpui::Div,
     style: StyleRefinement,
     children: SmallVec<[AnyElement; 2]>,
-    accessibility_label: Option<SharedString>,
 }
 
 impl DialogTitle {
@@ -266,16 +265,7 @@ impl DialogTitle {
             base: div(),
             style: StyleRefinement::default(),
             children: SmallVec::new(),
-            accessibility_label: None,
         }
-    }
-
-    /// Exposes the title to assistive technology as the dialog's level 2
-    /// heading, named `label` (its text: a heading is never named by its
-    /// children). Without a label it is plain text.
-    pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
-        self.accessibility_label = Some(label.into());
-        self
     }
 }
 
@@ -296,13 +286,8 @@ impl ParentElement for DialogTitle {
 }
 impl RenderOnce for DialogTitle {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let title = self.base.id("dialog-title");
-        let title = match self.accessibility_label {
-            Some(label) => title.role(Role::Heading).aria_level(2).aria_label(label),
-            None => title,
-        };
-        title
-            .test_support()
+        self.base
+            .id("dialog-title")
             .children(self.children)
             .refine_style(&self.style)
     }
@@ -850,48 +835,6 @@ mod tests {
             &*changes.borrow(),
             &[(true, DialogChangeReason::TriggerPress)]
         );
-    }
-
-    /// The host's focus trap takes its place in the element tree, so the
-    /// dialog node (its role, its name, and focus on it) must come through
-    /// the trap, or assistive technology never hears a dialog open.
-    #[gpui::test]
-    fn the_dialog_is_a_named_node_holding_focus(cx: &mut gpui::TestAppContext) {
-        struct Harness {
-            focus: FocusHandle,
-        }
-        impl Render for Harness {
-            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-                Dialog::new(cx)
-                    .open(true)
-                    .accessibility_label("Delete 2 skills?")
-                    .focus_handle(self.focus.clone())
-                    .popup(div().size(px(100.)))
-            }
-        }
-
-        cx.update(crate::init);
-        let (view, cx) = cx.add_window_view(|window, cx| {
-            window.force_a11y_active_for_tests(true);
-            Harness {
-                focus: cx.focus_handle(),
-            }
-        });
-        cx.update(|window, cx| {
-            view.read(cx).focus.clone().focus(window, cx);
-            window.draw(cx).clear(cx);
-        });
-
-        cx.update(|window, _| {
-            let tree = window.last_a11y_tree().expect("a tree update");
-            let (id, node) = tree
-                .nodes
-                .iter()
-                .find(|(_, node)| node.role() == Role::Dialog)
-                .expect("a dialog node");
-            assert_eq!(node.label(), Some("Delete 2 skills?"));
-            assert_eq!(tree.focus, *id);
-        });
     }
 
     /// The backdrop is the dimming surface every caller hands over as an

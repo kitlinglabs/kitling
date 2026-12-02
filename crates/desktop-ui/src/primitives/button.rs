@@ -1,12 +1,60 @@
 //! Shared action-button appearance. Feature views own labels and behavior.
 
 use gpui::{
-    Action, App, AsKeystroke as _, ElementId, KeyContext, Keystroke, SharedString, Styled as _, px,
+    Action, App, AsKeystroke as _, ElementId, InteractiveElement as _, KeyBinding, KeyContext,
+    Keystroke, NoAction, SharedString, Styled as _, px,
 };
 use gpui_component::{
     ActiveTheme as _, Icon, Sizable as _,
     button::{Button, ButtonCustomVariant, ButtonVariants as _},
 };
+
+/// The key context of a focused button that claims its activation keys.
+const ACTIVATION_CONTEXT: &str = "ButtonActivation";
+
+/// Binds Enter and Space to `NoAction` in a claiming button's key context.
+///
+/// `NoAction` in the button's own context outranks every ancestor binding for the same
+/// keystroke, so the press reaches the button's keyboard click instead. Call it once at
+/// startup, after `gpui_component::init`.
+pub fn init(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("enter", NoAction, Some(ACTIVATION_CONTEXT)),
+        KeyBinding::new("space", NoAction, Some(ACTIVATION_CONTEXT)),
+    ]);
+}
+
+/// Lets a Kit `Button` keep Enter and Space when an ancestor binds them.
+pub trait ClaimActivationKeys: Sized {
+    /// Sets whether Enter and Space activate the focused button even when an ancestor key
+    /// context binds those keys (a list that opens its selected row on Enter, say).
+    ///
+    /// By default an ancestor binding wins, so a dialog's Enter can confirm it while one of its
+    /// buttons has focus. Claiming gives the button its own key context ([`init`] binds the
+    /// keys there), which replaces a key context set on the button itself.
+    #[must_use]
+    fn claim_activation_keys(self, claim: bool) -> Self;
+}
+
+impl ClaimActivationKeys for gpui_base::Button {
+    fn claim_activation_keys(self, claim: bool) -> Self {
+        if claim {
+            self.key_context(ACTIVATION_CONTEXT)
+        } else {
+            self
+        }
+    }
+}
+
+impl ClaimActivationKeys for Button {
+    fn claim_activation_keys(self, claim: bool) -> Self {
+        if claim {
+            self.key_context(ACTIVATION_CONTEXT)
+        } else {
+            self
+        }
+    }
+}
 
 /// The one height for buttons and segmented choices, so controls in a row line up.
 pub const CONTROL_HEIGHT: f32 = 28.;

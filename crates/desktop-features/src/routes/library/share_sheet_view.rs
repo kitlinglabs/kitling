@@ -357,11 +357,11 @@ impl ShareSheetView {
                     .into_any_element()
             }
             Candidates::Ready(rows) => RadioGroup::new("share-marketplaces")
-                .accessibility_label("Marketplaces")
+                .aria_label("Marketplaces")
                 .flex()
                 .flex_col()
                 .gap_1()
-                .radios(
+                .children(
                     rows.iter()
                         .enumerate()
                         .map(|(index, row)| self.row(index, row, step.selected == Some(index), cx)),

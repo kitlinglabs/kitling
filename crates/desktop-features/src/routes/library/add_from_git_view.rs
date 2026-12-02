@@ -13,6 +13,7 @@ use super::add_from_git::{
 use super::library_session_controller::LibrarySessionController;
 use crate::presenters::actor_display;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
+use desktop_ui::primitives::status::announce;
 use desktop_ui::primitives::status::muted_line;
 use desktop_ui::primitives::status::{Tone, badge};
 use domain::trust::visible_text;
@@ -232,6 +233,8 @@ impl AddFromGitView {
             .id("add-from-git-progress")
             .role(Role::Status)
             .aria_label(label.clone())
+            // Announced once by its steady words, not on every byte count.
+            .child(announce("add-from-git-progress", GETTING_FILES))
             .gap(px(6.))
             .child(
                 Progress::new("add-from-git-progress-bar")

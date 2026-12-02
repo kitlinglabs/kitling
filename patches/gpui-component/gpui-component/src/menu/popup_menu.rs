@@ -490,13 +490,6 @@ impl PopupMenu {
     /// label of the control that opens it.
     ///
     /// A submenu is named after its item unless this is set.
-    /// Names the menu after its trigger ("More actions"), unless it has a name of its own.
-    pub(crate) fn name_after_trigger(&mut self, label: Option<SharedString>) {
-        if self.accessibility_label.is_none() {
-            self.accessibility_label = label;
-        }
-    }
-
     pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
         self.accessibility_label = Some(label.into());
         self

@@ -1,4 +1,5 @@
 use crate::debounce::Debounced;
+use desktop_ui::primitives::input_state::AnyInputStateExt as _;
 use domain::{
     prompt_context::ContentFormat,
     resource::{RepresentationFormat, Resource},

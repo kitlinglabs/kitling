@@ -9,6 +9,7 @@ use crate::routes::resources::delete_sheet_presenters::{
 };
 use crate::routes::resources::resource_route::ResourceRoute;
 use crate::routes::resources::resource_route::delete::sheet::DeleteSheet;
+use desktop_ui::primitives::button::ClaimActivationKeys as _;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
 use desktop_ui::primitives::status::busy_line;
 use gpui::{

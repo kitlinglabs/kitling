@@ -19,6 +19,7 @@ use desktop_ui::primitives::button::{
     ButtonRole, CONTROL_HEIGHT, button as app_button, icon_button,
 };
 use desktop_ui::primitives::controls::choice;
+use desktop_ui::primitives::setting_row::SettingRow;
 use desktop_ui::primitives::status::{Tone, status_line};
 use gpui::{
     Axis, ClickEvent, Context, Entity, IntoElement, Render, SharedString, Subscription, Task,
@@ -27,7 +28,7 @@ use gpui::{
 use gpui_base::RadioGroup;
 use gpui_component::{
     ActiveTheme as _, Disableable as _, IconName, Sizable as _, clipboard::Clipboard, h_flex,
-    setting::SettingRow, v_flex,
+    v_flex,
 };
 
 /// The closed disclosure that holds a connected harness's setup command.
@@ -206,13 +207,13 @@ impl AgentSetupView {
     fn render_client_choice(&self, cx: &Context<Self>) -> RadioGroup {
         let is_dark = cx.theme().mode.is_dark();
         RadioGroup::new("mcp-client-group")
-            .accessibility_label("AI harness")
+            .aria_label("AI harness")
             .axis(Axis::Horizontal)
             .flex()
             // Five harnesses do not fit one row at compact width.
             .flex_wrap()
             .gap_1()
-            .radios(McpClient::ALL.map(|client| {
+            .children(McpClient::ALL.map(|client| {
                 let select = cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.select_client(client, cx);
                 });

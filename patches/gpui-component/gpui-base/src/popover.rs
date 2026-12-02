@@ -1,16 +1,14 @@
 use std::rc::Rc;
 
 use gpui::{
-    AccessibleAction, Anchor, AnyElement, App, Context, DismissEvent, ElementId, Entity,
-    EntityId, EventEmitter, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
-    KeyBinding, MouseButton, ParentElement as _, Render, RenderOnce, Role, SharedString,
-    StatefulInteractiveElement, StyleRefinement, Styled, Subscription, Window,
-    accesskit::HasPopup, div, prelude::FluentBuilder as _,
+    Anchor, AnyElement, App, Context, DismissEvent, ElementId, EventEmitter, FocusHandle,
+    Focusable, InteractiveElement as _, IntoElement, KeyBinding, MouseButton, ParentElement as _,
+    Render, RenderOnce, Role, StatefulInteractiveElement as _, StyleRefinement, Styled,
+    Subscription, Window, div, prelude::FluentBuilder as _,
 };
 
 use crate::{
     DeferredPopover, GlobalState, Popup, ResolvedPosition, Selectable, StyledExt as _,
-    TestSupportExt as _,
     actions::{Cancel, Confirm},
 };
 
@@ -227,39 +225,7 @@ impl Render for PopoverState {
 
 impl EventEmitter<DismissEvent> for PopoverState {}
 
-/// Opens or closes a popover from its trigger, as a press on the trigger does.
-#[derive(Clone)]
-pub struct PopoverToggle {
-    state: Entity<PopoverState>,
-    parent_view_id: EntityId,
-}
-
-impl PopoverToggle {
-    pub fn toggle(&self, window: &mut Window, cx: &mut App) {
-        self.state
-            .update(cx, |state, cx| state.toggle_open(window, cx));
-        cx.notify(self.parent_view_id);
-    }
-}
-
-/// Tells assistive technology that `trigger` opens a popup of `kind` and
-/// whether it is `open`, and lets its Click (VoiceOver's press) toggle the
-/// popover, as a mouse press on the trigger does.
-pub fn accessible_popup_trigger<T: StatefulInteractiveElement>(
-    trigger: T,
-    kind: HasPopup,
-    open: bool,
-    toggle: PopoverToggle,
-) -> T {
-    trigger
-        .aria_has_popup(kind)
-        .aria_expanded(open)
-        .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
-            toggle.toggle(window, cx)
-        })
-}
-
-type TriggerBuilder = Box<dyn FnOnce(bool, PopoverToggle, &Window, &App) -> AnyElement>;
+type TriggerBuilder = Box<dyn FnOnce(bool, &Window, &App) -> AnyElement>;
 type ContentBuilder =
     Box<dyn FnOnce(&mut PopoverState, &mut Window, &mut Context<PopoverState>) -> AnyElement>;
 
@@ -284,8 +250,6 @@ pub struct Popover {
     mouse_button: MouseButton,
     overlay_closable: bool,
     on_open_change: Option<OpenChangeHandler>,
-    content_role: Option<Role>,
-    accessibility_label: Option<SharedString>,
 }
 
 impl Popover {
@@ -305,25 +269,7 @@ impl Popover {
             mouse_button: MouseButton::Left,
             overlay_closable: true,
             on_open_change: None,
-            content_role: Some(Role::Dialog),
-            accessibility_label: None,
         }
-    }
-
-    /// What the open surface is to assistive technology: a non-modal
-    /// [`Role::Dialog`] by default. `None` leaves the surface out of the
-    /// tree, for content that is its own control (a menu is a
-    /// [`Role::Menu`]), so it is not announced twice.
-    pub fn content_role(mut self, role: Option<Role>) -> Self {
-        self.content_role = role;
-        self
-    }
-
-    /// Names the open surface, as assistive technology announces it when it
-    /// takes focus. A dialog surface must be named.
-    pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
-        self.accessibility_label = Some(label.into());
-        self
     }
 
     pub fn anchor(mut self, anchor: impl Into<Anchor>) -> Self {
@@ -362,38 +308,18 @@ impl Popover {
     where
         T: Selectable + IntoElement + 'static,
     {
-        self.trigger = Some(Box::new(|is_open, _, _, _| {
+        self.trigger = Some(Box::new(|is_open, _, _| {
             let open = trigger.is_open();
             trigger.open(open || is_open).into_any_element()
         }));
         self
     }
 
-    /// [`Self::trigger`] for a trigger assistive technology can operate: it
-    /// says it opens a dialog, whether it is open, and opens it on Click.
-    pub fn accessible_trigger<T>(mut self, trigger: T) -> Self
-    where
-        T: Selectable + StatefulInteractiveElement + IntoElement + 'static,
-    {
-        self.trigger = Some(Box::new(|is_open, toggle, _, _| {
-            let open = trigger.is_open();
-            accessible_popup_trigger(
-                trigger.open(open || is_open),
-                HasPopup::Dialog,
-                is_open,
-                toggle,
-            )
-            .into_any_element()
-        }));
-        self
-    }
-
-    /// Supplies a trigger builder for higher-level presentation facades. It
-    /// gets whether the popover is open and a [`PopoverToggle`] for it.
+    /// Supplies a trigger builder for higher-level presentation facades.
     #[doc(hidden)]
     pub fn trigger_with(
         mut self,
-        trigger: impl FnOnce(bool, PopoverToggle, &Window, &App) -> AnyElement + 'static,
+        trigger: impl FnOnce(bool, &Window, &App) -> AnyElement + 'static,
     ) -> Self {
         self.trigger = Some(Box::new(trigger));
         self
@@ -466,11 +392,7 @@ impl RenderOnce for Popover {
             return div().id("empty").into_any_element();
         };
         let parent_view_id = window.current_view();
-        let toggle = PopoverToggle {
-            state: state.clone(),
-            parent_view_id,
-        };
-        let popup = Popup::new(self.id, trigger(open, toggle, window, cx))
+        let popup = Popup::new(self.id, trigger(open, window, cx))
             .refine_style(&self.style)
             .anchor(self.anchor)
             .offset(self.offset)
@@ -504,14 +426,10 @@ impl RenderOnce for Popover {
 
         let content = div()
             .id("content")
-            .test_support()
-            // A popover surface is a non-modal dialog by default: it takes
-            // focus and is dismissed with Escape, which is what this role
-            // tells assistive technology to expect.
-            .when_some(self.content_role, |this, role| this.role(role))
-            .when_some(self.accessibility_label, |this, label| {
-                this.aria_label(label)
-            })
+            // A popover surface is a non-modal dialog: it takes focus and is
+            // dismissed with Escape, which is what this role tells assistive
+            // technology to expect.
+            .role(Role::Dialog)
             .occlude()
             .tab_group()
             .track_focus(&focus_handle)
@@ -617,7 +535,7 @@ mod tests {
             let changes = self.changes.clone();
             Popover::new("base-popover")
                 .default_open(self.default_open)
-                .trigger_with(|_, _, _, _| div().child("Open").into_any_element())
+                .trigger_with(|_, _, _| div().child("Open").into_any_element())
                 .content(|_, _, _| {
                     div()
                         .debug_selector(|| "base-popover-content".into())

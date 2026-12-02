@@ -20,6 +20,7 @@ use crate::routes::resources::resource_presenters::OFF;
 use crate::routes::resources::selection::ManySelection;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
 use desktop_ui::primitives::button::{icon_button, toolbar_button};
+use desktop_ui::primitives::status::announce;
 use domain::harness::HarnessId;
 use engine::{
     insights::{activity::ActivityWindow, resource_ordering::ResourceSort},
@@ -772,7 +773,6 @@ impl ResourceCollectionView {
     ) -> impl IntoElement {
         TabBar::new("resource-layout-switcher")
             .segmented()
-            .accessibility_label("Library view")
             .when_some(
                 RESOURCE_LAYOUTS
                     .iter()
@@ -853,6 +853,7 @@ impl ResourceCollectionView {
                             .test_support()
                             .role(Role::Status)
                             .aria_label(result_summary.clone())
+                            .child(announce("resource-result-summary", result_summary.clone()))
                             .flex_shrink_0()
                             .text_xs()
                             .text_color(cx.theme().muted_foreground)
@@ -1000,6 +1001,10 @@ impl ResourceCollectionView {
                             .test_support()
                             .role(Role::Status)
                             .aria_label(labels.summary.clone())
+                            .child(announce(
+                                "resource-selection-summary",
+                                labels.summary.clone(),
+                            ))
                             .text_sm()
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .whitespace_nowrap()

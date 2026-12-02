@@ -2,6 +2,7 @@
 
 use desktop_app::resource_edit_session::ResourceEditStatus;
 use desktop_app::resource_edit_session::drafts::DraftPersistence;
+use desktop_ui::primitives::status::announce;
 use gpui::{App, Entity, Role, SharedString, div, prelude::*, px, rems};
 use gpui_component::{
     ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _,
@@ -1723,6 +1724,7 @@ pub(crate) fn render_resource_edit_status(
             .id("resource-edit-status")
             .debug_selector(|| "resource-edit-status".to_owned())
             .role(Role::Status)
+            .child(announce("resource-edit-status", accessible_label.clone()))
             .aria_label(accessible_label)
             .flex()
             .items_center()

@@ -4104,3 +4104,34 @@ fn the_library_says_when_the_first_harness_arrives(cx: &mut gpui::TestAppContext
     settle(cx);
     assert_eq!(line(cx), None, "dismissed, the line is gone");
 }
+
+/// While assistive technology is active the shell draws its panes uncached
+/// (`cached_unless_a11y`): GPUI builds the accessibility tree while painting, so a cached pane
+/// that did not re-render would drop its nodes from the next frame's tree.
+#[gpui::test]
+fn panes_keep_their_accessibility_nodes_on_a_frame_they_did_not_re_render(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (_, _, cx) = mount(cx, Route::Resources, 3, ShellFrame::uncached);
+    settle(cx);
+    cx.update(|window, _| window.force_a11y_active_for_tests(true));
+    settle(cx);
+    let nodes = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|window, _| {
+            let tree = window
+                .last_a11y_tree()
+                .unwrap_or_else(|| panic!("no accessibility tree was built"));
+            tree.nodes
+                .iter()
+                .map(|(id, _)| *id)
+                .collect::<std::collections::BTreeSet<_>>()
+        })
+    };
+    let first = nodes(cx);
+    // The window, the sidebar's items and the collection's rows at least.
+    assert!(first.len() > 10, "only {} nodes", first.len());
+
+    // Nothing notified: only the uncached shell renders this frame.
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert_eq!(nodes(cx), first);
+}

@@ -9,6 +9,7 @@ use desktop_app::resource_edit_session::{
     authoring::AuthoringSaveOutcome, authoring::AuthoringSaveRequest,
     authoring::AuthoringSaveRequestError, authoring::ResourceAuthoringSession,
 };
+use desktop_ui::primitives::input_state::AnyInputStateExt as _;
 use domain::{
     identifiers::{DraftId, ResourceId, ResourceSlug, RevisionId},
     resource::{InvocationPolicy, ResourceKind},

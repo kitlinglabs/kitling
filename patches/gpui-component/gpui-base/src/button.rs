@@ -2,8 +2,8 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, ClickEvent, Div, ElementId, FocusHandle, InteractiveElement, Interactivity,
-    IntoElement, KeyBinding, MouseButton, NoAction, ParentElement, Refineable as _, RenderOnce,
-    Role, SharedString, Stateful, StatefulInteractiveElement, StyleRefinement, Styled, Window, div,
+    IntoElement, MouseButton, ParentElement, Refineable as _, RenderOnce, Role, SharedString,
+    Stateful, StatefulInteractiveElement, StyleRefinement, Styled, Window, div,
     prelude::FluentBuilder as _, relative,
 };
 use smallvec::SmallVec;
@@ -14,19 +14,6 @@ use crate::{
 };
 
 type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
-
-/// The key context of a focused button that claims its activation keys.
-const ACTIVATION_CONTEXT: &str = "ButtonActivation";
-
-pub(crate) fn init(cx: &mut App) {
-    // `NoAction` in the button's own context outranks every ancestor binding
-    // for the same keystroke, so the key press reaches the button's native
-    // keyboard click instead.
-    cx.bind_keys([
-        KeyBinding::new("enter", NoAction, Some(ACTIVATION_CONTEXT)),
-        KeyBinding::new("space", NoAction, Some(ACTIVATION_CONTEXT)),
-    ]);
-}
 
 /// An unstyled button that owns interaction, focus, keyboard, and accessibility behavior.
 ///
@@ -52,7 +39,6 @@ pub struct Button {
     tab_index: isize,
     tab_stop: bool,
     focusable: bool,
-    claim_activation_keys: bool,
 }
 
 impl Button {
@@ -77,7 +63,6 @@ impl Button {
             tab_index: 0,
             tab_stop: true,
             focusable: true,
-            claim_activation_keys: false,
         }
     }
 
@@ -164,21 +149,6 @@ impl Button {
     /// step buttons.
     pub fn focusable(mut self, focusable: bool) -> Self {
         self.focusable = focusable;
-        self
-    }
-
-    /// Sets whether Enter and Space activate the focused button even when an
-    /// ancestor key context binds those keys. The default is `false`.
-    ///
-    /// By default an ancestor binding wins, so a dialog's Enter binding can
-    /// confirm the dialog while one of its buttons has focus. Claim the keys for
-    /// a button that sits inside a region binding them for something else, such
-    /// as a list that opens its selected row on Enter.
-    ///
-    /// Claiming gives the button its own key context, which replaces a key
-    /// context set on the button itself.
-    pub fn claim_activation_keys(mut self, claim: bool) -> Self {
-        self.claim_activation_keys = claim;
         self
     }
 
@@ -298,12 +268,8 @@ impl RenderOnce for Button {
                 style
             }
         };
-        let claim_activation_keys = self.claim_activation_keys && !disabled && self.focusable;
 
         self.base
-            .when(claim_activation_keys, |this| {
-                this.key_context(ACTIVATION_CONTEXT)
-            })
             // Centering is part of Button's control geometry. Without a flex
             // formatting context an ordinary child starts at the root's
             // leading edge, so a fixed-height unstyled Button cannot align its
@@ -476,79 +442,6 @@ mod tests {
 
         assert_eq!(button_clicks.get(), 2);
         assert_eq!(keyboard_events.get(), 2);
-    }
-
-    gpui::actions!(button_test, [OpenRow]);
-
-    struct ListHarness {
-        claim: bool,
-        clicks: Rc<Cell<usize>>,
-        opened: Rc<Cell<usize>>,
-    }
-
-    impl Render for ListHarness {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            let clicks = self.clicks.clone();
-            let opened = self.opened.clone();
-            div()
-                .key_context("List")
-                .on_action(move |_: &OpenRow, _, _| opened.set(opened.get() + 1))
-                .tab_group()
-                .size(px(100.))
-                .child(
-                    Button::new("row-action")
-                        .claim_activation_keys(self.claim)
-                        .size_full()
-                        .on_click(move |_, _, _| clicks.set(clicks.get() + 1)),
-                )
-        }
-    }
-
-    fn press_enter_and_space_in_list(cx: &mut TestAppContext, claim: bool) -> (usize, usize) {
-        cx.update(|cx| {
-            crate::init(cx);
-            cx.bind_keys([
-                gpui::KeyBinding::new("enter", OpenRow, Some("List")),
-                gpui::KeyBinding::new("space", OpenRow, Some("List")),
-            ]);
-        });
-        let clicks = Rc::new(Cell::new(0));
-        let opened = Rc::new(Cell::new(0));
-        let (_, cx) = cx.add_window_view({
-            let clicks = clicks.clone();
-            let opened = opened.clone();
-            move |_, _| ListHarness {
-                claim,
-                clicks,
-                opened,
-            }
-        });
-        cx.update(|window, cx| {
-            window.draw(cx).clear(cx);
-            window.focus_next(cx);
-            window.draw(cx).clear(cx);
-            assert!(window.focused(cx).is_some());
-        });
-        for key in ["enter", "space"] {
-            let keystroke = Keystroke::parse(key).unwrap();
-            cx.simulate_event(KeyDownEvent {
-                keystroke: keystroke.clone(),
-                is_held: false,
-                prefer_character_input: false,
-            });
-            cx.simulate_event(KeyUpEvent { keystroke });
-        }
-        (clicks.get(), opened.get())
-    }
-
-    #[gpui::test]
-    fn an_ancestor_binding_wins_over_a_focused_button_by_default(cx: &mut TestAppContext) {
-        assert_eq!(press_enter_and_space_in_list(cx, false), (0, 2));
-    }
-
-    #[gpui::test]
-    fn a_button_that_claims_activation_keys_wins_over_an_ancestor_binding(cx: &mut TestAppContext) {
-        assert_eq!(press_enter_and_space_in_list(cx, true), (2, 0));
     }
 
     #[gpui::test]

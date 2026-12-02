@@ -6,6 +6,7 @@ use crate::routes::search::global_search_route::{
     GlobalSearchEntry, GlobalSearchRoute, GlobalSearchRouteEvent, GlobalSearchTarget,
 };
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
+use desktop_ui::primitives::status::announce;
 use desktop_ui::tokens::SIDEBAR_ROW_HEIGHT;
 use gpui::{App, Entity, Role, SharedString, Window, div, prelude::*, px};
 use gpui_base::TestSupportExt as _;
@@ -147,6 +148,10 @@ impl GlobalSearchView {
                     .id("global-search-empty")
                     .test_support()
                     .role(Role::Status)
+                    .child(announce(
+                        "global-search-empty",
+                        message.clone().unwrap_or_default(),
+                    ))
                     .when_some(
                         message.clone(),
                         gpui::StatefulInteractiveElement::aria_label,

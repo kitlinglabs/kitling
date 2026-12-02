@@ -70,10 +70,7 @@ impl RenderOnce for ErrorState {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let label = self.label();
         let muted = cx.theme().muted_foreground;
-        Empty::new()
-            .id(self.id)
-            .role(Role::Alert)
-            .accessibility_label(label)
+        let empty = Empty::new()
             .header(
                 EmptyHeader::new()
                     .media(
@@ -94,9 +91,9 @@ impl RenderOnce for ErrorState {
             )
             .when_some(self.action, |this, action| {
                 this.content(EmptyContent::new().child(action))
-            })
-            // Caller refinements intentionally come after all component defaults.
-            .refine_style(&self.style)
+            });
+        // Caller refinements intentionally come after all component defaults.
+        super::empty_state::announced_empty(self.id, Role::Alert, label, &self.style, empty)
     }
 }
 

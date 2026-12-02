@@ -31,6 +31,7 @@ use crate::actions::ConfirmInstall;
 use desktop_app::catalog::ReadFailure;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
 use desktop_ui::primitives::controls::choice;
+use desktop_ui::primitives::status::announce;
 use desktop_ui::primitives::status::{busy_line, muted_line};
 use domain::harness::HarnessId;
 use domain::trust::{FileApproval, visible_text};
@@ -195,11 +196,11 @@ impl InstallSheetView {
             .child(div().text_sm().child(label))
             .child(
                 RadioGroup::new(("install-question", id))
-                    .accessibility_label(accessible)
+                    .aria_label(accessible)
                     .axis(Axis::Horizontal)
                     .flex()
                     .gap_1()
-                    .radios(
+                    .children(
                         options
                             .into_iter()
                             .enumerate()
@@ -543,11 +544,11 @@ impl InstallSheetView {
                 .child(div().text_sm().child(label))
                 .child(
                     RadioGroup::new("install-name-clash-answer")
-                        .accessibility_label(accessible)
+                        .aria_label(accessible)
                         .axis(Axis::Horizontal)
                         .flex()
                         .gap_1()
-                        .radios(options.into_iter().enumerate().map(
+                        .children(options.into_iter().enumerate().map(
                             |(index, (value, text, unavailable_option))| {
                                 let sheet = self.sheet.clone();
                                 choice(
@@ -858,6 +859,7 @@ impl Render for InstallSheetFooter {
                         let line = unanswered_line(unanswered);
                         this.role(Role::Status)
                             .aria_label(line.clone())
+                            .child(announce("install-unanswered", line.clone()))
                             .child(muted_line("install-unanswered-text", line, cx))
                     }),
             )

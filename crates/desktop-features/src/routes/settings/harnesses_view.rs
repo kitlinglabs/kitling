@@ -2,6 +2,7 @@
 //! and skills-only alike, each with the same switch), those not installed, and the harnesses the
 //! person added (docs/library-control-plan.md, Phase 6; wireframes L7 and L8).
 
+use super::settings_view::SettingsGroup;
 use crate::features::harness_icons::icon as harness_icon;
 use crate::features::harness_install::install_link;
 use crate::routes::library::harness_plugins::{
@@ -37,7 +38,6 @@ use gpui_component::{
     ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, WindowExt as _,
     alert::Alert,
     button::ButtonVariants as _,
-    group_box::GroupBox,
     h_flex,
     menu::{DropdownMenu as _, PopupMenuItem},
     notification::Notification,
@@ -231,7 +231,6 @@ impl HarnessesView {
             let view = view.clone();
             dialog
                 .title(title.clone())
-                .accessibility_label(title.clone())
                 .w(px(SHEET_WIDTH))
                 .px(px(28.))
                 .py(px(28.))
@@ -651,7 +650,7 @@ impl HarnessesView {
     }
 
     /// A titled group of harness rows: the title is a level 2 heading, with `note` under it.
-    fn group(id: &'static str, title: &'static str, note: Option<AnyElement>) -> GroupBox {
+    fn group(id: &'static str, title: &'static str, note: Option<AnyElement>) -> SettingsGroup {
         settings_group(id).accessibility_label(title).title(
             v_flex()
                 .gap_0p5()

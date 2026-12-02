@@ -1,3 +1,6 @@
+//! Single-Tab-stop arrow-key focus for composite controls Kitling builds itself (the version
+//! history list). It uses only public GPUI API.
+
 use gpui::{App, Axis, ElementId, FocusHandle, Keystroke, Window};
 
 /// Keyboard focus for a composite control with a single Tab stop, such as a
@@ -43,11 +46,13 @@ impl RovingFocus {
     }
 
     /// The focus handle of the item at `ix`.
+    #[must_use]
     pub fn focus_handle(&self, ix: usize) -> &FocusHandle {
         &self.handles[ix]
     }
 
     /// Returns the index of the item that is in the Tab order.
+    #[must_use]
     pub fn tab_stop(&self, selected: Option<usize>) -> Option<usize> {
         selected
             .filter(|ix| self.disabled.get(*ix) == Some(&false))
@@ -56,6 +61,7 @@ impl RovingFocus {
 
     /// Returns the item a key press moves focus to, if an item of this group
     /// has focus and the key is one of its navigation keys.
+    #[must_use]
     pub fn target(&self, keystroke: &Keystroke, window: &Window) -> Option<usize> {
         if keystroke.modifiers.modified() {
             return None;

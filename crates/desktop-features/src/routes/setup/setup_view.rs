@@ -24,9 +24,11 @@ use crate::routes::setup::setup_sources_view::{MovePlugins, SetupSourcesView};
 use crate::shell::shell_state::ShellState;
 use desktop_app::navigation::Route;
 use desktop_app::setup::{SetupAction, SetupAdoptionProgress, SetupState};
+use desktop_ui::primitives::button::ClaimActivationKeys as _;
 use desktop_ui::primitives::button::{ButtonRole, binding_keystroke, button as app_button};
 use desktop_ui::primitives::heading::heading;
 use desktop_ui::primitives::selectable_surface::{SelectableSurface as _, SurfaceFill};
+use desktop_ui::primitives::status::announce;
 use desktop_ui::primitives::status::{Tone, status_line};
 use domain::harness::HarnessId;
 use gpui::{
@@ -429,6 +431,7 @@ impl SetupView {
                     .id("setup-found")
                     .test_support()
                     .role(Role::Status)
+                    .child(announce("setup-found", line.clone()))
                     .aria_label(line)
                     .absolute()
                     .top_0()
@@ -1229,6 +1232,7 @@ impl RenderOnce for SetupHeader {
             .test_support()
             .role(Role::Status)
             .aria_label(SharedString::from(text.clone()))
+            .child(announce("setup-status", text.clone()))
             .mt_2()
             .text_color(cx.theme().muted_foreground);
         // Once ready, the harnesses sharing the Library are named with their marks; the row

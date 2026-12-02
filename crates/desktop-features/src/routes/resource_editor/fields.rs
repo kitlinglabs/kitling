@@ -184,7 +184,7 @@ pub(super) fn render_editor_type_field(
         .when(!kind_is_locked, |this| {
             this.child(
                 RadioGroup::new("editor-kind-group")
-                    .accessibility_label("Resource type")
+                    .aria_label("Resource type")
                     .axis(Axis::Horizontal)
                     .w_auto()
                     .self_start()
@@ -193,7 +193,7 @@ pub(super) fn render_editor_type_field(
                     .p_1()
                     .rounded_lg()
                     .bg(cx.theme().muted.opacity(0.5))
-                    .radio(render_editor_kind(
+                    .child(render_editor_kind(
                         view,
                         selected_kind,
                         disabled,
@@ -201,7 +201,7 @@ pub(super) fn render_editor_type_field(
                         ResourceKind::Skill,
                         cx,
                     ))
-                    .radio(render_editor_kind(
+                    .child(render_editor_kind(
                         view,
                         selected_kind,
                         disabled,
@@ -209,7 +209,7 @@ pub(super) fn render_editor_type_field(
                         ResourceKind::Agent,
                         cx,
                     ))
-                    .radio(render_editor_kind(
+                    .child(render_editor_kind(
                         view,
                         selected_kind,
                         disabled,
@@ -217,7 +217,7 @@ pub(super) fn render_editor_type_field(
                         ResourceKind::Command,
                         cx,
                     ))
-                    .radio(render_editor_kind(
+                    .child(render_editor_kind(
                         view,
                         selected_kind,
                         disabled,
@@ -292,7 +292,6 @@ impl RenderOnce for EditorSurfaceTabs {
         TabBar::new("editor-surface-tabs")
             .segmented()
             .small()
-            .accessibility_label("Editor surface")
             .when_some(
                 SURFACES.iter().position(|surface| *surface == selected),
                 TabBar::selected_index,

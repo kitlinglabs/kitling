@@ -337,7 +337,7 @@ impl RenderOnce for ModelPicker {
             .label(label.clone())
             .outline()
             .dropdown_caret(true)
-            .accessibility_label(name.clone())
+            .accessibility_label(name)
             .aria_description(label)
             .when(small, Sizable::small);
         let body = PickerBody {
@@ -351,8 +351,7 @@ impl RenderOnce for ModelPicker {
         Popover::new(SharedString::from(format!("{id}-popover")))
             .anchor(anchor)
             .p_0()
-            .accessibility_label(name)
-            .accessible_trigger(trigger)
+            .trigger(trigger)
             .when_some(on_open_change, |popover, on_open_change| {
                 popover.on_open_change(move |open, window, cx| on_open_change(*open, window, cx))
             })
@@ -566,12 +565,12 @@ impl EffortRow {
             )
             .child(
                 RadioGroup::new(SharedString::from(format!("{}-effort-group", self.id)))
-                    .accessibility_label(effort_label(self.harness))
+                    .aria_label(effort_label(self.harness))
                     .axis(Axis::Horizontal)
                     .flex()
                     .flex_wrap()
                     .gap_1()
-                    .radios(radios),
+                    .children(radios),
             )
             .into_any_element()
     }

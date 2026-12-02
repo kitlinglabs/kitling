@@ -30,11 +30,11 @@ use super::discover_picks::{
     DiscoverFocus, DiscoverPicks, InstructionsState, MAX_CARDS, PicksRefresh, Selected,
 };
 use super::discover_presenters::{
-    ADDED, CATEGORIES, CHECK_PLUGINS, COPIED, COPY_COMMAND, COULDNT_LOAD, COULDNT_REFRESH,
-    CardNumber, DISCOVER, FOLLOW, IN_LIBRARY, IN_YOUR_LIBRARY, INSTALL, KITLING_PICKS,
-    LOADING_PICKS, NAME_IN_LIBRARY, NEW, NOTHING_HERE, OPEN_IN_LIBRARY, PLUGINS, PluginFit,
-    REFRESH_PICKS, REFRESHING_PICKS, REVIEWED_BY_KITLING, SEARCH_LABEL, SEARCH_PLACEHOLDER,
-    UNFOLLOW, flag_pills_by_label, follow_caption, follow_label, install_commands, install_label,
+    ADDED, CHECK_PLUGINS, COPIED, COPY_COMMAND, COULDNT_LOAD, COULDNT_REFRESH, CardNumber,
+    DISCOVER, FOLLOW, IN_LIBRARY, IN_YOUR_LIBRARY, INSTALL, KITLING_PICKS, LOADING_PICKS,
+    NAME_IN_LIBRARY, NEW, NOTHING_HERE, OPEN_IN_LIBRARY, PLUGINS, PluginFit, REFRESH_PICKS,
+    REFRESHING_PICKS, REVIEWED_BY_KITLING, SEARCH_LABEL, SEARCH_PLACEHOLDER, UNFOLLOW,
+    flag_pills_by_label, follow_caption, follow_label, install_commands, install_label,
     install_plugin_label, install_target, marketplace_address, marketplace_name, marketplace_title,
     on_github, pick_line, pick_name, pick_provenance, plugin_address, plugin_collection_line,
     plugin_fit, plugin_kind, plugin_line, plugin_name, plugin_page, plugins_count, results_crumb,
@@ -52,6 +52,7 @@ use crate::debounce::Debounced;
 use crate::features::collection_route::search_field;
 use crate::routes::library::git_sheet_preview::PluginRef;
 use crate::routes::library::install_sheet_presenters::{INSTALL_BUSY, RETRY};
+use desktop_ui::primitives::feedback::busy_indicator;
 
 /// Discover's band while offline: what still shows, and what waits for a connection.
 pub(super) const OFFLINE_DETAIL: &str =
@@ -294,11 +295,8 @@ pub(super) fn status_line(id: &'static str, label: String, text: String, cx: &Ap
 }
 
 /// The spinner of work that ran past 300 ms, with its accessible label.
-pub(super) fn spinner(label: &'static str) -> AnyElement {
-    Spinner::new()
-        .small()
-        .accessibility_label(label)
-        .into_any_element()
+pub(super) fn spinner(id: impl Into<gpui::ElementId>, label: &'static str) -> AnyElement {
+    busy_indicator(id, label, Spinner::new().small()).into_any_element()
 }
 
 impl DiscoverView {
@@ -1320,7 +1318,6 @@ impl DiscoverView {
                 TabBar::new("discover-categories")
                     .segmented()
                     .small()
-                    .accessibility_label(CATEGORIES)
                     .when_some(
                         CatalogCategory::SHOWN
                             .iter()

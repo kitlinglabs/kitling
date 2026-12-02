@@ -1,8 +1,7 @@
 use gpui::{
     Anchor, Animation, AnimationExt as _, AnyElement, App, Bounds, Context, Div, ElementId,
     FocusHandle, InteractiveElement as _, IntoElement, MouseButton, ParentElement, PathBuilder,
-    Pixels, Point, RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement,
-    StyleRefinement, Styled, Window, accesskit::HasPopup, canvas, point,
+    Pixels, Point, RenderOnce, Stateful, StyleRefinement, Styled, Window, canvas, point,
     prelude::FluentBuilder as _, px,
 };
 use std::{cell::Cell, rc::Rc, time::Duration};
@@ -15,7 +14,7 @@ use crate::{
     v_flex,
 };
 use gpui_base::Placement;
-use gpui_base::{Popover as BasePopover, PopoverToggle, accessible_popup_trigger};
+use gpui_base::Popover as BasePopover;
 pub use gpui_base::PopoverState;
 
 pub(crate) fn init(_: &mut App) {}
@@ -116,7 +115,7 @@ pub struct Popover {
     default_open: bool,
     open: Option<bool>,
     tracked_focus_handle: Option<FocusHandle>,
-    trigger: Option<Box<dyn FnOnce(bool, PopoverToggle, &Window, &App) -> AnyElement + 'static>>,
+    trigger: Option<Box<dyn FnOnce(bool, &Window, &App) -> AnyElement + 'static>>,
     content: Option<
         Rc<
             dyn Fn(&mut PopoverState, &mut Window, &mut Context<PopoverState>) -> AnyElement
@@ -131,8 +130,6 @@ pub struct Popover {
     appearance: bool,
     overlay_closable: bool,
     on_open_change: Option<Rc<dyn Fn(&bool, &mut Window, &mut App)>>,
-    content_role: Option<Role>,
-    accessibility_label: Option<SharedString>,
 }
 
 impl Popover {
@@ -156,23 +153,7 @@ impl Popover {
             default_open: false,
             open: None,
             on_open_change: None,
-            content_role: Some(Role::Dialog),
-            accessibility_label: None,
         }
-    }
-
-    /// What the open surface is to assistive technology, a [`Role::Dialog`]
-    /// by default; see [`gpui_base::Popover::content_role`].
-    pub fn content_role(mut self, role: Option<Role>) -> Self {
-        self.content_role = role;
-        self
-    }
-
-    /// Names the open surface for assistive technology. A dialog surface
-    /// must be named.
-    pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
-        self.accessibility_label = Some(label.into());
-        self
     }
 
     /// Set the anchor corner of the popover, default is [`Anchor::TopLeft`].
@@ -220,40 +201,10 @@ impl Popover {
     where
         T: Selectable + IntoElement + 'static,
     {
-        self.trigger = Some(Box::new(|is_open, _, _, _| {
+        self.trigger = Some(Box::new(|is_open, _, _| {
             let open = trigger.is_open();
             trigger.open(open || is_open).into_any_element()
         }));
-        self
-    }
-
-    /// Set a trigger assistive technology can operate: it says it opens a
-    /// dialog and whether it is open, and opens the popover on Click
-    /// (VoiceOver's press). Use it for a button that opens the popover.
-    pub fn accessible_trigger<T>(mut self, trigger: T) -> Self
-    where
-        T: Selectable + StatefulInteractiveElement + IntoElement + 'static,
-    {
-        self.trigger = Some(Box::new(|is_open, toggle, _, _| {
-            let open = trigger.is_open();
-            accessible_popup_trigger(
-                trigger.open(open || is_open),
-                HasPopup::Dialog,
-                is_open,
-                toggle,
-            )
-            .into_any_element()
-        }));
-        self
-    }
-
-    /// Set a trigger builder that gets whether the popover is open and a
-    /// [`PopoverToggle`] for it.
-    pub(crate) fn trigger_with(
-        mut self,
-        trigger: impl FnOnce(bool, PopoverToggle, &Window, &App) -> AnyElement + 'static,
-    ) -> Self {
-        self.trigger = Some(Box::new(trigger));
         self
     }
 
@@ -463,10 +414,6 @@ impl RenderOnce for Popover {
                             .size_full(),
                         )
                     })
-            })
-            .content_role(self.content_role)
-            .when_some(self.accessibility_label, |this, label| {
-                this.accessibility_label(label)
             })
             .when_some(self.trigger, |this, trigger| this.trigger_with(trigger))
             .when_some(trigger_style, |this, style| this.refine_style(&style))

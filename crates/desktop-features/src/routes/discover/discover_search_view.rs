@@ -20,7 +20,7 @@ use super::discover_picks::{InstructionsState, ResultInstall};
 use super::discover_presenters::{
     CHECK_PLUGINS, CLEAR_SEARCH, COULDNT_LOAD_INSTRUCTIONS, INSTRUCTIONS, INSTRUCTIONS_SHORTENED,
     KITLING_PICKS, LOADING_INSTRUCTIONS, NO_MATCHES_HINT, NOT_REVIEWED_BY_KITLING,
-    READ_BEFORE_INSTALL, RESULTS, SHOW_ALL, SHOW_KIND, SHOW_PLUGINS, bundle_number, bundle_preview,
+    READ_BEFORE_INSTALL, RESULTS, SHOW_ALL, SHOW_PLUGINS, bundle_number, bundle_preview,
     collection_line, detail_facts, entry_kind_line, install_entry_text, install_result_label,
     instructions_link, marketplace_address, no_matches_title, plugin_collection_line, plugin_fit,
     plugin_page, popular_label, popular_title, result_label, results_heading, show_plugins_label,
@@ -40,6 +40,7 @@ use crate::routes::library::library_session_controller::LibrarySessionController
 use crate::routes::resources::resource_presenters::{resource_markdown, resource_text_style};
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
 use desktop_ui::primitives::empty_state::EmptyState;
+use desktop_ui::primitives::status::announce;
 use desktop_ui::primitives::status::muted_line;
 use domain::trust::visible_text;
 use gpui::{AnyElement, Context, Role, SharedString, Window, div, prelude::*, px};
@@ -194,7 +195,7 @@ impl DiscoverView {
                         Some(ResultInstall::Fetching { key, .. }) if *key == result.key
                     );
                     if fetching {
-                        spinner(GETTING_FILES)
+                        spinner(SharedString::from(format!("{id}-fetching")), GETTING_FILES)
                     } else {
                         Self::chevron(cx)
                     }
@@ -360,6 +361,7 @@ impl DiscoverView {
                     .test_support()
                     .role(Role::Status)
                     .aria_label(heading.clone())
+                    .child(announce("discover-result-count", heading.clone()))
                     .text_base()
                     .font_semibold()
                     .child(heading),
@@ -368,7 +370,6 @@ impl DiscoverView {
                 TabBar::new("discover-filter")
                     .segmented()
                     .small()
-                    .accessibility_label(SHOW_KIND)
                     .when_some(
                         ResultFilter::ALL
                             .iter()
@@ -570,7 +571,12 @@ impl DiscoverView {
         let button = h_flex()
             .gap(px(8.))
             .items_center()
-            .when(fetching, |this| this.child(spinner(GETTING_FILES)))
+            .when(fetching, |this| {
+                this.child(spinner(
+                    SharedString::from(format!("{id}-fetching")),
+                    GETTING_FILES,
+                ))
+            })
             .child(
                 app_button(
                     SharedString::from(format!("{id}-install")),

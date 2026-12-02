@@ -1616,14 +1616,11 @@ fn details_and_views() -> Result<Vec<Scenario>, InvalidScenarioId> {
             .expect(Expectation::Present(Query::name(
                 "Changed by Claude · Better on evals (0 to 100), just now, current version",
             ))),
-        // New resource opens its form, one type of four chosen, under its title's heading.
+        // New resource opens its form, one type of four chosen, in a dialog named by its title.
         Scenario::new(ScenarioRoute::Resources, "new", fixture())?
             .act(Act::Click(button("New resource")))
             .expect(Expectation::Present(
                 Query::role(RoleName::Native(gpui::Role::Dialog)).named("New resource"),
-            ))
-            .expect(Expectation::Present(
-                Query::role(RoleName::Heading).named("New resource"),
             ))
             .expect(Expectation::Count {
                 query: Query::role(RoleName::Radio),

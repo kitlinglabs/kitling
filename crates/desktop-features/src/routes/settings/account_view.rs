@@ -8,13 +8,12 @@ use desktop_app::account::{
 };
 use desktop_app::account_session::{AccountAuthError, AccountRuntime, SignInStep};
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
+use desktop_ui::primitives::setting_row::SettingRow;
 use gpui::{
     Context, Entity, IntoElement, Role, SharedString, Subscription, Window, div, prelude::*,
 };
 use gpui_base::TestSupportExt as _;
-use gpui_component::{
-    ActiveTheme as _, IconName, alert::Alert, h_flex, setting::SettingRow, v_flex,
-};
+use gpui_component::{ActiveTheme as _, IconName, alert::Alert, h_flex, v_flex};
 
 /// Copy for the signed-out account row. Signing in is optional for now, so it is a quiet
 /// neutral button; only an expired session, which the user had chosen, asks for it as the

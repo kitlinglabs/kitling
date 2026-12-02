@@ -58,10 +58,11 @@ impl RenderOnce for RefreshStatus {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let muted = cx.theme().muted_foreground;
         let line = h_flex()
-            .id(self.id)
+            .id(self.id.clone())
             .test_support()
             .role(Role::Status)
             .aria_label(self.message.clone())
+            .child(super::status::announce(self.id, self.message.clone()))
             .items_center()
             .text_sm()
             .text_color(muted);

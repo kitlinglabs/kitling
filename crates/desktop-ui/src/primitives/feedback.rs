@@ -1,4 +1,8 @@
-use gpui::{App, ElementId, ParentElement as _, Role, SharedString, Styled as _};
+use gpui::{
+    App, Div, ElementId, ParentElement as _, Role, SharedString, Stateful, Styled as _, div,
+    prelude::*,
+};
+use gpui_base::{ObservedElement, TestSupportExt as _};
 use gpui_component::{
     ActiveTheme as _, Sizable as _,
     group_box::{GroupBox, GroupBoxVariants as _},
@@ -8,18 +12,43 @@ use gpui_component::{
 
 use crate::tokens;
 
-/// The loading surface of a route: an outlined `GroupBox` announced as one named status,
-/// with a spinner and the message.
+/// The loading surface of a route: an outlined `GroupBox` inside one named status, with a
+/// spinner and the message.
 pub fn loading_panel(
     id: impl Into<ElementId>,
     message: impl Into<SharedString>,
     cx: &App,
-) -> GroupBox {
+) -> ObservedElement<Stateful<Div>> {
     let message = message.into();
-    GroupBox::new()
+    // Full width, as the `GroupBox` is, so the wrapper sits where it did.
+    div()
         .id(id)
+        .test_support()
         .role(Role::Status)
-        .accessibility_label(message.clone())
+        .aria_label(message.clone())
+        .w_full()
+        .child(loading_group(message, cx))
+}
+
+/// `spinner` inside an observed `Role::ProgressIndicator` named `label`, for work in flight
+/// whose words are not shown beside it. The non-growing row is exactly the spinner's size.
+pub fn busy_indicator(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    spinner: Spinner,
+) -> ObservedElement<Stateful<Div>> {
+    div()
+        .id(id)
+        .test_support()
+        .role(Role::ProgressIndicator)
+        .aria_label(label)
+        .flex()
+        .flex_none()
+        .child(spinner)
+}
+
+fn loading_group(message: SharedString, cx: &App) -> GroupBox {
+    GroupBox::new()
         .outline()
         .content_style(tokens::panel_content_style(cx.theme()))
         .child(

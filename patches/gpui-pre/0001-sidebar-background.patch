@@ -103,53 +103,14 @@ index e017195..0b878ef 100644
      /// Removes the delivered or pending notification with this tag.
      ///
      /// Best-effort: some platforms cannot retract a notification once shown,
-diff --git a/gpui-pre/src/element.rs b/gpui-pre/src/element.rs
-index 2494ebd..b66440e 100644
---- a/gpui-pre/src/element.rs
-+++ b/gpui-pre/src/element.rs
-@@ -264,9 +264,18 @@ impl GlobalElementId {
-         }
-     }
- 
--    pub(crate) fn accesskit_node_id(&self) -> accesskit::NodeId {
-+    /// The AccessKit node id of the element with this global id. It is the
-+    /// path's hash, so it is stable across frames for as long as the path is.
-+    pub fn accesskit_node_id(&self) -> accesskit::NodeId {
-         accesskit::NodeId(self.hash.0)
-     }
-+
-+    /// The AccessKit node id of the element at `path` (its whole global id),
-+    /// as [`Self::accesskit_node_id`] computes it. Lets a test map an element
-+    /// path to its node in a tree update.
-+    pub fn accesskit_node_id_of(path: &[ElementId]) -> accesskit::NodeId {
-+        accesskit::NodeId(path.iter().fold(PathHash::EMPTY, PathHash::extend).0)
-+    }
- }
- 
- impl Default for GlobalElementId {
-@@ -452,7 +461,7 @@ impl<E: Element> Drawable<E> {
-                                 y1: ((bounds.origin.y.0 + bounds.size.height.0) * scale) as f64,
-                             });
-                             self.element.write_a11y_info(&mut node);
--                            window.a11y.node_bounds.insert(node_id, bounds);
-+                            window.a11y.set_node_bounds(node_id, bounds);
-                             pushed_a11y_node = window.a11y.nodes.push(node_id, node);
-                             #[cfg(debug_assertions)]
-                             if pushed_a11y_node {
 diff --git a/gpui-pre/src/elements/div.rs b/gpui-pre/src/elements/div.rs
-index 754a975..248f804 100644
+index 754a975..553f396 100644
 --- a/gpui-pre/src/elements/div.rs
 +++ b/gpui-pre/src/elements/div.rs
-@@ -1443,12 +1443,41 @@ pub trait StatefulInteractiveElement: InteractiveElement {
+@@ -1443,6 +1443,13 @@ pub trait StatefulInteractiveElement: InteractiveElement {
          self
      }
  
-+    /// Mark this element disabled for assistive technology: it is shown but cannot act.
-+    fn aria_disabled(mut self, disabled: bool) -> Self {
-+        self.interactivity().aria.disabled = disabled;
-+        self
-+    }
-+
 +    /// Hide this element and everything in it from assistive technology, as behind a modal
 +    /// dialog: it stays painted, but a screen reader neither reads it nor moves into it.
 +    fn aria_hidden(mut self, hidden: bool) -> Self {
@@ -160,240 +121,24 @@ index 754a975..248f804 100644
      /// Set the expanded state for this element.
      fn aria_expanded(mut self, expanded: bool) -> Self {
          self.interactivity().aria.expanded = Some(expanded);
-         self
-     }
- 
-+    /// Says that activating this element opens a popup of the given kind (a
-+    /// menu button's menu, say), written to the accessibility node as
-+    /// `has_popup`.
-+    fn aria_has_popup(mut self, has_popup: accesskit::HasPopup) -> Self {
-+        self.interactivity().aria.has_popup = Some(has_popup);
-+        self
-+    }
-+
-+    /// Make this element a live region: a screen reader announces its text when it appears or
-+    /// changes, `Polite` after what it is saying, `Assertive` at once. An `Alert` is
-+    /// `Assertive` unless set otherwise; use `Polite` for status lines.
-+    fn aria_live(mut self, live: accesskit::Live) -> Self {
-+        self.interactivity().aria.live = Some(live);
-+        self
-+    }
-+
-     /// Set the toggled state for this element.
-     fn aria_toggled(mut self, toggled: accesskit::Toggled) -> Self {
-         self.interactivity().aria.toggled = Some(toggled);
-@@ -1992,6 +2021,27 @@ impl ParentElement for Div {
-     }
- }
- 
-+/// An element with an id and an accessible label but no role has no node, so its label is never
-+/// read. Test builds panic; other debug builds log it once.
-+#[cfg(any(test, feature = "test-support", debug_assertions))]
-+fn report_label_without_role(interactivity: &Interactivity) {
-+    let location = interactivity
-+        .source_location()
-+        .map_or_else(|| "unknown location".to_owned(), ToString::to_string);
-+    let message = format!(
-+        "element {:?} at {location} has an accessible label ({:?}) but no role, so it has no \
-+         accessibility node; give it a role",
-+        interactivity.element_id, interactivity.aria.label,
-+    );
-+    #[cfg(any(test, feature = "test-support"))]
-+    panic!("{message}");
-+    #[cfg(not(any(test, feature = "test-support")))]
-+    {
-+        static REPORTED: std::sync::Once = std::sync::Once::new();
-+        REPORTED.call_once(|| log::warn!("a11y: {message}"));
-+    }
-+}
-+
- impl Element for Div {
-     type RequestLayoutState = DivFrameState;
-     type PrepaintState = Option<Hitbox>;
-@@ -2034,6 +2084,13 @@ impl Element for Div {
-         window: &mut Window,
-         cx: &mut App,
-     ) -> (LayoutId, Self::RequestLayoutState) {
-+        #[cfg(any(test, feature = "test-support", debug_assertions))]
-+        if global_id.is_some()
-+            && self.interactivity.aria.label.is_some()
-+            && self.a11y_role().is_none()
-+        {
-+            report_label_without_role(&self.interactivity);
-+        }
-         let mut child_layout_ids = SmallVec::new();
-         let image_cache = self
-             .image_cache
-@@ -2199,7 +2256,11 @@ pub(crate) struct AriaProperties {
+@@ -2199,6 +2206,7 @@ pub(crate) struct AriaProperties {
      pub(crate) description: Option<SharedString>,
      pub(crate) keyshortcuts: Option<SharedString>,
      pub(crate) selected: Option<bool>,
-+    pub(crate) disabled: bool,
 +    pub(crate) hidden: bool,
      pub(crate) expanded: Option<bool>,
-+    pub(crate) has_popup: Option<accesskit::HasPopup>,
-+    pub(crate) live: Option<accesskit::Live>,
      pub(crate) toggled: Option<accesskit::Toggled>,
      pub(crate) numeric_value: Option<f64>,
-     pub(crate) min_numeric_value: Option<f64>,
-@@ -2418,20 +2479,16 @@ impl Interactivity {
-             window.set_focus_handle(focus_handle, cx);
- 
-             if window.a11y.is_active() {
--                if let Some(global_id) = global_id {
--                    let node_id = global_id.accesskit_node_id();
--                    window.a11y.set_focusable(node_id, focus_handle.id);
--                    if focus_handle.is_focused(window) {
--                        window.a11y.set_focus(node_id);
--                    }
--                } else if focus_handle.is_focused(window) {
--                    // Focusable, but with no element id it can't have an
--                    // accessibility node, so screen readers fall back to the
--                    // whole window.
--                    window
--                        .a11y
--                        .note_focus_without_node(focus_handle.id, "it has no element id");
--                }
-+                let focused = focus_handle.is_focused(window);
-+                let path = global_id
-+                    .cloned()
-+                    .unwrap_or_else(|| window.element_id_stack.global_id());
-+                window.a11y.register_focusable(
-+                    global_id.map(GlobalElementId::accesskit_node_id),
-+                    focus_handle.id,
-+                    path,
-+                    focused,
-+                );
-             }
-         }
- 
-@@ -2688,9 +2745,25 @@ impl Interactivity {
-                                                 );
-                                             }
- 
-+                                            // An element with click listeners is
-+                                            // clicked by assistive technology
-+                                            // through them, unless it handles the
-+                                            // Click action itself.
-+                                            let a11y_click_node = global_id
-+                                                .filter(|_| {
-+                                                    window.a11y.is_active()
-+                                                        && !self.a11y_action_listeners.iter().any(
-+                                                            |(action, _)| {
-+                                                                *action
-+                                                                    == accesskit::Action::Click
-+                                                            },
-+                                                        )
-+                                                })
-+                                                .map(GlobalElementId::accesskit_node_id);
-                                             self.paint_mouse_listeners(
-                                                 hitbox,
-                                                 element_state.as_mut(),
-+                                                a11y_click_node,
-                                                 window,
-                                                 cx,
-                                             );
-@@ -2861,6 +2934,7 @@ impl Interactivity {
-         &mut self,
-         hitbox: &Hitbox,
-         element_state: Option<&mut InteractiveElementState>,
-+        a11y_click_node: Option<accesskit::NodeId>,
-         window: &mut Window,
-         cx: &mut App,
-     ) {
-@@ -3122,6 +3196,30 @@ impl Interactivity {
-                     }
-                 });
- 
-+                // Assistive technology's Click (AXPress) calls the click
-+                // listeners directly, as a keyboard activation does: no hit
-+                // test, so it works on a control scrolled out of view, and the
-+                // mouse position is left alone.
-+                if let Some(node_id) = a11y_click_node
-+                    && !click_listeners.is_empty()
-+                {
-+                    let click_listeners = click_listeners.clone();
-+                    let bounds = hitbox.bounds;
-+                    window.on_a11y_action(
-+                        node_id,
-+                        accesskit::Action::Click,
-+                        move |_, window, cx| {
-+                            let click_event = ClickEvent::Keyboard(KeyboardClickEvent {
-+                                button: KeyboardButton::Enter,
-+                                bounds,
-+                            });
-+                            for listener in &click_listeners {
-+                                listener(&click_event, window, cx);
-+                            }
-+                        },
-+                    );
-+                }
-+
-                 if is_focused {
-                     // Record the focus generation at which an enter/space key
-                     // down event happened on this element. The next key up
-@@ -3652,9 +3750,25 @@ impl Interactivity {
+@@ -3652,6 +3660,9 @@ impl Interactivity {
          if let Some(selected) = self.aria.selected {
              node.set_selected(selected);
          }
-+        if self.aria.disabled {
-+            node.set_disabled();
-+        }
 +        if self.aria.hidden {
 +            node.set_hidden();
 +        }
          if let Some(expanded) = self.aria.expanded {
              node.set_expanded(expanded);
          }
-+        if let Some(has_popup) = self.aria.has_popup {
-+            node.set_has_popup(has_popup);
-+        }
-+        match self.aria.live {
-+            Some(live) => node.set_live(live),
-+            None if node.role() == accesskit::Role::Alert => {
-+                node.set_live(accesskit::Live::Assertive)
-+            }
-+            None => {}
-+        }
-         if let Some(toggled) = self.aria.toggled {
-             node.set_toggled(toggled);
-         }
-@@ -5431,6 +5545,22 @@ mod tests {
-         assert_eq!(*mouse_down_out_count.borrow(), 0);
-     }
- 
-+    #[test]
-+    fn an_alert_is_an_assertive_live_region_and_others_opt_in() {
-+        let mut alert = accesskit::Node::new(accesskit::Role::Alert);
-+        Interactivity::default().write_a11y_info(&mut alert);
-+        assert_eq!(alert.live(), Some(accesskit::Live::Assertive));
-+
-+        let mut quiet_alert = accesskit::Node::new(accesskit::Role::Alert);
-+        let mut element = div().id("toast").aria_live(accesskit::Live::Polite);
-+        element.interactivity().write_a11y_info(&mut quiet_alert);
-+        assert_eq!(quiet_alert.live(), Some(accesskit::Live::Polite));
-+
-+        let mut label = accesskit::Node::new(accesskit::Role::Label);
-+        Interactivity::default().write_a11y_info(&mut label);
-+        assert_eq!(label.live(), None);
-+    }
-+
-     #[test]
-     fn test_accessibility_id_builder_writes_author_id() {
-         let mut element = div()
-diff --git a/gpui-pre/src/gpui.rs b/gpui-pre/src/gpui.rs
-index abd966d..f8d2d77 100644
---- a/gpui-pre/src/gpui.rs
-+++ b/gpui-pre/src/gpui.rs
-@@ -112,7 +112,7 @@ pub mod private {
- #[cfg(any(target_os = "windows", target_os = "linux", target_family = "wasm"))]
- pub use queue::{PriorityQueueReceiver, PriorityQueueSender};
- 
--pub use accesskit::{Action as AccessibleAction, Orientation, Role, Toggled};
-+pub use accesskit::{Action as AccessibleAction, Live, Orientation, Role, Toggled};
- pub use action::*;
- pub use anyhow::Result;
- pub use app::*;
 diff --git a/gpui-pre/src/platform/test/platform.rs b/gpui-pre/src/platform/test/platform.rs
 index 04ebbe9..cef7053 100644
 --- a/gpui-pre/src/platform/test/platform.rs
@@ -451,7 +196,7 @@ index 04ebbe9..cef7053 100644
          let mut system_notifications = self.system_notifications.borrow_mut();
          system_notifications
 diff --git a/gpui-pre/src/platform.rs b/gpui-pre/src/platform.rs
-index ae10f6d..d623913 100644
+index ae10f6d..8f73979 100644
 --- a/gpui-pre/src/platform.rs
 +++ b/gpui-pre/src/platform.rs
 @@ -576,12 +576,29 @@ pub trait Platform: 'static {
@@ -486,50 +231,7 @@ index ae10f6d..d623913 100644
      /// Removes the delivered or pending notification with this tag.
      ///
      /// Best-effort: some platforms cannot retract a notification once shown,
-@@ -1103,6 +1120,28 @@ pub enum FrameRequestSource {
-     LocalSchedule,
- }
- 
-+/// One element as the platform's accessibility API serves it.
-+#[derive(Clone, Debug, Default, Eq, PartialEq)]
-+pub struct NativeA11yElement {
-+    /// The platform role string (`AXButton` on macOS), if the element has one.
-+    pub role: Option<String>,
-+    /// The platform subrole string (`AXDialog` for a dialog, whose role on macOS is
-+    /// `AXWindow`), if the element has one.
-+    pub subrole: Option<String>,
-+    /// The element's name (on macOS its title, else its label), when not blank.
-+    pub name: Option<String>,
-+}
-+
-+/// What the platform's accessibility API serves for a window: the element it reports focused
-+/// and every element below the window's view, in document order.
-+#[derive(Clone, Debug, Default, Eq, PartialEq)]
-+pub struct NativeA11ySnapshot {
-+    /// The element reported focused; `None` when nothing is.
-+    pub focused: Option<NativeA11yElement>,
-+    /// Every element below the window's view.
-+    pub elements: Vec<NativeA11yElement>,
-+}
-+
- #[derive(Debug, Copy, Clone, Eq, PartialEq, Default)]
- #[expect(missing_docs)]
- pub struct RequestFrameOptions {
-@@ -1536,6 +1575,13 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
-     /// Inform the adapter of updated window bounds.
-     fn a11y_update_window_bounds(&self) {}
- 
-+    /// What the platform's accessibility API serves for this window, read back the way a
-+    /// screen reader reads it, so tests can check the platform mapping. `None` where the
-+    /// platform cannot be asked.
-+    fn native_a11y_snapshot(&self) -> Option<NativeA11ySnapshot> {
-+        None
-+    }
-+
-     #[cfg(any(test, feature = "test-support", feature = "bench-support"))]
-     fn as_test(&mut self) -> Option<&mut TestWindow> {
-         None
-@@ -2780,6 +2826,14 @@ pub struct WindowOptions {
+@@ -2780,6 +2797,14 @@ pub struct WindowOptions {
  
      /// Whether to render the window using the Display P3 color space on macOS.
      pub use_display_p3: bool,
@@ -544,7 +246,7 @@ index ae10f6d..d623913 100644
  }
  
  /// The variables that can be configured when creating a new window
-@@ -2848,6 +2902,10 @@ pub struct WindowParams {
+@@ -2848,6 +2873,10 @@ pub struct WindowParams {
  
      #[cfg(target_os = "macos")]
      pub use_display_p3: bool,
@@ -555,7 +257,7 @@ index ae10f6d..d623913 100644
  }
  
  /// Represents the status of how a window should be opened.
-@@ -2913,6 +2971,7 @@ impl Default for WindowOptions {
+@@ -2913,6 +2942,7 @@ impl Default for WindowOptions {
              window_decorations: None,
              tabbing_identifier: None,
              use_display_p3: false,
@@ -563,7 +265,7 @@ index ae10f6d..d623913 100644
          }
      }
  }
-@@ -2990,6 +3049,33 @@ pub enum WindowAppearance {
+@@ -2990,6 +3020,33 @@ pub enum WindowAppearance {
      VibrantDark,
  }
  
@@ -597,7 +299,7 @@ index ae10f6d..d623913 100644
  /// The appearance of the background of the window itself, when there is
  /// no content or the content is transparent.
  #[derive(Copy, Clone, Debug, Default, PartialEq)]
-@@ -3009,12 +3095,61 @@ pub enum WindowBackgroundAppearance {
+@@ -3009,12 +3066,61 @@ pub enum WindowBackgroundAppearance {
      ///
      /// Not always supported.
      Blurred,
@@ -660,10 +362,10 @@ index ae10f6d..d623913 100644
  #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
  pub enum TextRenderingMode {
 diff --git a/gpui-pre/src/window/a11y/debug.rs b/gpui-pre/src/window/a11y/debug.rs
-index ae98aa5..8089673 100644
+index ae98aa5..25e1cf5 100644
 --- a/gpui-pre/src/window/a11y/debug.rs
 +++ b/gpui-pre/src/window/a11y/debug.rs
-@@ -91,27 +91,25 @@ impl A11yDebug {
+@@ -91,6 +91,11 @@ impl A11yDebug {
          });
      }
  
@@ -675,503 +377,14 @@ index ae98aa5..8089673 100644
      #[cfg(debug_assertions)]
      pub(crate) fn capture_node_info(&mut self, node_info: &FxHashMap<NodeId, NodeDebugInfo>) {
          self.last_node_info = node_info.clone();
-     }
- 
--    /// Serialize the last tree update to a readable JSON string. Node ids are
--    /// replaced with short ephemeral ids (`a`, `b`, ..., `z`, `aa`, ...).
-+    /// Serialize the last tree update to a readable JSON string. Nodes are
-+    /// keyed by their AccessKit id, which is stable across frames (it hashes
-+    /// the element's global id), so two dumps can be compared.
-     pub(crate) fn to_json(&self) -> Option<String> {
-         let update = self.last_tree_update.as_ref()?;
- 
--        let mut ephemeral: FxHashMap<NodeId, String> = FxHashMap::default();
--        for (index, (id, _)) in update.nodes.iter().enumerate() {
--            ephemeral.insert(*id, ephemeral_id(index));
--        }
--
-         let mut nodes = serde_json::Map::new();
-         for (id, node) in &update.nodes {
--            let key = ephemeral
--                .get(id)
--                .cloned()
--                .unwrap_or_else(|| id.0.to_string());
-+            let key = id.0.to_string();
-             #[cfg(debug_assertions)]
-             let provenance = self
-                 .last_node_info
-@@ -127,7 +125,7 @@ impl A11yDebug {
-                 .unwrap_or_default();
-             #[cfg(not(debug_assertions))]
-             let provenance = NodeProvenance::default();
--            let value = node_to_json(*id, node, &ephemeral, &provenance);
-+            let value = node_to_json(*id, node, &provenance);
-             nodes.insert(key, value);
-         }
- 
-@@ -146,16 +144,13 @@ impl A11yDebug {
-             })
-         });
- 
--        let root = update
--            .tree
--            .as_ref()
--            .map(|tree| tree.root)
--            .and_then(|id| ephemeral.get(&id).cloned());
-+        let root = update.tree.as_ref().map(|tree| tree.root.0.to_string());
- 
-         let value = serde_json::json!({
-             "root": root,
--            "gpui_focus": self.last_gpui_focus.and_then(|id| ephemeral.get(&id).cloned()),
--            "active_descendant_focus": self.last_active_descendant.and_then(|id| ephemeral.get(&id).cloned()),
-+            "focus": update.focus.0.to_string(),
-+            "gpui_focus": self.last_gpui_focus.map(|id| id.0.to_string()),
-+            "active_descendant_focus": self.last_active_descendant.map(|id| id.0.to_string()),
-             "frame": frame,
-             "nodes": nodes,
-         });
-@@ -174,7 +169,6 @@ struct NodeProvenance<'a> {
- fn node_to_json(
-     id: NodeId,
-     node: &accesskit::Node,
--    ephemeral: &FxHashMap<NodeId, String>,
-     provenance: &NodeProvenance,
- ) -> serde_json::Value {
-     use serde_json::json;
-@@ -185,12 +179,7 @@ fn node_to_json(
-     let children: Vec<String> = node
-         .children()
-         .iter()
--        .map(|child| {
--            ephemeral
--                .get(child)
--                .cloned()
--                .unwrap_or_else(|| child.0.to_string())
--        })
-+        .map(|child| child.0.to_string())
-         .collect();
-     if !children.is_empty() {
-         map.insert("children".into(), json!(children));
-@@ -313,18 +302,3 @@ fn node_to_json(
- 
-     serde_json::Value::Object(map)
- }
--
--/// Maps a 0-based index to a short id in the sequence `a, b, ..., z, aa, ab,
--/// ...` (bijective base-26).
--fn ephemeral_id(mut index: usize) -> String {
--    let mut bytes = Vec::new();
--    loop {
--        bytes.push(b'a' + (index % 26) as u8);
--        if index < 26 {
--            break;
--        }
--        index = index / 26 - 1;
--    }
--    bytes.reverse();
--    String::from_utf8(bytes).unwrap_or_default()
--}
-diff --git b/gpui-pre/src/window/a11y/window_tests.rs b/gpui-pre/src/window/a11y/window_tests.rs
-new file mode 100644
-index 0000000..75fed64
---- /dev/null
-+++ b/gpui-pre/src/window/a11y/window_tests.rs
-@@ -0,0 +1,347 @@
-+//! Window-level tests of the accessibility tree: cached views, focus, and
-+//! actions, with accessibility forced on (`Window::force_a11y_active_for_tests`).
-+
-+use crate::{
-+    AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-+    ParentElement as _, Render, StatefulInteractiveElement as _, StyleRefinement, Styled as _,
-+    TestAppContext, Window, WindowHandle, div, px,
-+};
-+use accesskit::{Action, ActionRequest, NodeId, Role, TreeId, TreeUpdate};
-+use std::{cell::Cell, collections::BTreeSet, rc::Rc};
-+
-+/// A cached panel with one focusable, clickable button.
-+struct Panel {
-+    focus: FocusHandle,
-+    renders: Rc<Cell<usize>>,
-+    clicks: Rc<Cell<usize>>,
-+}
-+
-+impl Render for Panel {
-+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-+        self.renders.set(self.renders.get() + 1);
-+        let clicks = self.clicks.clone();
-+        div().id("panel").role(Role::Group).size_full().child(
-+            div()
-+                .id("x")
-+                .role(Role::Button)
-+                .aria_label("X")
-+                .track_focus(&self.focus)
-+                .w(px(40.))
-+                .h(px(20.))
-+                .on_click(move |_, _, _| clicks.set(clicks.get() + 1)),
-+        )
-+    }
-+}
-+
-+struct Shell {
-+    panel: Entity<Panel>,
-+    renders: Rc<Cell<usize>>,
-+}
-+
-+impl Render for Shell {
-+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-+        self.renders.set(self.renders.get() + 1);
-+        div()
-+            .id("shell")
-+            .size_full()
-+            .child(self.panel.clone().cached(StyleRefinement::default().size_full()))
-+    }
-+}
-+
-+struct Fixture {
-+    window: WindowHandle<Shell>,
-+    focus: FocusHandle,
-+    panel_renders: Rc<Cell<usize>>,
-+    shell_renders: Rc<Cell<usize>>,
-+    clicks: Rc<Cell<usize>>,
-+}
-+
-+fn open_shell(cx: &mut TestAppContext) -> Fixture {
-+    let panel_renders = Rc::new(Cell::new(0));
-+    let shell_renders = Rc::new(Cell::new(0));
-+    let clicks = Rc::new(Cell::new(0));
-+    let mut focus = None;
-+    let window = cx.add_window(|window, cx| {
-+        window.force_a11y_active_for_tests(true);
-+        let handle = cx.focus_handle();
-+        focus = Some(handle.clone());
-+        Shell {
-+            panel: cx.new(|_| Panel {
-+                focus: handle,
-+                renders: panel_renders.clone(),
-+                clicks: clicks.clone(),
-+            }),
-+            renders: shell_renders.clone(),
-+        }
-+    });
-+    draw(&window, cx);
-+    Fixture {
-+        window,
-+        focus: focus.unwrap(),
-+        panel_renders,
-+        shell_renders,
-+        clicks,
-+    }
-+}
-+
-+fn draw<V: 'static>(window: &WindowHandle<V>, cx: &mut TestAppContext) {
-+    cx.run_until_parked();
-+    window
-+        .update(cx, |_, window, cx| window.draw(cx).clear(cx))
-+        .unwrap();
-+}
-+
-+/// Notifies only the shell (the cached panel stays clean) and draws.
-+fn redraw_shell_only(fixture: &Fixture, cx: &mut TestAppContext) {
-+    fixture
-+        .window
-+        .update(cx, |_, _, cx| cx.notify())
-+        .unwrap();
-+    draw(&fixture.window, cx);
-+}
-+
-+fn tree<V: 'static>(window: &WindowHandle<V>, cx: &mut TestAppContext) -> TreeUpdate {
-+    window
-+        .update(cx, |_, window, _| {
-+            window.last_a11y_tree().cloned().expect("a tree update")
-+        })
-+        .unwrap()
-+}
-+
-+fn labelled(tree: &TreeUpdate, label: &str) -> NodeId {
-+    tree.nodes
-+        .iter()
-+        .find(|(_, node)| node.label() == Some(label))
-+        .map(|(id, _)| *id)
-+        .unwrap_or_else(|| panic!("no node labelled {label:?}"))
-+}
-+
-+fn edges(tree: &TreeUpdate) -> BTreeSet<(u64, u64)> {
-+    tree.nodes
-+        .iter()
-+        .flat_map(|(id, node)| node.children().iter().map(move |child| (id.0, child.0)))
-+        .collect()
-+}
-+
-+fn request(action: Action, target_node: NodeId) -> ActionRequest {
-+    ActionRequest {
-+        action,
-+        target_tree: TreeId::ROOT,
-+        target_node,
-+        data: None,
-+    }
-+}
-+
-+fn dispatch<V: 'static>(window: &WindowHandle<V>, request: ActionRequest, cx: &mut TestAppContext) {
-+    window
-+        .update(cx, |_, window, cx| window.dispatch_a11y_action(request, cx))
-+        .unwrap();
-+    cx.run_until_parked();
-+}
-+
-+/// A cached view that hits its cache keeps its nodes, their ids, and the
-+/// parent-child edges.
-+#[crate::test]
-+fn cached_view_replays_its_nodes_with_the_same_ids(cx: &mut TestAppContext) {
-+    let fixture = open_shell(cx);
-+    let before = tree(&fixture.window, cx);
-+    let button = labelled(&before, "X");
-+    let shell_renders = fixture.shell_renders.get();
-+    let panel_renders = fixture.panel_renders.get();
-+
-+    redraw_shell_only(&fixture, cx);
-+
-+    assert!(fixture.shell_renders.get() > shell_renders, "the shell drew again");
-+    assert_eq!(fixture.panel_renders.get(), panel_renders, "the panel hit its cache");
-+    let after = tree(&fixture.window, cx);
-+    assert_eq!(labelled(&after, "X"), button);
-+    let ids = |tree: &TreeUpdate| tree.nodes.iter().map(|(id, _)| id.0).collect::<BTreeSet<_>>();
-+    assert_eq!(ids(&after), ids(&before));
-+    assert_eq!(edges(&after), edges(&before));
-+    let debug = fixture
-+        .window
-+        .update(cx, |_, window, _| window.debug_a11y_tree_json().unwrap())
-+        .unwrap();
-+    let debug: serde_json::Value = serde_json::from_str(&debug).unwrap();
-+    assert_eq!(
-+        debug["nodes"][button.0.to_string()]["aria"]["label"],
-+        "X",
-+        "the debug dump is keyed by AccessKit id"
-+    );
-+}
-+
-+/// Focus inside a cached view is still reported on its node after a replay.
-+#[crate::test]
-+fn cached_view_keeps_reporting_focus(cx: &mut TestAppContext) {
-+    let fixture = open_shell(cx);
-+    let focus = fixture.focus.clone();
-+    fixture
-+        .window
-+        .update(cx, |_, window, cx| window.focus(&focus, cx))
-+        .unwrap();
-+    draw(&fixture.window, cx);
-+    let renders = fixture.panel_renders.get();
-+
-+    redraw_shell_only(&fixture, cx);
-+
-+    assert_eq!(fixture.panel_renders.get(), renders, "the panel hit its cache");
-+    let after = tree(&fixture.window, cx);
-+    assert_eq!(after.focus, labelled(&after, "X"));
-+}
-+
-+/// A replayed view's action listeners still run.
-+#[crate::test]
-+fn cached_view_still_handles_click(cx: &mut TestAppContext) {
-+    let fixture = open_shell(cx);
-+    redraw_shell_only(&fixture, cx);
-+    assert_eq!(fixture.panel_renders.get(), 1, "the panel hit its cache");
-+    let after = tree(&fixture.window, cx);
-+    let button = labelled(&after, "X");
-+    let node = &after.nodes.iter().find(|(id, _)| *id == button).unwrap().1;
-+    assert!(node.supports_action(Action::Click));
-+
-+    dispatch(&fixture.window, request(Action::Click, button), cx);
-+
-+    assert_eq!(fixture.clicks.get(), 1);
-+}
-+
-+/// A text field whose focus handle sits on an inner element without a role.
-+struct Field {
-+    editor: FocusHandle,
-+}
-+
-+impl Render for Field {
-+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-+        div().id("root").size_full().child(
-+            div()
-+                .id("field")
-+                .role(Role::TextInput)
-+                .aria_label("Name")
-+                .w(px(100.))
-+                .h(px(20.))
-+                .child(
-+                    div()
-+                        .id("editor")
-+                        .track_focus(&self.editor)
-+                        .size_full(),
-+                ),
-+        )
-+    }
-+}
-+
-+/// Focus on an element with no node is reported on its innermost ancestor
-+/// node, and that node's Focus action focuses the element.
-+#[crate::test]
-+fn focus_without_a_node_is_reported_on_the_ancestor(cx: &mut TestAppContext) {
-+    let mut editor = None;
-+    let window = cx.add_window(|window, cx| {
-+        window.force_a11y_active_for_tests(true);
-+        let handle = cx.focus_handle();
-+        editor = Some(handle.clone());
-+        Field { editor: handle }
-+    });
-+    let editor = editor.unwrap();
-+    draw(&window, cx);
-+    let field = labelled(&tree(&window, cx), "Name");
-+
-+    dispatch(&window, request(Action::Focus, field), cx);
-+    draw(&window, cx);
-+
-+    let focused = window
-+        .update(cx, |_, window, _| editor.is_focused(window))
-+        .unwrap();
-+    assert!(focused, "the Focus action reached the inner editor");
-+    assert_eq!(tree(&window, cx).focus, field);
-+}
-+
-+/// A button scrolled out of its container's clip.
-+struct Scroller {
-+    clicks: Rc<Cell<usize>>,
-+    backdrop_clicks: Rc<Cell<usize>>,
-+}
-+
-+impl Render for Scroller {
-+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-+        let clicks = self.clicks.clone();
-+        let backdrop_clicks = self.backdrop_clicks.clone();
-+        div()
-+            .id("backdrop")
-+            .size_full()
-+            .on_click(move |_, _, _| backdrop_clicks.set(backdrop_clicks.get() + 1))
-+            .child(
-+                div()
-+                    .id("scroll")
-+                    .role(Role::ScrollView)
-+                    .overflow_y_scroll()
-+                    .w(px(100.))
-+                    .h(px(50.))
-+                    .child(div().w_full().h(px(500.)))
-+                    .child(
-+                        div()
-+                            .id("far")
-+                            .role(Role::Button)
-+                            .aria_label("Far")
-+                            .w(px(40.))
-+                            .h(px(20.))
-+                            .on_click(move |_, _, _| clicks.set(clicks.get() + 1)),
-+                    ),
-+            )
-+    }
-+}
-+
-+/// Click on a control outside its clip calls its click listener directly:
-+/// nothing drawn at its center is clicked, and the mouse does not move.
-+#[crate::test]
-+fn click_reaches_a_control_scrolled_out_of_view(cx: &mut TestAppContext) {
-+    let clicks = Rc::new(Cell::new(0));
-+    let backdrop_clicks = Rc::new(Cell::new(0));
-+    let window = cx.add_window(|window, _| {
-+        window.force_a11y_active_for_tests(true);
-+        Scroller {
-+            clicks: clicks.clone(),
-+            backdrop_clicks: backdrop_clicks.clone(),
-+        }
-+    });
-+    draw(&window, cx);
-+    let far = labelled(&tree(&window, cx), "Far");
-+    let mouse_before = window
-+        .update(cx, |_, window, _| window.mouse_position())
-+        .unwrap();
-+
-+    dispatch(&window, request(Action::Click, far), cx);
-+
-+    assert_eq!(clicks.get(), 1);
-+    assert_eq!(backdrop_clicks.get(), 0);
-+    let mouse_after = window
-+        .update(cx, |_, window, _| window.mouse_position())
-+        .unwrap();
-+    assert_eq!(mouse_after, mouse_before);
-+}
-+
-+/// `aria_has_popup` is written to the node.
-+#[crate::test]
-+fn has_popup_is_written_to_the_node(cx: &mut TestAppContext) {
-+    struct Trigger;
-+    impl Render for Trigger {
-+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-+            div()
-+                .id("trigger")
-+                .role(Role::Button)
-+                .aria_label("Filters")
-+                .aria_has_popup(accesskit::HasPopup::Menu)
-+                .aria_expanded(false)
-+                .w(px(40.))
-+                .h(px(20.))
-+        }
-+    }
-+    let window = cx.add_window(|window, _| {
-+        window.force_a11y_active_for_tests(true);
-+        Trigger
-+    });
-+    draw(&window, cx);
-+    let tree = tree(&window, cx);
-+    let trigger = labelled(&tree, "Filters");
-+    let node = &tree.nodes.iter().find(|(id, _)| *id == trigger).unwrap().1;
-+    assert_eq!(node.has_popup(), Some(accesskit::HasPopup::Menu));
-+    assert_eq!(node.is_expanded(), Some(false));
-+}
 diff --git a/gpui-pre/src/window/a11y.rs b/gpui-pre/src/window/a11y.rs
-index c50af73..eac13ec 100644
+index c50af73..863cb88 100644
 --- a/gpui-pre/src/window/a11y.rs
 +++ b/gpui-pre/src/window/a11y.rs
-@@ -97,17 +97,31 @@
- //!
- //! These are cleared at the start of a frame, and re-populated during painting.
- //!
-+//! ### Cached views
-+//!
-+//! A cached view that hits its cache is neither prepainted nor painted, so
-+//! none of the above runs for its subtree. To keep it in the tree, every
-+//! builder step is also appended to a per-frame history of [`A11yRecord`]s
-+//! (nodes, focusables, bounds, active descendants), and every action listener
-+//! to a per-frame list. `Window::prepaint_index` and `Window::paint_index`
-+//! note how long both were, and `Window::reuse_prepaint` and
-+//! `Window::reuse_paint` replay the previous frame's range into the current
-+//! one, as they do for the scene, hitboxes and tab stops. Nodes are cloned
-+//! from the history; action listeners, which cannot be cloned, are moved, as
-+//! mouse listeners are.
-+//!
- //! [`NodeId`]: accesskit::NodeId
- 
- use crate::*;
- 
- pub(crate) mod debug;
- 
--use crate::{App, Bounds, FocusId, Pixels, SharedString, Window};
-+use crate::{App, Bounds, FocusId, GlobalElementId, Pixels, SharedString, Window};
- use accesskit::{Action, NodeId, TreeUpdate};
- use collections::{FxHashMap, FxHashSet};
- use smallvec::SmallVec;
- use std::hash::{Hash, Hasher};
-+use std::ops::Range;
- use std::sync::{
-     Arc,
-     atomic::{AtomicBool, Ordering},
-@@ -149,13 +163,28 @@ pub(crate) struct A11y {
-     pub(crate) nodes: A11yNodeBuilder,
+@@ -150,6 +150,10 @@ pub(crate) struct A11y {
      pub(crate) focus_ids: FxHashMap<NodeId, FocusId>,
      pub(crate) node_bounds: FxHashMap<NodeId, Bounds<Pixels>>,
--    pub(crate) action_listeners: FxHashMap<NodeId, Vec<(Action, A11yActionListener)>>,
-+    /// This frame's action listeners, in registration order. A listener is
-+    /// `None` while it runs (see `Window::handle_a11y_action`).
-+    pub(crate) action_listeners: Vec<(NodeId, Action, Option<A11yActionListener>)>,
-+    /// The previous frame's action listeners, which a cached view moves into
-+    /// [`Self::action_listeners`] when it reuses its paint.
-+    rendered_action_listeners: Vec<(NodeId, Action, Option<A11yActionListener>)>,
+     pub(crate) action_listeners: FxHashMap<NodeId, Vec<(Action, A11yActionListener)>>,
 +    /// Forces [`Self::is_active`] on, so tests can build and inspect the tree
 +    /// without a platform adapter.
 +    #[cfg(any(test, feature = "test-support"))]
@@ -1179,54 +392,16 @@ index c50af73..eac13ec 100644
      /// The window's title, used to label the root node so assistive
      /// technology can tell windows apart.
      window_title: Option<SharedString>,
-     /// The focus id we most recently reported as having no accessibility node,
-     /// used to log at most once per focus change rather than every frame.
-     last_focus_without_node: Option<FocusId>,
-+    /// Whether the previous frame was built with accessibility active, so its
-+    /// history covers every cached view.
-+    history_complete: bool,
-+    /// Whether this frame's focus was reported on an ancestor of the
-+    /// focused element (see [`Self::register_focusable`]).
-+    focus_is_fallback: bool,
-     /// Retains the last tree update (and, in debug builds, per-node provenance)
-     /// so it can be dumped via [`crate::Window::debug_a11y_tree_json`].
-     debug: debug::A11yDebug,
-@@ -177,9 +206,14 @@ impl A11y {
-             nodes: A11yNodeBuilder::new(),
+@@ -178,6 +182,8 @@ impl A11y {
              focus_ids: FxHashMap::default(),
              node_bounds: FxHashMap::default(),
--            action_listeners: FxHashMap::default(),
-+            action_listeners: Vec::new(),
-+            rendered_action_listeners: Vec::new(),
+             action_listeners: FxHashMap::default(),
 +            #[cfg(any(test, feature = "test-support"))]
 +            forced_active: false,
              window_title,
              last_focus_without_node: None,
-+            history_complete: false,
-+            focus_is_fallback: false,
              debug: debug::A11yDebug::default(),
-             #[cfg(debug_assertions)]
-             view_type_names: FxHashMap::default(),
-@@ -191,11 +225,16 @@ impl A11y {
-     /// happens, screen readers fall back to announcing the whole window instead
-     /// of the focused element. The fix is to give the element both an
-     /// `.id(...)` and a `.role(...)`.
--    pub(crate) fn note_focus_without_node(&mut self, focus_id: FocusId, reason: &str) {
-+    pub(crate) fn note_focus_without_node(
-+        &mut self,
-+        focus_id: FocusId,
-+        path: &GlobalElementId,
-+        reason: &str,
-+    ) {
-         if self.last_focus_without_node != Some(focus_id) {
-             self.last_focus_without_node = Some(focus_id);
-             log::info!(
--                "a11y: focused element ({focus_id:?}) has no accessibility node \
-+                "a11y: focused element {path} ({focus_id:?}) has no accessibility node \
-                  ({reason}); assistive technology will announce the whole window \
-                  instead. Give it both an `.id(...)` and a `.role(...)` to expose it."
-             );
-@@ -211,7 +250,12 @@ impl A11y {
+@@ -211,7 +217,12 @@ impl A11y {
      /// See the docs for [`Self::active_flag`] and [`Self::active_this_frame`]
      /// for more commentary.
      pub(crate) fn sync_active_flag(&mut self) {
@@ -1240,261 +415,7 @@ index c50af73..eac13ec 100644
      }
  
      pub(crate) fn is_enabled(&self) -> bool {
-@@ -222,15 +266,103 @@ impl A11y {
-         self.active_this_frame
-     }
- 
-+    /// Records the window-relative bounds of `node_id`, used by the built-in
-+    /// Click fallback.
-+    pub(crate) fn set_node_bounds(&mut self, node_id: NodeId, bounds: Bounds<Pixels>) {
-+        self.nodes.records.push(A11yRecord::Bounds(node_id, bounds));
-+        self.node_bounds.insert(node_id, bounds);
-+    }
-+
-+    /// Registers an element tracking the focus handle `focus_id`, and reports
-+    /// it as focused when `focused`. `node_id` is the element's node id, or
-+    /// `None` when it has no element id.
-+    ///
-+    /// An element without a role (or without an id) has no node of its own (a
-+    /// text input's inner editor, say). Its focus is then reported on the
-+    /// innermost node it is drawn inside, so assistive technology hears the
-+    /// control rather than the whole window; that node keeps its own focus
-+    /// handle, if it has one, for the built-in Focus action.
-+    pub(crate) fn register_focusable(
-+        &mut self,
-+        node_id: Option<NodeId>,
-+        focus_id: FocusId,
-+        path: GlobalElementId,
-+        focused: bool,
-+    ) {
-+        self.nodes
-+            .records
-+            .push(A11yRecord::Focusable(node_id, focus_id, path.clone()));
-+        let path = &path;
-+        let ancestor = self
-+            .nodes
-+            .current_id()
-+            .filter(|ancestor| *ancestor != ROOT_NODE_ID);
-+        let (target, fallback) = match (node_id, ancestor) {
-+            (Some(node_id), _) if self.nodes.has_node(node_id) => {
-+                self.focus_ids.insert(node_id, focus_id);
-+                (node_id, false)
-+            }
-+            (_, Some(ancestor)) => {
-+                self.focus_ids.entry(ancestor).or_insert(focus_id);
-+                (ancestor, true)
-+            }
-+            (Some(node_id), None) => {
-+                self.focus_ids.insert(node_id, focus_id);
-+                (node_id, false)
-+            }
-+            (None, None) => {
-+                if focused {
-+                    self.note_focus_without_node(focus_id, path, "it has no element id");
-+                }
-+                return;
-+            }
-+        };
-+        if !focused {
-+            return;
-+        }
-+        // Several elements can track the focused handle (a control and its
-+        // inner editor); a node of the element's own wins over a fallback,
-+        // and of two fallbacks the innermost node wins: a field's wrapper and
-+        // the editor inside its text input both fall back, and the input is
-+        // the control.
-+        if fallback {
-+            match self.nodes.focus {
-+                None => {
-+                    self.set_focus(target);
-+                    self.focus_is_fallback = true;
-+                }
-+                Some(current)
-+                    if self.focus_is_fallback
-+                        && current != target
-+                        && self.nodes.is_open(current) =>
-+                {
-+                    self.nodes.focus = None;
-+                    self.set_focus(target);
-+                }
-+                Some(_) => {}
-+            }
-+        } else {
-+            if std::mem::take(&mut self.focus_is_fallback) {
-+                self.nodes.focus = None;
-+            }
-+            if !self.set_focus(target) {
-+                // The element registered a focus handle and an id, but never got a
-+                // node because it has no role, and no ancestor has one either.
-+                self.note_focus_without_node(focus_id, path, "it has an id but no role");
-+            }
-+        }
-+    }
-+
-+    #[cfg(test)]
-     pub(crate) fn set_focusable(&mut self, node_id: NodeId, focus_id: FocusId) {
-         self.focus_ids.insert(node_id, focus_id);
-     }
- 
-     /// Report `node_id` as the currently-focused node, if it is present in the
--    /// tree.
-+    /// tree; returns whether it is.
-     ///
-     /// Must only be called once per frame.
--    pub(crate) fn set_focus(&mut self, node_id: NodeId) {
-+    pub(crate) fn set_focus(&mut self, node_id: NodeId) -> bool {
-         // A focused node must have been registered as focusable this frame.
-         if !self.focus_ids.contains_key(&node_id) {
-             if cfg!(debug_assertions) {
-@@ -247,16 +379,16 @@ impl A11y {
-             // later focus on a node-less element logs again.
-             self.last_focus_without_node = None;
-             self.nodes.set_focus(node_id);
-+            true
-         } else {
--            // The element registered a focus handle and an id, but never got a
--            // node because it has no role.
--            if let Some(focus_id) = self.focus_ids.get(&node_id).copied() {
--                self.note_focus_without_node(focus_id, "it has an id but no role");
--            }
-+            false
-         }
-     }
- 
-     pub(crate) fn set_active_descendant(&mut self, node_id: NodeId) {
-+        self.nodes
-+            .records
-+            .push(A11yRecord::ActiveDescendant(node_id));
-         // The active descendant must be a descendant of the focused container,
-         // not the focused node itself.
-         if self.nodes.node_is_focused(node_id) {
-@@ -272,12 +404,124 @@ impl A11y {
-         }
-     }
- 
-+    /// The current length of this frame's builder history, for
-+    /// `Window::prepaint_index`.
-+    pub(crate) fn records_index(&self) -> usize {
-+        self.nodes.records.len()
-+    }
-+
-+    /// The current number of this frame's action listeners, for
-+    /// `Window::paint_index`.
-+    pub(crate) fn action_listeners_index(&self) -> usize {
-+        self.action_listeners.len()
-+    }
-+
-+    /// Replays the previous frame's builder steps in `range` (a cached view's
-+    /// prepaint) into this frame, attaching its subtree under the current
-+    /// node. `window_focus` is the window's focused handle: a replayed
-+    /// focusable that tracks it is reported as focused.
-+    pub(crate) fn reuse_records(&mut self, range: Range<usize>, window_focus: Option<FocusId>) {
-+        if !self.active_this_frame {
-+            return;
-+        }
-+        let mut records = std::mem::take(&mut self.nodes.rendered_records);
-+        if let Some(records) = records.get_mut(range) {
-+            // Whether each replayed push succeeded, so its pop is skipped when
-+            // it did not (a duplicate id), as `Drawable::prepaint` does.
-+            let mut pushed: SmallVec<[bool; 16]> = SmallVec::new();
-+            for record in records {
-+                match record {
-+                    A11yRecord::Push(id) => {
-+                        pushed.push(self.nodes.push(*id, accesskit::Node::default()));
-+                    }
-+                    A11yRecord::Pop(node) => {
-+                        if pushed.pop() == Some(true) {
-+                            self.nodes.pop_with(std::mem::take(node));
-+                        }
-+                    }
-+                    A11yRecord::Leaf(id, node) => {
-+                        self.nodes.push_leaf(*id, std::mem::take(node));
-+                    }
-+                    A11yRecord::Bounds(id, bounds) => self.set_node_bounds(*id, *bounds),
-+                    A11yRecord::Focusable(id, focus_id, path) => {
-+                        self.register_focusable(
-+                            *id,
-+                            *focus_id,
-+                            path.clone(),
-+                            window_focus == Some(*focus_id),
-+                        );
-+                    }
-+                    A11yRecord::ActiveDescendant(id) => self.set_active_descendant(*id),
-+                    #[cfg(debug_assertions)]
-+                    A11yRecord::Info(id, info) => {
-+                        self.nodes.record_node_info(*id, std::mem::take(info));
-+                    }
-+                }
-+            }
-+            // A range that ends inside a node (it never should) leaves the
-+            // stack as it found it.
-+            while let Some(pushed) = pushed.pop() {
-+                if pushed {
-+                    self.nodes.pop();
-+                }
-+            }
-+        }
-+        self.nodes.rendered_records = records;
-+    }
-+
-+    /// Moves the previous frame's action listeners in `range` (a cached view's
-+    /// paint) into this frame.
-+    pub(crate) fn reuse_action_listeners(&mut self, range: Range<usize>) {
-+        if !self.active_this_frame {
-+            return;
-+        }
-+        if let Some(listeners) = self.rendered_action_listeners.get_mut(range) {
-+            self.action_listeners.extend(
-+                listeners
-+                    .iter_mut()
-+                    .map(|(node_id, action, listener)| (*node_id, *action, listener.take())),
-+            );
-+        }
-+    }
-+
-+    /// Registers `listener` for `action` on `node_id` for this frame.
-+    pub(crate) fn add_action_listener(
-+        &mut self,
-+        node_id: NodeId,
-+        action: Action,
-+        listener: A11yActionListener,
-+    ) {
-+        self.action_listeners
-+            .push((node_id, action, Some(listener)));
-+    }
-+
-     /// Clear per-frame state and push the root node to start a new frame.
--    pub(crate) fn begin_frame(&mut self) {
-+    ///
-+    /// Returns whether the previous frame's history is complete. When it is
-+    /// not (accessibility was just activated), the caller must redraw every
-+    /// cached view rather than replay it.
-+    #[must_use]
-+    pub(crate) fn begin_frame(&mut self) -> bool {
-         self.focus_ids.clear();
-         self.node_bounds.clear();
-+        std::mem::swap(
-+            &mut self.action_listeners,
-+            &mut self.rendered_action_listeners,
-+        );
-         self.action_listeners.clear();
-         self.nodes.begin_frame(self.window_title.as_ref());
-+        self.focus_is_fallback = false;
-+        std::mem::replace(&mut self.history_complete, true)
-+    }
-+
-+    /// Drops the recorded history of a frame drawn without accessibility, so
-+    /// no cached view replays a range from an older frame.
-+    pub(crate) fn clear_history(&mut self) {
-+        self.nodes.records.clear();
-+        self.nodes.rendered_records.clear();
-+        self.action_listeners.clear();
-+        self.rendered_action_listeners.clear();
-+        self.history_complete = false;
-     }
- 
-     /// Finalize the tree and produce a [`TreeUpdate`] for the platform adapter.
-@@ -298,6 +542,32 @@ impl A11y {
+@@ -298,6 +309,13 @@ impl A11y {
      pub(crate) fn debug_tree_json(&self) -> Option<String> {
          self.debug.to_json()
      }
@@ -1505,238 +426,14 @@ index c50af73..eac13ec 100644
 +    pub(crate) fn last_tree_update(&self) -> Option<&TreeUpdate> {
 +        self.debug.last_tree_update()
 +    }
-+}
-+
-+/// One step of building a frame's accessibility tree, kept so a cached view
-+/// can replay its subtree in the next frame (see the module docs).
-+pub(crate) enum A11yRecord {
-+    /// A node was pushed and became the current node.
-+    Push(NodeId),
-+    /// The current node was popped; this is its final content. Its children
-+    /// are rebuilt by the replay.
-+    Pop(accesskit::Node),
-+    /// A leaf (synthetic child) was added under the current node.
-+    Leaf(NodeId, accesskit::Node),
-+    Bounds(NodeId, Bounds<Pixels>),
-+    /// An element tracking a focus handle (see [`A11y::register_focusable`]), with its element
-+    /// path (its own id, or its ancestors' when it has none).
-+    Focusable(Option<NodeId>, FocusId, GlobalElementId),
-+    ActiveDescendant(NodeId),
-+    #[cfg(debug_assertions)]
-+    Info(NodeId, debug::NodeDebugInfo),
  }
  
  /// Builder API for synthetic children. See the docs for
-@@ -386,6 +656,10 @@ pub(crate) struct A11yNodeBuilder {
-     active_descendant: Option<NodeId>,
-     #[cfg(debug_assertions)]
-     node_info: FxHashMap<NodeId, debug::NodeDebugInfo>,
-+    /// This frame's builder steps (see [`A11yRecord`]).
-+    pub(crate) records: Vec<A11yRecord>,
-+    /// The previous frame's builder steps, replayed by cached views.
-+    pub(crate) rendered_records: Vec<A11yRecord>,
- }
- 
- impl A11yNodeBuilder {
-@@ -399,12 +673,15 @@ impl A11yNodeBuilder {
-             active_descendant: None,
-             #[cfg(debug_assertions)]
-             node_info: FxHashMap::default(),
-+            records: Vec::new(),
-+            rendered_records: Vec::new(),
-         }
-     }
- 
-     /// Records provenance for a node already pushed this frame. Debug builds only.
-     #[cfg(debug_assertions)]
-     pub(crate) fn record_node_info(&mut self, id: NodeId, info: debug::NodeDebugInfo) {
-+        self.records.push(A11yRecord::Info(id, info.clone()));
-         self.node_info.insert(id, info);
-     }
- 
-@@ -437,6 +714,7 @@ impl A11yNodeBuilder {
-         }
-         self.ids_stack.push(id);
-         self.nodes_stack.push(node);
-+        self.records.push(A11yRecord::Push(id));
-         true
-     }
- 
-@@ -453,6 +731,7 @@ impl A11yNodeBuilder {
-         if let Some(parent) = self.nodes_stack.last_mut() {
-             parent.push_child(id);
-         }
-+        self.records.push(A11yRecord::Leaf(id, node.clone()));
-         self.all_nodes.push((id, node));
-         true
-     }
-@@ -461,19 +740,37 @@ impl A11yNodeBuilder {
-         self.nodes_stack.last_mut()
-     }
- 
-+    /// The innermost node on the stack (the root when none is open).
-+    pub(crate) fn current_id(&self) -> Option<NodeId> {
-+        self.ids_stack.last().copied()
-+    }
-+
-     /// Pop the current node off the stack and finalize it into the all_nodes
-     /// list.
-     pub(crate) fn pop(&mut self) {
-         debug_assert!(self.ids_stack.len() > 1, "pop would remove the root node");
- 
-         if let (Some(id), Some(node)) = (self.ids_stack.pop(), self.nodes_stack.pop()) {
-+            self.records.push(A11yRecord::Pop(node.clone()));
-             self.all_nodes.push((id, node));
-         }
-     }
- 
-+    /// Replaces the current node's content with `node`, keeping the children
-+    /// added since it was pushed, then pops it. Used to replay a recorded pop.
-+    fn pop_with(&mut self, mut node: accesskit::Node) {
-+        if let Some(current) = self.nodes_stack.last_mut() {
-+            node.set_children(current.children().to_vec());
-+            *current = node;
-+        }
-+        self.pop();
-+    }
-+
-     /// Push the root node to start a new frame.
-     fn begin_frame(&mut self, window_title: Option<&SharedString>) {
-         self.all_nodes.clear();
-+        std::mem::swap(&mut self.records, &mut self.rendered_records);
-+        self.records.clear();
-         self.ids_stack.clear();
-         self.nodes_stack.clear();
-         self.seen_ids.clear();
-@@ -495,6 +792,12 @@ impl A11yNodeBuilder {
-         id == ROOT_NODE_ID || self.seen_ids.contains(&id)
-     }
- 
-+    /// Whether `id` is on the stack: pushed and not yet popped, so the node
-+    /// being built now is inside it.
-+    fn is_open(&self, id: NodeId) -> bool {
-+        self.ids_stack.contains(&id)
-+    }
-+
-     /// Returns whether `id` is the node currently reported as focused.
-     pub(crate) fn node_is_focused(&self, id: NodeId) -> bool {
-         self.focus == Some(id)
-@@ -634,12 +937,15 @@ impl A11yNodeBuilder {
-     }
- }
- 
-+#[cfg(test)]
-+mod window_tests;
-+
- #[cfg(test)]
- mod tests {
-     // Import specific items rather than glob-importing `super`, which would pull
-     // in gpui's own `test` attribute macro and shadow the standard one.
-     use super::{A11y, A11yNodeBuilder, ROOT_NODE_ID};
--    use crate::FocusId;
-+    use crate::{FocusId, GlobalElementId};
-     use accesskit::{NodeId, Role};
-     use std::sync::{Arc, atomic::AtomicBool};
- 
-@@ -655,7 +961,7 @@ mod tests {
- 
-     fn new_a11y() -> A11y {
-         let mut a11y = A11y::new(Arc::new(AtomicBool::new(true)), false, None);
--        a11y.begin_frame();
-+        let _ = a11y.begin_frame();
-         a11y
-     }
- 
-@@ -903,4 +1209,65 @@ mod tests {
-         let update = a11y.end_frame(Default::default());
-         assert_eq!(update.focus, a);
-     }
-+
-+    // An element with a focus handle but no node (no role) reports focus on
-+    // the innermost node it is drawn inside.
-+    #[test]
-+    fn focus_on_an_element_without_a_node_falls_back_to_its_ancestor() {
-+        let mut a11y = new_a11y();
-+        let parent = NodeId(1);
-+        let child_without_node = NodeId(2);
-+
-+        assert!(a11y.nodes.push(parent, test_node()));
-+        a11y.register_focusable(
-+            Some(child_without_node),
-+            FocusId::default(),
-+            GlobalElementId::default(),
-+            true,
-+        );
-+        a11y.nodes.pop(); // parent
-+
-+        let update = a11y.end_frame(Default::default());
-+        assert_eq!(update.focus, parent);
-+    }
-+
-+    // A field's wrapper and the editor inside its text input both track the
-+    // input's handle without a node of their own: focus lands on the text
-+    // input, the innermost node, not on the field around it.
-+    #[test]
-+    fn of_two_fallbacks_the_innermost_node_wins() {
-+        let mut a11y = new_a11y();
-+        let field = NodeId(1);
-+        let wrapper = NodeId(2);
-+        let input = NodeId(3);
-+        let editor = NodeId(4);
-+        let focus = FocusId::default();
-+
-+        assert!(a11y.nodes.push(field, test_node()));
-+        a11y.register_focusable(Some(wrapper), focus, GlobalElementId::default(), true);
-+        assert!(a11y.nodes.push(input, test_node()));
-+        a11y.register_focusable(Some(editor), focus, GlobalElementId::default(), true);
-+        a11y.nodes.pop(); // input
-+        // A later fallback outside the chosen node does not take focus back.
-+        a11y.register_focusable(None, focus, GlobalElementId::default(), true);
-+        a11y.nodes.pop(); // field
-+
-+        let update = a11y.end_frame(Default::default());
-+        assert_eq!(update.focus, input);
-+    }
-+
-+    // With no ancestor node either, focus stays on the window.
-+    #[test]
-+    fn focus_without_any_node_stays_on_the_window() {
-+        let mut a11y = new_a11y();
-+        a11y.register_focusable(
-+            Some(NodeId(2)),
-+            FocusId::default(),
-+            GlobalElementId::default(),
-+            true,
-+        );
-+
-+        let update = a11y.end_frame(Default::default());
-+        assert_eq!(update.focus, ROOT_NODE_ID);
-+    }
- }
 diff --git a/gpui-pre/src/window.rs b/gpui-pre/src/window.rs
-index 3c0e551..55fd300 100644
+index 3c0e551..ad788a5 100644
 --- a/gpui-pre/src/window.rs
 +++ b/gpui-pre/src/window.rs
-@@ -1082,6 +1082,9 @@ pub(crate) struct PrepaintStateIndex {
-     dispatch_tree_index: usize,
-     accessed_element_states_index: usize,
-     line_layout_index: LineLayoutIndex,
-+    /// The length of the accessibility builder history (nodes, focusables,
-+    /// bounds), replayed by a cached view.
-+    a11y_index: usize,
- }
- 
- #[derive(Clone, Default)]
-@@ -1095,6 +1098,8 @@ pub(crate) struct PaintIndex {
-     accessed_element_states_index: usize,
-     tab_handle_index: usize,
-     line_layout_index: LineLayoutIndex,
-+    /// The number of accessibility action listeners, moved by a cached view.
-+    a11y_action_listeners_index: usize,
- }
- 
- impl Frame {
-@@ -1673,6 +1678,7 @@ impl Window {
+@@ -1673,6 +1673,7 @@ impl Window {
              tabbing_identifier,
              #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
              use_display_p3,
@@ -1744,7 +441,7 @@ index 3c0e551..55fd300 100644
          } = options;
  
          let initial_window_title = titlebar
-@@ -1718,6 +1724,7 @@ impl Window {
+@@ -1718,6 +1719,7 @@ impl Window {
                  tabbing_identifier,
                  #[cfg(target_os = "macos")]
                  use_display_p3,
@@ -1752,7 +449,7 @@ index 3c0e551..55fd300 100644
              },
          )?;
  
-@@ -2756,6 +2763,14 @@ impl Window {
+@@ -2756,6 +2758,14 @@ impl Window {
              .and_then(|id| FocusHandle::for_id(id, &cx.focus_handles))
      }
  
@@ -1767,7 +464,7 @@ index 3c0e551..55fd300 100644
      /// While focus-lost listeners are being dispatched, returns the closest ancestor of the
      /// previously focused element that can still receive focus, making it a suitable target
      /// for focus restoration. Returns `None` at all other times, or when no such ancestor exists.
-@@ -3477,6 +3492,14 @@ impl Window {
+@@ -3477,6 +3487,14 @@ impl Window {
              .set_background_appearance(background_appearance);
      }
  
@@ -1782,62 +479,7 @@ index 3c0e551..55fd300 100644
      /// Mark the window as dirty at the platform level.
      pub fn set_window_edited(&mut self, edited: bool) {
          self.platform_window.set_edited(edited);
-@@ -4110,7 +4133,13 @@ impl Window {
- 
-         self.a11y.sync_active_flag();
-         if self.a11y.is_active() {
--            self.a11y.begin_frame();
-+            if !self.a11y.begin_frame() {
-+                // Accessibility was just activated: cached views recorded no
-+                // accessibility history, so they must draw again this frame.
-+                self.refreshing = true;
-+            }
-+        } else {
-+            self.a11y.clear_history();
-         }
- 
-         let _inspector_width: Pixels = rems(30.0).to_pixels(self.rem_size());
-@@ -4445,6 +4474,7 @@ impl Window {
-             dispatch_tree_index: self.next_frame.dispatch_tree.len(),
-             accessed_element_states_index: self.next_frame.accessed_element_states.len(),
-             line_layout_index: self.text_system.layout_index(),
-+            a11y_index: self.a11y.records_index(),
-         }
-     }
- 
-@@ -4469,6 +4499,13 @@ impl Window {
-         self.text_system
-             .reuse_layouts(range.start.line_layout_index..range.end.line_layout_index);
- 
-+        // Re-attach the view's accessibility subtree (nodes, focus, bounds)
-+        // under the node it is drawn in now.
-+        self.a11y.reuse_records(
-+            range.start.a11y_index..range.end.a11y_index,
-+            self.focus,
-+        );
-+
-         let reused_subtree = self.next_frame.dispatch_tree.reuse_subtree(
-             range.start.dispatch_tree_index..range.end.dispatch_tree_index,
-             &mut self.rendered_frame.dispatch_tree,
-@@ -4511,6 +4548,7 @@ impl Window {
-             accessed_element_states_index: self.next_frame.accessed_element_states.len(),
-             tab_handle_index: self.next_frame.tab_stops.paint_index(),
-             line_layout_index: self.text_system.layout_index(),
-+            a11y_action_listeners_index: self.a11y.action_listeners_index(),
-         }
-     }
- 
-@@ -4547,6 +4585,9 @@ impl Window {
-                 .iter()
-                 .map(|(id, type_id)| (id.clone(), *type_id)),
-         );
-+        self.a11y.reuse_action_listeners(
-+            range.start.a11y_action_listeners_index..range.end.a11y_action_listeners_index,
-+        );
-         self.next_frame.tab_stops.replay(
-             &self.rendered_frame.tab_stops.insertion_history
-                 [range.start.tab_handle_index..range.end.tab_handle_index],
-@@ -7663,6 +7704,38 @@ impl Window {
+@@ -7663,6 +7681,23 @@ impl Window {
          self.a11y.debug_tree_json()
      }
  
@@ -1849,14 +491,6 @@ index 3c0e551..55fd300 100644
 +        self.a11y.last_tree_update()
 +    }
 +
-+    /// What the platform's accessibility API serves for this window, asked as a screen reader
-+    /// asks it (on macOS, `NSAccessibility` on the window's view, after the AccessKit adapter
-+    /// mapped [`Self::last_a11y_tree`]). `None` where the platform cannot be asked.
-+    #[cfg(any(test, feature = "test-support"))]
-+    pub fn native_a11y_snapshot(&self) -> Option<crate::NativeA11ySnapshot> {
-+        self.platform_window.native_a11y_snapshot()
-+    }
-+
 +    /// Forces accessibility on (or back to the platform's state) for this
 +    /// window, as if a screen reader had connected, so tests can build and
 +    /// inspect the tree with [`Self::last_a11y_tree`]. Schedules a redraw.
@@ -1866,68 +500,9 @@ index 3c0e551..55fd300 100644
 +        self.refresh();
 +    }
 +
-+    /// Handles `request` as if assistive technology had sent it to this
-+    /// window, as the platform adapter's action callback does.
-+    #[cfg(all(any(test, feature = "test-support"), not(target_family = "wasm")))]
-+    pub fn dispatch_a11y_action(&mut self, request: accesskit::ActionRequest, cx: &mut App) {
-+        self.handle_a11y_action(request, cx);
-+    }
-+
      /// Register a listener for an accessibility action on a specific node.
      /// The listener will be called when a screen reader requests the given
      /// action on the node identified by `node_id`.
-@@ -7675,31 +7748,34 @@ impl Window {
-         listener: impl FnMut(Option<&accesskit::ActionData>, &mut Window, &mut App) + 'static,
-     ) {
-         self.a11y
--            .action_listeners
--            .entry(node_id)
--            .or_default()
--            .push((action, Box::new(listener)));
-+            .add_action_listener(node_id, action, Box::new(listener));
-     }
- 
-     #[cfg(not(target_family = "wasm"))]
-     pub(crate) fn handle_a11y_action(&mut self, request: accesskit::ActionRequest, cx: &mut App) {
--        // Take listeners out temporarily so the closures can borrow Window
--        // mutably, then restore them afterward.
--        if let Some(mut listeners) = self.a11y.action_listeners.remove(&request.target_node) {
--            let extra_data = request.data.as_ref();
--            let mut matched = false;
--            for (action, listener) in &mut listeners {
--                if *action == request.action {
-+        // Take each matching listener out while it runs, so the closure can
-+        // borrow Window mutably, then put it back.
-+        let extra_data = request.data.as_ref();
-+        let mut matched = false;
-+        let mut index = 0;
-+        while index < self.a11y.action_listeners.len() {
-+            let (node_id, action, listener) = &mut self.a11y.action_listeners[index];
-+            if *node_id == request.target_node && *action == request.action {
-+                if let Some(mut listener) = listener.take() {
-                     listener(extra_data, self, cx);
-                     matched = true;
-+                    if let Some((node_id, _, slot)) = self.a11y.action_listeners.get_mut(index)
-+                        && *node_id == request.target_node
-+                        && slot.is_none()
-+                    {
-+                        *slot = Some(listener);
-+                    }
-                 }
-             }
--            self.a11y
--                .action_listeners
--                .insert(request.target_node, listeners);
--            if matched {
--                return;
--            }
-+            index += 1;
-+        }
-+        if matched {
-+            return;
-         }
- 
-         // Fall back to built-in action handling.
 diff --git a/gpui-pre-macos/src/platform.rs b/gpui-pre-macos/src/platform.rs
 index 218b296..41bf4a4 100644
 --- a/gpui-pre-macos/src/platform.rs
@@ -2443,7 +1018,7 @@ index 8c1df52..534d672 100644
 +    }
  }
 diff --git a/gpui-pre-macos/src/window.rs b/gpui-pre-macos/src/window.rs
-index 2f6ec11..4c78529 100644
+index 2f6ec11..6a4e332 100644
 --- a/gpui-pre-macos/src/window.rs
 +++ b/gpui-pre-macos/src/window.rs
 @@ -44,7 +44,8 @@ use objc2_app_kit::{
@@ -2718,139 +1293,7 @@ index 2f6ec11..4c78529 100644
                  activation_handler,
                  action_handler,
              )
-@@ -2580,6 +2712,131 @@ impl PlatformWindow for MacWindow {
-     fn a11y_update_window_bounds(&self) {
-         // macOS handles window bounds tracking automatically via NSAccessibility.
-     }
-+
-+    fn native_a11y_snapshot(&self) -> Option<gpui::NativeA11ySnapshot> {
-+        // Answered as for the key window, the one a screen reader reads: an offscreen or
-+        // background window tells the adapter its view is unfocused, and the adapter then
-+        // reports nothing focused. The key state is put back afterwards.
-+        let (view, window) = {
-+            let lock = self.0.lock();
-+            (lock.native_view.as_ptr(), lock.native_window)
-+        };
-+        // SAFETY: the window and its view live as long as this `MacWindow`, and GPUI calls the
-+        // platform window on the main thread, where AppKit is used.
-+        let is_key: bool = unsafe { msg_send![window, isKeyWindow] };
-+        let set_view_focus = |focused: bool| {
-+            // The lock is released before raising: raising calls back into the adapter.
-+            let events = self
-+                .0
-+                .lock()
-+                .accesskit_adapter
-+                .as_mut()
-+                .and_then(|adapter| adapter.update_view_focus_state(focused));
-+            if let Some(events) = events {
-+                events.raise();
-+            }
-+        };
-+        if !is_key {
-+            set_view_focus(true);
-+        }
-+        // SAFETY: as above; every object asked about below is one the view's accessibility
-+        // answers handed out inside this autorelease pool. The lock is not held: the adapter
-+        // answers through GPUI's callbacks.
-+        let snapshot = autoreleasepool(|_| unsafe {
-+            let view = &*view;
-+            let focused = a11y_answer(view, sel!(accessibilityFocusedUIElement));
-+            let mut snapshot = gpui::NativeA11ySnapshot {
-+                focused: focused.map(|focused| native_a11y_element(focused)),
-+                elements: Vec::new(),
-+            };
-+            // Bounded, so a cycle in what the adapter serves cannot hang the caller.
-+            const MAX_ELEMENTS: usize = 10_000;
-+            let mut stack = a11y_children(view);
-+            while let Some(next) = stack.pop() {
-+                if snapshot.elements.len() >= MAX_ELEMENTS {
-+                    break;
-+                }
-+                snapshot.elements.push(native_a11y_element(next));
-+                stack.extend(a11y_children(next));
-+            }
-+            snapshot
-+        });
-+        if !is_key {
-+            set_view_focus(false);
-+        }
-+        Some(snapshot)
-+    }
-+}
-+
-+/// `object`'s answer to the accessibility getter `selector`, or `None` when it has none.
-+///
-+/// # Safety
-+///
-+/// `object` is a live Objective-C object, used on the main thread, inside an autorelease pool
-+/// that outlives the returned reference.
-+unsafe fn a11y_answer<'pool>(object: &AnyObject, selector: Sel) -> Option<&'pool AnyObject> {
-+    unsafe {
-+        let answers: bool = msg_send![object, respondsToSelector: selector];
-+        if !answers {
-+            return None;
-+        }
-+        let answer: *mut AnyObject = msg_send![object, performSelector: selector];
-+        answer.as_ref()
-+    }
-+}
-+
-+/// `object`'s accessibility children, last first, so popping them walks in document order.
-+///
-+/// # Safety
-+///
-+/// As [`a11y_answer`].
-+unsafe fn a11y_children<'pool>(object: &AnyObject) -> Vec<&'pool AnyObject> {
-+    unsafe {
-+        let Some(children) = a11y_answer(object, sel!(accessibilityChildren)) else {
-+            return Vec::new();
-+        };
-+        let count: NSUInteger = msg_send![children, count];
-+        (0..count)
-+            .rev()
-+            .filter_map(|index| {
-+                let child: *mut AnyObject = msg_send![children, objectAtIndex: index];
-+                child.as_ref()
-+            })
-+            .collect()
-+    }
-+}
-+
-+/// `object`'s role and subrole, and its title, else its label, else its value, as a screen reader
-+/// reads them.
-+///
-+/// # Safety
-+///
-+/// As [`a11y_answer`].
-+unsafe fn native_a11y_element(object: &AnyObject) -> gpui::NativeA11yElement {
-+    unsafe {
-+        let text = |selector: Sel| {
-+            let value = a11y_answer(object, selector)?;
-+            let is_string: bool = msg_send![value, isKindOfClass: class!(NSString)];
-+            is_string.then(|| {
-+                let value = &*(value as *const AnyObject).cast::<NSString>();
-+                value.to_string().trim().to_owned()
-+            })
-+        };
-+        // AccessKit exposes the name of some roles (a list box option, a label) as the value.
-+        let name = [
-+            sel!(accessibilityTitle),
-+            sel!(accessibilityLabel),
-+            sel!(accessibilityValue),
-+        ]
-+        .into_iter()
-+            .filter_map(text)
-+            .find(|name| !name.is_empty());
-+        gpui::NativeA11yElement {
-+            role: text(sel!(accessibilityRole)),
-+            subrole: text(sel!(accessibilitySubrole)),
-+            name,
-+        }
-+    }
- }
- 
- struct A11yActivationHandler {
-@@ -2727,6 +2984,32 @@ extern "C" fn yes(_: &AnyObject, _: Sel) -> Bool {
+@@ -2727,6 +2859,32 @@ extern "C" fn yes(_: &AnyObject, _: Sel) -> Bool {
      Bool::YES
  }
  
@@ -2883,7 +1326,7 @@ index 2f6ec11..4c78529 100644
  extern "C" fn dealloc_window(this: &AnyObject, _: Sel) {
      unsafe {
          drop_window_state(this);
-@@ -4386,4 +4669,56 @@ mod tests {
+@@ -4386,4 +4544,56 @@ mod tests {
                  .load::<*mut AnyObject>(screen)
          }
      }

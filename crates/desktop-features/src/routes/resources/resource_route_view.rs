@@ -13,6 +13,7 @@ use crate::routes::library::library_route::LibraryRoute;
 use crate::routes::library::library_route::project_library_route_resources;
 use crate::routes::resources::resource_route::detail_view::ResourceDetailView;
 use crate::routes::resources::selection::Selection;
+use desktop_ui::primitives::cached_view::cached_unless_a11y;
 use desktop_ui::tokens::{LIBRARY_COMPACT_WIDTH, RESOURCE_LIST_MAX_WIDTH, RESOURCE_LIST_MIN_WIDTH};
 use gpui::{
     AnyElement, Context, Entity, IntoElement, Render, StyleRefinement, Subscription, Window, div,
@@ -64,10 +65,11 @@ impl ResourceRouteView {
         let route = self.library_route.read(cx);
         let view = project_library_route_resources(route);
         let collection = || {
-            self.collection
-                .clone()
-                .cached(StyleRefinement::default().flex_1().min_w(px(320.)).h_full())
-                .into_any_element()
+            cached_unless_a11y(
+                self.collection.clone(),
+                StyleRefinement::default().flex_1().min_w(px(320.)).h_full(),
+                window,
+            )
         };
         let compact = window.viewport_size().width < px(LIBRARY_COMPACT_WIDTH);
         let layout = resource_route_layout(compact, self.selection.read(cx), &view);
@@ -76,10 +78,11 @@ impl ResourceRouteView {
             return collection();
         };
         let detail = || {
-            detail
-                .clone()
-                .cached(StyleRefinement::default().size_full())
-                .into_any_element()
+            cached_unless_a11y(
+                detail.clone(),
+                StyleRefinement::default().size_full(),
+                window,
+            )
         };
         match layout {
             ResourceRouteLayout::DetailOnly => detail(),

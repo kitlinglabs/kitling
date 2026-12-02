@@ -189,8 +189,7 @@ impl ResourceCollectionView {
                     }
                 });
             })
-            .accessibility_label(title.clone())
-            .accessible_trigger(button)
+            .trigger(button)
             .content(move |_, _, cx| {
                 let Some(input) = &input else {
                     return div().into_any_element();

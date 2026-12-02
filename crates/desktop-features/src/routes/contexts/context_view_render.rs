@@ -14,6 +14,7 @@ use crate::features::collection_route::{
 };
 use crate::presenters::token_label;
 use crate::routes::paged_query_collection::{LOAD_FAILED_DESCRIPTION, REFRESH_FAILED, TRY_AGAIN};
+use desktop_ui::primitives::button::ClaimActivationKeys as _;
 use desktop_ui::primitives::button::{
     ButtonRole, button as app_button, icon_button, toolbar_button,
 };

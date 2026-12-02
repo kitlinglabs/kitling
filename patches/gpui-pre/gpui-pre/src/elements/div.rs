@@ -1443,12 +1443,6 @@ pub trait StatefulInteractiveElement: InteractiveElement {
         self
     }
 
-    /// Mark this element disabled for assistive technology: it is shown but cannot act.
-    fn aria_disabled(mut self, disabled: bool) -> Self {
-        self.interactivity().aria.disabled = disabled;
-        self
-    }
-
     /// Hide this element and everything in it from assistive technology, as behind a modal
     /// dialog: it stays painted, but a screen reader neither reads it nor moves into it.
     fn aria_hidden(mut self, hidden: bool) -> Self {
@@ -1459,22 +1453,6 @@ pub trait StatefulInteractiveElement: InteractiveElement {
     /// Set the expanded state for this element.
     fn aria_expanded(mut self, expanded: bool) -> Self {
         self.interactivity().aria.expanded = Some(expanded);
-        self
-    }
-
-    /// Says that activating this element opens a popup of the given kind (a
-    /// menu button's menu, say), written to the accessibility node as
-    /// `has_popup`.
-    fn aria_has_popup(mut self, has_popup: accesskit::HasPopup) -> Self {
-        self.interactivity().aria.has_popup = Some(has_popup);
-        self
-    }
-
-    /// Make this element a live region: a screen reader announces its text when it appears or
-    /// changes, `Polite` after what it is saying, `Assertive` at once. An `Alert` is
-    /// `Assertive` unless set otherwise; use `Polite` for status lines.
-    fn aria_live(mut self, live: accesskit::Live) -> Self {
-        self.interactivity().aria.live = Some(live);
         self
     }
 
@@ -2021,27 +1999,6 @@ impl ParentElement for Div {
     }
 }
 
-/// An element with an id and an accessible label but no role has no node, so its label is never
-/// read. Test builds panic; other debug builds log it once.
-#[cfg(any(test, feature = "test-support", debug_assertions))]
-fn report_label_without_role(interactivity: &Interactivity) {
-    let location = interactivity
-        .source_location()
-        .map_or_else(|| "unknown location".to_owned(), ToString::to_string);
-    let message = format!(
-        "element {:?} at {location} has an accessible label ({:?}) but no role, so it has no \
-         accessibility node; give it a role",
-        interactivity.element_id, interactivity.aria.label,
-    );
-    #[cfg(any(test, feature = "test-support"))]
-    panic!("{message}");
-    #[cfg(not(any(test, feature = "test-support")))]
-    {
-        static REPORTED: std::sync::Once = std::sync::Once::new();
-        REPORTED.call_once(|| log::warn!("a11y: {message}"));
-    }
-}
-
 impl Element for Div {
     type RequestLayoutState = DivFrameState;
     type PrepaintState = Option<Hitbox>;
@@ -2084,13 +2041,6 @@ impl Element for Div {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
-        #[cfg(any(test, feature = "test-support", debug_assertions))]
-        if global_id.is_some()
-            && self.interactivity.aria.label.is_some()
-            && self.a11y_role().is_none()
-        {
-            report_label_without_role(&self.interactivity);
-        }
         let mut child_layout_ids = SmallVec::new();
         let image_cache = self
             .image_cache
@@ -2256,11 +2206,8 @@ pub(crate) struct AriaProperties {
     pub(crate) description: Option<SharedString>,
     pub(crate) keyshortcuts: Option<SharedString>,
     pub(crate) selected: Option<bool>,
-    pub(crate) disabled: bool,
     pub(crate) hidden: bool,
     pub(crate) expanded: Option<bool>,
-    pub(crate) has_popup: Option<accesskit::HasPopup>,
-    pub(crate) live: Option<accesskit::Live>,
     pub(crate) toggled: Option<accesskit::Toggled>,
     pub(crate) numeric_value: Option<f64>,
     pub(crate) min_numeric_value: Option<f64>,
@@ -2479,16 +2426,20 @@ impl Interactivity {
             window.set_focus_handle(focus_handle, cx);
 
             if window.a11y.is_active() {
-                let focused = focus_handle.is_focused(window);
-                let path = global_id
-                    .cloned()
-                    .unwrap_or_else(|| window.element_id_stack.global_id());
-                window.a11y.register_focusable(
-                    global_id.map(GlobalElementId::accesskit_node_id),
-                    focus_handle.id,
-                    path,
-                    focused,
-                );
+                if let Some(global_id) = global_id {
+                    let node_id = global_id.accesskit_node_id();
+                    window.a11y.set_focusable(node_id, focus_handle.id);
+                    if focus_handle.is_focused(window) {
+                        window.a11y.set_focus(node_id);
+                    }
+                } else if focus_handle.is_focused(window) {
+                    // Focusable, but with no element id it can't have an
+                    // accessibility node, so screen readers fall back to the
+                    // whole window.
+                    window
+                        .a11y
+                        .note_focus_without_node(focus_handle.id, "it has no element id");
+                }
             }
         }
 
@@ -2745,25 +2696,9 @@ impl Interactivity {
                                                 );
                                             }
 
-                                            // An element with click listeners is
-                                            // clicked by assistive technology
-                                            // through them, unless it handles the
-                                            // Click action itself.
-                                            let a11y_click_node = global_id
-                                                .filter(|_| {
-                                                    window.a11y.is_active()
-                                                        && !self.a11y_action_listeners.iter().any(
-                                                            |(action, _)| {
-                                                                *action
-                                                                    == accesskit::Action::Click
-                                                            },
-                                                        )
-                                                })
-                                                .map(GlobalElementId::accesskit_node_id);
                                             self.paint_mouse_listeners(
                                                 hitbox,
                                                 element_state.as_mut(),
-                                                a11y_click_node,
                                                 window,
                                                 cx,
                                             );
@@ -2934,7 +2869,6 @@ impl Interactivity {
         &mut self,
         hitbox: &Hitbox,
         element_state: Option<&mut InteractiveElementState>,
-        a11y_click_node: Option<accesskit::NodeId>,
         window: &mut Window,
         cx: &mut App,
     ) {
@@ -3195,30 +3129,6 @@ impl Interactivity {
                         }
                     }
                 });
-
-                // Assistive technology's Click (AXPress) calls the click
-                // listeners directly, as a keyboard activation does: no hit
-                // test, so it works on a control scrolled out of view, and the
-                // mouse position is left alone.
-                if let Some(node_id) = a11y_click_node
-                    && !click_listeners.is_empty()
-                {
-                    let click_listeners = click_listeners.clone();
-                    let bounds = hitbox.bounds;
-                    window.on_a11y_action(
-                        node_id,
-                        accesskit::Action::Click,
-                        move |_, window, cx| {
-                            let click_event = ClickEvent::Keyboard(KeyboardClickEvent {
-                                button: KeyboardButton::Enter,
-                                bounds,
-                            });
-                            for listener in &click_listeners {
-                                listener(&click_event, window, cx);
-                            }
-                        },
-                    );
-                }
 
                 if is_focused {
                     // Record the focus generation at which an enter/space key
@@ -3750,24 +3660,11 @@ impl Interactivity {
         if let Some(selected) = self.aria.selected {
             node.set_selected(selected);
         }
-        if self.aria.disabled {
-            node.set_disabled();
-        }
         if self.aria.hidden {
             node.set_hidden();
         }
         if let Some(expanded) = self.aria.expanded {
             node.set_expanded(expanded);
-        }
-        if let Some(has_popup) = self.aria.has_popup {
-            node.set_has_popup(has_popup);
-        }
-        match self.aria.live {
-            Some(live) => node.set_live(live),
-            None if node.role() == accesskit::Role::Alert => {
-                node.set_live(accesskit::Live::Assertive)
-            }
-            None => {}
         }
         if let Some(toggled) = self.aria.toggled {
             node.set_toggled(toggled);
@@ -5543,22 +5440,6 @@ mod tests {
         })
         .unwrap();
         assert_eq!(*mouse_down_out_count.borrow(), 0);
-    }
-
-    #[test]
-    fn an_alert_is_an_assertive_live_region_and_others_opt_in() {
-        let mut alert = accesskit::Node::new(accesskit::Role::Alert);
-        Interactivity::default().write_a11y_info(&mut alert);
-        assert_eq!(alert.live(), Some(accesskit::Live::Assertive));
-
-        let mut quiet_alert = accesskit::Node::new(accesskit::Role::Alert);
-        let mut element = div().id("toast").aria_live(accesskit::Live::Polite);
-        element.interactivity().write_a11y_info(&mut quiet_alert);
-        assert_eq!(quiet_alert.live(), Some(accesskit::Live::Polite));
-
-        let mut label = accesskit::Node::new(accesskit::Role::Label);
-        Interactivity::default().write_a11y_info(&mut label);
-        assert_eq!(label.live(), None);
     }
 
     #[test]

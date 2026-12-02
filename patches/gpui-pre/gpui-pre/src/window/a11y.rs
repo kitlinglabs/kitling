@@ -97,31 +97,17 @@
 //!
 //! These are cleared at the start of a frame, and re-populated during painting.
 //!
-//! ### Cached views
-//!
-//! A cached view that hits its cache is neither prepainted nor painted, so
-//! none of the above runs for its subtree. To keep it in the tree, every
-//! builder step is also appended to a per-frame history of [`A11yRecord`]s
-//! (nodes, focusables, bounds, active descendants), and every action listener
-//! to a per-frame list. `Window::prepaint_index` and `Window::paint_index`
-//! note how long both were, and `Window::reuse_prepaint` and
-//! `Window::reuse_paint` replay the previous frame's range into the current
-//! one, as they do for the scene, hitboxes and tab stops. Nodes are cloned
-//! from the history; action listeners, which cannot be cloned, are moved, as
-//! mouse listeners are.
-//!
 //! [`NodeId`]: accesskit::NodeId
 
 use crate::*;
 
 pub(crate) mod debug;
 
-use crate::{App, Bounds, FocusId, GlobalElementId, Pixels, SharedString, Window};
+use crate::{App, Bounds, FocusId, Pixels, SharedString, Window};
 use accesskit::{Action, NodeId, TreeUpdate};
 use collections::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 use std::hash::{Hash, Hasher};
-use std::ops::Range;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -163,12 +149,7 @@ pub(crate) struct A11y {
     pub(crate) nodes: A11yNodeBuilder,
     pub(crate) focus_ids: FxHashMap<NodeId, FocusId>,
     pub(crate) node_bounds: FxHashMap<NodeId, Bounds<Pixels>>,
-    /// This frame's action listeners, in registration order. A listener is
-    /// `None` while it runs (see `Window::handle_a11y_action`).
-    pub(crate) action_listeners: Vec<(NodeId, Action, Option<A11yActionListener>)>,
-    /// The previous frame's action listeners, which a cached view moves into
-    /// [`Self::action_listeners`] when it reuses its paint.
-    rendered_action_listeners: Vec<(NodeId, Action, Option<A11yActionListener>)>,
+    pub(crate) action_listeners: FxHashMap<NodeId, Vec<(Action, A11yActionListener)>>,
     /// Forces [`Self::is_active`] on, so tests can build and inspect the tree
     /// without a platform adapter.
     #[cfg(any(test, feature = "test-support"))]
@@ -179,12 +160,6 @@ pub(crate) struct A11y {
     /// The focus id we most recently reported as having no accessibility node,
     /// used to log at most once per focus change rather than every frame.
     last_focus_without_node: Option<FocusId>,
-    /// Whether the previous frame was built with accessibility active, so its
-    /// history covers every cached view.
-    history_complete: bool,
-    /// Whether this frame's focus was reported on an ancestor of the
-    /// focused element (see [`Self::register_focusable`]).
-    focus_is_fallback: bool,
     /// Retains the last tree update (and, in debug builds, per-node provenance)
     /// so it can be dumped via [`crate::Window::debug_a11y_tree_json`].
     debug: debug::A11yDebug,
@@ -206,14 +181,11 @@ impl A11y {
             nodes: A11yNodeBuilder::new(),
             focus_ids: FxHashMap::default(),
             node_bounds: FxHashMap::default(),
-            action_listeners: Vec::new(),
-            rendered_action_listeners: Vec::new(),
+            action_listeners: FxHashMap::default(),
             #[cfg(any(test, feature = "test-support"))]
             forced_active: false,
             window_title,
             last_focus_without_node: None,
-            history_complete: false,
-            focus_is_fallback: false,
             debug: debug::A11yDebug::default(),
             #[cfg(debug_assertions)]
             view_type_names: FxHashMap::default(),
@@ -225,16 +197,11 @@ impl A11y {
     /// happens, screen readers fall back to announcing the whole window instead
     /// of the focused element. The fix is to give the element both an
     /// `.id(...)` and a `.role(...)`.
-    pub(crate) fn note_focus_without_node(
-        &mut self,
-        focus_id: FocusId,
-        path: &GlobalElementId,
-        reason: &str,
-    ) {
+    pub(crate) fn note_focus_without_node(&mut self, focus_id: FocusId, reason: &str) {
         if self.last_focus_without_node != Some(focus_id) {
             self.last_focus_without_node = Some(focus_id);
             log::info!(
-                "a11y: focused element {path} ({focus_id:?}) has no accessibility node \
+                "a11y: focused element ({focus_id:?}) has no accessibility node \
                  ({reason}); assistive technology will announce the whole window \
                  instead. Give it both an `.id(...)` and a `.role(...)` to expose it."
             );
@@ -266,103 +233,15 @@ impl A11y {
         self.active_this_frame
     }
 
-    /// Records the window-relative bounds of `node_id`, used by the built-in
-    /// Click fallback.
-    pub(crate) fn set_node_bounds(&mut self, node_id: NodeId, bounds: Bounds<Pixels>) {
-        self.nodes.records.push(A11yRecord::Bounds(node_id, bounds));
-        self.node_bounds.insert(node_id, bounds);
-    }
-
-    /// Registers an element tracking the focus handle `focus_id`, and reports
-    /// it as focused when `focused`. `node_id` is the element's node id, or
-    /// `None` when it has no element id.
-    ///
-    /// An element without a role (or without an id) has no node of its own (a
-    /// text input's inner editor, say). Its focus is then reported on the
-    /// innermost node it is drawn inside, so assistive technology hears the
-    /// control rather than the whole window; that node keeps its own focus
-    /// handle, if it has one, for the built-in Focus action.
-    pub(crate) fn register_focusable(
-        &mut self,
-        node_id: Option<NodeId>,
-        focus_id: FocusId,
-        path: GlobalElementId,
-        focused: bool,
-    ) {
-        self.nodes
-            .records
-            .push(A11yRecord::Focusable(node_id, focus_id, path.clone()));
-        let path = &path;
-        let ancestor = self
-            .nodes
-            .current_id()
-            .filter(|ancestor| *ancestor != ROOT_NODE_ID);
-        let (target, fallback) = match (node_id, ancestor) {
-            (Some(node_id), _) if self.nodes.has_node(node_id) => {
-                self.focus_ids.insert(node_id, focus_id);
-                (node_id, false)
-            }
-            (_, Some(ancestor)) => {
-                self.focus_ids.entry(ancestor).or_insert(focus_id);
-                (ancestor, true)
-            }
-            (Some(node_id), None) => {
-                self.focus_ids.insert(node_id, focus_id);
-                (node_id, false)
-            }
-            (None, None) => {
-                if focused {
-                    self.note_focus_without_node(focus_id, path, "it has no element id");
-                }
-                return;
-            }
-        };
-        if !focused {
-            return;
-        }
-        // Several elements can track the focused handle (a control and its
-        // inner editor); a node of the element's own wins over a fallback,
-        // and of two fallbacks the innermost node wins: a field's wrapper and
-        // the editor inside its text input both fall back, and the input is
-        // the control.
-        if fallback {
-            match self.nodes.focus {
-                None => {
-                    self.set_focus(target);
-                    self.focus_is_fallback = true;
-                }
-                Some(current)
-                    if self.focus_is_fallback
-                        && current != target
-                        && self.nodes.is_open(current) =>
-                {
-                    self.nodes.focus = None;
-                    self.set_focus(target);
-                }
-                Some(_) => {}
-            }
-        } else {
-            if std::mem::take(&mut self.focus_is_fallback) {
-                self.nodes.focus = None;
-            }
-            if !self.set_focus(target) {
-                // The element registered a focus handle and an id, but never got a
-                // node because it has no role, and no ancestor has one either.
-                self.note_focus_without_node(focus_id, path, "it has an id but no role");
-            }
-        }
-    }
-
-    #[cfg(test)]
     pub(crate) fn set_focusable(&mut self, node_id: NodeId, focus_id: FocusId) {
         self.focus_ids.insert(node_id, focus_id);
     }
 
     /// Report `node_id` as the currently-focused node, if it is present in the
-    /// tree; returns whether it is.
+    /// tree.
     ///
     /// Must only be called once per frame.
-    pub(crate) fn set_focus(&mut self, node_id: NodeId) -> bool {
+    pub(crate) fn set_focus(&mut self, node_id: NodeId) {
         // A focused node must have been registered as focusable this frame.
         if !self.focus_ids.contains_key(&node_id) {
             if cfg!(debug_assertions) {
@@ -379,16 +258,16 @@ impl A11y {
             // later focus on a node-less element logs again.
             self.last_focus_without_node = None;
             self.nodes.set_focus(node_id);
-            true
         } else {
-            false
+            // The element registered a focus handle and an id, but never got a
+            // node because it has no role.
+            if let Some(focus_id) = self.focus_ids.get(&node_id).copied() {
+                self.note_focus_without_node(focus_id, "it has an id but no role");
+            }
         }
     }
 
     pub(crate) fn set_active_descendant(&mut self, node_id: NodeId) {
-        self.nodes
-            .records
-            .push(A11yRecord::ActiveDescendant(node_id));
         // The active descendant must be a descendant of the focused container,
         // not the focused node itself.
         if self.nodes.node_is_focused(node_id) {
@@ -404,124 +283,12 @@ impl A11y {
         }
     }
 
-    /// The current length of this frame's builder history, for
-    /// `Window::prepaint_index`.
-    pub(crate) fn records_index(&self) -> usize {
-        self.nodes.records.len()
-    }
-
-    /// The current number of this frame's action listeners, for
-    /// `Window::paint_index`.
-    pub(crate) fn action_listeners_index(&self) -> usize {
-        self.action_listeners.len()
-    }
-
-    /// Replays the previous frame's builder steps in `range` (a cached view's
-    /// prepaint) into this frame, attaching its subtree under the current
-    /// node. `window_focus` is the window's focused handle: a replayed
-    /// focusable that tracks it is reported as focused.
-    pub(crate) fn reuse_records(&mut self, range: Range<usize>, window_focus: Option<FocusId>) {
-        if !self.active_this_frame {
-            return;
-        }
-        let mut records = std::mem::take(&mut self.nodes.rendered_records);
-        if let Some(records) = records.get_mut(range) {
-            // Whether each replayed push succeeded, so its pop is skipped when
-            // it did not (a duplicate id), as `Drawable::prepaint` does.
-            let mut pushed: SmallVec<[bool; 16]> = SmallVec::new();
-            for record in records {
-                match record {
-                    A11yRecord::Push(id) => {
-                        pushed.push(self.nodes.push(*id, accesskit::Node::default()));
-                    }
-                    A11yRecord::Pop(node) => {
-                        if pushed.pop() == Some(true) {
-                            self.nodes.pop_with(std::mem::take(node));
-                        }
-                    }
-                    A11yRecord::Leaf(id, node) => {
-                        self.nodes.push_leaf(*id, std::mem::take(node));
-                    }
-                    A11yRecord::Bounds(id, bounds) => self.set_node_bounds(*id, *bounds),
-                    A11yRecord::Focusable(id, focus_id, path) => {
-                        self.register_focusable(
-                            *id,
-                            *focus_id,
-                            path.clone(),
-                            window_focus == Some(*focus_id),
-                        );
-                    }
-                    A11yRecord::ActiveDescendant(id) => self.set_active_descendant(*id),
-                    #[cfg(debug_assertions)]
-                    A11yRecord::Info(id, info) => {
-                        self.nodes.record_node_info(*id, std::mem::take(info));
-                    }
-                }
-            }
-            // A range that ends inside a node (it never should) leaves the
-            // stack as it found it.
-            while let Some(pushed) = pushed.pop() {
-                if pushed {
-                    self.nodes.pop();
-                }
-            }
-        }
-        self.nodes.rendered_records = records;
-    }
-
-    /// Moves the previous frame's action listeners in `range` (a cached view's
-    /// paint) into this frame.
-    pub(crate) fn reuse_action_listeners(&mut self, range: Range<usize>) {
-        if !self.active_this_frame {
-            return;
-        }
-        if let Some(listeners) = self.rendered_action_listeners.get_mut(range) {
-            self.action_listeners.extend(
-                listeners
-                    .iter_mut()
-                    .map(|(node_id, action, listener)| (*node_id, *action, listener.take())),
-            );
-        }
-    }
-
-    /// Registers `listener` for `action` on `node_id` for this frame.
-    pub(crate) fn add_action_listener(
-        &mut self,
-        node_id: NodeId,
-        action: Action,
-        listener: A11yActionListener,
-    ) {
-        self.action_listeners
-            .push((node_id, action, Some(listener)));
-    }
-
     /// Clear per-frame state and push the root node to start a new frame.
-    ///
-    /// Returns whether the previous frame's history is complete. When it is
-    /// not (accessibility was just activated), the caller must redraw every
-    /// cached view rather than replay it.
-    #[must_use]
-    pub(crate) fn begin_frame(&mut self) -> bool {
+    pub(crate) fn begin_frame(&mut self) {
         self.focus_ids.clear();
         self.node_bounds.clear();
-        std::mem::swap(
-            &mut self.action_listeners,
-            &mut self.rendered_action_listeners,
-        );
         self.action_listeners.clear();
         self.nodes.begin_frame(self.window_title.as_ref());
-        self.focus_is_fallback = false;
-        std::mem::replace(&mut self.history_complete, true)
-    }
-
-    /// Drops the recorded history of a frame drawn without accessibility, so
-    /// no cached view replays a range from an older frame.
-    pub(crate) fn clear_history(&mut self) {
-        self.nodes.records.clear();
-        self.nodes.rendered_records.clear();
-        self.action_listeners.clear();
-        self.rendered_action_listeners.clear();
-        self.history_complete = false;
     }
 
     /// Finalize the tree and produce a [`TreeUpdate`] for the platform adapter.
@@ -549,25 +316,6 @@ impl A11y {
     pub(crate) fn last_tree_update(&self) -> Option<&TreeUpdate> {
         self.debug.last_tree_update()
     }
-}
-
-/// One step of building a frame's accessibility tree, kept so a cached view
-/// can replay its subtree in the next frame (see the module docs).
-pub(crate) enum A11yRecord {
-    /// A node was pushed and became the current node.
-    Push(NodeId),
-    /// The current node was popped; this is its final content. Its children
-    /// are rebuilt by the replay.
-    Pop(accesskit::Node),
-    /// A leaf (synthetic child) was added under the current node.
-    Leaf(NodeId, accesskit::Node),
-    Bounds(NodeId, Bounds<Pixels>),
-    /// An element tracking a focus handle (see [`A11y::register_focusable`]), with its element
-    /// path (its own id, or its ancestors' when it has none).
-    Focusable(Option<NodeId>, FocusId, GlobalElementId),
-    ActiveDescendant(NodeId),
-    #[cfg(debug_assertions)]
-    Info(NodeId, debug::NodeDebugInfo),
 }
 
 /// Builder API for synthetic children. See the docs for
@@ -656,10 +404,6 @@ pub(crate) struct A11yNodeBuilder {
     active_descendant: Option<NodeId>,
     #[cfg(debug_assertions)]
     node_info: FxHashMap<NodeId, debug::NodeDebugInfo>,
-    /// This frame's builder steps (see [`A11yRecord`]).
-    pub(crate) records: Vec<A11yRecord>,
-    /// The previous frame's builder steps, replayed by cached views.
-    pub(crate) rendered_records: Vec<A11yRecord>,
 }
 
 impl A11yNodeBuilder {
@@ -673,15 +417,12 @@ impl A11yNodeBuilder {
             active_descendant: None,
             #[cfg(debug_assertions)]
             node_info: FxHashMap::default(),
-            records: Vec::new(),
-            rendered_records: Vec::new(),
         }
     }
 
     /// Records provenance for a node already pushed this frame. Debug builds only.
     #[cfg(debug_assertions)]
     pub(crate) fn record_node_info(&mut self, id: NodeId, info: debug::NodeDebugInfo) {
-        self.records.push(A11yRecord::Info(id, info.clone()));
         self.node_info.insert(id, info);
     }
 
@@ -714,7 +455,6 @@ impl A11yNodeBuilder {
         }
         self.ids_stack.push(id);
         self.nodes_stack.push(node);
-        self.records.push(A11yRecord::Push(id));
         true
     }
 
@@ -731,7 +471,6 @@ impl A11yNodeBuilder {
         if let Some(parent) = self.nodes_stack.last_mut() {
             parent.push_child(id);
         }
-        self.records.push(A11yRecord::Leaf(id, node.clone()));
         self.all_nodes.push((id, node));
         true
     }
@@ -740,37 +479,19 @@ impl A11yNodeBuilder {
         self.nodes_stack.last_mut()
     }
 
-    /// The innermost node on the stack (the root when none is open).
-    pub(crate) fn current_id(&self) -> Option<NodeId> {
-        self.ids_stack.last().copied()
-    }
-
     /// Pop the current node off the stack and finalize it into the all_nodes
     /// list.
     pub(crate) fn pop(&mut self) {
         debug_assert!(self.ids_stack.len() > 1, "pop would remove the root node");
 
         if let (Some(id), Some(node)) = (self.ids_stack.pop(), self.nodes_stack.pop()) {
-            self.records.push(A11yRecord::Pop(node.clone()));
             self.all_nodes.push((id, node));
         }
-    }
-
-    /// Replaces the current node's content with `node`, keeping the children
-    /// added since it was pushed, then pops it. Used to replay a recorded pop.
-    fn pop_with(&mut self, mut node: accesskit::Node) {
-        if let Some(current) = self.nodes_stack.last_mut() {
-            node.set_children(current.children().to_vec());
-            *current = node;
-        }
-        self.pop();
     }
 
     /// Push the root node to start a new frame.
     fn begin_frame(&mut self, window_title: Option<&SharedString>) {
         self.all_nodes.clear();
-        std::mem::swap(&mut self.records, &mut self.rendered_records);
-        self.records.clear();
         self.ids_stack.clear();
         self.nodes_stack.clear();
         self.seen_ids.clear();
@@ -790,12 +511,6 @@ impl A11yNodeBuilder {
     /// Returns whether a node with the given ID has been pushed in this frame.
     pub(crate) fn has_node(&self, id: NodeId) -> bool {
         id == ROOT_NODE_ID || self.seen_ids.contains(&id)
-    }
-
-    /// Whether `id` is on the stack: pushed and not yet popped, so the node
-    /// being built now is inside it.
-    fn is_open(&self, id: NodeId) -> bool {
-        self.ids_stack.contains(&id)
     }
 
     /// Returns whether `id` is the node currently reported as focused.
@@ -938,14 +653,11 @@ impl A11yNodeBuilder {
 }
 
 #[cfg(test)]
-mod window_tests;
-
-#[cfg(test)]
 mod tests {
     // Import specific items rather than glob-importing `super`, which would pull
     // in gpui's own `test` attribute macro and shadow the standard one.
     use super::{A11y, A11yNodeBuilder, ROOT_NODE_ID};
-    use crate::{FocusId, GlobalElementId};
+    use crate::FocusId;
     use accesskit::{NodeId, Role};
     use std::sync::{Arc, atomic::AtomicBool};
 
@@ -961,7 +673,7 @@ mod tests {
 
     fn new_a11y() -> A11y {
         let mut a11y = A11y::new(Arc::new(AtomicBool::new(true)), false, None);
-        let _ = a11y.begin_frame();
+        a11y.begin_frame();
         a11y
     }
 
@@ -1208,66 +920,5 @@ mod tests {
 
         let update = a11y.end_frame(Default::default());
         assert_eq!(update.focus, a);
-    }
-
-    // An element with a focus handle but no node (no role) reports focus on
-    // the innermost node it is drawn inside.
-    #[test]
-    fn focus_on_an_element_without_a_node_falls_back_to_its_ancestor() {
-        let mut a11y = new_a11y();
-        let parent = NodeId(1);
-        let child_without_node = NodeId(2);
-
-        assert!(a11y.nodes.push(parent, test_node()));
-        a11y.register_focusable(
-            Some(child_without_node),
-            FocusId::default(),
-            GlobalElementId::default(),
-            true,
-        );
-        a11y.nodes.pop(); // parent
-
-        let update = a11y.end_frame(Default::default());
-        assert_eq!(update.focus, parent);
-    }
-
-    // A field's wrapper and the editor inside its text input both track the
-    // input's handle without a node of their own: focus lands on the text
-    // input, the innermost node, not on the field around it.
-    #[test]
-    fn of_two_fallbacks_the_innermost_node_wins() {
-        let mut a11y = new_a11y();
-        let field = NodeId(1);
-        let wrapper = NodeId(2);
-        let input = NodeId(3);
-        let editor = NodeId(4);
-        let focus = FocusId::default();
-
-        assert!(a11y.nodes.push(field, test_node()));
-        a11y.register_focusable(Some(wrapper), focus, GlobalElementId::default(), true);
-        assert!(a11y.nodes.push(input, test_node()));
-        a11y.register_focusable(Some(editor), focus, GlobalElementId::default(), true);
-        a11y.nodes.pop(); // input
-        // A later fallback outside the chosen node does not take focus back.
-        a11y.register_focusable(None, focus, GlobalElementId::default(), true);
-        a11y.nodes.pop(); // field
-
-        let update = a11y.end_frame(Default::default());
-        assert_eq!(update.focus, input);
-    }
-
-    // With no ancestor node either, focus stays on the window.
-    #[test]
-    fn focus_without_any_node_stays_on_the_window() {
-        let mut a11y = new_a11y();
-        a11y.register_focusable(
-            Some(NodeId(2)),
-            FocusId::default(),
-            GlobalElementId::default(),
-            true,
-        );
-
-        let update = a11y.end_frame(Default::default());
-        assert_eq!(update.focus, ROOT_NODE_ID);
     }
 }

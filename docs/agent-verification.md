@@ -356,16 +356,12 @@ not an empty one. Which nodes are empty states is the app's call, through
 `status` nodes whose id is `empty` or ends in `-empty` or `-empty-state` (`desktop_ui`'s
 `EmptyState` ids, such as `prompts-empty-state`, and inline ones such as `contexts-list-empty`).
 A frame that never settles fails with `not settled`.
-Accessibility is on for every run, as with a screen reader attached (the vendored gpui-pre's
-`Window::force_a11y_active_for_tests`), and the settled frame's AccessKit tree, the one VoiceOver
-reads, is checked too (`gpui-verify`'s `ax` module, names computed with `accesskit_consumer` as
-the macOS adapter computes them): every observed element with a role has a node; the reported
-focus is on the deepest focused control or inside it, never the window; every control can be
-operated (text inputs support Focus, sliders Focus or Increment, other controls Click);
-headings, dialogs, alerts and status regions are named; no name carries a decoration glyph
-(`✓ ⚑ ‖ |`) or leading Markdown markup; and a second draw with no input keeps every node id
-and parent. A failure about an unnamed node names the element that built it (its element id,
-view and source location, from GPUI's debug dump of the tree).
+Every observed element meets the naming rules too: headings, dialogs, alerts and status regions
+are named (a heading's text child does not name it; its label does); no name carries a
+decoration glyph (`✓ ⚑ ‖ |`) or leading Markdown markup, except code; and a labelled element has
+a role (`rule: a labelled element has a role`). Verify does not force accessibility on, so cached
+views render as they do without a screen reader attached; keyboard focus is checked through the
+`focused` expectations and the frame summary, not through the AccessKit tree.
 Warnings and errors logged while a scenario runs are reported in `logs`.
 
 ### Executors

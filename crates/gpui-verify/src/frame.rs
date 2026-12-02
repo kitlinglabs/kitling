@@ -46,6 +46,18 @@ const INTERACTIVE_ROLES: &[&str] = &[
 /// tree's items), by their lowercased accesskit name. Each is also in [`INTERACTIVE_ROLES`].
 const COLLECTION_ROLES: &[&str] = &["gridcell", "listboxoption", "treeitem"];
 
+/// Roles assistive technology announces by name, so they must have one.
+const NAMED_ROLES: &[gpui::Role] = &[
+    gpui::Role::Heading,
+    gpui::Role::Dialog,
+    gpui::Role::AlertDialog,
+    gpui::Role::Alert,
+    gpui::Role::Status,
+];
+
+/// Characters drawn as decoration that a screen reader would read out ("check mark").
+const DECORATION_GLYPHS: &[char] = &['✓', '⚑', '‖', '|'];
+
 /// Slack for sub-pixel layout when checking that a control lies inside the viewport.
 const VIEWPORT_TOLERANCE: f32 = 0.5;
 
@@ -260,6 +272,55 @@ pub fn rule_failures(nodes: &[FrameNode], viewport: Bounds<Pixels>) -> Vec<Failu
     failures
 }
 
+/// The naming rules every observed element meets.
+///
+/// - Headings, dialogs, alerts and status regions are named: they are announced by name. A
+///   heading's text child does not name it; its label does.
+/// - No name carries decoration (a check mark, a flag, a separator bar, Markdown markup), except
+///   code, which is read as written.
+/// - A labelled element has a role: only an element with a role is exposed, so the label of one
+///   without is never read.
+#[must_use]
+pub fn naming_failures(nodes: &[FrameNode]) -> Vec<Failure> {
+    let failure = |expectation: &str, actual: String| Failure {
+        expectation: format!("rule: {expectation}"),
+        actual,
+    };
+    let mut failures = Vec::new();
+    for node in nodes {
+        let Some(role) = node.role else {
+            if let Some(name) = node.name() {
+                failures.push(failure(
+                    "a labelled element has a role",
+                    format!("{} {name:?}", node.id),
+                ));
+            }
+            continue;
+        };
+        let name = node.name();
+        if NAMED_ROLES.contains(&role) && name.is_none() {
+            failures.push(failure(
+                "headings, dialogs, alerts and status regions are named",
+                node.describe(),
+            ));
+        }
+        if let Some(name) = name
+            && role != gpui::Role::Code
+            && has_decoration(name)
+        {
+            failures.push(failure(
+                "accessible names carry no decoration glyphs or markup",
+                node.describe(),
+            ));
+        }
+    }
+    failures
+}
+
+fn has_decoration(name: &str) -> bool {
+    name.contains(DECORATION_GLYPHS) || name.starts_with("**") || name.starts_with('#')
+}
+
 /// The rule that a frame never shows an alert beside an empty state.
 ///
 /// A painted `Role::Alert` says something failed and a painted empty state says there is
@@ -423,6 +484,59 @@ mod tests {
 
     /// An error beside "nothing here" is a contradiction; either alone, a hidden one, or a
     /// status the app does not mark as an empty state is not.
+    #[test]
+    fn headings_dialogs_alerts_and_status_regions_are_named() {
+        let mut unroled = node(gpui::Role::Label, Some("No notes yet"), 10., 90.);
+        unroled.role = None;
+        unroled.id = "notes-empty".to_owned();
+        let nodes = [
+            node(gpui::Role::Heading, None, 10., 10.),
+            node(gpui::Role::Dialog, Some("  "), 10., 30.),
+            node(gpui::Role::Status, Some("Up to date"), 10., 50.),
+            // Not announced by name: never checked.
+            node(gpui::Role::Label, None, 10., 70.),
+            unroled,
+        ];
+        let failures = naming_failures(&nodes);
+        let actual: Vec<(&str, &str)> = failures
+            .iter()
+            .map(|failure| (failure.expectation.as_str(), failure.actual.as_str()))
+            .collect();
+        assert_eq!(
+            actual,
+            [
+                (
+                    "rule: headings, dialogs, alerts and status regions are named",
+                    "heading (unnamed) at (10,10 40x20)"
+                ),
+                (
+                    "rule: headings, dialogs, alerts and status regions are named",
+                    "dialog (unnamed) at (10,30 40x20)"
+                ),
+                (
+                    "rule: a labelled element has a role",
+                    "notes-empty \"No notes yet\""
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn names_with_decoration_fail() {
+        let nodes = [
+            node(gpui::Role::Label, Some("✓ anthropics/skills"), 10., 10.),
+            node(gpui::Role::Label, Some("| Name | Kind |"), 10., 30.),
+            node(gpui::Role::Label, Some("**Bold** lead"), 10., 50.),
+            node(gpui::Role::Label, Some("anthropics/skills"), 10., 70.),
+            // Code is read as written.
+            node(gpui::Role::Code, Some("# install | sh"), 10., 90.),
+        ];
+        let failures = naming_failures(&nodes);
+        assert_eq!(failures.len(), 3, "{failures:?}");
+        assert!(failures.iter().all(|failure| failure.expectation
+            == "rule: accessible names carry no decoration glyphs or markup"));
+    }
+
     #[test]
     fn an_alert_beside_an_empty_state_fails_the_frame_rules() {
         let is_empty_state = |node: &FrameNode| node.id.ends_with("-empty-state");

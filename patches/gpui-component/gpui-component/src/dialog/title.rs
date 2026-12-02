@@ -22,13 +22,6 @@ impl DialogTitle {
             children: vec![],
         }
     }
-
-    /// Exposes the title to assistive technology as the dialog's level 2
-    /// heading named `label`; see [`BaseDialogTitle::accessibility_label`].
-    pub fn accessibility_label(mut self, label: impl Into<gpui::SharedString>) -> Self {
-        self.base = self.base.accessibility_label(label);
-        self
-    }
 }
 
 impl ParentElement for DialogTitle {

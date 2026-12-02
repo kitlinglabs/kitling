@@ -12,10 +12,8 @@ use gpui_base::{A11yDisabledExt as _, LayoutDirection, LogicalStyledExt as _};
 /// A breadcrumb navigation element.
 #[derive(IntoElement)]
 pub struct Breadcrumb {
-    id: ElementId,
     style: StyleRefinement,
     items: Vec<BreadcrumbItem>,
-    accessibility_label: SharedString,
 }
 
 /// Item for the [`Breadcrumb`].
@@ -122,25 +120,9 @@ impl Breadcrumb {
     /// Create a new breadcrumb.
     pub fn new() -> Self {
         Self {
-            id: "breadcrumb".into(),
             items: Vec::new(),
             style: StyleRefinement::default(),
-            accessibility_label: "Breadcrumb".into(),
         }
-    }
-
-    /// Set the element ID of the breadcrumb, default is `"breadcrumb"`. It scopes the positional
-    /// IDs of the items, so give each breadcrumb in a window its own.
-    pub fn id(mut self, id: impl Into<ElementId>) -> Self {
-        self.id = id.into();
-        self
-    }
-
-    /// Set the name a screen reader announces for the breadcrumb's list, default is
-    /// `"Breadcrumb"`.
-    pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
-        self.accessibility_label = label.into();
-        self
     }
 
     /// Add an [`BreadcrumbItem`] to the breadcrumb.
@@ -194,9 +176,6 @@ impl RenderOnce for Breadcrumb {
         }
 
         h_flex()
-            .id(self.id)
-            .role(Role::List)
-            .aria_label(self.accessibility_label)
             .flex_row_dir(cx)
             .gap_1p5()
             .text_sm()

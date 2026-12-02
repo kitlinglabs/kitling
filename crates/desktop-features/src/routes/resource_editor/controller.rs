@@ -22,6 +22,8 @@ use desktop_app::resource_edit_session::authoring::ResourceAuthoringIntent;
 use desktop_app::resource_edit_session::drafts::new_app_draft_id;
 use desktop_app::supervisor::ApplicationSupervisor;
 use desktop_app::workspace_selection::WorkspaceSelection;
+use desktop_ui::primitives::cached_view::cached_unless_a11y;
+use desktop_ui::primitives::input_state::AnyInputStateExt as _;
 use domain::harness::HarnessId;
 use domain::identifiers::ResourceId;
 use domain::{
@@ -307,9 +309,8 @@ impl ResourceEditorController {
             let cancel_view = view.clone();
             let save_view = view.clone();
             dialog
-                // The dialog's title is its level-2 heading, named by the dialog's label.
+                // The plain-text title names the dialog.
                 .title("New resource")
-                .accessibility_label("New resource")
                 .w(px(RESOURCE_EDITOR_DIALOG_WIDTH))
                 .max_w(window.bounds().size.width - px(32.))
                 // Placed by the dialog layer's rule, as every dialog is: a tenth of the window
@@ -331,14 +332,14 @@ impl ResourceEditorController {
                     cancel_view.update(cx, |this, cx| this.cancel_editor(window, cx));
                     false
                 })
-                .content(move |content, _, _| {
+                .content(move |content, window, _| {
                     // Cached, so a dialog re-render (a keystroke, a caret blink) reuses the body
                     // unless the editor state it observes changed.
-                    content.min_h_0().child(
-                        body_view
-                            .clone()
-                            .cached(StyleRefinement::default().w_full().flex_1().min_h_0()),
-                    )
+                    content.min_h_0().child(cached_unless_a11y(
+                        body_view.clone(),
+                        StyleRefinement::default().w_full().flex_1().min_h_0(),
+                        window,
+                    ))
                 })
                 .footer(render_resource_create_dialog_footer(&view, cx))
         });
@@ -708,7 +709,7 @@ impl ResourceEditorController {
                 cx,
             )
         });
-        window.open_sheet(cx, move |sheet, _, cx| {
+        window.open_sheet(cx, move |sheet, window, cx| {
             let title = {
                 let editor = state.read(cx);
                 match &editor.instruction_context {
@@ -751,10 +752,11 @@ impl ResourceEditorController {
                 .p_6()
                 // Cached, so a sheet re-render (a keystroke, a caret blink) reuses the body
                 // unless the editor state it observes changed.
-                .child(
-                    body.clone()
-                        .cached(StyleRefinement::default().w_full().flex_1().min_h_0()),
-                )
+                .child(cached_unless_a11y(
+                    body.clone(),
+                    StyleRefinement::default().w_full().flex_1().min_h_0(),
+                    window,
+                ))
                 .footer(render_editor_sheet_footer(&view, cx))
                 .on_close(move |_, window, cx| {
                     close_view.update(cx, |this, cx| {

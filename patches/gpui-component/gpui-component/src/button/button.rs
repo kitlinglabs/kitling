@@ -505,19 +505,6 @@ impl Button {
         self
     }
 
-    /// The name assistive technology reads for the button: its accessibility label, else its
-    /// label.
-    pub(crate) fn accessible_name(&self) -> Option<SharedString> {
-        self.accessibility_label.clone().or_else(|| self.label.clone())
-    }
-
-    /// Sets whether Enter and Space activate the focused button even when an ancestor key
-    /// context binds those keys. See [`gpui_base::Button::claim_activation_keys`].
-    pub fn claim_activation_keys(mut self, claim: bool) -> Self {
-        self.base = self.base.claim_activation_keys(claim);
-        self
-    }
-
     /// Expose whether the disclosure controlled by this button is expanded.
     ///
     /// When unset, the button does not expose an expanded state. This is

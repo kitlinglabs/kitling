@@ -1,10 +1,7 @@
 use gpui::{
-    AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement, RenderOnce,
-    Role, SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div,
+    AnyElement, App, IntoElement, ParentElement, RenderOnce, StyleRefinement, Styled, Window, div,
     prelude::FluentBuilder as _, relative, rems,
 };
-
-use gpui_base::TestSupportExt as _;
 
 use crate::{ActiveTheme as _, StyledExt as _, v_flex};
 
@@ -15,9 +12,6 @@ use crate::{ActiveTheme as _, StyledExt as _, v_flex};
 /// regardless of builder call order.
 #[derive(IntoElement)]
 pub struct Empty {
-    id: Option<ElementId>,
-    role: Role,
-    accessibility_label: Option<SharedString>,
     style: StyleRefinement,
     header: Option<EmptyHeader>,
     content: Option<EmptyContent>,
@@ -28,37 +22,11 @@ impl Empty {
     /// Create an empty state without a background or visible border.
     pub fn new() -> Self {
         Self {
-            id: None,
-            role: Role::Status,
-            accessibility_label: None,
             style: StyleRefinement::default(),
             header: None,
             content: None,
             children: Vec::new(),
         }
-    }
-
-    /// Set the element ID of the empty state, default is None.
-    ///
-    /// An empty state with an ID is exposed to accessibility clients with its
-    /// [`Empty::role`] and [`Empty::accessibility_label`].
-    pub fn id(mut self, id: impl Into<ElementId>) -> Self {
-        self.id = Some(id.into());
-        self
-    }
-
-    /// Set the accessibility role of an empty state with an ID, default is
-    /// [`Role::Status`].
-    pub fn role(mut self, role: Role) -> Self {
-        self.role = role;
-        self
-    }
-
-    /// Set the name a screen reader announces for an empty state with an ID,
-    /// usually its title and description.
-    pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
-        self.accessibility_label = Some(label.into());
-        self
     }
 
     /// Set the header, replacing any previously configured header.
@@ -94,17 +62,7 @@ impl Styled for Empty {
 
 impl RenderOnce for Empty {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let has_id = self.id.is_some();
-
         v_flex()
-            .id(self.id.unwrap_or("empty".into()))
-            .test_support()
-            .when(has_id, |this| {
-                this.role(self.role)
-                    .when_some(self.accessibility_label, |this, label| {
-                        this.aria_label(label)
-                    })
-            })
             .w_full()
             .min_w_0()
             .flex_1()
@@ -421,33 +379,7 @@ mod tests {
         Sizable as _,
         avatar::{Avatar, AvatarGroup},
     };
-    use gpui::{Context, Render, TestAppContext, px};
-
-    #[gpui::test]
-    fn an_empty_state_with_an_id_is_a_named_status(cx: &mut TestAppContext) {
-        use gpui::{Element as _, accesskit};
-
-        let window = cx.add_empty_window();
-        window.update(|window, cx| {
-            crate::init(cx);
-            let empty = Empty::new()
-                .id("no-prompts")
-                .accessibility_label("No prompts yet. Create one to reuse it.")
-                .header(EmptyHeader::new().title(EmptyTitle::new().child("No prompts yet")))
-                .render(window, cx)
-                .into_element();
-            let mut node = accesskit::Node::new(Role::Unknown);
-            empty.write_a11y_info(&mut node);
-            assert_eq!(empty.a11y_role(), Some(Role::Status));
-            assert_eq!(
-                node.label(),
-                Some("No prompts yet. Create one to reuse it.")
-            );
-
-            let unnamed = Empty::new().render(window, cx).into_element();
-            assert_eq!(unnamed.a11y_role(), None);
-        });
-    }
+    use gpui::{Context, InteractiveElement as _, Render, TestAppContext, px};
 
     struct MediaLayout {
         grouped: bool,

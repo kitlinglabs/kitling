@@ -16,6 +16,7 @@ use crate::features::resource_components::resource_kind_icon;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button, toolbar_button};
 use desktop_ui::primitives::error_state::ErrorState;
 use desktop_ui::primitives::refresh_status::RefreshStatus;
+use desktop_ui::primitives::status::announce;
 use desktop_ui::tokens;
 use domain::identifiers::ResourceId;
 use gpui::{
@@ -181,7 +182,6 @@ impl UsageView {
                         controls.child(
                             TabBar::new("usage-period")
                                 .segmented()
-                                .accessibility_label(copy::PERIOD_CONTROL)
                                 .when_some(
                                     PERIODS.iter().position(|period| *period == self.period),
                                     TabBar::selected_index,
@@ -306,7 +306,6 @@ impl UsageView {
             let theme = cx.theme();
             TabBar::new("usage-trim-tabs")
                 .underline()
-                .accessibility_label(copy::TRIM_TABS)
                 .when_some(
                     shown.and_then(|shown| kinds.iter().position(|kind| *kind == shown.kind)),
                     TabBar::selected_index,
@@ -438,6 +437,10 @@ impl UsageView {
                     .test_support()
                     .role(Role::Status)
                     .aria_label(showing.clone())
+                    .child(announce(
+                        SharedString::from(format!("usage-trim-showing-{slug}")),
+                        showing.clone(),
+                    ))
                     .text_xs()
                     .text_color(theme.muted_foreground)
                     .child(showing),
@@ -1220,11 +1223,17 @@ fn section_heading(id: &'static str, heading: &'static str) -> impl IntoElement 
 }
 
 fn panel(id: &'static str, content: impl IntoElement, cx: &App) -> AnyElement {
-    GroupBox::new()
+    // Observed by its id; full width, as the `GroupBox` is, so it sits where the box did.
+    div()
         .id(id)
-        .fill()
-        .content_style(tokens::panel_content_style(cx.theme()))
-        .child(content)
+        .test_support()
+        .w_full()
+        .child(
+            GroupBox::new()
+                .fill()
+                .content_style(tokens::panel_content_style(cx.theme()))
+                .child(content),
+        )
         .into_any_element()
 }
 
@@ -1254,6 +1263,7 @@ fn trim_status(status: &str, cx: &App) -> AnyElement {
         .test_support()
         .role(Role::Status)
         .aria_label(SharedString::from(status.to_owned()))
+        .child(announce("usage-trim-status", status.to_owned()))
         .px_2()
         .pb_2()
         .gap_2()

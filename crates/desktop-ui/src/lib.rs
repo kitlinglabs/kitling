@@ -40,17 +40,14 @@ pub fn press(cx: &mut gpui::VisualTestContext, key: &str) {
     cx.simulate_event(gpui::KeyUpEvent { keystroke });
 }
 
-/// Kitling's notices, settings rows, and form fields are gpui-component widgets; each announces
+/// Kitling's settings rows and form fields are gpui-component widgets; each announces
 /// the accessibility role and name its surface needs.
 #[cfg(test)]
 mod library_widget_tests {
-    use gpui::{Context, IntoElement, ParentElement as _, Render, Role, SharedString, Window, div};
-    use gpui_component::{
-        alert::Alert,
-        form,
-        group_box::GroupBoxVariants as _,
-        setting::{SettingPanel, SettingRow},
-    };
+    use gpui::{Context, IntoElement, ParentElement as _, Render, Role, Window, div};
+    use gpui_component::form;
+
+    use crate::primitives::setting_row::SettingRow;
 
     use super::rendered_node;
 
@@ -59,18 +56,11 @@ mod library_widget_tests {
     impl Render for Harness {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             div()
-                .child(Alert::error("save-error", "Try again.").title("Couldn't save"))
                 .child(
-                    SettingPanel::new(SharedString::from("settings-section-Theme"))
-                        .fill()
-                        .title("Theme")
-                        .description("Follow macOS or keep a fixed appearance.")
-                        .child(
-                            SettingRow::new("theme-preference-row", "Application theme")
-                                .description("Light")
-                                .accessibility_description("Light")
-                                .field(div()),
-                        ),
+                    SettingRow::new("theme-preference-row", "Application theme")
+                        .description("Light")
+                        .accessibility_description("Light")
+                        .field(div()),
                 )
                 .child(
                     form::field()
@@ -84,19 +74,11 @@ mod library_widget_tests {
     }
 
     #[gpui::test]
-    fn notices_settings_and_fields_announce_their_role_and_name(cx: &mut gpui::TestAppContext) {
+    fn settings_and_fields_announce_their_role_and_name(cx: &mut gpui::TestAppContext) {
         cx.update(gpui_component::init);
         let (_, cx) = cx.add_window_view(|_, _| Harness);
         cx.update(|window, cx| {
             window.draw(cx).clear(cx);
-            let notice = rendered_node(window, "save-error");
-            assert_eq!(notice.role(), Some(Role::Alert));
-            assert_eq!(notice.label(), Some("Couldn't save. Try again."));
-
-            let section = rendered_node(window, "settings-section-Theme");
-            assert_eq!(section.role(), Some(Role::Group));
-            assert_eq!(section.label(), Some("Theme"));
-
             let row = rendered_node(window, "theme-preference-row");
             assert_eq!(row.role(), Some(Role::Group));
             assert_eq!(row.label(), Some("Application theme"));

@@ -2983,8 +2983,8 @@ mod tests {
         });
         let items = vec![MeasureItem::Text {
             text: text.into(),
-            links: vec![],
-            highlights: vec![(0.."Bold label here:".len(), bold)],
+            links: vec![].into(),
+            highlights: vec![(0.."Bold label here:".len(), bold)].into(),
         }];
         let words: Vec<&str> = text.split(' ').collect();
 

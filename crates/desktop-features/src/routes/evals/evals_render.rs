@@ -19,6 +19,7 @@ use desktop_ui::primitives::button::{ButtonRole, button as app_button, toolbar_b
 use desktop_ui::primitives::empty_state::EmptyState;
 use desktop_ui::primitives::feedback::loading_panel;
 use desktop_ui::primitives::refresh_status::RefreshStatus;
+use desktop_ui::primitives::status::announce;
 use desktop_ui::primitives::status::{
     Tone, busy_line, muted_line, plain_status_line, status_line, text_line,
 };
@@ -362,8 +363,7 @@ fn check_box(
                 }
             });
         })
-        .accessibility_label(ask.as_ref().map_or(label, |ask| ask.title))
-        .accessible_trigger(checkbox.on_click(move |_, _, cx| {
+        .trigger(checkbox.on_click(move |_, _, cx| {
             let _ = ticked.update(cx, |view, cx| view.ask_automatic_run(check, cx));
         }))
         // Focus moves into the ask, where Cancel and Turn on are a Tab away.
@@ -674,8 +674,7 @@ impl EvalsView {
                 .on_open_change(move |open, _, cx| {
                     let _ = toggled.update(cx, |view, cx| view.set_picker_open(*open, cx));
                 })
-                .accessibility_label(copy::ADD_EVAL)
-                .accessible_trigger(
+                .trigger(
                     app_button("evals-add-eval", ButtonRole::Neutral)
                         .label(copy::ADD_EVAL)
                         .icon(IconName::Plus),
@@ -1014,8 +1013,8 @@ impl EvalsView {
             .id("evals-run-strip")
             .test_support()
             .role(Role::Status)
-            .aria_live(gpui::Live::Polite)
             .aria_label(strip.announcement.clone())
+            .child(announce("evals-run-strip", strip.announcement.clone()))
             .gap_1p5()
             .child(
                 h_flex()

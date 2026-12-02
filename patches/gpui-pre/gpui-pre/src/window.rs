@@ -1082,9 +1082,6 @@ pub(crate) struct PrepaintStateIndex {
     dispatch_tree_index: usize,
     accessed_element_states_index: usize,
     line_layout_index: LineLayoutIndex,
-    /// The length of the accessibility builder history (nodes, focusables,
-    /// bounds), replayed by a cached view.
-    a11y_index: usize,
 }
 
 #[derive(Clone, Default)]
@@ -1098,8 +1095,6 @@ pub(crate) struct PaintIndex {
     accessed_element_states_index: usize,
     tab_handle_index: usize,
     line_layout_index: LineLayoutIndex,
-    /// The number of accessibility action listeners, moved by a cached view.
-    a11y_action_listeners_index: usize,
 }
 
 impl Frame {
@@ -4133,13 +4128,7 @@ impl Window {
 
         self.a11y.sync_active_flag();
         if self.a11y.is_active() {
-            if !self.a11y.begin_frame() {
-                // Accessibility was just activated: cached views recorded no
-                // accessibility history, so they must draw again this frame.
-                self.refreshing = true;
-            }
-        } else {
-            self.a11y.clear_history();
+            self.a11y.begin_frame();
         }
 
         let _inspector_width: Pixels = rems(30.0).to_pixels(self.rem_size());
@@ -4474,7 +4463,6 @@ impl Window {
             dispatch_tree_index: self.next_frame.dispatch_tree.len(),
             accessed_element_states_index: self.next_frame.accessed_element_states.len(),
             line_layout_index: self.text_system.layout_index(),
-            a11y_index: self.a11y.records_index(),
         }
     }
 
@@ -4498,13 +4486,6 @@ impl Window {
         );
         self.text_system
             .reuse_layouts(range.start.line_layout_index..range.end.line_layout_index);
-
-        // Re-attach the view's accessibility subtree (nodes, focus, bounds)
-        // under the node it is drawn in now.
-        self.a11y.reuse_records(
-            range.start.a11y_index..range.end.a11y_index,
-            self.focus,
-        );
 
         let reused_subtree = self.next_frame.dispatch_tree.reuse_subtree(
             range.start.dispatch_tree_index..range.end.dispatch_tree_index,
@@ -4548,7 +4529,6 @@ impl Window {
             accessed_element_states_index: self.next_frame.accessed_element_states.len(),
             tab_handle_index: self.next_frame.tab_stops.paint_index(),
             line_layout_index: self.text_system.layout_index(),
-            a11y_action_listeners_index: self.a11y.action_listeners_index(),
         }
     }
 
@@ -4584,9 +4564,6 @@ impl Window {
                 ..range.end.accessed_element_states_index]
                 .iter()
                 .map(|(id, type_id)| (id.clone(), *type_id)),
-        );
-        self.a11y.reuse_action_listeners(
-            range.start.a11y_action_listeners_index..range.end.a11y_action_listeners_index,
         );
         self.next_frame.tab_stops.replay(
             &self.rendered_frame.tab_stops.insertion_history
@@ -7712,14 +7689,6 @@ impl Window {
         self.a11y.last_tree_update()
     }
 
-    /// What the platform's accessibility API serves for this window, asked as a screen reader
-    /// asks it (on macOS, `NSAccessibility` on the window's view, after the AccessKit adapter
-    /// mapped [`Self::last_a11y_tree`]). `None` where the platform cannot be asked.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn native_a11y_snapshot(&self) -> Option<crate::NativeA11ySnapshot> {
-        self.platform_window.native_a11y_snapshot()
-    }
-
     /// Forces accessibility on (or back to the platform's state) for this
     /// window, as if a screen reader had connected, so tests can build and
     /// inspect the tree with [`Self::last_a11y_tree`]. Schedules a redraw.
@@ -7727,13 +7696,6 @@ impl Window {
     pub fn force_a11y_active_for_tests(&mut self, active: bool) {
         self.a11y.forced_active = active;
         self.refresh();
-    }
-
-    /// Handles `request` as if assistive technology had sent it to this
-    /// window, as the platform adapter's action callback does.
-    #[cfg(all(any(test, feature = "test-support"), not(target_family = "wasm")))]
-    pub fn dispatch_a11y_action(&mut self, request: accesskit::ActionRequest, cx: &mut App) {
-        self.handle_a11y_action(request, cx);
     }
 
     /// Register a listener for an accessibility action on a specific node.
@@ -7748,34 +7710,31 @@ impl Window {
         listener: impl FnMut(Option<&accesskit::ActionData>, &mut Window, &mut App) + 'static,
     ) {
         self.a11y
-            .add_action_listener(node_id, action, Box::new(listener));
+            .action_listeners
+            .entry(node_id)
+            .or_default()
+            .push((action, Box::new(listener)));
     }
 
     #[cfg(not(target_family = "wasm"))]
     pub(crate) fn handle_a11y_action(&mut self, request: accesskit::ActionRequest, cx: &mut App) {
-        // Take each matching listener out while it runs, so the closure can
-        // borrow Window mutably, then put it back.
-        let extra_data = request.data.as_ref();
-        let mut matched = false;
-        let mut index = 0;
-        while index < self.a11y.action_listeners.len() {
-            let (node_id, action, listener) = &mut self.a11y.action_listeners[index];
-            if *node_id == request.target_node && *action == request.action {
-                if let Some(mut listener) = listener.take() {
+        // Take listeners out temporarily so the closures can borrow Window
+        // mutably, then restore them afterward.
+        if let Some(mut listeners) = self.a11y.action_listeners.remove(&request.target_node) {
+            let extra_data = request.data.as_ref();
+            let mut matched = false;
+            for (action, listener) in &mut listeners {
+                if *action == request.action {
                     listener(extra_data, self, cx);
                     matched = true;
-                    if let Some((node_id, _, slot)) = self.a11y.action_listeners.get_mut(index)
-                        && *node_id == request.target_node
-                        && slot.is_none()
-                    {
-                        *slot = Some(listener);
-                    }
                 }
             }
-            index += 1;
-        }
-        if matched {
-            return;
+            self.a11y
+                .action_listeners
+                .insert(request.target_node, listeners);
+            if matched {
+                return;
+            }
         }
 
         // Fall back to built-in action handling.

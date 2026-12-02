@@ -925,7 +925,6 @@ impl EvalsView {
             let view = view.clone();
             dialog
                 .title(title.clone())
-                .accessibility_label(title.clone())
                 .w(px(EVAL_SHEET_WIDTH))
                 .px(px(28.))
                 .py(px(28.))

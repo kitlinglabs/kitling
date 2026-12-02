@@ -443,9 +443,8 @@ impl Dialog {
 
     /// Sets the title of the dialog.
     ///
-    /// Names the dialog for assistive technology, and makes its title a level 2 heading of
-    /// that name. Use it when the title is not plain text; a plain-text title names the dialog
-    /// on its own. A plain-text title set later replaces it.
+    /// Names a dialog that has no plain-text title for assistive technology.
+    /// A plain-text title set later replaces it.
     pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
         self.accessible_title = Some(label.into());
         self
@@ -454,10 +453,7 @@ impl Dialog {
     /// A plain-text title (`&str`, `String` or `SharedString`) also names the
     /// dialog for assistive technology.
     pub fn title(mut self, title: impl IntoElement + 'static) -> Self {
-        // An element title keeps a name set with `accessibility_label`.
-        if let Some(name) = plain_text(&title) {
-            self.accessible_title = Some(name);
-        }
+        self.accessible_title = plain_text(&title);
         self.title = Some(title.into_any_element());
         self
     }
@@ -701,7 +697,6 @@ impl Dialog {
 
 impl RenderOnce for Dialog {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let title_label = self.accessible_title.clone();
         if let Some(trigger) = self.trigger.take() {
             return self.render_trigger(trigger, window, cx);
         }
@@ -886,12 +881,6 @@ impl RenderOnce for Dialog {
                                                 .when_some(self.title, |this, title| {
                                                     this.child(
                                                         DialogTitle::new()
-                                                            .when_some(
-                                                                title_label.clone(),
-                                                                |this, label| {
-                                                                    this.accessibility_label(label)
-                                                                },
-                                                            )
                                                             .pl(paddings.left)
                                                             .pr(paddings.right)
                                                             .child(title),
