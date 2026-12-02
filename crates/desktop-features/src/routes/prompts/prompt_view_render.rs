@@ -13,6 +13,7 @@ use crate::features::collection_route::{
     search_header, toolbar_drag_band,
 };
 use crate::routes::paged_query_collection::{LOAD_FAILED_DESCRIPTION, TRY_AGAIN};
+use desktop_ui::keyed_id;
 use desktop_ui::primitives::button::{
     ButtonRole, binding_keystroke, button as app_button, icon_button, toolbar_button,
 };
@@ -79,10 +80,11 @@ impl PromptView {
         let unsaved = selected && self.authoring.is_dirty();
         let open_id = item.id.clone();
         let theme = cx.theme();
-        let group = SharedString::from(format!("prompt-row-{index}"));
+        let key = item.id.to_string();
+        let group = SharedString::from(format!("prompt-row-{key}"));
         Some(
             div()
-                .id(("prompt-row", index))
+                .id(keyed_id("prompt-row", key.clone()))
                 .flex()
                 .flex_col()
                 .w_full()
@@ -101,7 +103,7 @@ impl PromptView {
                 .relative()
                 .child(
                     collection_row(
-                        ("prompt-row-item", index),
+                        keyed_id("prompt-row-item", key.clone()),
                         if unsaved {
                             format!("{name}, unsaved changes").into()
                         } else {
@@ -123,7 +125,7 @@ impl PromptView {
                         this.choose_prompt(&open_id, window, cx);
                     }))
                     .child(Self::render_row_copy_button(
-                        index,
+                        key,
                         name,
                         item.id.clone(),
                         group,
@@ -136,7 +138,7 @@ impl PromptView {
 
     /// A row's Copy button, shown while the row is hovered.
     fn render_row_copy_button(
-        index: usize,
+        key: String,
         name: &SharedString,
         id: PromptId,
         group: SharedString,
@@ -148,7 +150,7 @@ impl PromptView {
             .group_hover(group, gpui::Styled::visible)
             .child(
                 icon_button(
-                    ("copy-prompt-row", index),
+                    keyed_id("copy-prompt-row", key),
                     format!("Copy {name}"),
                     IconName::Copy,
                     cx,

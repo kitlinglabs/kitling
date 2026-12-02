@@ -6,6 +6,14 @@ pub mod primitives;
 pub mod theme;
 pub mod tokens;
 
+/// An element id keyed by the data a row shows, not by its position.
+///
+/// `keyed_id("evals-row", resource_id)` keeps the row's id, and the element state GPUI keeps
+/// under it, when rows are added, removed, or reordered around it.
+pub fn keyed_id(name: &'static str, key: impl Into<gpui::SharedString>) -> gpui::ElementId {
+    gpui::ElementId::NamedChild(std::sync::Arc::new(name.into()), key.into())
+}
+
 /// The role, name, selection, and focus the last frame rendered for the element `id`,
 /// read from `gpui-base`'s test observation (every gpui-component control registers).
 ///

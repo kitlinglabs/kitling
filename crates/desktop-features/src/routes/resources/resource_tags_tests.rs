@@ -25,9 +25,12 @@ fn click(suffix: &[gpui::ElementId], cx: &mut gpui::VisualTestContext) {
     settle_library(cx);
 }
 
-/// The sidebar's first tag item.
-fn first_sidebar_tag() -> [gpui::ElementId; 2] {
-    [("primary-nav-tag", 0usize).into(), "sidebar-item".into()]
+/// The sidebar's item for tag `name`.
+fn sidebar_tag(name: &'static str) -> [gpui::ElementId; 2] {
+    [
+        desktop_ui::keyed_id("primary-nav-tag", name),
+        "sidebar-item".into(),
+    ]
 }
 
 fn tag_page(view: &gpui::Entity<KitlingDesktop>, cx: &gpui::VisualTestContext) -> Option<String> {
@@ -55,10 +58,10 @@ fn a_tag_leaves_the_sidebar_with_its_last_member(cx: &mut gpui::TestAppContext) 
         .unwrap_or_else(|error| panic!("{error}"));
     let (view, cx) = open_library(cx, &library);
 
-    let item = drawn(&first_sidebar_tag(), cx)
+    let item = drawn(&sidebar_tag("review"), cx)
         .unwrap_or_else(|| panic!("the sidebar draws no tag while a Resource carries one"));
     assert_eq!(item.label(), Some("review, 1 resource"));
-    click(&first_sidebar_tag(), cx);
+    click(&sidebar_tag("review"), cx);
     assert_eq!(tag_page(&view, cx).as_deref(), Some("review"));
 
     view.update_in(cx, |view, window, cx| {
@@ -75,7 +78,7 @@ fn a_tag_leaves_the_sidebar_with_its_last_member(cx: &mut gpui::TestAppContext) 
     });
     settle_library(cx);
     assert!(
-        drawn(&first_sidebar_tag(), cx).is_none(),
+        drawn(&sidebar_tag("review"), cx).is_none(),
         "the tag outlived its last member in the sidebar"
     );
     assert_eq!(
@@ -100,7 +103,7 @@ fn a_tag_page_turns_off_only_its_tagged_skills_agents_and_commands(cx: &mut gpui
     let instruction = create("Conventions", ResourceKind::Instruction, &["review"]);
     let untagged = create("Plain", ResourceKind::Skill, &[]);
     let (view, cx) = open_library(cx, &library);
-    click(&first_sidebar_tag(), cx);
+    click(&sidebar_tag("review"), cx);
     assert_eq!(tag_page(&view, cx).as_deref(), Some("review"));
 
     let turn_off = ["tag-page-turn-off".into()];
@@ -171,7 +174,7 @@ fn inline_tag_editing_adds_and_removes_tags_from_detail_pane(cx: &mut gpui::Test
     });
     settle_library(cx);
     assert!(
-        drawn(&first_sidebar_tag(), cx).is_none(),
+        drawn(&sidebar_tag("team"), cx).is_none(),
         "no tags exist before inline tagging"
     );
 
@@ -194,7 +197,7 @@ fn inline_tag_editing_adds_and_removes_tags_from_detail_pane(cx: &mut gpui::Test
         Some("Open tag team")
     );
     assert_eq!(
-        drawn(&first_sidebar_tag(), cx)
+        drawn(&sidebar_tag("team"), cx)
             .unwrap_or_else(|| panic!("the sidebar reflects the new tag immediately"))
             .label(),
         Some("team, 1 resource")
@@ -209,7 +212,7 @@ fn inline_tag_editing_adds_and_removes_tags_from_detail_pane(cx: &mut gpui::Test
         "removing the tag clears its chip from the detail pane"
     );
     assert!(
-        drawn(&first_sidebar_tag(), cx).is_none(),
+        drawn(&sidebar_tag("team"), cx).is_none(),
         "removing the last resource's tag clears it from the sidebar"
     );
 }

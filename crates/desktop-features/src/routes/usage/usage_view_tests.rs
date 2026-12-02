@@ -3,7 +3,9 @@ use crate::actions::{NavigateBack, NavigateForward, ShowResources, ShowUsage};
 use crate::busy_backoff::BUSY_BACKOFF;
 use crate::routes::usage::usage_presenters::tests::overview;
 use crate::shell::desktop_shell::KitlingDesktop;
-use crate::test_harness::{TempLibrary, open_library, settle, settle_library, shell_window};
+use crate::test_harness::{
+    TempLibrary, nth_keyed as nth, open_library, settle, settle_library, shell_window,
+};
 use desktop_ui::rendered_node;
 use engine::errors::FailureClass;
 use gpui::{Role, VisualTestContext};
@@ -95,7 +97,7 @@ fn the_page_renders_every_section_of_an_overview(cx: &mut gpui::TestAppContext) 
             assert_eq!(section.label(), Some(heading), "{id}");
         }
         assert_eq!(
-            rendered_node(window, ("usage-trim-row", 0_usize)).label(),
+            rendered_node(window, nth("usage-trim-row", 0, window)).label(),
             Some(used.rows[0].label.as_str())
         );
         assert_eq!(
@@ -143,7 +145,7 @@ fn tabs_choose_the_group_and_leaving_suggested_clears_the_selection(cx: &mut gpu
             Some(suggested_title.as_str())
         );
         assert!(
-            rendered_node(window, ("usage-trim-row", 0_usize))
+            rendered_node(window, nth("usage-trim-row", 0, window))
                 .label()
                 .is_some_and(|label| label.starts_with("seo-hreflang")),
         );
@@ -170,7 +172,7 @@ fn tabs_choose_the_group_and_leaving_suggested_clears_the_selection(cx: &mut gpu
             Some("Used · 2")
         );
         assert!(
-            rendered_node(window, ("usage-trim-row", 0_usize))
+            rendered_node(window, nth("usage-trim-row", 0, window))
                 .label()
                 .is_some_and(|label| label == "review"),
             "row ids count within the shown group"
@@ -194,7 +196,7 @@ fn the_trim_columns_keep_their_widths(cx: &mut gpui::TestAppContext) {
         window.draw(cx).clear(cx);
         let every = rendered_node(window, "usage-trim-sort-every-session").bounds();
         let each = rendered_node(window, "usage-trim-sort-each-use").bounds();
-        let name = rendered_node(window, ("usage-trim-row", 0_usize)).bounds();
+        let name = rendered_node(window, nth("usage-trim-row", 0, window)).bounds();
         let panel = rendered_node(window, "usage-trim-panel").bounds();
         assert!(
             every.right() <= each.left(),
@@ -230,7 +232,7 @@ fn the_number_columns_sort_the_table(cx: &mut gpui::TestAppContext) {
     settle(cx);
     let first = |cx: &mut VisualTestContext| {
         cx.update(|window, _| {
-            rendered_node(window, ("usage-trim-row", 0_usize))
+            rendered_node(window, nth("usage-trim-row", 0, window))
                 .label()
                 .and_then(|label| label.split(',').next())
                 .map(str::to_owned)
@@ -492,11 +494,11 @@ fn not_used_rows_and_the_selection_bar(cx: &mut gpui::TestAppContext) {
             Some("What you can trim")
         );
         assert_eq!(
-            rendered_node(window, ("usage-trim-select", 0_usize)).label(),
+            rendered_node(window, nth("usage-trim-select", 0, window)).label(),
             Some("Select seo-hreflang")
         );
         assert_eq!(
-            rendered_node(window, ("usage-trim-more", 2_usize)).label(),
+            rendered_node(window, nth("usage-trim-more", 2, window)).label(),
             Some("More for review")
         );
         assert_eq!(
@@ -577,21 +579,18 @@ fn the_trim_list_shows_eight_rows_until_asked_for_all(cx: &mut gpui::TestAppCont
     });
     settle(cx);
 
-    let row = |index: usize| ("usage-trim-row", index);
     cx.update(|window, _| {
         assert_eq!(
             rendered_node(window, "usage-trim-show-all-suggested").label(),
             Some("Show all 9")
         );
-        let _ = rendered_node(window, row(7));
+        let _ = rendered_node(window, nth("usage-trim-row", 7, window));
     });
     let has_ninth = |cx: &mut VisualTestContext| {
         cx.update(|window, cx| {
             window.refresh();
             window.draw(cx).clear(cx);
-            gpui_base::test_support::snapshots(window)
-                .iter()
-                .any(|node| node.path().last() == Some(&gpui::ElementId::from(row(8))))
+            crate::test_harness::keyed_rows("usage-trim-row", window).len() > 8
         })
     };
     assert!(!has_ninth(cx), "the ninth row waits for Show all");
@@ -633,7 +632,7 @@ fn a_rows_menu_offers_keep_edit_open_and_delete(cx: &mut gpui::TestAppContext) {
     });
     settle(cx);
     let center = cx.update(|window, _| {
-        rendered_node(window, ("usage-trim-more", 0_usize))
+        rendered_node(window, nth("usage-trim-more", 0, window))
             .bounds()
             .center()
     });
@@ -1029,9 +1028,15 @@ fn tab_reaches_every_control_on_the_page(cx: &mut gpui::TestAppContext) {
         });
         reached.extend(focused);
     }
+    let (first_open, first_more) = cx.update(|window, _| {
+        (
+            nth("usage-trim-open", 0, window),
+            nth("usage-trim-more", 0, window),
+        )
+    });
     for stop in [
-        gpui::ElementId::from(("usage-trim-open", 0_usize)),
-        gpui::ElementId::from(("usage-trim-more", 0_usize)),
+        first_open,
+        first_more,
         gpui::ElementId::from("usage-trim-show-all-suggested"),
         gpui::ElementId::from("usage-instructions-edit-0"),
         gpui::ElementId::from("usage-trim-select-all"),

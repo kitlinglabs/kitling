@@ -16,6 +16,7 @@ use crate::actions::{
 };
 use crate::features::harness_icons::icon_with_size;
 use crate::routes::paged_query_collection::{REFRESH_FAILED, TRY_AGAIN};
+use desktop_ui::keyed_id;
 use desktop_ui::primitives::button::{
     ButtonRole, button as app_button, icon_button, toolbar_button,
 };
@@ -718,26 +719,32 @@ fn picker_group(
 }
 
 impl EvalsView {
-    fn render_row(row: &EvalRow, index: usize, selected: bool, cx: &Context<Self>) -> AnyElement {
+    fn render_row(row: &EvalRow, selected: bool, cx: &Context<Self>) -> AnyElement {
         let theme = cx.theme();
+        let key = row.resource_id.as_str();
         // The run's own row says how long is left; the count lives in the strip. Not a live
         // region: a screen reader hears the run's start and end there, never each trial.
         let status = row.running.as_ref().map_or_else(
             || {
                 kind_status_line(
-                    ("evals-row-status", index),
+                    keyed_id("evals-row-status", key.to_owned()),
                     row.status.clone(),
                     row.kind,
                     cx,
                 )
             },
             |(mark, running)| {
-                row_run_status(("evals-row-status", index), *mark, running.clone(), cx)
+                row_run_status(
+                    keyed_id("evals-row-status", key.to_owned()),
+                    *mark,
+                    running.clone(),
+                    cx,
+                )
             },
         );
         let resource_id = row.resource_id.clone();
         div()
-            .id(("evals-row", index))
+            .id(keyed_id("evals-row", key.to_owned()))
             .test_support()
             .role(Role::ListBoxOption)
             .aria_label(row.label.clone())
@@ -782,21 +789,19 @@ impl EvalsView {
                     )
                     .child(status),
             )
-            .children(
-                row.tile
-                    .as_ref()
-                    .map(|tile| score_tile(("evals-row-score", index), tile, TileSize::Row, cx)),
-            )
+            .children(row.tile.as_ref().map(|tile| {
+                score_tile(
+                    keyed_id("evals-row-score", key.to_owned()),
+                    tile,
+                    TileSize::Row,
+                    cx,
+                )
+            }))
             .into_any_element()
     }
 
-    /// One group of the list: its heading, then its rows, numbered on from `first`.
-    fn render_group(
-        group: &RowGroup,
-        first: usize,
-        page: &EvalsPage,
-        cx: &Context<Self>,
-    ) -> AnyElement {
+    /// One group of the list: its heading, then its rows.
+    fn render_group(group: &RowGroup, page: &EvalsPage, cx: &Context<Self>) -> AnyElement {
         let selected = page.selected();
         v_flex()
             .id(group.group.id())
@@ -813,9 +818,9 @@ impl EvalsView {
                     .text_color(cx.theme().muted_foreground)
                     .child(group.title.clone()),
             )
-            .children(group.rows.iter().enumerate().map(|(offset, row)| {
+            .children(group.rows.iter().map(|row| {
                 let selected = selected == Some(&row.resource_id);
-                Self::render_row(row, first + offset, selected, cx)
+                Self::render_row(row, selected, cx)
             }))
             .into_any_element()
     }
@@ -894,12 +899,11 @@ impl EvalsView {
     }
 
     fn render_list(&self, page: &EvalsPage, cx: &Context<Self>) -> AnyElement {
-        let mut first = 0;
-        let mut groups = Vec::with_capacity(page.groups.len());
-        for group in &page.groups {
-            groups.push(Self::render_group(group, first, page, cx));
-            first += group.rows.len();
-        }
+        let groups = page
+            .groups
+            .iter()
+            .map(|group| Self::render_group(group, page, cx))
+            .collect::<Vec<_>>();
         v_flex()
             .id("evals-list-pane")
             .w(px(LIST_WIDTH))

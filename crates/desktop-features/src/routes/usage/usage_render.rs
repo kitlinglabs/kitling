@@ -13,6 +13,7 @@ use crate::features::harness_icons::{
     icon as harness_icon, icon_with_size as harness_icon_with_size,
 };
 use crate::features::resource_components::resource_kind_icon;
+use desktop_ui::keyed_id;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button, toolbar_button};
 use desktop_ui::primitives::error_state::ErrorState;
 use desktop_ui::primitives::refresh_status::RefreshStatus;
@@ -380,15 +381,11 @@ impl UsageView {
             .rounded(theme.radius)
             .child(TableHeader::new().child(self.trim_header(kind, columns, cx)))
             .child(
-                TableBody::new().children(rows.iter().take(shown).enumerate().flat_map(
-                    |(index, row)| {
-                        let open = self.row_actions.as_ref() == Some(&row.resource_id);
-                        std::iter::once(
-                            self.trim_row(index, row, columns, selecting, trend_slot, cx),
-                        )
-                        .chain(open.then(|| Self::row_actions_line(index, row, cx)))
-                    },
-                )),
+                TableBody::new().children(rows.iter().take(shown).flat_map(|row| {
+                    let open = self.row_actions.as_ref() == Some(&row.resource_id);
+                    std::iter::once(self.trim_row(row, columns, selecting, trend_slot, cx))
+                        .chain(open.then(|| Self::row_actions_line(row, cx)))
+                })),
             );
         let mut content = v_flex()
             .id(SharedString::from(format!("usage-trim-{slug}")))
@@ -569,14 +566,17 @@ impl UsageView {
 
     /// A row's type: its icon and name, or in a narrow window its icon with the name as its
     /// tooltip. The cell says the name to a screen reader either way.
-    fn type_cell(&self, index: usize, row: &TrimRow, cx: &Context<Self>) -> TableCell {
+    fn type_cell(&self, row: &TrimRow, cx: &Context<Self>) -> TableCell {
         let kind = SharedString::from(row.kind);
         let labels = self.type_labels;
         fixed_cell(self.type_width())
             .accessibility_label(kind.clone())
             .child(
                 h_flex()
-                    .id(("usage-trim-type", index))
+                    .id(keyed_id(
+                        "usage-trim-type",
+                        row.resource_id.as_str().to_owned(),
+                    ))
                     .min_w_0()
                     .gap_1p5()
                     .items_center()
@@ -599,7 +599,6 @@ impl UsageView {
     /// list's scale; what one use loads; and the ⋯ menu.
     fn trim_row(
         &self,
-        index: usize,
         row: &TrimRow,
         columns: TrimColumns,
         selecting: bool,
@@ -613,16 +612,19 @@ impl UsageView {
             let toggle_id = row.resource_id.clone();
             line = line.child(
                 fixed_cell(TRIM_SELECT_WIDTH).child(
-                    Checkbox::new(("usage-trim-select", index))
-                        .small()
-                        .accessibility_label(copy::select_row_label(&row.name))
-                        .checked(self.selected.contains(&row.resource_id))
-                        .on_click(move |checked, _, cx| {
-                            let checked = *checked;
-                            let _ = view.update(cx, |view, cx| {
-                                view.set_selected(&toggle_id, checked, cx);
-                            });
-                        }),
+                    Checkbox::new(keyed_id(
+                        "usage-trim-select",
+                        row.resource_id.as_str().to_owned(),
+                    ))
+                    .small()
+                    .accessibility_label(copy::select_row_label(&row.name))
+                    .checked(self.selected.contains(&row.resource_id))
+                    .on_click(move |checked, _, cx| {
+                        let checked = *checked;
+                        let _ = view.update(cx, |view, cx| {
+                            view.set_selected(&toggle_id, checked, cx);
+                        });
+                    }),
                 ),
             );
         }
@@ -630,11 +632,11 @@ impl UsageView {
             TableCell::new()
                 .flex_1()
                 .min_w_0()
-                .child(Self::trim_name_cell(index, row, cx)),
+                .child(Self::trim_name_cell(row, cx)),
         );
-        line = line.child(self.type_cell(index, row, cx));
+        line = line.child(self.type_cell(row, cx));
         if columns.usage.is_shown() {
-            line = line.child(Self::trim_detail_cell(index, row, trend_slot, cx));
+            line = line.child(Self::trim_detail_cell(row, trend_slot, cx));
         }
         if columns.every_session.is_shown() {
             line = line.child(
@@ -676,18 +678,13 @@ impl UsageView {
         .child(
             fixed_cell(MENU_WIDTH)
                 .text_right()
-                .child(self.trim_menu(index, row, cx)),
+                .child(self.trim_menu(row, cx)),
         )
     }
 
     /// The Usage cell: the trend in Used, the harness it was last used in, then the detail,
     /// in full colour on a suggested row.
-    fn trim_detail_cell(
-        index: usize,
-        row: &TrimRow,
-        trend_slot: bool,
-        cx: &Context<Self>,
-    ) -> TableCell {
+    fn trim_detail_cell(row: &TrimRow, trend_slot: bool, cx: &Context<Self>) -> TableCell {
         let theme = cx.theme();
         fixed_cell(TRIM_DETAIL_WIDTH)
             .accessibility_label(row.detail_label.clone())
@@ -697,7 +694,11 @@ impl UsageView {
                     .gap_2()
                     .items_center()
                     .when(trend_slot, |cell| {
-                        cell.child(trend(("usage-trim-trend", index), row, cx))
+                        cell.child(trend(
+                            keyed_id("usage-trim-trend", row.resource_id.as_str().to_owned()),
+                            row,
+                            cx,
+                        ))
                     })
                     .children(row.detail_harness.map(|harness| {
                         harness_icon_with_size(harness, theme.mode.is_dark(), px(DETAIL_ICON_SIZE))
@@ -719,11 +720,14 @@ impl UsageView {
     /// A listed row's name (opens it in the Library), its evidence as its tooltip, and a
     /// suggested copy's reason under it, named by the name and the reason; the other cells say
     /// the rest of the row.
-    fn trim_name_cell(index: usize, row: &TrimRow, cx: &Context<Self>) -> AnyElement {
+    fn trim_name_cell(row: &TrimRow, cx: &Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let evidence = SharedString::from(row.evidence.clone());
         v_flex()
-            .id(("usage-trim-row", index))
+            .id(keyed_id(
+                "usage-trim-row",
+                row.resource_id.as_str().to_owned(),
+            ))
             .test_support()
             .role(Role::Group)
             .aria_label(SharedString::from(row.label.clone()))
@@ -731,13 +735,16 @@ impl UsageView {
             .min_w_0()
             .child(
                 h_flex()
-                    .id(("usage-trim-detail", index))
+                    .id(keyed_id(
+                        "usage-trim-detail",
+                        row.resource_id.as_str().to_owned(),
+                    ))
                     .min_w_0()
                     .gap_2()
                     .items_baseline()
                     .tooltip(move |window, cx| Tooltip::new(evidence.clone()).build(window, cx))
                     .child(div().min_w_0().truncate().child(open_link(
-                        ("usage-trim-open", index).into(),
+                        keyed_id("usage-trim-open", row.resource_id.as_str().to_owned()),
                         &row.name,
                         &row.resource_id,
                         None,
@@ -758,33 +765,37 @@ impl UsageView {
     /// Delete.
     /// A listed row's ⋯: opens, or closes, the row's actions on a line under it. A line, not a
     /// popup, so the rows and numbers around it are never covered.
-    fn trim_menu(&self, index: usize, row: &TrimRow, cx: &Context<Self>) -> impl IntoElement {
+    fn trim_menu(&self, row: &TrimRow, cx: &Context<Self>) -> impl IntoElement {
         let open = self.row_actions.as_ref() == Some(&row.resource_id);
         let resource_id = row.resource_id.clone();
-        toolbar_button(("usage-trim-more", index), cx)
-            .icon(IconName::Ellipsis)
-            .small()
-            .accessibility_label(copy::more_label(&row.name))
-            .aria_expanded(open)
-            .on_click(cx.listener(move |view, _, _, cx| {
-                view.row_actions = if view.row_actions.as_ref() == Some(&resource_id) {
-                    None
-                } else {
-                    Some(resource_id.clone())
-                };
-                cx.notify();
-            }))
+        toolbar_button(
+            keyed_id("usage-trim-more", row.resource_id.as_str().to_owned()),
+            cx,
+        )
+        .icon(IconName::Ellipsis)
+        .small()
+        .accessibility_label(copy::more_label(&row.name))
+        .aria_expanded(open)
+        .on_click(cx.listener(move |view, _, _, cx| {
+            view.row_actions = if view.row_actions.as_ref() == Some(&resource_id) {
+                None
+            } else {
+                Some(resource_id.clone())
+            };
+            cx.notify();
+        }))
     }
 
     /// The opened row's actions, on a line of its own under it: Keep for a suggested one, Edit
     /// description, Open in Library, Turn off (not for an Instruction), and Delete. Each names
     /// its row for a screen reader, and closes the line as it acts.
-    fn row_actions_line(index: usize, row: &TrimRow, cx: &Context<Self>) -> TableRow {
+    fn row_actions_line(row: &TrimRow, cx: &Context<Self>) -> TableRow {
         let resource_id = row.resource_id.clone();
         let name = row.name.clone();
         let only = BTreeSet::from([resource_id.clone()]);
+        let key = resource_id.as_str().to_owned();
         let action = |id: &'static str, label: &str, a11y: String, role: ButtonRole| {
-            app_button((id, index), role)
+            app_button(keyed_id(id, key.clone()), role)
                 .small()
                 .label(label.to_owned())
                 .accessibility_label(a11y)
@@ -854,7 +865,10 @@ impl UsageView {
         TableRow::new().child(
             TableCell::new().w_full().child(
                 h_flex()
-                    .id(("usage-row-actions", index))
+                    .id(keyed_id(
+                        "usage-row-actions",
+                        row.resource_id.as_str().to_owned(),
+                    ))
                     .test_support()
                     .role(Role::Toolbar)
                     .aria_label(SharedString::from(format!("Actions for {name}")))
@@ -1355,7 +1369,7 @@ fn context_change(slug: &str, change: &ContextChange, cx: &App) -> impl IntoElem
 
 /// A used row's loads over the period, oldest first, in a slot of fixed width: empty when it has
 /// no trend. The detail says the same in words; the tooltip lists the counts.
-fn trend(id: (&'static str, usize), row: &TrimRow, cx: &App) -> impl IntoElement {
+fn trend(id: gpui::ElementId, row: &TrimRow, cx: &App) -> impl IntoElement {
     let fill = cx.theme().muted_foreground;
     let label = row.trend_label.clone().map(SharedString::from);
     h_flex()

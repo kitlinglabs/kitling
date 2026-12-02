@@ -187,6 +187,33 @@ pub(crate) fn settle(cx: &mut VisualTestContext) {
     cx.update(|window, cx| window.draw(cx).clear(cx));
 }
 
+/// The ids of the `name` rows the last frame drew, top to bottom. Rows keyed by their data
+/// ([`desktop_ui::keyed_id`]) are found by where they are drawn when a test means "the first".
+pub(crate) fn keyed_rows(name: &'static str, window: &gpui::Window) -> Vec<gpui::ElementId> {
+    let parent = gpui::ElementId::from(name);
+    let mut rows = gpui_base::test_support::snapshots(window)
+        .iter()
+        .filter_map(|node| match node.path().last()? {
+            id @ gpui::ElementId::NamedChild(named, _) if **named == parent => {
+                Some((node.bounds().origin.y, id.clone()))
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    rows.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+    let mut ids = rows.into_iter().map(|(_, id)| id).collect::<Vec<_>>();
+    ids.dedup();
+    ids
+}
+
+/// The id of the `n`th `name` row the last frame drew, top to bottom ([`keyed_rows`]).
+pub(crate) fn nth_keyed(name: &'static str, n: usize, window: &gpui::Window) -> gpui::ElementId {
+    keyed_rows(name, window)
+        .into_iter()
+        .nth(n)
+        .unwrap_or_else(|| panic!("no {name} row {n} drawn"))
+}
+
 /// Counts notifications of `entity`, so a test can prove a change bypassed it. Keep the
 /// subscription alive for as long as the count matters.
 pub(crate) fn notification_counter<T: 'static>(

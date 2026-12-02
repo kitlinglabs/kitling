@@ -266,7 +266,11 @@ fn prompt_rows_fill_the_list_width(cx: &mut gpui::TestAppContext) {
     cx.update(|window, cx| {
         window.draw(cx).clear(cx);
         let list = desktop_ui::rendered_node(window, "prompt-list").bounds();
-        let row = desktop_ui::rendered_node(window, ("prompt-row-item", 0usize)).bounds();
+        let row = desktop_ui::rendered_node(
+            window,
+            crate::test_harness::nth_keyed("prompt-row-item", 0, window),
+        )
+        .bounds();
         assert_eq!(row.left(), list.left());
         assert_eq!(row.size.width, list.size.width);
     });
@@ -329,7 +333,11 @@ fn choosing_a_prompt_focuses_its_content(cx: &mut gpui::TestAppContext) {
     let (_library, [_, beta], view, cx) = open_prompts(cx);
     let row = cx.update(|window, cx| {
         window.draw(cx).clear(cx);
-        desktop_ui::rendered_node(window, ("prompt-row-item", 1usize)).bounds()
+        desktop_ui::rendered_node(
+            window,
+            crate::test_harness::nth_keyed("prompt-row-item", 1, window),
+        )
+        .bounds()
     });
     cx.simulate_click(row.center(), gpui::Modifiers::default());
     crate::test_harness::settle_library(cx);
@@ -347,9 +355,12 @@ fn an_edited_prompt_is_marked_in_the_list(cx: &mut gpui::TestAppContext) {
     let row_label = |cx: &mut gpui::VisualTestContext| {
         cx.update(|window, cx| {
             window.draw(cx).clear(cx);
-            desktop_ui::rendered_node(window, ("prompt-row-item", 0usize))
-                .label()
-                .map(str::to_owned)
+            desktop_ui::rendered_node(
+                window,
+                crate::test_harness::nth_keyed("prompt-row-item", 0, window),
+            )
+            .label()
+            .map(str::to_owned)
         })
     };
     assert_eq!(row_label(cx).as_deref(), Some("Alpha"));
@@ -1031,6 +1042,15 @@ use desktop_app::verify_faults::{ContentRead, FaultAnswer, ReadFault, VerifyFaul
 use std::time::Duration;
 
 /// Whether the element with `id` is painted in the window's next frame.
+/// Whether the list draws any prompt row.
+fn any_prompt_row(cx: &mut gpui::VisualTestContext) -> bool {
+    cx.update(|window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+        !crate::test_harness::keyed_rows("prompt-row-item", window).is_empty()
+    })
+}
+
 fn drawn(id: impl Into<gpui::ElementId>, cx: &mut gpui::VisualTestContext) -> bool {
     let id = id.into();
     cx.update(|window, cx| {
@@ -1109,7 +1129,7 @@ fn retrying_the_prompts_clears_the_error(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn a_failed_refresh_keeps_the_prompts(cx: &mut gpui::TestAppContext) {
     let (_library, _, shell, _view, cx) = open_prompts_in_shell(cx);
-    assert!(drawn(("prompt-row-item", 0usize), cx));
+    assert!(any_prompt_row(cx));
     fault_in(&[page_fault(FaultAnswer::Fail)], cx);
     let library = shell.read_with(cx, |shell, cx| {
         shell.library.read(cx).session().subscription().map_or_else(
@@ -1123,7 +1143,7 @@ fn a_failed_refresh_keeps_the_prompts(cx: &mut gpui::TestAppContext) {
             .invalidate_prompt_queries_for_test(&library);
     });
     crate::test_harness::settle_library(cx);
-    assert!(drawn(("prompt-row-item", 0usize), cx), "the prompts stay");
+    assert!(any_prompt_row(cx), "the prompts stay");
     assert!(!drawn("prompts-load-error", cx), "no full-page error");
     assert!(!drawn("prompt-list-error", cx), "no alert over the list");
     cx.update(|window, _| {
@@ -1160,7 +1180,7 @@ fn busy_prompts_are_retried_quietly_until_they_load(cx: &mut gpui::TestAppContex
         cx.executor().advance_clock(Duration::from_millis(100));
         crate::test_harness::settle_library(cx);
     }
-    assert!(drawn(("prompt-row-item", 0usize), cx), "the prompts load");
+    assert!(any_prompt_row(cx), "the prompts load");
 }
 
 /// A Library still busy after every quiet retry is a failure after all, with Try again.

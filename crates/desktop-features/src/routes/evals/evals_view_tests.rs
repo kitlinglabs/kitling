@@ -503,7 +503,7 @@ fn the_page_is_derived_per_read_not_per_frame(cx: &mut gpui::TestAppContext) {
                 .map(|inspector| inspector.region_label.as_ref())
         );
         assert_eq!(
-            rendered_node(window, ("evals-row", 1_usize)).selected(),
+            rendered_node(window, desktop_ui::keyed_id("evals-row", "beta")).selected(),
             Some(true)
         );
     });
