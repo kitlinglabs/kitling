@@ -3,6 +3,7 @@
 
 use domain::harness::HarnessId;
 use engine::harness_catalog::{HarnessCatalog, HarnessConfigurationReadModel};
+use engine::plugin_provision::{HarnessPluginSummary, UnfollowablePlugin, UnfollowableReason};
 use runtime::custom_harness::{FolderCheck, NameProblem};
 
 /// The group of every built-in harness found on this Mac, full and skills-only alike.
@@ -180,10 +181,97 @@ pub(crate) fn removed_notice(name: &str) -> String {
     format!("{name} removed. It stops getting skills once Kitling restarts; those it has stay.")
 }
 
+/// The kill switch for bringing harness plugins into the Library, and what it does.
+pub(crate) const BRING_IN_PLUGINS: &str = "Bring in plugins from Claude Code and Codex";
+pub(crate) const BRING_IN_PLUGINS_DETAIL: &str =
+    "Their skills, agents and commands join your Library. Hooks and MCP servers stay with them.";
+
+/// The Collapsible at the bottom of Settings › Harnesses that holds the plugin name.
+pub(crate) const ADVANCED: &str = "Advanced";
+
+/// The toggle beside the plugins line, and the list it opens.
+pub(crate) const SHOW_DETAILS: &str = "Show details";
+pub(crate) const HIDE_DETAILS: &str = "Hide details";
+pub(crate) const CANT_BE_FOLLOWED: &str = "Plugins Kitling can't follow";
+
+/// The muted line under Claude Code's or Codex's row: "22 plugins in your Library · 2 can't be
+/// followed". `None` while the harness loads no plugin at user scope.
+pub(crate) fn plugins_line(summary: &HarnessPluginSummary) -> Option<String> {
+    let counted = |count: usize, one: &str, many: &str| match count {
+        1 => format!("1 {one}"),
+        count => format!("{count} {many}"),
+    };
+    let cant = summary.unfollowable.len();
+    match (summary.in_library, cant) {
+        (0, 0) => None,
+        (0, cant) => Some(format!(
+            "{} be followed",
+            counted(cant, "plugin can't", "plugins can't")
+        )),
+        (adopted, 0) => Some(counted(
+            adopted,
+            "plugin in your Library",
+            "plugins in your Library",
+        )),
+        (adopted, cant) => Some(format!(
+            "{} · {cant} can't be followed",
+            counted(adopted, "plugin in your Library", "plugins in your Library")
+        )),
+    }
+}
+
+/// One plugin Kitling can't follow, and why: "pg@aiguide: Turn on Check automatically to
+/// bring it in".
+pub(crate) fn unfollowable_line(plugin: &UnfollowablePlugin) -> String {
+    let why = match plugin.reason {
+        UnfollowableReason::NoRepository => "Its marketplace isn't a git repository",
+        UnfollowableReason::NoCommit => "Turn on Check automatically to bring it in",
+    };
+    format!(
+        "{}@{}: {why}",
+        domain::trust::visible_text(&plugin.plugin),
+        domain::trust::visible_text(&plugin.marketplace)
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use engine::harness_catalog::DeviceHarnessState;
+
+    /// The plugins line counts what is in the Library and what can't be followed, and says
+    /// nothing for a harness with no plugin; each unfollowable plugin says why.
+    #[test]
+    fn the_plugins_line_counts_and_says_why() {
+        let unfollowable = |reason| UnfollowablePlugin {
+            plugin: "pg".to_owned(),
+            marketplace: "aiguide".to_owned(),
+            reason,
+        };
+        let summary = |in_library, cant: usize| HarnessPluginSummary {
+            in_library,
+            unfollowable: (0..cant)
+                .map(|_| unfollowable(UnfollowableReason::NoRepository))
+                .collect(),
+        };
+        assert_eq!(plugins_line(&summary(0, 0)), None);
+        assert_eq!(
+            plugins_line(&summary(22, 2)).as_deref(),
+            Some("22 plugins in your Library · 2 can't be followed")
+        );
+        assert_eq!(
+            plugins_line(&summary(1, 0)).as_deref(),
+            Some("1 plugin in your Library")
+        );
+        assert_eq!(
+            plugins_line(&summary(0, 1)).as_deref(),
+            Some("1 plugin can't be followed")
+        );
+        assert_eq!(
+            unfollowable_line(&unfollowable(UnfollowableReason::NoCommit)),
+            "pg@aiguide: Turn on Check automatically to bring it in"
+        );
+    }
 
     #[test]
     fn group_and_row_copy() {

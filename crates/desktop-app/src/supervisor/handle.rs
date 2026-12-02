@@ -154,12 +154,11 @@ impl SupervisorHandle {
         }
     }
 
-    /// Reads the harnesses' plugin records again for `library`, and reconciles what changed: after
-    /// Kitling ran a harness's own uninstall, so the plugin's skills reach that harness from
-    /// Kitling at once rather than on the next watched change or startup pass.
-    pub fn observe_plugins(&self, library: &LibraryId) {
-        if let Some(registration) = self.state.borrow().libraries.get(library) {
-            let _ = registration.scheduler.enqueue_plugin_observation();
+    /// Bringing in the harnesses' plugins was turned back on: every open Library runs adoption
+    /// now rather than on the next plugin change.
+    pub fn adopt_harness_plugins(&self) {
+        for registration in self.state.borrow().libraries.values() {
+            let _ = registration.scheduler.enqueue_plugin_adoption();
         }
     }
 

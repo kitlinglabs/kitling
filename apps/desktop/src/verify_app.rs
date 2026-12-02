@@ -120,10 +120,6 @@ impl AgentSetup for ConnectedAgentSetup {
         self.0.connect(client)
     }
 
-    fn uninstall_claude_plugin(&self, id: &str) -> Result<(), String> {
-        self.0.uninstall_claude_plugin(id)
-    }
-
     fn install_command_line_tools(&self) {
         self.0.install_command_line_tools();
     }
@@ -209,7 +205,7 @@ impl VerifyApp for KitlingVerify {
                     | Seed::HarnessUnreadable
                     | Seed::BrokenLinks
                     | Seed::ClaudeCodePlugins
-                    | Seed::MoveReplacedSkill
+                    | Seed::ClaudeCodePluginTurnedOff
             ),
             cx,
         );
@@ -222,10 +218,7 @@ impl VerifyApp for KitlingVerify {
                 | Seed::ClaudeCodeAndCodex
                 | Seed::EveryHarness
                 | Seed::ClaudeCodePlugins
-                | Seed::MoveReplacedSkill
-                | Seed::MoveBatchedReview
-                | Seed::MoveReading
-                | Seed::MoveReadingRow
+                | Seed::ClaudeCodePluginTurnedOff
                 | Seed::NameInUse => ClaudeCodeFolder::Installed,
                 Seed::SuggestedProjects => ClaudeCodeFolder::Kept,
                 _ => ClaudeCodeFolder::Absent,
@@ -263,9 +256,11 @@ impl VerifyApp for KitlingVerify {
         }
         if has_claude_code_plugins(&frame.scenario.seed) {
             seed_claude_code_plugins(cx)?;
-        }
-        if frame.scenario.seed == Seed::MoveReplacedSkill {
-            seed_move_replaced(frame.data_dir, cx)?;
+            bring_in_plugins(
+                frame.data_dir,
+                frame.scenario.seed == Seed::ClaudeCodePluginTurnedOff,
+                cx,
+            )?;
         }
         desktop_app::preference_writer::reload_dismissed_project_suggestions(cx);
         desktop_app::preference_writer::reload_agent_access(cx);
@@ -325,37 +320,10 @@ impl VerifyApp for KitlingVerify {
             }
         }
         show_seeded_eval_run(&frame.scenario.seed, frame.data_dir, &shell, cx);
-        if frame.scenario.seed == Seed::ClaudeCodePlugins
+        if has_claude_code_plugins(&frame.scenario.seed)
             && frame.scenario.route == ScenarioRoute::Settings
         {
             mount::read_harness_plugins(&shell, window, cx);
-        }
-        if frame.scenario.seed == Seed::MoveReplacedSkill {
-            let MoveReplaced {
-                resource_id,
-                name,
-                before,
-                installed,
-            } = cx.global::<MoveReplaced>().clone();
-            mount::show_finished_move(
-                &shell,
-                resource_id,
-                name,
-                (before, installed),
-                frame.scenario.route == ScenarioRoute::Settings,
-                window,
-                cx,
-            );
-        }
-        if frame.scenario.seed == Seed::MoveBatchedReview {
-            mount::show_batched_review(&shell, window, cx);
-        }
-        if matches!(
-            frame.scenario.seed,
-            Seed::MoveReading | Seed::MoveReadingRow
-        ) {
-            mount::read_harness_plugins(&shell, window, cx);
-            mount::show_reading_move(&shell, frame.scenario.seed == Seed::MoveReading, window, cx);
         }
         Mounted {
             root,
@@ -522,15 +490,11 @@ fn seed_harness_homes(
     Ok(())
 }
 
-/// Whether `seed`'s Claude Code installed a plugin (`release-tools`) that can move into Kitling.
+/// Whether `seed`'s Claude Code installed the plugins [`seed_claude_code_plugins`] writes.
 const fn has_claude_code_plugins(seed: &Seed) -> bool {
     matches!(
         seed,
-        Seed::ClaudeCodePlugins
-            | Seed::MoveReplacedSkill
-            | Seed::MoveBatchedReview
-            | Seed::MoveReading
-            | Seed::MoveReadingRow
+        Seed::ClaudeCodePlugins | Seed::ClaudeCodePluginTurnedOff
     )
 }
 
@@ -542,10 +506,7 @@ fn choose_seeded_harnesses(seed: &Seed, cx: &mut App) {
         Seed::ClaudeCodeSessions
         | Seed::ClaudeCodeManySessions
         | Seed::ClaudeCodePlugins
-        | Seed::MoveReplacedSkill
-        | Seed::MoveBatchedReview
-        | Seed::MoveReading
-        | Seed::MoveReadingRow
+        | Seed::ClaudeCodePluginTurnedOff
         | Seed::NameInUse => &[HarnessId::ClaudeCode],
         // Both chosen, so Kitling would deliver Code Review to each, over their own copies,
         // and checks Pi's folder, where `Seed::BrokenLinks` left a broken link.
@@ -599,10 +560,7 @@ fn plan(
         | Seed::NameInUse
         | Seed::EveryHarness
         | Seed::ClaudeCodePlugins
-        | Seed::MoveReplacedSkill
-        | Seed::MoveBatchedReview
-        | Seed::MoveReading
-        | Seed::MoveReadingRow
+        | Seed::ClaudeCodePluginTurnedOff
         | Seed::AgentConnected
         | Seed::NoEvalRuns
         | Seed::EvalsNotSetUp
@@ -2134,73 +2092,29 @@ fn seed_claude_code_skills(cx: &App) -> Result<(), HookError> {
     Ok(())
 }
 
-/// What [`Seed::MoveReplacedSkill`]'s move replaced: the person's own Code Review, from the
-/// version it had to the plugin's.
-#[derive(Clone)]
-struct MoveReplaced {
-    resource_id: domain::identifiers::ResourceId,
-    name: String,
-    before: domain::identifiers::RevisionId,
-    installed: domain::identifiers::RevisionId,
-}
+/// The commit of `acme/plugins` Claude Code installed `release-tools` at.
+const RELEASE_TOOLS_COMMIT: &str = "f8c5e7a1dcb71b10cb74586224b5401f3de5db28";
 
-impl gpui::Global for MoveReplaced {}
-
-/// Saves a newer version of the fixture's Code Review, as a plugin's Replace would, and keeps
-/// both versions for [`Seed::MoveReplacedSkill`]'s mount, so its Undo replace really puts the
-/// older one back.
-fn seed_move_replaced(library: &Path, cx: &mut App) -> Result<(), HookError> {
-    let mut store = storage::library_store::LibraryStore::open(library)?;
-    let resource_id = store
-        .authoritative_snapshot()?
-        .resources
-        .into_iter()
-        .find(|resource| resource.name == "Code Review")
-        .ok_or("the fixture has no Code Review")?
-        .id
-        .clone();
-    let resource = store
-        .resource(resource_id.as_str())?
-        .ok_or("Code Review is not in the fixture")?;
-    let before = store
-        .resource_head(&resource_id)?
-        .ok_or("Code Review has no head")?
-        .revision_id;
-    drop(store);
-    storage::authoring::ResourceAuthoring::default().update_resource(
-        library,
-        domain::inputs::UpdateResourceInput {
-            id: resource_id.clone(),
-            name: resource.name.clone(),
-            description: resource.description.clone(),
-            content: format!(
-                "{}\n\nAlso check the error states.\n",
-                resource.entrypoint_content
-            ),
-            tags: resource.tags.clone(),
-            invocation_policy: resource.invocation_policy,
-        },
-        &domain::lineage::Precondition::HeadAndBundle {
-            head: before.clone(),
-            bundle_digest: resource.bundle_digest.clone(),
-        },
-    )?;
-    let installed = storage::library_store::LibraryStore::open(library)?
-        .resource_head(&resource_id)?
-        .ok_or("Code Review has no head")?
-        .revision_id;
-    cx.set_global(MoveReplaced {
-        resource_id,
-        name: resource.name.clone(),
-        before,
-        installed,
-    });
+/// Writes `files` (path and text) under `folder`.
+fn write_files(folder: &Path, files: &[(&str, &str)]) -> Result<(), HookError> {
+    for (path, text) in files {
+        let path = folder.join(path);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(path, text)?;
+    }
     Ok(())
 }
 
-/// One plugin Claude Code installed, in the `~/.claude` that [`seed_claude_code`] made:
-/// `release-tools` from the `acme` marketplace, whose repository is `github.com/acme/plugins`,
-/// enabled for the person.
+/// Two plugins Claude Code installed and enabled, in the `~/.claude` that [`seed_claude_code`]
+/// made, as `claude plugin install` records them:
+///
+/// - `release-tools` from the `acme` marketplace (`github.com/acme/plugins`), with Claude Code's
+///   clone of the marketplace and the commit it installed: Kitling brings it in. It holds the
+///   skill `changelog`, a `Code Review` of its own (the fixture's stays the person's), hooks,
+///   and an MCP server.
+/// - `scratchpad` from `my-tools`, a marketplace in a folder: it can't be followed.
 fn seed_claude_code_plugins(cx: &App) -> Result<(), HookError> {
     let home = cx
         .try_global::<desktop_app::supervisor::ApplicationSupervisor>()
@@ -2208,25 +2122,57 @@ fn seed_claude_code_plugins(cx: &App) -> Result<(), HookError> {
         .ok_or("the sandboxed supervisor reads no home")?;
     let config = home.join(".claude");
     let plugins = config.join("plugins");
-    let install = plugins.join("cache/acme/release-tools/1.0.0");
-    std::fs::create_dir_all(install.join(".claude-plugin"))?;
-    std::fs::write(
-        install.join(".claude-plugin/plugin.json"),
-        "{\"name\": \"release-tools\"}",
+    let release_tools = plugins.join("cache/acme/release-tools/f8c5e7a");
+    write_files(
+        &release_tools,
+        &[
+            (
+                ".claude-plugin/plugin.json",
+                r#"{"name": "release-tools", "hooks": "./hooks/hooks.json"}"#,
+            ),
+            ("hooks/hooks.json", r#"{"hooks": {}}"#),
+            (".mcp.json", r#"{"mcpServers": {}}"#),
+            (
+                "skills/changelog/SKILL.md",
+                "---\nname: changelog\ndescription: Write the changelog for a release\n---\n\n# Changelog\n",
+            ),
+            (
+                "skills/code-review/SKILL.md",
+                "---\nname: Code Review\ndescription: Review a pull request\n---\n\n# Review\n\nRead the diff.\n",
+            ),
+        ],
     )?;
-    // A plugin is known by the skills it provides.
-    let skill = install.join("skills/release-notes");
-    std::fs::create_dir_all(&skill)?;
-    std::fs::write(
-        skill.join("SKILL.md"),
-        "---\nname: release-notes\ndescription: Write release notes\n---\n\n# Release notes\n",
+    let clone = plugins.join("marketplaces/acme");
+    write_files(
+        &clone,
+        &[(
+            ".claude-plugin/marketplace.json",
+            r#"{"name": "acme", "plugins": [{"name": "release-tools", "source": "./plugins/release-tools"}]}"#,
+        )],
+    )?;
+    let scratchpad = plugins.join("cache/my-tools/scratchpad/0.1.0");
+    write_files(
+        &scratchpad,
+        &[
+            (".claude-plugin/plugin.json", r#"{"name": "scratchpad"}"#),
+            (
+                "skills/scratch/SKILL.md",
+                "---\nname: scratch\ndescription: Keep notes while you work\n---\n\n# Scratch\n",
+            ),
+        ],
     )?;
     std::fs::write(
         plugins.join("installed_plugins.json"),
         serde_json::json!({
             "version": 2,
             "plugins": {
-                "release-tools@acme": [{ "scope": "user", "installPath": install }]
+                "release-tools@acme": [{
+                    "scope": "user",
+                    "installPath": release_tools,
+                    "version": "f8c5e7a",
+                    "gitCommitSha": RELEASE_TOOLS_COMMIT,
+                }],
+                "scratchpad@my-tools": [{ "scope": "user", "installPath": scratchpad }],
             }
         })
         .to_string(),
@@ -2234,14 +2180,70 @@ fn seed_claude_code_plugins(cx: &App) -> Result<(), HookError> {
     std::fs::write(
         plugins.join("known_marketplaces.json"),
         serde_json::json!({
-            "acme": { "source": { "source": "github", "repo": "acme/plugins" } }
+            "acme": {
+                "source": { "source": "github", "repo": "acme/plugins" },
+                "installLocation": clone,
+            },
+            "my-tools": {
+                "source": { "source": "directory", "path": home.join("my-tools") },
+            },
         })
         .to_string(),
     )?;
     std::fs::write(
         config.join("settings.json"),
-        serde_json::json!({ "enabledPlugins": { "release-tools@acme": true } }).to_string(),
+        serde_json::json!({
+            "enabledPlugins": { "release-tools@acme": true, "scratchpad@my-tools": true }
+        })
+        .to_string(),
     )?;
+    Ok(())
+}
+
+/// Brings `release-tools` into the Library `library` as the app does (an observation, then one
+/// adoption run) before the window opens, so the frame never waits on the run; with
+/// `turn_off`, then turns it off in Claude Code's settings, which the frame's own observation
+/// finds.
+fn bring_in_plugins(library: &Path, turn_off: bool, cx: &App) -> Result<(), HookError> {
+    use domain::harness::HarnessId;
+    use engine::commands::{CommandResult, LibraryCommand};
+    let home = cx
+        .try_global::<desktop_app::supervisor::ApplicationSupervisor>()
+        .and_then(|supervisor| supervisor.handle().harness_home())
+        .ok_or("the sandboxed supervisor reads no home")?;
+    let coordinator = engine::coordinator::LibraryCoordinator::new(
+        engine::ids::LibraryId::from_u128(1),
+        library_backend::SqliteLibraryBackend::with_harness_configuration(
+            library,
+            harnesses::inventory::HarnessEnvironment::for_home(&home),
+            harnesses::configuration::HarnessConfiguration::new(true, [HarnessId::ClaudeCode]),
+        ),
+        engine::config::CoordinatorConfig::default(),
+    );
+    coordinator.execute(LibraryCommand::ObservePlugins {
+        generation: coordinator.current_generation()?,
+    })?;
+    let CommandResult::PluginsAdopted { pass } =
+        coordinator.execute(LibraryCommand::AdoptHarnessPlugins {
+            generation: coordinator.current_generation()?,
+            update: true,
+        })?
+    else {
+        return Err("the adoption run did not complete".into());
+    };
+    if pass.adopted != 1 {
+        return Err(format!("{} plugins were brought in, not 1", pass.adopted).into());
+    }
+    drop(coordinator);
+    if turn_off {
+        std::fs::write(
+            home.join(".claude/settings.json"),
+            serde_json::json!({
+                "enabledPlugins": { "release-tools@acme": false, "scratchpad@my-tools": true }
+            })
+            .to_string(),
+        )?;
+    }
     Ok(())
 }
 

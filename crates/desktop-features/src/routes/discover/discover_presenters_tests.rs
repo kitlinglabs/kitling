@@ -189,52 +189,33 @@ fn install_commands_are_exact_or_absent() {
     assert_eq!(install_commands(&unsafe_name, &npm), None);
 }
 
-fn installed(plugin: &str, harnesses: &[HarnessId]) -> InstalledPlugin {
-    InstalledPlugin {
+fn team(plugin: &str) -> TeamPlugin {
+    TeamPlugin {
         plugin: plugin.into(),
         repository: "github.com/acme/tools".into(),
-        harnesses: harnesses.to_vec(),
-        members: 1,
-        ids: harnesses
-            .iter()
-            .map(|harness| (*harness, format!("{plugin}@acme")))
-            .collect(),
-        claude_folder: None,
     }
 }
 
-/// An offer names only harnesses this user has, and none is made once every one has the
-/// plugin.
+/// A team plugin is offered to every active harness but Claude Code, whose committed settings
+/// enable it; none is offered to a person with Claude Code alone.
 #[test]
-fn offers_cover_only_the_active_harnesses_missing_a_plugin() {
+fn team_offers_cover_the_other_active_harnesses() {
     let active = [
         HarnessId::ClaudeCode,
         HarnessId::Cursor,
         HarnessId::OpenCode,
     ];
-    let offers = plugin_offers(
-        &[
-            installed("tools", &[HarnessId::ClaudeCode]),
-            installed("everywhere", &active),
-        ],
-        &active,
-        &[],
-    );
+    let offers = team_offers(&[team("tools")], &active, &[]);
     assert_eq!(offers.len(), 1);
     assert_eq!(offers[0].full(), "Add to Cursor and OpenCode");
-    let one = plugin_offers(
-        &[installed("tools", &[HarnessId::ClaudeCode])],
+    let one = team_offers(
+        &[team("tools")],
         &[HarnessId::ClaudeCode, HarnessId::Cursor],
         &[],
     );
     assert_eq!(one[0].full(), "Add to Cursor");
     assert!(
-        plugin_offers(
-            &[installed("tools", &[HarnessId::ClaudeCode])],
-            &[HarnessId::ClaudeCode],
-            &[],
-        )
-        .is_empty(),
+        team_offers(&[team("tools")], &[HarnessId::ClaudeCode], &[]).is_empty(),
         "a person with one harness has nowhere to add it"
     );
 }

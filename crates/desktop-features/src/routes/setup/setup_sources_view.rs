@@ -6,13 +6,8 @@ use crate::features::github_connection::{
     self, CHOOSE_ORGANIZATIONS, GITHUB_ICON_PATH, GitHubAction, GitHubLine, ORGANIZATIONS_HEADING,
     Place, code_chip, github_line, perform,
 };
-use crate::features::harness_icons::icon as harness_icon;
-use crate::routes::library::harness_plugins::{
-    MOVE_INTO_KITLING, QueueSummary, SummaryPlace, move_detail, move_line,
-};
-use crate::routes::library::install_sheet_presenters::TRY_AGAIN;
 use crate::routes::library::library_session_controller::LibrarySessionController;
-use crate::routes::library::library_session_controller::one_click::{UNDO_REPLACE, UndoReplace};
+use crate::routes::library::library_session_controller::one_click::UndoReplace;
 use crate::routes::library::library_session_controller::setup_sources::{
     SetupInstallDone, SetupSourceRead,
 };
@@ -30,8 +25,8 @@ use desktop_ui::primitives::status::{Tone, busy_line, status_line};
 use domain::trust::visible_text;
 use domain::upstream::{ProposedSource, UpstreamName, UpstreamSourceKind};
 use gpui::{
-    AnyElement, App, Context, Entity, EventEmitter, FontWeight, IntoElement, Render, Role,
-    SharedString, Subscription, Task, Window, div, prelude::*, px,
+    AnyElement, App, Context, Entity, FontWeight, IntoElement, Render, Role, SharedString,
+    Subscription, Task, Window, div, prelude::*, px,
 };
 use gpui_base::TestSupportExt as _;
 use gpui_component::{
@@ -90,23 +85,14 @@ pub(crate) struct SetupSourcesView {
     suggesting: Option<Task<()>>,
     /// Each row's read, by identity: starting another drops the one before.
     reads: HashMap<String, Task<()>>,
-    /// Whether the Move into Kitling row lists each plugin that couldn't move.
-    move_details_open: bool,
     subscriptions: Vec<Subscription>,
 }
 
 impl SetupSourcesView {
     pub(crate) fn new(library: Entity<LibrarySessionController>, cx: &mut Context<Self>) -> Self {
-        // The Move into Kitling row follows the plugins the harnesses have and the sources
-        // Kitling has.
-        let (plugins, sources) = {
-            let library = library.read(cx);
-            (library.harness_plugins().clone(), library.sources().clone())
-        };
-        let subscriptions = vec![
-            cx.observe(&plugins, |_, _, cx| cx.notify()),
-            cx.observe(&sources, |_, _, cx| cx.notify()),
-        ];
+        // A suggestion or organization row is left out once Kitling has it as a source.
+        let sources = library.read(cx).sources().clone();
+        let subscriptions = vec![cx.observe(&sources, |_, _, cx| cx.notify())];
         Self {
             library,
             input: None,
@@ -119,22 +105,16 @@ impl SetupSourcesView {
             watching: false,
             suggesting: None,
             reads: HashMap::new(),
-            move_details_open: false,
             subscriptions,
         }
     }
 
-    /// On first render: read the harnesses' plugins for the Move into Kitling row (the choices
-    /// are saved by now, so each chosen harness counts), follow the GitHub connection, look
-    /// through the organizations again (when connected), and look again on coming back from
-    /// choosing organizations on GitHub.
+    /// On first render: follow the GitHub connection, look through the organizations again
+    /// (when connected), and look again on coming back from choosing organizations on GitHub.
     fn start_watching(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if std::mem::replace(&mut self.watching, true) {
             return;
         }
-        self.library.update(cx, |library, cx| {
-            library.read_harness_plugins(None, window, cx);
-        });
         let github = self.github.clone();
         self.subscriptions
             .push(cx.observe_in(&github, window, |this, _, window, cx| {
@@ -735,185 +715,6 @@ impl SetupSourcesView {
     }
 }
 
-/// Asks Setup to open the picker that moves the harnesses' plugins into Kitling.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct MovePlugins;
-
-impl EventEmitter<MovePlugins> for SetupSourcesView {}
-
-impl SetupSourcesView {
-    /// Try again on the Move into Kitling row: moves only the plugins that failed, in place.
-    /// What the move replaced and was not undone stays offered for Undo replace.
-    fn move_retry(summary: &QueueSummary, undo: UndoReplace, cx: &Context<Self>) -> AnyElement {
-        let retried = summary.clone();
-        app_button("setup-move-retry", ButtonRole::Neutral)
-            .label(TRY_AGAIN)
-            .accessibility_label(summary.retry_label())
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.move_details_open = false;
-                this.library.update(cx, |library, cx| {
-                    library.retry_plugin_queue(&retried, undo, SummaryPlace::InPlace, window, cx);
-                });
-            }))
-            .into_any_element()
-    }
-
-    /// Undo replace on the Move into Kitling row: the person's own the move replaced go back.
-    fn move_undo(cx: &Context<Self>) -> AnyElement {
-        app_button("setup-move-undo-replace", ButtonRole::Neutral)
-            .label(UNDO_REPLACE)
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.library.update(cx, |library, cx| {
-                    library.undo_queue_replace(window, cx);
-                });
-            }))
-            .into_any_element()
-    }
-
-    /// The plugins a harness installed that the person's other harnesses could have: the first
-    /// row, since they are where this person's plugins already come from. None when there are
-    /// none to move and no move to report. Once a move ends the row says how it went, in place
-    /// ("Moved 12 of 19 · 7 couldn't move"), with Show details for each failure and why and
-    /// each plugin that moved, and
-    /// Try again for only the ones that failed. A move that replaced some of the person's own
-    /// offers Undo replace: as the row's action, or beside Show details when Try again is it.
-    fn render_move(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        let library = self.library.read(cx);
-        let plugins = library.harness_plugins().read(cx);
-        let offers = plugins.move_offers(library.sources().read(cx).statuses());
-        let summary = plugins.summary().cloned();
-        let undo = plugins.undo();
-        let progress = plugins.progress().map(str::to_owned);
-        let line = match (&progress, &summary) {
-            (Some(progress), _) => progress.clone(),
-            (None, Some(summary)) => summary.line_after(undo),
-            (None, None) => move_line(&offers)?,
-        };
-        let undoable = summary
-            .as_ref()
-            .is_some_and(|summary| summary.undoable(undo));
-        let mark = offers
-            .first()
-            .and_then(|offer| offer.has.first())
-            .map_or_else(
-                || {
-                    Icon::empty()
-                        .path(crate::features::resource_components::HARNESS_ICON_PATH)
-                        .size_4()
-                        .into_any_element()
-                },
-                |harness| harness_icon(*harness, cx.theme().mode.is_dark()),
-            );
-        let failed = summary
-            .as_ref()
-            .filter(|summary| !summary.failed.is_empty());
-        let open = self.move_details_open;
-        let detail = match failed {
-            Some(_) => h_flex()
-                .gap_2()
-                .child(
-                    app_button("setup-move-details", ButtonRole::Neutral)
-                        .label(if open { "Hide details" } else { "Show details" })
-                        .aria_expanded(open)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.move_details_open = !open;
-                            cx.notify();
-                        })),
-                )
-                .when(undoable, |this| this.child(Self::move_undo(cx)))
-                .into_any_element(),
-            None => div()
-                .text_xs()
-                .text_color(cx.theme().muted_foreground)
-                .when(!offers.is_empty(), |this| {
-                    this.child(move_detail(offers.len()))
-                })
-                .into_any_element(),
-        };
-        let action = match failed {
-            Some(summary) => Some(Self::move_retry(summary, undo, cx)),
-            None if undoable => Some(Self::move_undo(cx)),
-            None if progress.is_some() => None,
-            None => (!offers.is_empty()).then(|| {
-                app_button("setup-move-plugins", ButtonRole::Neutral)
-                    .label(MOVE_INTO_KITLING)
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(MovePlugins)))
-                    .into_any_element()
-            }),
-        };
-        let row = source_line(
-            "setup-move-plugins-row".into(),
-            mark,
-            line,
-            detail,
-            action,
-            cx,
-        );
-        let failures = failed
-            .filter(|_| open)
-            .map(|summary| Self::move_failures(summary, cx));
-        Some(
-            v_flex()
-                .w_full()
-                .child(row)
-                .children(failures)
-                .into_any_element(),
-        )
-    }
-
-    /// What a finished move couldn't move, and why, then what it moved: under the move row
-    /// while Show details is open.
-    fn move_failures(summary: &QueueSummary, cx: &Context<Self>) -> impl IntoElement {
-        let line = |id: &'static str, index: usize, text: String| {
-            let text = SharedString::from(text);
-            div()
-                .id((id, index))
-                .test_support()
-                .role(Role::Label)
-                .aria_label(text.clone())
-                .text_xs()
-                .text_color(cx.theme().muted_foreground)
-                .child(text)
-        };
-        let moved = summary.moved_lines();
-        v_flex()
-            .px_4()
-            .pb_4()
-            .gap_2()
-            .child(
-                v_flex()
-                    .id("setup-move-failures")
-                    .test_support()
-                    .role(Role::Group)
-                    .aria_label("Couldn't move")
-                    .gap_2()
-                    .children(
-                        summary
-                            .failure_lines()
-                            .into_iter()
-                            .enumerate()
-                            .map(|(index, failure)| line("setup-move-failure", index, failure)),
-                    ),
-            )
-            .when(!moved.is_empty(), |this| {
-                this.child(
-                    v_flex()
-                        .id("setup-move-moved-list")
-                        .test_support()
-                        .role(Role::Group)
-                        .aria_label("Moved")
-                        .gap_2()
-                        .children(
-                            moved
-                                .into_iter()
-                                .enumerate()
-                                .map(|(index, moved)| line("setup-move-moved", index, moved)),
-                        ),
-                )
-            })
-    }
-}
-
 /// One row, named by its line: the mark in its tile, the name over its status, then its one
 /// action.
 fn source_line(
@@ -1144,8 +945,8 @@ impl Render for SetupSourcesView {
         } = group_rows(&self.rows);
         let shown = self.shown_organization_rows();
         let hidden = organization.len() - shown.len();
-        let render_rows = |first: Option<AnyElement>, indices: &[usize]| {
-            let mut rows: Vec<AnyElement> = first.into_iter().collect();
+        let render_rows = |indices: &[usize]| {
+            let mut rows: Vec<AnyElement> = Vec::new();
             for &index in indices {
                 if !rows.is_empty() {
                     rows.push(Separator::horizontal().into_any_element());
@@ -1154,13 +955,13 @@ impl Render for SetupSourcesView {
             }
             rows
         };
-        let rows = render_rows(self.render_move(cx), &own);
-        let mut organization_rows = render_rows(None, &shown);
+        let rows = render_rows(&own);
+        let mut organization_rows = render_rows(&shown);
         if hidden > 0 && !organization_rows.is_empty() {
             organization_rows.push(Separator::horizontal().into_any_element());
             organization_rows.push(Self::render_show_more(hidden, cx));
         }
-        let suggested = render_rows(None, &suggested);
+        let suggested = render_rows(&suggested);
         let github = self.render_github(organization_rows, cx);
         let hint = if self.refused.is_some() {
             status_line(

@@ -5,11 +5,8 @@
 use super::settings_view::SettingsGroup;
 use crate::features::harness_icons::icon as harness_icon;
 use crate::features::harness_install::install_link;
-use crate::routes::library::harness_plugins::{
-    HarnessPlugins, MOVE_INTO_KITLING, move_detail, move_line,
-};
+use crate::routes::library::harness_plugins::HarnessPlugins;
 use crate::routes::library::library_session_controller::LibrarySessionController;
-use crate::routes::library::sources_state::SourcesState;
 use crate::routes::paged_query_collection::{LOAD_FAILED_DESCRIPTION, TRY_AGAIN};
 use crate::routes::settings::add_harness_sheet::{AddHarnessEvent, AddHarnessSheet, SHEET_WIDTH};
 use crate::routes::settings::harness_presenters::{
@@ -38,6 +35,7 @@ use gpui_component::{
     ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, WindowExt as _,
     alert::Alert,
     button::ButtonVariants as _,
+    collapsible::Collapsible,
     h_flex,
     menu::{DropdownMenu as _, PopupMenuItem},
     notification::Notification,
@@ -94,8 +92,6 @@ const fn spec_status(detected: bool, enabled: bool) -> &'static str {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum HarnessesEvent {
     OpenInstructions(HarnessId),
-    /// Open the picker that brings a harness's plugins to the others.
-    AddPlugins,
 }
 
 /// The Harnesses settings page. It observes the Library session (for whether its status loaded),
@@ -111,10 +107,10 @@ pub(crate) struct HarnessesView {
     /// Whether the Library status has loaded; the page shows a loading panel until it has, or
     /// the failure when it could not.
     status: StatusLoad,
-    /// What the last harness check skipped, as display text.
-    /// The plugins a harness has that the user's other harnesses could.
+    /// What Kitling did with the plugins Claude Code and Codex load, as last read.
     plugins: Entity<HarnessPlugins>,
-    sources: Entity<SourcesState>,
+    /// The harnesses whose plugins Kitling can't follow are listed, by Show details.
+    plugin_details_open: Vec<HarnessId>,
     /// Every known Harness and the skipped spec files, read once by the shell and shared with
     /// Setup rather than read on every render.
     catalog: std::sync::Arc<engine::harness_catalog::HarnessCatalog>,
@@ -139,7 +135,6 @@ impl HarnessesView {
         library: &Entity<LibrarySessionController>,
         settings_route: Entity<SettingsRoute>,
         plugins: Entity<HarnessPlugins>,
-        sources: Entity<SourcesState>,
         catalog: std::sync::Arc<engine::harness_catalog::HarnessCatalog>,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -158,14 +153,13 @@ impl HarnessesView {
             subscriptions.push(cx.observe(availability, |_, _, cx| cx.notify()));
         }
         subscriptions.push(cx.observe(&plugins, |_, _, cx| cx.notify()));
-        subscriptions.push(cx.observe(&sources, |_, _, cx| cx.notify()));
         let mut view = Self {
             status: Self::status_load(library, cx),
             library: library.clone(),
             harness_availability,
             settings_route,
             plugins,
-            sources,
+            plugin_details_open: Vec::new(),
             catalog,
             custom: Vec::new(),
             custom_load: None,
@@ -516,6 +510,7 @@ impl HarnessesView {
         catalog: &engine::harness_catalog::HarnessCatalog,
         read_model: &HarnessConfigurationReadModel,
         broken_links: &[(std::path::PathBuf, usize)],
+        plugins: Option<AnyElement>,
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let observation = Self::harness_observation(harness, read_model);
@@ -592,6 +587,8 @@ impl HarnessesView {
                     line,
                 ))
             })
+            // What Kitling did with the plugins the harness loads.
+            .children(plugins)
             // Links the last check skipped, by folder, with the folder to fix them in.
             .children(
                 broken
@@ -765,6 +762,7 @@ impl HarnessesView {
                         &self.catalog,
                         read_model,
                         broken_links,
+                        None,
                         cx,
                     )
                     .into_any_element()
@@ -794,46 +792,97 @@ impl HarnessesView {
         Self::group("harness-settings-your-own", YOUR_OWN, None).children(separated(rows))
     }
 
-    /// The plugins a harness has that the user's others could: one row with the action, and
-    /// nothing when there are none. While a move runs the row says how it goes ("Reading 19
-    /// plugins…") and its action is busy.
-    fn render_plugins(&self, cx: &Context<Self>) -> Option<impl IntoElement> {
-        let plugins = self.plugins.read(cx);
-        let offers = plugins.move_offers(self.sources.read(cx).statuses());
-        let progress = plugins.progress().map(str::to_owned);
-        let busy = progress.is_some();
-        let line = match progress {
-            Some(progress) => progress,
-            None => move_line(&offers)?,
-        };
-        let add = settings_action_button("add-plugins-to-harnesses", MOVE_INTO_KITLING)
-            .loading(busy)
-            .disabled(busy)
-            .on_click(cx.listener(|_, _, _, cx| cx.emit(HarnessesEvent::AddPlugins)));
+    /// What Kitling did with the plugins `harness` loads, under its row: "22 plugins in your
+    /// Library · 2 can't be followed", and, when some can't be followed, Show details listing
+    /// each with why. Nothing while it loads no plugin. Kitling brings plugins in on its own,
+    /// so there is nothing to do here.
+    fn render_plugin_line(&self, harness: HarnessId, cx: &Context<Self>) -> Option<AnyElement> {
+        let report = self.plugins.read(cx).report()?;
+        let (_, summary) = report.harnesses.iter().find(|(id, _)| *id == harness)?;
+        let line = copy::plugins_line(summary)?;
+        let id = harness.wire_value();
+        if summary.unfollowable.is_empty() {
+            return Some(Self::note(format!("harness-plugins-{id}"), line, cx).into_any_element());
+        }
+        // Lined up with the row's text like a note, wrapping Show details under it when narrow.
+        let line = div()
+            .id(SharedString::from(format!("harness-plugins-{id}")))
+            .test_support()
+            .role(Role::Note)
+            .aria_label(line.clone())
+            .text_sm()
+            .text_color(cx.theme().muted_foreground)
+            .child(line);
+        let open = self.plugin_details_open.contains(&harness);
+        let reasons = v_flex()
+            .id(SharedString::from(format!(
+                "harness-plugins-unfollowable-{id}"
+            )))
+            .test_support()
+            .role(Role::List)
+            .aria_label(copy::CANT_BE_FOLLOWED)
+            .gap_1()
+            .children(
+                summary
+                    .unfollowable
+                    .iter()
+                    .enumerate()
+                    .map(|(index, plugin)| {
+                        let text = copy::unfollowable_line(plugin);
+                        div()
+                            .id(SharedString::from(format!(
+                                "harness-plugins-unfollowable-{id}-{index}"
+                            )))
+                            .test_support()
+                            .role(Role::ListItem)
+                            .aria_label(text.clone())
+                            .pl(px(44.))
+                            .text_sm()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(text)
+                    }),
+            );
         Some(
-            settings_group("harness-plugins")
-                .accessibility_label("Plugins")
-                .child(settings_row_with_leading(
-                    "harness-plugins-row",
-                    line,
-                    Some(move_detail(offers.len()).into()),
-                    // The mark of the harness they are in now.
-                    div()
-                        .size_8()
-                        .rounded_lg()
-                        .flex()
+            Collapsible::new()
+                .open(open)
+                .gap(px(4.))
+                .child(
+                    h_flex()
+                        .flex_wrap()
                         .items_center()
-                        .justify_center()
-                        .bg(cx.theme().secondary)
-                        .children(
-                            offers
-                                .first()
-                                .and_then(|offer| offer.has.first())
-                                .map(|harness| harness_icon(*harness, cx.theme().mode.is_dark())),
+                        .gap_x_2()
+                        .pl(px(44.))
+                        .child(line)
+                        .child(
+                            gpui_component::button::Button::new(SharedString::from(format!(
+                                "harness-plugins-details-{id}"
+                            )))
+                            .link()
+                            .xsmall()
+                            .label(if open {
+                                copy::HIDE_DETAILS
+                            } else {
+                                copy::SHOW_DETAILS
+                            })
+                            .aria_expanded(open)
+                            .on_click(cx.listener(
+                                move |view, _, _, cx| {
+                                    if let Some(at) = view
+                                        .plugin_details_open
+                                        .iter()
+                                        .position(|open| *open == harness)
+                                    {
+                                        view.plugin_details_open.remove(at);
+                                    } else {
+                                        view.plugin_details_open.push(harness);
+                                    }
+                                    cx.notify();
+                                },
+                            )),
                         ),
-                    add,
-                    cx,
-                )),
+                )
+                .content(reasons)
+                .into_any_element(),
         )
     }
 
@@ -889,11 +938,12 @@ impl HarnessesView {
     /// The built-ins grouped by installation: On this Mac (left out while none is, when Not
     /// installed says so once) and Not installed (left out while every one is on this Mac).
     fn render_installation_groups(
-        catalog: &engine::harness_catalog::HarnessCatalog,
+        &self,
         read_model: &HarnessConfigurationReadModel,
         broken_links: &[(std::path::PathBuf, usize)],
         cx: &Context<Self>,
     ) -> (Option<AnyElement>, Option<AnyElement>) {
+        let catalog = &*self.catalog;
         let (on_this_mac, not_installed) = copy::installation_groups(catalog, read_model);
         let rows = |harnesses: Vec<HarnessId>| {
             harnesses
@@ -904,6 +954,7 @@ impl HarnessesView {
                         catalog,
                         read_model,
                         broken_links,
+                        self.render_plugin_line(harness, cx),
                         cx,
                     )
                     .into_any_element()
@@ -984,13 +1035,11 @@ impl HarnessesView {
         let catalog = &self.catalog;
         let broken_links = self.library.read(cx).broken_link_folders(cx);
         let (on_this_mac, not_installed) =
-            Self::render_installation_groups(catalog, read_model, &broken_links, cx);
+            self.render_installation_groups(read_model, &broken_links, cx);
         v_flex()
             .gap_6()
             .children(root_changes)
             .children(on_this_mac)
-            // Directly below On this Mac.
-            .children(self.render_plugins(cx))
             .children(not_installed)
             .child(self.render_your_own(read_model, &broken_links, cx))
             .children(
@@ -1055,7 +1104,6 @@ mod tests {
     /// once it notified.
     struct Page {
         harnesses: Entity<HarnessesView>,
-        plugins: Entity<HarnessPlugins>,
     }
 
     impl Page {
@@ -1074,22 +1122,11 @@ mod tests {
                 let shell = shell.read(cx);
                 (shell.library.clone(), shell.settings_route.clone())
             };
-            let (plugins, sources) = {
-                let library = shell.read(cx).library.read(cx);
-                (library.harness_plugins().clone(), library.sources().clone())
-            };
+            let plugins = shell.read(cx).library.read(cx).harness_plugins().clone();
             let catalog = std::sync::Arc::new(runtime::harness_catalog::current());
-            let harnesses = cx.new(|cx| {
-                HarnessesView::new(
-                    &library,
-                    settings_route,
-                    plugins.clone(),
-                    sources,
-                    catalog,
-                    cx,
-                )
-            });
-            Self { harnesses, plugins }
+            let harnesses =
+                cx.new(|cx| HarnessesView::new(&library, settings_route, plugins, catalog, cx));
+            Self { harnesses }
         }
     }
 
@@ -1259,46 +1296,6 @@ mod tests {
             assert_eq!(line("cursor"), expected);
             assert_eq!(line("codex"), None);
             assert_eq!(line("deepseek"), None);
-        });
-    }
-
-    /// A plugin one harness has and another lacks shows as one row with its action.
-    #[gpui::test]
-    fn plugins_another_harness_could_use_show_as_one_row(cx: &mut TestAppContext) {
-        cx.update(ApplicationSupervisor::install_for_test);
-        cx.run_until_parked();
-        let (_, page, cx) = mount(cx, Route::Settings, 0, |shell, cx| Page::new(&shell, cx));
-        settle(cx);
-        let plugins = page.read_with(cx, |page, _| page.plugins.clone());
-        plugins.update(cx, |plugins, cx| {
-            plugins.receive(
-                vec![engine::plugin_provision::InstalledPlugin {
-                    plugin: "tools".to_owned(),
-                    repository: "github.com/acme/tools".to_owned(),
-                    harnesses: vec![HarnessId::ClaudeCode],
-                    members: 2,
-                    ids: vec![(HarnessId::ClaudeCode, "tools@acme".to_owned())],
-                    claude_folder: None,
-                }],
-                vec![HarnessId::ClaudeCode, HarnessId::Codex],
-                cx,
-            );
-        });
-        settle(cx);
-        cx.update(|window, _| {
-            let add = rendered_node(window, "add-plugins-to-harnesses");
-            assert!(add.visible(), "{add:?}");
-            assert_ne!(add.disabled(), Some(true), "{add:?}");
-        });
-        // While a move reads them, Move into Kitling is busy, not a button that silently does
-        // nothing (the row's line says how the move goes: the busy-row verify scenario).
-        plugins.update(cx, |plugins, cx| {
-            plugins.set_progress(Some("Reading 1 plugin…".to_owned()), cx);
-        });
-        settle(cx);
-        cx.update(|window, _| {
-            let add = rendered_node(window, "add-plugins-to-harnesses");
-            assert_eq!(add.disabled(), Some(true), "{add:?}");
         });
     }
 

@@ -166,18 +166,12 @@ pub trait AgentSetup: Send + Sync {
     ///
     /// The tool's command failed or its settings could not be written.
     fn connect(&self, client: McpClient) -> Result<(), McpConnectError>;
-    /// Runs Claude Code's `plugin uninstall` for the plugin `id`.
-    ///
-    /// # Errors
-    ///
-    /// Why the uninstall failed.
-    fn uninstall_claude_plugin(&self, id: &str) -> Result<(), String>;
     /// Asks macOS to install the command line tools, which include git.
     fn install_command_line_tools(&self);
 }
 
 /// Reaches nothing: no command is found or linked, no settings file is read or written, and no
-/// program runs. Uninstalling reports success, as nothing was there to remove.
+/// program runs.
 pub(crate) struct InertAgentSetup;
 
 impl AgentSetup for InertAgentSetup {
@@ -203,10 +197,6 @@ impl AgentSetup for InertAgentSetup {
 
     fn connect(&self, _: McpClient) -> Result<(), McpConnectError> {
         Err(McpConnectError::Sandboxed)
-    }
-
-    fn uninstall_claude_plugin(&self, _: &str) -> Result<(), String> {
-        Ok(())
     }
 
     fn install_command_line_tools(&self) {}

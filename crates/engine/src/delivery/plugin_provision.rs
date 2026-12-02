@@ -121,74 +121,6 @@ impl PluginInventory {
     }
 }
 
-/// A plugin the user has installed in a harness, with the harnesses that load it at user scope.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct InstalledPlugin {
-    /// The plugin's name in its marketplace: untrusted text.
-    pub plugin: String,
-    /// The repository its marketplace was added from (`github.com/acme/tools`).
-    pub repository: String,
-    pub harnesses: Vec<HarnessId>,
-    /// How many different skills, agents, and commands it provides.
-    pub members: usize,
-    /// The id each harness knows it by (`release-tools@acme`), which its own uninstall command
-    /// takes. Untrusted text.
-    pub ids: Vec<(HarnessId, String)>,
-    /// Claude Code's installed copy of it (`~/.claude/plugins/cache/<marketplace>/<plugin>/
-    /// <version>`), which it can be installed from when its marketplace no longer lists it.
-    pub claude_folder: Option<PathBuf>,
-}
-
-/// The plugins behind `inventory`'s members, sorted by name.
-///
-/// Only a user-scope plugin from a repository the harness records counts: a Project's settings
-/// may come from a cloned repository, and Kitling can fetch nothing it cannot name.
-#[must_use]
-pub fn installed_plugins(inventory: &PluginInventory) -> Vec<InstalledPlugin> {
-    type Found<'a> = (
-        BTreeSet<HarnessId>,
-        BTreeSet<Option<&'a str>>,
-        BTreeSet<(HarnessId, String)>,
-        Option<&'a PathBuf>,
-    );
-    let mut plugins: std::collections::BTreeMap<(&str, &str), Found<'_>> =
-        std::collections::BTreeMap::new();
-    for member in inventory.members() {
-        let Some(repository) = member
-            .marketplace_repository
-            .as_deref()
-            .filter(|_| member.user)
-        else {
-            continue;
-        };
-        let (harnesses, paths, ids, claude_folder) = plugins
-            .entry((member.plugin.as_str(), repository))
-            .or_default();
-        harnesses.insert(member.harness);
-        paths.insert(member.path.as_deref());
-        ids.insert((
-            member.harness,
-            format!("{}@{}", member.plugin, member.marketplace),
-        ));
-        if member.harness == HarnessId::ClaudeCode {
-            *claude_folder = claude_folder.or(member.folder.as_ref());
-        }
-    }
-    plugins
-        .into_iter()
-        .map(
-            |((plugin, repository), (harnesses, paths, ids, claude_folder))| InstalledPlugin {
-                plugin: plugin.to_owned(),
-                repository: repository.to_owned(),
-                harnesses: harnesses.into_iter().collect(),
-                members: paths.len(),
-                ids: ids.into_iter().collect(),
-                claude_folder: claude_folder.cloned(),
-            },
-        )
-        .collect()
-}
-
 /// A plugin a harness has installed that Kitling may bring into the Library on its own.
 ///
 /// It is read from the harness's own files (auto-adoption): the commit it installed, its
@@ -585,52 +517,6 @@ mod tests {
             members,
             ..ObservedPlugins::default()
         })
-    }
-
-    /// One plugin in two harnesses is one row with its distinct members of every kind; a
-    /// Project's plugin and one whose repository is unknown are left out.
-    #[test]
-    fn installed_plugins_group_by_plugin_and_repository() {
-        let repo = Some("github.com/acme/tools");
-        let inventory = observed(vec![
-            installed(HarnessId::ClaudeCode, "tools", repo, "skills/a", true),
-            installed(HarnessId::ClaudeCode, "tools", repo, "agents/b.md", true),
-            installed(HarnessId::Codex, "tools", repo, "skills/a", true),
-            installed(
-                HarnessId::ClaudeCode,
-                "reviewers",
-                repo,
-                "agents/r.md",
-                true,
-            ),
-            installed(HarnessId::ClaudeCode, "cloned", repo, "skills/c", false),
-            installed(HarnessId::ClaudeCode, "local", None, "skills/d", true),
-        ]);
-        assert_eq!(
-            installed_plugins(&inventory),
-            [
-                InstalledPlugin {
-                    plugin: "reviewers".into(),
-                    repository: "github.com/acme/tools".into(),
-                    harnesses: vec![HarnessId::ClaudeCode],
-                    members: 1,
-                    ids: vec![(HarnessId::ClaudeCode, "reviewers@acme".into())],
-                    claude_folder: Some(PathBuf::from("/cache/ClaudeCode/reviewers")),
-                },
-                InstalledPlugin {
-                    plugin: "tools".into(),
-                    repository: "github.com/acme/tools".into(),
-                    harnesses: vec![HarnessId::ClaudeCode, HarnessId::Codex],
-                    members: 2,
-                    ids: vec![
-                        (HarnessId::ClaudeCode, "tools@acme".into()),
-                        (HarnessId::Codex, "tools@acme".into()),
-                    ],
-                    claude_folder: Some(PathBuf::from("/cache/ClaudeCode/tools")),
-                },
-            ]
-        );
-        assert!(installed_plugins(&PluginInventory::NotObserved).is_empty());
     }
 
     /// A plugin's agent provides an Agent with its bytes, or the Agent that follows it, and

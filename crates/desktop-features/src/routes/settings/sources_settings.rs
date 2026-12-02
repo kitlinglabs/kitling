@@ -17,6 +17,7 @@ use crate::features::github_connection::{
     DISCONNECT_TITLE, GITHUB_ICON_PATH, GitHubAction, Place, code_chip, github_line, perform,
 };
 use crate::routes::library::add_from_git::ADD_TITLE;
+use crate::routes::library::harness_plugins::HarnessPlugins;
 use crate::routes::library::install_sheet_presenters::RETRY;
 use crate::routes::library::library_projection::kind_index;
 use crate::routes::library::library_session_controller::LibrarySessionController;
@@ -41,6 +42,7 @@ use gpui::{
 use gpui_base::TestSupportExt as _;
 use gpui_component::{
     Disableable as _, Icon, IconName, Sizable as _,
+    button::ButtonVariants as _,
     menu::{DropdownMenu as _, PopupMenuItem},
     skeleton::Skeleton,
     spinner::Spinner,
@@ -60,6 +62,25 @@ pub(crate) const LOADING_SOURCES: &str = "Loading sources";
 pub(crate) const REMOVE: &str = "Remove";
 /// Stop updates on one member, from its Resource page: the rest of the source keeps updating.
 pub(crate) const STOP_MEMBER_DETAIL: &str = "Only this skill stops updating.";
+/// The list of a brought-in plugin's members the person's own Resources kept out.
+const KEPT_AS_YOURS: &str = "Kept as yours";
+
+/// Under a plugin Kitling brought in from a harness: how many of its members the person's own
+/// Resources of the same name kept out, "2 kept as yours".
+pub(crate) fn kept_line(count: usize) -> String {
+    format!("{count} kept as yours")
+}
+
+/// Under a plugin Kitling brought in from a harness: the parts it does not bring, which stay
+/// with the harness, "Won't come across: hooks, MCP servers".
+pub(crate) fn wont_come_across(parts: &[engine::marketplace::NotImported]) -> String {
+    let words = parts
+        .iter()
+        .copied()
+        .map(crate::routes::discover::discover_presenters::part_word)
+        .collect::<Vec<_>>();
+    format!("Won't come across: {}", words.join(", "))
+}
 
 /// A source row's accessible description: its status, then its full address.
 pub(crate) fn source_row_description(status: &str, identity: &str) -> String {
@@ -199,7 +220,11 @@ pub(crate) const fn action_failed_line(action: SourceActionFailure) -> &'static 
 pub(crate) struct SourcesSettingsView {
     library: Entity<LibrarySessionController>,
     sources: Entity<SourcesState>,
+    /// What each plugin Kitling brought in from a harness left out.
+    plugins: Entity<HarnessPlugins>,
     github: Entity<GitHubSession>,
+    /// The brought-in plugins whose kept names are listed, by Show details.
+    kept_open: Vec<domain::identifiers::UpstreamSourceId>,
     /// Whether the window-bound GitHub subscriptions are in place (made on first render).
     watching: bool,
     subscriptions: Vec<Subscription>,
@@ -208,10 +233,12 @@ pub(crate) struct SourcesSettingsView {
 impl SourcesSettingsView {
     pub(crate) fn new(library: Entity<LibrarySessionController>, cx: &mut Context<Self>) -> Self {
         let sources = library.read(cx).sources().clone();
+        let plugins = library.read(cx).harness_plugins().clone();
         let requests = library.read(cx).requests().clone();
         let github = GitHubSession::shared(cx);
         let observe = vec![
             cx.observe(&sources, |_, _, cx| cx.notify()),
+            cx.observe(&plugins, |_, _, cx| cx.notify()),
             // Suggested sources are listed until answered.
             cx.observe(&requests, |_, _, cx| cx.notify()),
             cx.observe(&github, |_, _, cx| cx.notify()),
@@ -219,7 +246,9 @@ impl SourcesSettingsView {
         Self {
             library,
             sources,
+            plugins,
             github,
+            kept_open: Vec::new(),
             watching: false,
             subscriptions: observe,
         }
@@ -376,6 +405,94 @@ impl SourcesSettingsView {
             .into_any_element()
     }
 
+    /// What the plugin `status` follows, brought in from a harness, left out, under its row:
+    /// "2 kept as yours" with Show details naming each, and "Won't come across: hooks, MCP
+    /// servers". Nothing for any other source, or one that left nothing out.
+    fn plugin_lines(
+        &self,
+        index: usize,
+        status: &engine::upstream::UpstreamSourceStatus,
+        cx: &Context<Self>,
+    ) -> Vec<gpui::AnyElement> {
+        let Some(source) = self.plugins.read(cx).source(&status.source.id) else {
+            return Vec::new();
+        };
+        let mut lines = Vec::new();
+        if !source.kept.is_empty() {
+            let open = self.kept_open.contains(&status.source.id);
+            let toggled = status.source.id.clone();
+            let names = v_flex()
+                .id(("source-row-kept-names", index))
+                .test_support()
+                .role(Role::List)
+                .aria_label(KEPT_AS_YOURS)
+                .gap_1()
+                .pl(px(ROW_TEXT_INSET))
+                .children(source.kept.iter().enumerate().map(|(name_index, name)| {
+                    let name = visible_text(name);
+                    muted_line(
+                        ("source-row-kept-name", index * 1000 + name_index),
+                        name,
+                        cx,
+                    )
+                    .role(Role::ListItem)
+                }));
+            lines.push(
+                gpui_component::collapsible::Collapsible::new()
+                    .open(open)
+                    .gap(px(4.))
+                    .child(
+                        gpui_component::h_flex()
+                            .flex_wrap()
+                            .gap_x_2()
+                            .items_center()
+                            .pl(px(ROW_TEXT_INSET))
+                            .child(muted_line(
+                                ("source-row-kept", index),
+                                kept_line(source.kept.len()),
+                                cx,
+                            ))
+                            .child(
+                                gpui_component::button::Button::new((
+                                    "source-row-kept-details",
+                                    index,
+                                ))
+                                .link()
+                                .xsmall()
+                                .label(if open { "Hide details" } else { "Show details" })
+                                .aria_expanded(open)
+                                .on_click(cx.listener(
+                                    move |view, _, _, cx| {
+                                        if let Some(at) =
+                                            view.kept_open.iter().position(|id| *id == toggled)
+                                        {
+                                            view.kept_open.remove(at);
+                                        } else {
+                                            view.kept_open.push(toggled.clone());
+                                        }
+                                        cx.notify();
+                                    },
+                                )),
+                            ),
+                    )
+                    .content(names)
+                    .into_any_element(),
+            );
+        }
+        if !source.not_imported.is_empty() {
+            lines.push(
+                muted_line(
+                    ("source-row-not-imported", index),
+                    wont_come_across(&source.not_imported),
+                    cx,
+                )
+                .pl(px(ROW_TEXT_INSET))
+                .into_any_element(),
+            );
+        }
+        lines
+    }
+
     fn rows(&self, cx: &Context<Self>) -> Vec<gpui::AnyElement> {
         let sources = self.sources.read(cx);
         let now = chrono::Utc::now().timestamp_millis();
@@ -405,6 +522,7 @@ impl SourcesSettingsView {
                     )
                 });
                 let failed = sources.action_failed_for(&status.source.id);
+                let plugin_lines = self.plugin_lines(index, status, cx);
                 v_flex()
                     .id(("source-row-group", index))
                     .tooltip(move |window, cx| Tooltip::new(identity.clone()).build(window, cx))
@@ -438,6 +556,7 @@ impl SourcesSettingsView {
                             &visible_text(&status.identity),
                         ))),
                     )
+                    .children(plugin_lines)
                     .when_some(failed, |this, failed| {
                         let text = action_failed_line(failed);
                         this.child(

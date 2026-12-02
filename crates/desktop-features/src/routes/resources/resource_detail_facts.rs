@@ -947,12 +947,18 @@ fn source_status_line(
     let note = line.note;
     let see_changes = line.see_changes;
     let see_view = view.clone();
+    // The mark (✓, ⚑, ‖) is decoration: the words already say what it stands for.
+    let spoken = line
+        .text
+        .strip_prefix(line.mark)
+        .unwrap_or(&line.text)
+        .to_owned();
     let row = h_flex()
         .id("resource-source-line")
         .test_support()
         .role(Role::Status)
-        .aria_label(SharedString::from(line.text.clone()))
-        .child(announce("resource-source-line", line.text.clone()))
+        .aria_label(SharedString::from(spoken.clone()))
+        .child(announce("resource-source-line", spoken))
         .items_center()
         .gap_2()
         .when(line.busy && !opening && !answering, |this| {

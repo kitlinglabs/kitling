@@ -368,11 +368,11 @@ impl SqliteLibraryBackend {
                 kind,
                 snapshot,
             } => UpstreamAnswer::PlanUpdate(self.plan_upstream_update(source_id, kind, snapshot)?),
-            UpstreamQuery::InstalledPlugins => UpstreamAnswer::InstalledPlugins(
-                engine::plugin_provision::installed_plugins(&self.plugins.peek()),
-            ),
             UpstreamQuery::HarnessPlugins { automatic_checks } => {
                 UpstreamAnswer::HarnessPlugins(self.harness_plugins_report(*automatic_checks)?)
+            }
+            UpstreamQuery::HarnessPluginCopies => {
+                UpstreamAnswer::HarnessPluginCopies(self.harness_plugin_copies()?)
             }
             UpstreamQuery::FollowedMarketplaces => {
                 UpstreamAnswer::FollowedMarketplaces(self.with_projection_index_store(

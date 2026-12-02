@@ -205,27 +205,16 @@ pub enum Seed {
     /// [`Seed::MoreHarnesses`] where the person already added that app as Hermes in Settings ›
     /// Harnesses › Add a harness (`harnesses/hermes.toml`).
     CustomHarness,
-    /// The fixture Library with Claude Code installed and chosen, and one plugin it installed
-    /// (`release-tools` from the `acme` marketplace at `github.com/acme/plugins`, enabled). The
-    /// sandbox has no git, so moving it into Kitling fails: a move that ends with a failure.
+    /// The fixture Library with Claude Code installed and chosen, and two plugins it installed
+    /// and enabled: `release-tools` from the `acme` marketplace (`github.com/acme/plugins`, with
+    /// Claude Code's clone of it and the commit it installed), which Kitling brought into the
+    /// Library before the window opened, as it does when the Library opens (its `Code Review`
+    /// kept out by the fixture's own, its hooks and MCP servers left with Claude Code), and
+    /// `scratchpad` from a marketplace in a folder, which can't be followed.
     ClaudeCodePlugins,
-    /// [`Seed::ClaudeCodePlugins`] whose move into Kitling already ended and replaced the
-    /// person's own Code Review with the plugin's (a newer version of it): on Setup's Move into
-    /// Kitling row (the plugin moved), elsewhere in the summary sheet (`release-tools` also
-    /// couldn't). The sandbox has no git, so the queue's end is set directly as the window opens.
-    MoveReplacedSkill,
-    /// [`Seed::ClaudeCodePlugins`] where a move of eight plugins into Kitling has read them all
-    /// and its one review is open: two plugins ask about tool access, one about taken names,
-    /// two bring the same skill, and four ask nothing. The sandbox has no git, so the plugins
-    /// are read as samples as the window opens.
-    MoveBatchedReview,
-    /// [`Seed::ClaudeCodePlugins`] where a move of 19 plugins into Kitling, just chosen in the
-    /// picker, is reading its seventh plugin: the review sheet says so with Add busy. The
-    /// sandbox has no git, so the read is held as the window opens.
-    MoveReading,
-    /// [`Seed::MoveReading`] without its sheet, as when another sheet was open when it
-    /// started: Settings' Move into Kitling row says how the move goes, its action busy.
-    MoveReadingRow,
+    /// [`Seed::ClaudeCodePlugins`] with `release-tools` then turned off in Claude Code: as the
+    /// Library opens Kitling keeps its Resources and stops sending them to Claude Code.
+    ClaudeCodePluginTurnedOff,
     /// [`Seed::Project`], with the Project's folder deleted after it was added, as when a
     /// repository moves.
     ProjectFolderMissing,

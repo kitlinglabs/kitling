@@ -620,33 +620,6 @@ impl SupervisorHandle {
         })
     }
 
-    /// Reads `marketplace`'s plugin `plugin` from the harness's installed copy at `folder`, for
-    /// a plugin the marketplace no longer lists, and previews it for install.
-    pub fn preview_installed_plugin(
-        &self,
-        library: &LibraryId,
-        marketplace: Arc<Marketplace>,
-        plugin: domain::upstream::UpstreamName,
-        folder: std::path::PathBuf,
-        project_id: Option<String>,
-        cx: &App,
-    ) -> Task<Result<GitPreview, SourceError>> {
-        let Some(runtime) = self.registered_runtime(library) else {
-            return Task::ready(Err(SourceError::Library(
-                SupervisorRequestError::NotOpen.to_string(),
-            )));
-        };
-        cx.background_spawn(async move {
-            runtime::sources::preview_installed_plugin(
-                &runtime,
-                &marketplace,
-                &plugin,
-                &folder,
-                project_id.as_deref(),
-            )
-        })
-    }
-
     /// Every source with its members and last update check.
     pub fn read_sources(
         &self,
@@ -661,17 +634,36 @@ impl SupervisorHandle {
         })
     }
 
-    /// Reads the plugins the user has installed in a harness.
-    pub fn read_installed_plugins(
+    /// What Kitling did with the plugins the harnesses load at user scope, as last observed.
+    pub fn read_harness_plugins(
         &self,
         library: &LibraryId,
         cx: &App,
-    ) -> Task<Result<Vec<engine::plugin_provision::InstalledPlugin>, SupervisorRequestError>> {
+    ) -> Task<Result<engine::plugin_provision::HarnessPluginsReport, SupervisorRequestError>> {
         let Some(runtime) = self.registered_runtime(library) else {
             return SupervisorRequestError::not_open();
         };
         cx.background_spawn(async move {
-            runtime::sources::installed_plugins(&runtime).map_err(SupervisorRequestError::Command)
+            runtime::sources::harness_plugins::harness_plugins(&runtime)
+                .map_err(SupervisorRequestError::Command)
+        })
+    }
+
+    /// What each plugin Kitling brought in from a harness left out, read from the harnesses'
+    /// own installed copies.
+    pub fn read_harness_plugin_sources(
+        &self,
+        library: &LibraryId,
+        cx: &App,
+    ) -> Task<
+        Result<Vec<runtime::sources::harness_plugins::HarnessPluginSource>, SupervisorRequestError>,
+    > {
+        let Some(runtime) = self.registered_runtime(library) else {
+            return SupervisorRequestError::not_open();
+        };
+        cx.background_spawn(async move {
+            runtime::sources::harness_plugins::harness_plugin_sources(&runtime)
+                .map_err(SupervisorRequestError::Command)
         })
     }
 

@@ -2,7 +2,6 @@
 //! harness installed and no account signed in.
 
 use crate::routes::evals::eval_setup::NEW_EVALS_RUN_ON;
-use crate::routes::library::library_session_controller::one_click::UNDO_REPLACE;
 use crate::routes::paged_query_collection::TRY_AGAIN;
 use crate::routes::settings::agent_setup_view::SHOW_SETUP_COMMAND;
 use crate::routes::settings::agents_settings::{
@@ -11,9 +10,9 @@ use crate::routes::settings::agents_settings::{
 };
 use crate::routes::settings::evals_settings;
 use crate::routes::settings::harness_presenters::{
-    ADD_A_HARNESS, ADD_HARNESS, CHOOSE_PROMPT, EDIT, IN_EACH_PROJECT, NAME, NOT_INSTALLED,
-    ON_THIS_MAC, ON_THIS_MAC_DETAIL, PROJECT_HINT, REMOVE, RESTART_NOW, SKILLS_FOLDER, YOUR_OWN,
-    more_actions_label,
+    ADD_A_HARNESS, ADD_HARNESS, ADVANCED, BRING_IN_PLUGINS, CHOOSE_PROMPT, EDIT, HIDE_DETAILS,
+    IN_EACH_PROJECT, NAME, NOT_INSTALLED, ON_THIS_MAC, ON_THIS_MAC_DETAIL, PROJECT_HINT, REMOVE,
+    RESTART_NOW, SHOW_DETAILS, SKILLS_FOLDER, YOUR_OWN, more_actions_label,
 };
 use crate::routes::settings::harnesses_view::NONE_FOUND_NOTE;
 use crate::verify::scenario::{LIBRARY_FIXTURE, LibraryFileSeed, Scenario, ScenarioRoute, Seed};
@@ -160,62 +159,47 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         .expect(Expectation::Present(button("Add")))
         .expect(Expectation::Present(button("Done")))
         .expect(Expectation::Absent(button("Cancel"))),
-        // Moving Claude Code's plugins into Kitling from Settings, when one couldn't move (the
-        // sandbox has no git), ends in one summary sheet naming each failure, with Close and Try
-        // again for only those.
+        // Claude Code's plugins are brought into the Library on their own: its row says how many
+        // came over and how many can't be followed, each with why behind Show details. There is
+        // nothing to move.
         Scenario::new(
             ScenarioRoute::Settings,
-            "move-summary",
+            "harness-plugins-adopted",
             Seed::ClaudeCodePlugins,
         )?
+        // The Library's status and plugins are read as it opens.
+        .act(Act::WaitMs(3_000))
         .act(Act::Click(tree_item("Harnesses")))
-        .act(Act::Click(button("Move into Kitling")))
-        .act(Act::Click(Query {
-            id: Some("plugin-picker-add".to_owned()),
-            ..Query::role(RoleName::Button)
-        }))
+        .act(Act::Click(Query::role(RoleName::Link).named(SHOW_DETAILS)))
+        .expect(Expectation::Present(
+            Query::role(RoleName::Native(gpui::Role::Note))
+                .named("1 plugin in your Library · 1 can't be followed"),
+        ))
         .expect(Expectation::Present(Query::name(
-            "Moved 0 of 1 · 1 couldn't move",
+            "scratchpad@my-tools: Its marketplace isn't a git repository",
         )))
         .expect(Expectation::Present(
-            Query::role(RoleName::Native(gpui::Role::Group)).named("Couldn't come over"),
+            Query::role(RoleName::Link).named(HIDE_DETAILS),
         ))
-        .expect(Expectation::Present(button("Close")))
-        .expect(Expectation::Present(Query {
-            id: Some("queue-summary-retry".to_owned()),
-            ..Query::role(RoleName::Button)
-        })),
-        // Move into Kitling opens the review sheet at once, while the 19 chosen plugins are
-        // read: it says which it is reading with the app's spinner, Add is busy, and Cancel
-        // stops the move.
-        Scenario::new(ScenarioRoute::Settings, "move-reading", Seed::MoveReading)?
-            .expect(Expectation::Present(Query::name("Add 19 plugins")))
-            .expect(Expectation::Present(Query::name(
-                "Reading 7 of 19 plugins…",
-            )))
-            .expect(Expectation::Present(button("Cancel")))
-            .expect(Expectation::Disabled(button("Add"))),
-        // While a move runs, Settings' plugins row says how it goes and Move into Kitling is
-        // busy, rather than a button that does nothing.
+        .expect(Expectation::Absent(button("Move into Kitling"))),
+        // A plugin brought in from Claude Code says on its source's row what it left out: the
+        // member the person's own Code Review kept out, by name behind Show details, and the
+        // parts that stay with Claude Code.
         Scenario::new(
             ScenarioRoute::Settings,
-            "move-reading-row",
-            Seed::MoveReadingRow,
+            "sources-harness-plugin",
+            Seed::ClaudeCodePlugins,
         )?
-        .act(Act::Click(tree_item("Harnesses")))
-        .expect(Expectation::Disabled(button("Move into Kitling"))),
-        // A move that replaced one of the person's own skills, and where one plugin couldn't
-        // move, ends in the summary sheet with Undo replace beside Close and Try again.
-        Scenario::new(
-            ScenarioRoute::Settings,
-            "move-summary-undo",
-            Seed::MoveReplacedSkill,
-        )?
+        .act(Act::WaitMs(3_000))
+        .act(Act::Click(tree_item("Sources")))
+        .act(Act::Click(Query::role(RoleName::Link).named(SHOW_DETAILS)))
+        .expect(Expectation::Present(Query::name("1 kept as yours")))
+        .expect(Expectation::Present(
+            Query::role(RoleName::Native(gpui::Role::ListItem)).named("Code Review"),
+        ))
         .expect(Expectation::Present(Query::name(
-            "Moved 1 of 2 · 1 couldn't move · Code Review replaced",
-        )))
-        .expect(Expectation::Present(button(UNDO_REPLACE)))
-        .expect(Expectation::Present(button("Close"))),
+            "Won't come across: hooks, MCP servers",
+        ))),
         // Clearing usage history asks first, in the window. Only the question's own buttons are
         // in reach while it is open, not the page's Clear history behind it.
         Scenario::new(ScenarioRoute::Settings, "clear-history", fixture())?
@@ -260,13 +244,27 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
                 query: Query::role(RoleName::Native(gpui::Role::Note)).named(NONE_FOUND_NOTE),
                 count: 1,
             }),
-        // The plugin name, below the harnesses, can be changed; Save acts only once it changes.
+        // The plugin name sits under Advanced, below the harnesses: opened, it can be changed,
+        // and Save acts only once it changes.
         page("harnesses-plugin-name", "Harnesses")?
+            .act(Act::ScrollTo(button(ADVANCED)))
+            .act(Act::Click(button(ADVANCED)))
             .act(Act::ScrollTo(
                 Query::role(RoleName::Textbox).named("Plugin name"),
             ))
             .expect(Expectation::Present(heading("Claude Code plugin")))
             .expect(Expectation::Disabled(button("Save"))),
+        // Advanced starts folded at the bottom of Harnesses, the plugin name out of the way, below
+        // the switch that turns bringing in plugins off.
+        page("harnesses-advanced-plugin-name", "Harnesses")?
+            .act(Act::ScrollTo(button(ADVANCED)))
+            .expect(Expectation::Present(button(ADVANCED)))
+            .expect(Expectation::Absent(
+                Query::role(RoleName::Textbox).named("Plugin name"),
+            ))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Switch).named(BRING_IN_PLUGINS),
+            )),
         // Agent access: the write policy and how to connect each harness.
         page("agents", "Agent access")?
             // The page title is not repeated by a section.

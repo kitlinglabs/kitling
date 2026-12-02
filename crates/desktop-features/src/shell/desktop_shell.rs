@@ -9,7 +9,6 @@ use crate::routes::contexts::context_view::{ContextView, ContextViewEvent};
 use crate::routes::discover::discover_picks::{DiscoverLinkMissed, DiscoverLocation};
 use crate::routes::discover::discover_view::{DiscoverView, DiscoverViewEvent};
 use crate::routes::evals::evals_view::{EvalsView, EvalsViewEvent};
-use crate::routes::library::harness_plugins::SummaryPlace;
 use crate::routes::library::library_changes::ChangeArrived;
 use crate::routes::library::library_requests::{
     ApprovalLinkDecided, ApprovalLinkResolved, RequestArrived,
@@ -172,9 +171,6 @@ pub struct KitlingDesktop {
     subscriptions: Vec<Subscription>,
     /// Discover's location when last looked at, so a change can be recorded as where it came from.
     pub(crate) discover_seen: DiscoverLocation,
-    /// The active harnesses when last looked at; `None` until they are first known, so the first
-    /// reading is a baseline and not an addition.
-    harnesses_seen: Option<Vec<domain::harness::HarnessId>>,
     /// Notifications held while Setup shows, shown once it ends.
     pub(super) held_notices: Vec<super::change_notices::HeldNotice>,
     /// This window showed the unexpected-quit toast; it shows once per window.
@@ -357,7 +353,6 @@ impl KitlingDesktop {
             library_unavailable,
             subscriptions: Vec::new(),
             discover_seen: DiscoverLocation::lists(),
-            harnesses_seen: None,
             held_notices: Vec::new(),
             unexpected_quit_announced: false,
             held_discover_link: None,
@@ -665,58 +660,18 @@ impl KitlingDesktop {
         }
     }
 
-    /// Watches which harnesses are active, so one added while Kitling runs is noticed, and which
-    /// harness folders changed since the last launch, so each change is told in the window.
+    /// Watches which harness folders changed since the last launch, so each change is told in
+    /// the window.
     fn observe_harnesses(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(supervisor) = cx.try_global::<ApplicationSupervisor>() else {
             return;
         };
         let availability = supervisor.harness_availability().clone();
-        self.harnesses_seen = availability
-            .read(cx)
-            .detection_landed()
-            .then(|| supervisor.active_harnesses(cx));
         self.announce_root_changes(window, cx);
         self.subscriptions
             .push(cx.observe_in(&availability, window, |this, _, window, cx| {
-                this.notice_added_harnesses(window, cx);
                 this.announce_root_changes(window, cx);
             }));
-    }
-
-    /// Settings' and Setup's Move into Kitling: the picker with every plugin a harness installed
-    /// that the Library does not follow yet. Its queue says how it went at `place`: Setup's row,
-    /// or one sheet.
-    fn add_plugins(&self, place: SummaryPlace, window: &mut Window, cx: &mut Context<Self>) {
-        self.library.update(cx, |library, cx| {
-            library.open_move_picker(&[], place, window, cx);
-        });
-    }
-
-    /// A harness became active while Kitling runs (enabled in Settings, or newly detected,
-    /// the first one on this Mac included): offers once to bring the plugins the others have to
-    /// it. The first detection to land is the baseline, not an addition.
-    fn notice_added_harnesses(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let Some(supervisor) = cx.try_global::<ApplicationSupervisor>() else {
-            return;
-        };
-        if !supervisor
-            .harness_availability()
-            .read(cx)
-            .detection_landed()
-        {
-            return;
-        }
-        let active = supervisor.active_harnesses(cx);
-        let Some(seen) = self.harnesses_seen.replace(active.clone()) else {
-            return;
-        };
-        let added = harnesses_to_offer_plugins(self.route(cx), &seen, active);
-        if !added.is_empty() {
-            self.library.update(cx, |library, cx| {
-                library.offer_plugins_to(added, window, cx);
-            });
-        }
     }
 
     pub(crate) fn route(&self, cx: &App) -> Route {
@@ -912,7 +867,6 @@ impl KitlingDesktop {
                         editor.open_harness_instruction_page(harness, window, cx);
                     });
                 }
-                SettingsEvent::AddPlugins => this.add_plugins(SummaryPlace::Sheet, window, cx),
             }),
         );
         self.settings_view = Some(view.clone());
@@ -944,7 +898,6 @@ impl KitlingDesktop {
                     this.library
                         .update(cx, LibrarySessionController::resume_auto_adoption);
                 }
-                SetupEvent::AddPlugins => this.add_plugins(SummaryPlace::InPlace, window, cx),
                 SetupEvent::Leave => this.leave_setup(window, cx),
             }),
         );
@@ -1098,22 +1051,6 @@ impl KitlingDesktop {
         self.settings_route
             .update(cx, |settings, cx| settings.change_setup(change, cx))
     }
-}
-
-/// The newly active harnesses to offer the others' plugins to. None during Setup: choosing
-/// harnesses there activates them, and the Sources step offers Move into Kitling itself.
-fn harnesses_to_offer_plugins(
-    route: Route,
-    seen: &[domain::harness::HarnessId],
-    active: Vec<domain::harness::HarnessId>,
-) -> Vec<domain::harness::HarnessId> {
-    if route == Route::Setup {
-        return Vec::new();
-    }
-    active
-        .into_iter()
-        .filter(|harness| !seen.contains(harness))
-        .collect()
 }
 
 #[cfg(test)]

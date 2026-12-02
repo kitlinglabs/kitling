@@ -731,57 +731,6 @@ pub fn preview_plugin(
     )
 }
 
-/// Reads what installing the plugin `plugin` of `marketplace` from a harness's installed copy
-/// at `folder` would do, for a plugin its marketplace no longer lists.
-///
-/// The copy's files are read through the same entry checks as a fetched plugin, and recorded
-/// as the marketplace's plugin, pinned to the commit the catalog was read at, so later checks
-/// still ask the marketplace for it. Writes nothing.
-///
-/// # Errors
-///
-/// Returns why the copy could not be read or holds nothing to add.
-pub fn preview_installed_plugin(
-    runtime: &LibraryRuntime,
-    marketplace: &Marketplace,
-    plugin: &UpstreamName,
-    folder: &Path,
-    project_id: Option<&str>,
-) -> Result<GitPreview, SourceError> {
-    use harnesses::folder_import::{InstalledPluginError, read_installed_plugin};
-    let copy = read_installed_plugin(folder, None).map_err(|error| match error {
-        InstalledPluginError::Unreadable(error) => {
-            tracing::info!(%error, "could not read a plugin's installed copy");
-            SourceError::PluginUnavailable("its installed copy could not be read".to_owned())
-        }
-        InstalledPluginError::Contents(error) => SourceError::Catalog(error),
-        InstalledPluginError::NothingToAdd => SourceError::NothingToAdd,
-    })?;
-    let snapshot = UpstreamSnapshot::new(marketplace.commit.clone(), copy.files)
-        .map_err(|error| SourceError::PluginUnavailable(remote_text(&error.message)))?;
-    let location = plugin_location(
-        &marketplace.source,
-        &marketplace.commit,
-        &engine::marketplace::PluginSource::Folder(None),
-    )
-    .map_err(SourceError::PluginUnavailable)?;
-    let kind = UpstreamSourceKind::Marketplace {
-        catalog: marketplace.source.clone(),
-        plugin: plugin.clone(),
-        location,
-        definition: None,
-    };
-    plugin_preview(
-        runtime,
-        kind,
-        snapshot,
-        copy.skipped,
-        copy.contents,
-        &[],
-        project_id,
-    )
-}
-
 /// The install preview of the plugin `kind` whose files are `snapshot`, with the parts Not
 /// imported (its own and the `declares` of its catalog entry) and the members that only partly
 /// work on their own.
@@ -952,20 +901,6 @@ pub fn source_statuses(
     runtime: &LibraryRuntime,
 ) -> Result<Vec<UpstreamSourceStatus>, CommandFailure> {
     statuses_in_pages(runtime, engine::upstream::MAX_UPSTREAM_SOURCE_PAGE)
-}
-
-/// The plugins the user has installed in a harness, as last observed. Only the app asks.
-///
-/// # Errors
-///
-/// Returns the Library's failure.
-pub fn installed_plugins(
-    runtime: &LibraryRuntime,
-) -> Result<Vec<engine::plugin_provision::InstalledPlugin>, CommandFailure> {
-    match read_upstream(runtime, UpstreamQuery::InstalledPlugins)? {
-        UpstreamAnswer::InstalledPlugins(plugins) => Ok(plugins),
-        _ => Err(unexpected("installed plugins")),
-    }
 }
 
 /// Every Skill of the Library by name, whatever it came from: what Discover matches its entries

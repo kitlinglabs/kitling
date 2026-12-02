@@ -87,18 +87,6 @@ impl AgentSetup for AgentConnections {
         connect(client, self.reach)
     }
 
-    fn uninstall_claude_plugin(&self, id: &str) -> Result<(), String> {
-        if !self.reach.permits("running claude plugin uninstall") {
-            return Ok(());
-        }
-        let claude = runtime::harness_cli::find_claude(
-            std::env::var_os("PATH").as_deref(),
-            home_directory().as_deref(),
-        );
-        runtime::harness_cli::uninstall_plugin(HarnessId::ClaudeCode, id, claude.as_deref())
-            .map_err(|error| error.to_string())
-    }
-
     fn install_command_line_tools(&self) {
         if !self
             .reach
