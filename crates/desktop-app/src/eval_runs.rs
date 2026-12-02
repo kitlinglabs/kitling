@@ -419,6 +419,9 @@ pub struct EvalRuns {
     _watch_lane: Task<()>,
     _quit: Subscription,
     _budget: Subscription,
+    /// Set up evals' token budget as last passed to the runs; the writer notifies for every
+    /// preference, so the runs hear only a change to this.
+    last_budget: Option<std::num::NonZeroU64>,
 }
 
 impl EventEmitter<EvalRunsEvent> for EvalRuns {}
@@ -519,6 +522,9 @@ impl EvalRuns {
             _watch_lane: watch_lane,
             _quit: quit,
             _budget: budget,
+            last_budget: crate::preference_writer::current_eval_setup(cx)
+                .0
+                .and_then(|setup| setup.run_token_budget()),
         };
         runs.observe_lane(cx);
         runs.refresh_checks(cx);
@@ -689,6 +695,10 @@ impl EvalRuns {
         let budget = crate::preference_writer::current_eval_setup(cx)
             .0
             .and_then(|setup| setup.run_token_budget());
+        if budget == self.last_budget {
+            return;
+        }
+        self.last_budget = budget;
         for run in self.run.iter().chain(&self.queued) {
             if let Some(run_budget) = &run.budget {
                 run_budget.set(budget);

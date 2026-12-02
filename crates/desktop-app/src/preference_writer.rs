@@ -263,6 +263,18 @@ impl PreferenceWriter {
         }
     }
 
+    const fn error(&self, key: WriteKey) -> Option<&Option<PreferenceError>> {
+        match key {
+            WriteKey::Appearance => Some(&self.appearance.error),
+            WriteKey::AgentWrites => Some(&self.agent_writes.error),
+            WriteKey::AgentEvals => Some(&self.agent_evals.error),
+            WriteKey::EvalSetup => Some(&self.eval_setup.error),
+            WriteKey::DailyUpdateChecks => Some(&self.daily_update_checks.error),
+            WriteKey::Setup => Some(&self.setup.error),
+            WriteKey::DismissedSuggestions | WriteKey::WindowFrame | WriteKey::WhatsNewSeen => None,
+        }
+    }
+
     const fn error_mut(&mut self, key: WriteKey) -> Option<&mut Option<PreferenceError>> {
         match key {
             WriteKey::Appearance => Some(&mut self.appearance.error),
@@ -402,8 +414,17 @@ fn save_with(
         };
         cx.update(|cx| {
             let current = is_current(request, cx);
-            if current && let Some(error) = cx.global_mut::<PreferenceWriter>().error_mut(key) {
-                *error = result.clone().err();
+            // Writing the global notifies its observers, so an unchanged error is left alone.
+            let settled = result.clone().err();
+            let changed = cx
+                .global::<PreferenceWriter>()
+                .error(key)
+                .is_some_and(|error| *error != settled);
+            if current
+                && changed
+                && let Some(error) = cx.global_mut::<PreferenceWriter>().error_mut(key)
+            {
+                *error = settled;
             }
             published(cx, request.generation, current, &result);
         });
@@ -680,11 +701,11 @@ pub fn window_frame(cx: &mut App) -> Option<WindowFrame> {
 /// frame replaces one not yet written. An unchanged frame is not written again.
 pub fn save_window_frame(frame: WindowFrame, cx: &mut App) {
     ensure_writer(cx);
-    let writer = cx.global_mut::<PreferenceWriter>();
-    if writer.window_frame == Some(frame) {
+    // Read before writing: writing the global notifies its observers.
+    if cx.global::<PreferenceWriter>().window_frame == Some(frame) {
         return;
     }
-    writer.window_frame = Some(frame);
+    cx.global_mut::<PreferenceWriter>().window_frame = Some(frame);
     let store = Host::get(cx).preferences;
     drop(queue_write(cx, WriteKey::WindowFrame, move || {
         store
@@ -704,11 +725,11 @@ pub fn whats_new_seen(cx: &mut App) -> Option<String> {
 /// background writer. An unchanged version is not written again.
 pub fn set_whats_new_seen(version: &str, cx: &mut App) {
     ensure_writer(cx);
-    let writer = cx.global_mut::<PreferenceWriter>();
-    if writer.whats_new_seen.as_deref() == Some(version) {
+    // Read before writing: writing the global notifies its observers.
+    if cx.global::<PreferenceWriter>().whats_new_seen.as_deref() == Some(version) {
         return;
     }
-    writer.whats_new_seen = Some(version.to_owned());
+    cx.global_mut::<PreferenceWriter>().whats_new_seen = Some(version.to_owned());
     let store = Host::get(cx).preferences;
     let version = version.to_owned();
     drop(queue_write(cx, WriteKey::WhatsNewSeen, move || {

@@ -43,7 +43,9 @@ use desktop_app::supervisor::ApplicationSupervisor;
 use desktop_ui::tokens::SIDEBAR_MEASUREMENTS;
 use engine::harness_catalog::HarnessCatalog;
 use gpui::{App, Context, Entity, FocusHandle, Focusable, Subscription, Window, prelude::*};
-use gpui_component::{Theme, WindowExt as _, input::InputState, notification::Notification};
+use gpui_component::{
+    Theme, ThemeMode, WindowExt as _, input::InputState, notification::Notification,
+};
 use gpui_updater::UpdateStatus;
 use runtime::preferences::SetupPreferences;
 use std::collections::HashSet;
@@ -400,9 +402,12 @@ impl KitlingDesktop {
         let mut unavailable = self.library.read(cx).unavailable_screen();
         vec![
             cx.observe_window_appearance(window, |_, window, cx| {
+                // The window reports appearance changes its theme mode doesn't follow (a
+                // vibrancy change); syncing reloads the theme and redraws every window.
                 if desktop_app::preference_writer::theme(cx)
                     .map_or(ThemePreference::System, |(value, _)| value)
                     == ThemePreference::System
+                    && Theme::global(cx).mode != ThemeMode::from(window.appearance())
                 {
                     Theme::sync_system_appearance(Some(window), cx);
                 }

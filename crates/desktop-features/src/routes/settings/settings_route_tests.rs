@@ -156,3 +156,35 @@ fn agent_eval_settings_are_persisted_by_the_background_writer(cx: &mut TestAppCo
         assert!(settings.preferences().agent_evals_error.is_some());
     });
 }
+
+/// The writer notifies for every preference it holds; a Settings route re-renders its views
+/// only when a value or failure it shows changed.
+#[gpui::test]
+fn an_unchanged_preference_does_not_notify_the_route(cx: &mut TestAppContext) {
+    let account = cx.update(AccountRuntime::shared);
+    let route = cx.new(|cx| SettingsRoute::new(account, cx));
+    let notified = std::rc::Rc::new(std::cell::Cell::new(0));
+    let _counter = cx.update({
+        let notified = notified.clone();
+        |cx| cx.observe(&route, move |_, _| notified.set(notified.get() + 1))
+    });
+    let set = |policy: AgentWritePolicy, cx: &mut TestAppContext| {
+        cx.update(|cx| drop(set_agent_writes_with(policy, cx, |_| Ok(()))));
+        cx.run_until_parked();
+    };
+    let shown = route.read_with(cx, |route, _| route.preferences().agent_writes);
+    let other = if shown == AgentWritePolicy::On {
+        AgentWritePolicy::Off
+    } else {
+        AgentWritePolicy::On
+    };
+    set(other, cx);
+    let after_first = notified.get();
+    assert!(after_first > 0, "the policy changed");
+    set(other, cx);
+    assert_eq!(
+        notified.get(),
+        after_first,
+        "the same policy again changes nothing shown"
+    );
+}

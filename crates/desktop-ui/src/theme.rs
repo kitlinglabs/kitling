@@ -34,11 +34,14 @@ pub fn install(cx: &mut App) -> Result<()> {
     };
 
     let mode = Theme::global(cx).mode;
-    let theme = Theme::global_mut(cx);
-    theme.light_theme = light_theme;
-    theme.dark_theme = dark_theme;
+    // Through `Theme::update`, which keeps the theme's colors, tokens and Base projection in
+    // step; `change` then applies the new theme for the current mode.
+    Theme::update(cx, |theme| {
+        theme.light_theme = light_theme;
+        theme.dark_theme = dark_theme;
+    });
     Theme::change(mode, None, cx);
-    configure_notification_placement(Theme::global_mut(cx));
+    Theme::update(cx, configure_notification_placement);
     Ok(())
 }
 
