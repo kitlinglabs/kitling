@@ -58,6 +58,8 @@ impl LibraryStore {
                  FROM resource_revisions AS revision
                  WHERE NOT EXISTS (SELECT 1 FROM unpublished_revisions AS attempt
                                    WHERE attempt.revision_id = revision.revision_id)
+                   AND NOT EXISTS (SELECT 1 FROM saved_copy_revisions AS saved
+                                   WHERE saved.revision_id = revision.revision_id)
                  ORDER BY revision.resource_id, revision.publication_order",
             )
             .and_then(|mut statement| {

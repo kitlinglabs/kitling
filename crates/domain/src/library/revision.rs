@@ -88,6 +88,14 @@ pub enum RevisionOrigin {
         /// The copy's folder or file, in its portable form (`~/…`, or relative to a Project).
         path: String,
     },
+    /// A harness copy Kitling saved into Version history before writing its own version over it:
+    /// never the head, never pruned, and machine-local (excluded from portable export).
+    SavedFromHarness {
+        /// The harness whose copy was saved.
+        harness: HarnessId,
+        /// The copy's folder or file, in its portable form (`~/…`, or relative to a Project).
+        path: String,
+    },
     /// Produced by resolving a conflict between Kitling and a native source.
     Merged,
     /// Restores the content of an earlier revision of the same Resource.
@@ -223,6 +231,9 @@ pub struct ResourceRevision {
     /// Whether this revision is an attempt that was never published (display metadata, like
     /// `origin`: outside the identity and outside serialization).
     unpublished: bool,
+    /// Whether this revision is a harness copy saved before syncing (display metadata, like
+    /// `origin` and `unpublished`: outside the identity and outside serialization).
+    saved_copy: bool,
 }
 
 impl ResourceRevision {
@@ -239,6 +250,7 @@ impl ResourceRevision {
             content,
             origin: None,
             unpublished: false,
+            saved_copy: false,
         })
     }
 
@@ -270,6 +282,7 @@ impl ResourceRevision {
             content,
             origin: None,
             unpublished: false,
+            saved_copy: false,
         })
     }
 
@@ -298,6 +311,21 @@ impl ResourceRevision {
     #[must_use]
     pub const fn is_unpublished(&self) -> bool {
         self.unpublished
+    }
+
+    /// Marks whether this revision is a harness copy saved before syncing; identity and content
+    /// are unchanged.
+    #[must_use]
+    pub const fn with_saved_copy(mut self, saved_copy: bool) -> Self {
+        self.saved_copy = saved_copy;
+        self
+    }
+
+    /// Whether this revision is a harness copy saved before syncing: never the head, never
+    /// pruned.
+    #[must_use]
+    pub const fn is_saved_copy(&self) -> bool {
+        self.saved_copy
     }
 
     /// Returns the verified revision identity.
@@ -723,6 +751,10 @@ mod tests {
                 harness: HarnessId::ClaudeCode,
                 path: "~/.claude/skills/kitling/skills/a".into(),
             },
+            RevisionOrigin::SavedFromHarness {
+                harness: HarnessId::Cursor,
+                path: "~/.cursor/skills/a".into(),
+            },
             RevisionOrigin::Merged,
             RevisionOrigin::ReceivedFromSync {
                 library: "Team".into(),
@@ -738,6 +770,26 @@ mod tests {
             let encoded = serde_json::to_string(&origin)?;
             assert_eq!(serde_json::from_str::<RevisionOrigin>(&encoded)?, origin);
         }
+        assert_eq!(
+            serde_json::to_value(RevisionOrigin::SavedFromHarness {
+                harness: HarnessId::Cursor,
+                path: "~/.cursor/skills/a".into(),
+            })?,
+            serde_json::json!({
+                "kind": "saved-from-harness",
+                "harness": "cursor",
+                "path": "~/.cursor/skills/a",
+            })
+        );
+        let saved_copy =
+            ResourceRevision::seal(content(RevisionParents::initial()))?.with_saved_copy(true);
+        assert!(!plain.is_saved_copy());
+        assert!(saved_copy.is_saved_copy());
+        assert_eq!(saved_copy.revision_id(), plain.revision_id());
+        assert_eq!(
+            serde_json::to_value(&saved_copy)?,
+            serde_json::to_value(&plain)?
+        );
         Ok(())
     }
 

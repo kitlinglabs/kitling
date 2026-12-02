@@ -30,7 +30,8 @@ pub(super) type MigrationStep = fn(&Connection) -> Result<(), LibraryError>;
 
 /// `MIGRATIONS[i]` upgrades a Library from `FIRST_RELEASED_SCHEMA_VERSION + i` to the next
 /// version.
-pub(super) const MIGRATIONS: &[MigrationStep] = &[upgrade_31_to_32, upgrade_32_to_33];
+pub(super) const MIGRATIONS: &[MigrationStep] =
+    &[upgrade_31_to_32, upgrade_32_to_33, upgrade_33_to_34];
 
 /// 31 → 32. Drops `usage_session_models` (model menus list each harness's own catalog; only
 /// development builds had it). Discards old eval results: `eval_runs`, `eval_arm_runs` and
@@ -157,6 +158,38 @@ fn upgrade_32_to_33(connection: &Connection) -> Result<(), LibraryError> {
                  ON harness_plugin_adoptions (source_id);",
         )
         .map_err(|source| sqlite_error("upgrade the Library from version 32 to 33", source))
+}
+
+/// 33 → 34. Adds `saved_copy_revisions` for harness copies saved into Version history before
+/// Kitling writes its own version over them, plus the triggers that keep a saved copy from
+/// becoming a Resource's head. Starts empty.
+fn upgrade_33_to_34(connection: &Connection) -> Result<(), LibraryError> {
+    connection
+        .execute_batch(
+            "CREATE TABLE saved_copy_revisions (
+                 revision_id TEXT PRIMARY KEY NOT NULL,
+                 resource_id TEXT NOT NULL,
+                 harness TEXT NOT NULL CHECK (length(CAST(harness AS BLOB)) BETWEEN 1 AND 512),
+                 created_at_ms INTEGER NOT NULL CHECK (created_at_ms >= 0),
+                 FOREIGN KEY (resource_id) REFERENCES resources(id) ON DELETE CASCADE,
+                 FOREIGN KEY (revision_id, resource_id)
+                     REFERENCES resource_revisions(revision_id, resource_id) ON DELETE CASCADE
+             ) STRICT, WITHOUT ROWID;
+
+             CREATE INDEX saved_copy_revisions_resource_idx
+                 ON saved_copy_revisions (resource_id, created_at_ms);
+
+             CREATE TRIGGER resource_heads_saved_copy_insert
+                 BEFORE INSERT ON resource_heads
+                 WHEN EXISTS (SELECT 1 FROM saved_copy_revisions WHERE revision_id = NEW.revision_id)
+                 BEGIN SELECT RAISE(ABORT, 'a saved copy revision cannot be the head'); END;
+
+             CREATE TRIGGER resource_heads_saved_copy_update
+                 BEFORE UPDATE ON resource_heads
+                 WHEN EXISTS (SELECT 1 FROM saved_copy_revisions WHERE revision_id = NEW.revision_id)
+                 BEGIN SELECT RAISE(ABORT, 'a saved copy revision cannot be the head'); END;",
+        )
+        .map_err(|source| sqlite_error("upgrade the Library from version 33 to 34", source))
 }
 
 const _: () = assert!(

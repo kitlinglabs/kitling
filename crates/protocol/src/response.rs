@@ -516,6 +516,16 @@ impl ProvenanceDto {
                     &format!("Edited in {} at {path}", harness.wire_value()),
                 )
             },
+            Some(RevisionOrigin::SavedFromHarness { harness, path }) => Self {
+                source: Some(path.clone()),
+                ..plain(
+                    ProvenanceKind::Adopted,
+                    &format!(
+                        "Saved from {} at {path} before syncing",
+                        harness.wire_value()
+                    ),
+                )
+            },
             Some(RevisionOrigin::Merged) => plain(
                 ProvenanceKind::Merged,
                 "Merged from Kitling and a file outside it",

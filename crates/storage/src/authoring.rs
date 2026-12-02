@@ -34,12 +34,14 @@ mod portable_package;
 mod portable_policy;
 mod resources;
 mod restore;
+mod saved_copies;
 mod tags;
 pub mod upstream;
 mod validation;
 mod write_session;
 
 pub use self::resources::IdempotentCreate;
+pub use self::saved_copies::SavedCopyOutcome;
 
 use self::bundle_transaction::manifest_for;
 use self::fs_support::{

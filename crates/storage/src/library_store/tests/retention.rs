@@ -434,3 +434,58 @@ fn retention_never_prunes_a_revision_with_children() -> TestResult {
     assert!(revision_exists(&store, &first)?);
     Ok(())
 }
+
+#[test]
+fn retention_keeps_saved_copies_and_their_files_past_seven_days() -> TestResult {
+    let root = tempdir()?;
+    let service = authoring_at(&["2027-01-01T08:00:00.000Z", EIGHT_DAYS_AGO, EIGHT_DAYS_AGO]);
+    let resource = service.create_resource(root.path(), skill_input("Review", "# Review\n"))?;
+    let resource_id = ResourceId::try_new(resource.id.clone())?;
+    let head = crate::test_support::head_revision_id(root.path(), &resource.id)?;
+    let old_attempt = service.save_attempt(
+        root.path(),
+        edit(&resource, "# Old try\n"),
+        &authored(&resource),
+        "agent:claude-code",
+    )?;
+    let source = crate::test_support::source_ref(
+        "source-cursor",
+        HarnessId::Cursor,
+        "/Users/ada/.cursor/skills/review",
+    );
+    let crate::authoring::SavedCopyOutcome::Saved(saved) = service.save_copy_revision(
+        root.path(),
+        &resource_id,
+        &head,
+        (&source, HarnessId::Cursor),
+        vec![crate::authoring::AdoptedResourceFile {
+            relative_path: "SKILL.md".into(),
+            content: b"# Saved cursor copy\n".to_vec(),
+            executable: false,
+            media_type: "text/markdown".into(),
+        }],
+    )?
+    else {
+        return Err("expected saved copy".into());
+    };
+    let mut store = LibraryStore::open(root.path())?;
+    let saved_files = store.revision_files_root(&resource.id, saved.revision_id().as_str())?;
+    assert!(saved_files.exists());
+
+    store.prune_retained_history(NOW)?;
+
+    assert!(!revision_exists(&store, old_attempt.revision_id())?);
+    assert!(
+        revision_exists(&store, saved.revision_id())?,
+        "saved copies are kept forever (D10)"
+    );
+    assert_eq!(store.saved_copy_revision_count()?, 1);
+    assert!(saved_files.exists(), "saved copy bytes stay intact");
+    assert_eq!(
+        store
+            .resource_head(&resource_id)?
+            .map(|head| head.revision_id),
+        Some(head)
+    );
+    Ok(())
+}

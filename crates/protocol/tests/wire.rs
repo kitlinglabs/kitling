@@ -312,6 +312,20 @@ fn provenance_names_where_the_current_content_came_from() -> TestResult {
             ),
         ),
         (
+            Some(RevisionOrigin::SavedFromHarness {
+                harness: domain::harness::HarnessId::Cursor,
+                path: "~/.cursor/skills/review".to_owned(),
+            }),
+            ResourceOrigin::Created,
+            provenance(
+                ProvenanceKind::Adopted,
+                "Saved from cursor at ~/.cursor/skills/review before syncing",
+                None,
+                Some("~/.cursor/skills/review"),
+                None,
+            ),
+        ),
+        (
             Some(RevisionOrigin::ReceivedFromUpstream {
                 source: "acme/skills".to_owned(),
                 commit: "0123456789abcdef".to_owned(),
