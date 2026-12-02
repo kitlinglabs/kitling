@@ -46,6 +46,9 @@ use gpui_component::{
 pub(crate) const SETUP_CONTEXT: &str = "Setup";
 
 const LOGO_PATH: &str = "brand/kitling-avatar.png";
+/// The logo at 128 px, for About (64 pt) and What's new (44 pt): a 2x screen samples it at its
+/// own size instead of shrinking the 512 px one each frame.
+pub(crate) const SMALL_LOGO_PATH: &str = "brand/kitling-avatar-128.png";
 /// Edge of the square the fox art is drawn in, beside the last step's heading.
 const FOX_SIZE: f32 = 88.;
 /// The widest the steps' content grows in a large window.

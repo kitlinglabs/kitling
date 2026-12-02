@@ -1381,6 +1381,10 @@ pub(crate) struct TrimGroup {
     /// Why rows have no verdict, one short line each reason that holds (Too early to tell).
     pub(crate) reasons: Vec<String>,
     pub(crate) rows: Vec<TrimRow>,
+    /// [`Self::rows`]' places by what each listing adds to every session, and by what one use
+    /// loads, most first: sorted once as the page is derived, never on a frame.
+    pub(crate) by_every_session: Vec<usize>,
+    pub(crate) by_each_use: Vec<usize>,
     /// "Showing 200 of 340" when the engine capped the list.
     pub(crate) showing: Option<String>,
     /// "Show all 19", or "Show 200 of 234" when the engine capped the list.
@@ -1459,6 +1463,13 @@ fn too_early_reasons(counts: &HeldBackCounts, period: ActivityWindow) -> Vec<Str
     .collect()
 }
 
+/// `rows`' places by `key`, largest first; ties keep their listed order.
+fn places_by(rows: &[TrimRow], key: fn(&TrimRow) -> u64) -> Vec<usize> {
+    let mut places = (0..rows.len()).collect::<Vec<_>>();
+    places.sort_by_key(|&place| std::cmp::Reverse(key(&rows[place])));
+    places
+}
+
 /// What you can trim: suggested deletions, then the used rows (most used first), the likely
 /// unused, those too early to tell, and the kept, each group only when it holds anything. While
 /// history is read only the used rows show, under a status line. `None` when nothing is listed.
@@ -1528,6 +1539,11 @@ pub(crate) fn trim_section(
                 "Used so far"
             };
             let count_text = grouped(count as u64);
+            let shown = rows.len();
+            let rows = rows
+                .into_iter()
+                .map(|row| trim_row(row, largest, overview.window, now_ms))
+                .collect::<Vec<_>>();
             Some(TrimGroup {
                 kind,
                 heading,
@@ -1539,18 +1555,17 @@ pub(crate) fn trim_section(
                 } else {
                     Vec::new()
                 },
-                show_all: show_all_label(rows.len(), count),
-                showing: (count > rows.len()).then(|| {
+                show_all: show_all_label(shown, count),
+                showing: (count > shown).then(|| {
                     format!(
                         "Showing {} of {}",
-                        grouped(rows.len() as u64),
+                        grouped(shown as u64),
                         grouped(count as u64)
                     )
                 }),
-                rows: rows
-                    .into_iter()
-                    .map(|row| trim_row(row, largest, overview.window, now_ms))
-                    .collect(),
+                by_every_session: places_by(&rows, |row| row.idle_tokens),
+                by_each_use: places_by(&rows, |row| row.each_use_tokens),
+                rows,
             })
         })
         .collect();

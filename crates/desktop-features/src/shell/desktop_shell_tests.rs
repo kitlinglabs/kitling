@@ -364,6 +364,45 @@ fn settings_rerenders_only_when_the_library_status_it_shows_changes(cx: &mut gpu
     assert_eq!(notified.get(), 1, "the status changed");
 }
 
+/// The Library session, Setup, mutation and Resources state notify for far more than Settings
+/// shows; Settings re-renders only when what it shows from them changed.
+#[gpui::test]
+fn settings_ignores_notifications_that_change_nothing_it_shows(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = shell_window(cx);
+    let (settings_view, library, setup_route, mutation_state, resource_route) =
+        view.update_in(cx, |view, window, cx| {
+            let settings_view = view.settings_view(window, cx);
+            let library = view.library.read(cx);
+            (
+                settings_view,
+                view.library.clone(),
+                library.setup_route().clone(),
+                library.mutation_state().clone(),
+                view.resource_route.clone(),
+            )
+        });
+    let (notified, _subscription) = notification_counter(&settings_view, cx);
+    settle(cx);
+    notified.set(0);
+    library.update(cx, |_, cx| cx.notify());
+    setup_route.update(cx, |_, cx| cx.notify());
+    mutation_state.update(cx, |_, cx| cx.notify());
+    resource_route.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    assert_eq!(notified.get(), 0, "nothing Settings shows changed");
+
+    let ticket = mutation_state.update(cx, MutationState::begin);
+    cx.run_until_parked();
+    assert_eq!(
+        notified.get(),
+        1,
+        "Clear history is disabled while a change saves"
+    );
+    mutation_state.update(cx, |state, cx| state.finish(ticket, cx));
+    cx.run_until_parked();
+    assert_eq!(notified.get(), 2);
+}
+
 /// The Settings view shows a harness's instruction page in place of the Harnesses list, with
 /// the inline editor, and its Back button reaches the shell.
 #[gpui::test]
@@ -4134,4 +4173,55 @@ fn panes_keep_their_accessibility_nodes_on_a_frame_they_did_not_re_render(
     // Nothing notified: only the uncached shell renders this frame.
     cx.update(|window, cx| window.draw(cx).clear(cx));
     assert_eq!(nodes(cx), first);
+}
+
+/// The Library's selection bar is a toolbar: once two Resources are selected, Left and Right
+/// move focus between its controls and stay inside it.
+#[gpui::test]
+fn the_library_selection_bar_moves_focus_with_the_arrow_keys(cx: &mut gpui::TestAppContext) {
+    let (view, _, cx) = mount(cx, Route::Resources, 3, ShellFrame::uncached);
+    cx.update(|_, cx| cx.bind_keys(crate::keymap::app_key_bindings()));
+    settle(cx);
+    view.update_in(cx, |view, window, cx| {
+        view.focus_library_collection(window, cx);
+    });
+    settle(cx);
+    cx.simulate_keystrokes("down shift-down");
+    settle(cx);
+    let in_bar = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            gpui_base::test_support::snapshots(window)
+                .iter()
+                .filter(|node| node.focused() == Some(true))
+                .max_by_key(|node| node.path().len())
+                .map(|node| {
+                    (
+                        node.path().last().cloned(),
+                        node.path()
+                            .contains(&gpui::ElementId::from("resource-selection-bar")),
+                    )
+                })
+        })
+    };
+    cx.update(|window, _| {
+        assert_eq!(
+            desktop_ui::rendered_node(window, "resource-selection-bar").role(),
+            Some(gpui::Role::Toolbar)
+        );
+    });
+    for _ in 0..200 {
+        if in_bar(cx).is_some_and(|(_, inside)| inside) {
+            break;
+        }
+        cx.update(gpui::Window::focus_next);
+    }
+    let (first, inside) = in_bar(cx).unwrap_or_else(|| panic!("nothing is focused"));
+    assert!(inside, "Tab reaches the selection bar");
+    cx.simulate_keystrokes("right");
+    let (second, inside) = in_bar(cx).unwrap_or_else(|| panic!("nothing is focused"));
+    assert!(inside, "Right stays in the bar");
+    assert_ne!(first, second, "Right moves to the next control");
+    cx.simulate_keystrokes("left");
+    assert_eq!(in_bar(cx).map(|(id, _)| id), Some(first), "Left moves back");
 }

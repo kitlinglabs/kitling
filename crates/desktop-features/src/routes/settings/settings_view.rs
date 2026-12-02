@@ -513,6 +513,43 @@ enum LogsSave {
     Failed(String),
 }
 
+/// What Settings shows from the Library session, Setup, mutation and Resources state. Each
+/// notifies for much more than this, so the view compares before it re-renders.
+#[derive(Debug, PartialEq)]
+#[allow(clippy::struct_excessive_bools)] // A snapshot compared whole, not a set of states.
+struct ShownFacts {
+    data_root: Option<std::path::PathBuf>,
+    watch_error: Option<&'static str>,
+    attached: bool,
+    source_scan_busy: bool,
+    source_scan_error: bool,
+    source_scan_status: String,
+    mutation_busy: bool,
+    detail_error: bool,
+}
+
+impl ShownFacts {
+    fn read(
+        library: &Entity<LibrarySessionController>,
+        setup_route: &Entity<SetupRoute>,
+        mutation_state: &Entity<MutationState>,
+        resource_route: &Entity<ResourceRoute>,
+        cx: &App,
+    ) -> Self {
+        let library = library.read(cx);
+        Self {
+            data_root: library.data_root().map(Path::to_path_buf),
+            watch_error: watch_error(library.session().status()),
+            attached: library.session().subscription().is_some(),
+            source_scan_busy: library.source_scan_busy(cx),
+            source_scan_error: setup_route.read(cx).session().source_scan_error().is_some(),
+            source_scan_status: library.source_scan_status_label(cx),
+            mutation_busy: mutation_state.read(cx).is_busy(),
+            detail_error: resource_route.read(cx).inspector().error().is_some(),
+        }
+    }
+}
+
 pub(crate) struct SettingsView {
     settings_route: Entity<SettingsRoute>,
     library: Entity<LibrarySessionController>,
@@ -540,9 +577,14 @@ pub(crate) struct SettingsView {
     agent_eval_budget: Entity<super::agent_eval_budget::AgentEvalBudgetView>,
     /// Agent access's Kitling skill switch.
     kitling_skill: Entity<super::kitling_skill_view::KitlingSkillView>,
-    /// Settings › Evals, built when the page opens (it probes the harnesses then) and dropped
-    /// when another page shows, so each visit starts from the saved setup.
+    /// Settings › Evals, built when the page first opens (it probes the harnesses then) and
+    /// kept; each later visit starts again from the saved setup.
     evals: Option<Entity<super::evals_settings_view::EvalsSettingsView>>,
+    /// The page shown last, so a return to Evals is told apart from a re-render on it.
+    shown_page: SettingsPage,
+    /// What this view last drew from the Library session, Setup, mutation and Resources
+    /// state; their notifications re-render it only when this changes.
+    shown_facts: ShownFacts,
     sidebar: Entity<SettingsSidebarView>,
     /// About's Save logs.
     logs: LogsSave,
@@ -613,19 +655,20 @@ impl SettingsView {
             // status.
             cx.observe(&settings_route, |view, route, cx| {
                 let page = route.read(cx).page();
-                if page != SettingsPage::Evals {
-                    view.evals = None;
+                if page == SettingsPage::Evals && view.shown_page != SettingsPage::Evals {
+                    view.show_evals(cx);
                 }
+                view.shown_page = page;
                 // A finished Save logs says so until About is left.
                 if page != SettingsPage::About && view.logs != LogsSave::Saving {
                     view.logs = LogsSave::Idle;
                 }
                 cx.notify();
             }),
-            cx.observe(&library, |_, _, cx| cx.notify()),
+            cx.observe(&library, |view, _, cx| view.refresh_facts(cx)),
             // Trust requests from the command line are listed on the Agent access page.
             cx.observe(&requests, |_, _, cx| cx.notify()),
-            cx.observe(&setup_route, |_, _, cx| cx.notify()),
+            cx.observe(&setup_route, |view, _, cx| view.refresh_facts(cx)),
             // The route notifies on every query and page change; this view shows only its
             // status read model (the instruction page's list).
             cx.observe(&library_route, move |_, route, cx| {
@@ -640,8 +683,8 @@ impl SettingsView {
                     cx.notify();
                 }
             }),
-            cx.observe(&mutation_state, |_, _, cx| cx.notify()),
-            cx.observe(&resource_route, |_, _, cx| cx.notify()),
+            cx.observe(&mutation_state, |view, _, cx| view.refresh_facts(cx)),
+            cx.observe(&resource_route, |view, _, cx| view.refresh_facts(cx)),
             cx.subscribe(&harnesses, |_, _, event, cx| match *event {
                 HarnessesEvent::OpenInstructions(harness) => {
                     cx.emit(SettingsEvent::OpenInstructions(harness));
@@ -649,7 +692,12 @@ impl SettingsView {
                 HarnessesEvent::AddPlugins => cx.emit(SettingsEvent::AddPlugins),
             }),
         ];
-        Self {
+        let shown_page = settings_route.read(cx).page();
+        let shown_facts =
+            ShownFacts::read(&library, &setup_route, &mutation_state, &resource_route, cx);
+        let mut view = Self {
+            shown_page,
+            shown_facts,
             settings_route,
             library,
             library_route,
@@ -672,6 +720,24 @@ impl SettingsView {
             logs: LogsSave::Idle,
             logs_task: None,
             subscriptions,
+        };
+        if shown_page == SettingsPage::Evals {
+            view.show_evals(cx);
+        }
+        view
+    }
+
+    /// Settings › Evals is showing: built on the first visit, which probes the harnesses, and
+    /// on a later one started again from the saved setup.
+    fn show_evals(&mut self, cx: &mut Context<Self>) {
+        let handle = self.library.read(cx).request_handle();
+        match &self.evals {
+            Some(evals) => evals.update(cx, |evals, cx| evals.reload_saved(handle, cx)),
+            None => {
+                self.evals = Some(
+                    cx.new(|cx| super::evals_settings_view::EvalsSettingsView::new(handle, cx)),
+                );
+            }
         }
     }
 
@@ -756,6 +822,21 @@ impl SettingsView {
 
     fn mutation_busy(&self, cx: &App) -> bool {
         self.mutation_state.read(cx).is_busy()
+    }
+
+    /// Re-renders when a notification changed something this view shows.
+    fn refresh_facts(&mut self, cx: &mut Context<Self>) {
+        let facts = ShownFacts::read(
+            &self.library,
+            &self.setup_route,
+            &self.mutation_state,
+            &self.resource_route,
+            cx,
+        );
+        if facts != self.shown_facts {
+            self.shown_facts = facts;
+            cx.notify();
+        }
     }
 
     fn change_setup(
@@ -1314,7 +1395,7 @@ impl SettingsView {
                     .overflow_hidden()
                     .flex_shrink_0()
                     .child(
-                        img("brand/kitling-avatar.png")
+                        img(crate::routes::setup::setup_view::SMALL_LOGO_PATH)
                             .size_full()
                             .rounded_lg()
                             .object_fit(ObjectFit::Contain),
@@ -1486,16 +1567,11 @@ impl Render for SettingsView {
                 .child(self.agent_setup.clone())
                 .child(settings_panel("Teach your agents", None).child(self.kitling_skill.clone()))
                 .into_any_element(),
-            SettingsPage::Evals => {
-                let library = self.library.clone();
-                self.evals
-                    .get_or_insert_with(|| {
-                        let handle = library.read(cx).request_handle();
-                        cx.new(|cx| super::evals_settings_view::EvalsSettingsView::new(handle, cx))
-                    })
-                    .clone()
-                    .into_any_element()
-            }
+            // Built by the route observer before Evals first shows.
+            SettingsPage::Evals => self
+                .evals
+                .clone()
+                .map_or_else(|| div().into_any_element(), IntoElement::into_any_element),
             SettingsPage::Sources => self.sources.clone().into_any_element(),
             SettingsPage::Appearance => self.render_appearance_settings(cx).into_any_element(),
             SettingsPage::Account => self.account.clone().into_any_element(),

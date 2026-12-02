@@ -52,8 +52,9 @@ use super::run_popover::{
     PopoverAction, QueueAhead, RunChoices, RunPopover, RunSetup, run_popover,
 };
 use desktop_app::preference_writer;
+use gpui_component::VirtualListScrollHandle;
 use gpui_component::WindowExt as _;
-use gpui_component::input::{InputEvent, InputState};
+use gpui_component::command::CommandState;
 
 /// The key context of the open try viewer: ← → move between tries, Esc or Space closes it.
 pub(crate) const TRY_VIEWER_CONTEXT: &str = "EvalsTryViewer";
@@ -145,7 +146,10 @@ pub(crate) struct EvalsView {
     /// The last run's outcome, until the next run starts.
     pub(super) notice: Option<RunNotice>,
     pub(super) focus: FocusHandle,
-    pub(super) list_scroll: ScrollHandle,
+    pub(super) list_scroll: VirtualListScrollHandle,
+    /// The list's entries (group headings and rows) and their heights, for its virtual list:
+    /// laid out when the page is derived, never on a frame.
+    pub(super) list: super::evals_render::ListLayout,
     pub(super) inspector_scroll: ScrollHandle,
     /// The baseline the person chose per skill with Compare with.
     baselines: BTreeMap<ResourceId, RevisionId>,
@@ -171,8 +175,8 @@ pub(crate) struct EvalsView {
     check_after_setup: Option<(ResourceId, CheckKind, CheckSwitch)>,
     /// The open sheet came from the Library's Add eval, so Cancel goes back there.
     sheet_from_library: bool,
-    /// The picker's search field, made on its first draw.
-    pub(super) picker_search: Option<(Entity<InputState>, Subscription)>,
+    /// The Add eval picker's palette (its query, highlight and scroll), made on its first draw.
+    pub(super) picker: Option<Entity<CommandState>>,
     /// Whether the header's Add eval picker is open.
     pub(super) picker_open: bool,
     /// The harnesses evals run in as last probed (installed versions, their own models): what the
@@ -219,6 +223,7 @@ impl EvalsView {
                 view.request_handle = None;
                 view.overview = None;
                 view.page = None;
+                view.list = super::evals_render::ListLayout::default();
                 view.error = None;
                 view.selected = None;
                 cx.notify();
@@ -258,7 +263,8 @@ impl EvalsView {
             selected: None,
             notice: None,
             focus: cx.focus_handle(),
-            list_scroll: ScrollHandle::new(),
+            list_scroll: VirtualListScrollHandle::new(),
+            list: super::evals_render::ListLayout::default(),
             inspector_scroll: ScrollHandle::new(),
             open: Disclosures::default(),
             more: BTreeSet::new(),
@@ -270,7 +276,7 @@ impl EvalsView {
             sheet_dialog: None,
             sheet_when_read: None,
             sheet_from_library: false,
-            picker_search: None,
+            picker: None,
             picker_open: false,
             setup: None,
             check_after_setup: None,
@@ -493,6 +499,7 @@ impl EvalsView {
         self.runs_moved = false;
         let Some(overview) = &self.overview else {
             self.page = None;
+            self.list = super::evals_render::ListLayout::default();
             self.run_popover = None;
             return;
         };
@@ -516,6 +523,7 @@ impl EvalsView {
             &runs,
         );
         self.selected = page.selected().cloned();
+        self.list = super::evals_render::ListLayout::of(&page);
         self.page = Some(Rc::new(page));
         if let Some(open) = self.run_popover.take() {
             self.run_popover = self
@@ -591,7 +599,10 @@ impl EvalsView {
         let Some(row) = page.rows().nth(index) else {
             return;
         };
-        self.list_scroll.scroll_to_item(index);
+        if let Some(entry) = self.list.entry_of(&page, &row.resource_id) {
+            self.list_scroll
+                .scroll_to_item(entry, gpui::ScrollStrategy::Nearest);
+        }
         self.select(row.resource_id.clone(), cx);
     }
 
@@ -1036,25 +1047,11 @@ impl EvalsView {
         }
     }
 
-    /// The picker's search field, made on the first draw that shows it.
-    pub(super) fn picker_search(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Entity<InputState> {
-        if let Some((search, _)) = &self.picker_search {
-            return search.clone();
+    /// The picker's palette, made on the first draw that shows it (it needs the window).
+    pub(super) fn picker_state(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.picker.is_none() {
+            self.picker = Some(cx.new(|cx| CommandState::new(window, cx)));
         }
-        let search = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(super::evals_presenters::SEARCH_SKILLS)
-        });
-        let changed = cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::Change) {
-                cx.notify();
-            }
-        });
-        self.picker_search = Some((search.clone(), changed));
-        search
     }
 
     pub(super) fn set_picker_open(&mut self, open: bool, cx: &mut Context<Self>) {

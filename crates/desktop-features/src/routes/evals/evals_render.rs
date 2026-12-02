@@ -6,7 +6,7 @@ use super::evals_presenters::{
     self as copy, Callout, CalloutAction, CheckKind, EvalRow, EvalsPage, FailureGroup, FooterLine,
     HarnessGrid, Inspector, Picker, PickerRow, QueuedLine, ReasonGroup, RowGroup, RowRunMark,
     ScoreTile, SheetAction, Stat, StatusKind, StepLine, StepStyle, StoppedStrip, Tests, TryColumn,
-    TryModel, matching_rows,
+    TryModel,
 };
 use super::evals_view::{EVALS_CONTEXT, EvalsView, TRY_VIEWER_CONTEXT};
 use super::run_strip::{self, RunningStrip};
@@ -16,6 +16,7 @@ use crate::actions::{
 };
 use crate::features::harness_icons::icon_with_size;
 use crate::routes::paged_query_collection::{REFRESH_FAILED, TRY_AGAIN};
+use desktop_ui::keyed_id;
 use desktop_ui::primitives::button::{
     ButtonRole, button as app_button, icon_button, toolbar_button,
 };
@@ -29,9 +30,12 @@ use desktop_ui::primitives::status::{
 use desktop_ui::tokens;
 use engine::eval_records::CheckSwitch;
 use engine::eval_scoring::ScoreBand;
+use std::ops::Range;
+use std::rc::Rc;
+
 use gpui::{
     AnyElement, App, ClickEvent, Context, Entity, FontWeight, Hsla, IntoElement, Pixels, Render,
-    Role, SharedString, WeakEntity, Window, div, prelude::*, px,
+    Role, SharedString, Size, WeakEntity, Window, div, prelude::*, px, size,
 };
 use gpui_base::TestSupportExt as _;
 use gpui_component::{
@@ -40,13 +44,13 @@ use gpui_component::{
     button::{Button, ButtonVariants as _},
     checkbox::Checkbox,
     collapsible::Collapsible,
+    command::{Command, CommandGroup, CommandItem, CommandState},
     h_flex,
-    input::{Input, InputState},
     popover::Popover,
     progress::Progress,
     scroll::ScrollableElement as _,
     tab::{Tab, TabBar},
-    v_flex,
+    v_flex, v_virtual_list,
 };
 use gpui_component::{Selectable as _, Sizable as _};
 use runtime::harness_catalog::display_name;
@@ -69,10 +73,68 @@ const INSPECTOR_MAX_WIDTH: f32 = 680.;
 const GRID_CELL_WIDTH: f32 = 96.;
 /// The picker's width, in the empty page and the header's popover.
 const PICKER_WIDTH: f32 = 400.;
-/// A picker row: the skill's name over its usage line.
-const PICKER_ROW_HEIGHT: f32 = 48.;
 /// The header popover's list scrolls past this height.
 const PICKER_LIST_MAX_HEIGHT: f32 = 320.;
+/// The empty page's list scrolls past this height.
+const PICKER_PAGE_LIST_MAX_HEIGHT: f32 = 480.;
+
+/// A group's heading in the list: its title, with room above.
+const GROUP_HEADING_HEIGHT: f32 = 35.5;
+
+/// One entry of the list: a group's heading, or a row of it (group, row).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ListEntry {
+    Heading(usize),
+    Row(usize, usize),
+}
+
+/// The list as its virtual list draws it: each group's heading then its rows, with their
+/// heights. Laid out once per derived page.
+#[derive(Default)]
+pub(super) struct ListLayout {
+    entries: Vec<ListEntry>,
+    sizes: Rc<Vec<Size<Pixels>>>,
+}
+
+impl ListLayout {
+    pub(super) fn of(page: &EvalsPage) -> Self {
+        let entries = page
+            .groups
+            .iter()
+            .enumerate()
+            .flat_map(|(group, rows)| {
+                std::iter::once(ListEntry::Heading(group))
+                    .chain((0..rows.rows.len()).map(move |row| ListEntry::Row(group, row)))
+            })
+            .collect::<Vec<_>>();
+        let sizes = entries
+            .iter()
+            .map(|entry| {
+                let height = match entry {
+                    ListEntry::Heading(_) => GROUP_HEADING_HEIGHT,
+                    ListEntry::Row(..) => ROW_HEIGHT,
+                };
+                size(px(0.), px(height))
+            })
+            .collect();
+        Self {
+            entries,
+            sizes: Rc::new(sizes),
+        }
+    }
+
+    /// Where `resource_id`'s row is among the entries.
+    pub(super) fn entry_of(
+        &self,
+        page: &EvalsPage,
+        resource_id: &domain::identifiers::ResourceId,
+    ) -> Option<usize> {
+        self.entries.iter().position(|entry| {
+            matches!(*entry, ListEntry::Row(group, row)
+                if page.groups[group].rows[row].resource_id == *resource_id)
+        })
+    }
+}
 
 /// A score tile's size: the row's small one, or the inspector's, which adds the band word.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -606,138 +668,125 @@ fn harness_name(harness: domain::harness::HarnessId, cx: &App) -> gpui::Div {
         .child(display_name(harness))
 }
 
-/// The picker: a search field over the skills an eval can be added to whose name matches it,
-/// in its Suggested and All skills groups, each under its heading. Choosing one opens its
-/// sheet. The list scrolls past `max_list_height`; without one it takes its full height, as on
-/// the empty page, which scrolls as a whole.
+/// The picker: Kit's command palette over the skills an eval can be added to, in its Suggested
+/// and All skills groups, each row the skill's name over its usage line. The search matches
+/// names; choosing a row (a click, or Return on the highlighted one) opens its sheet. The list
+/// scrolls past `max_list_height`. Typing redraws only the palette, never the page.
 fn picker(
     id: &'static str,
     picker: &Picker,
-    search: &Entity<InputState>,
-    max_list_height: Option<Pixels>,
+    state: &Entity<CommandState>,
+    max_list_height: Pixels,
+    bordered: bool,
     view: &WeakEntity<EvalsView>,
-    cx: &App,
 ) -> AnyElement {
-    let query = search.read(cx).value().to_string();
     let groups = [
-        ("suggested", copy::PICKER_SUGGESTED, &picker.suggested),
-        ("all", copy::PICKER_ALL, &picker.all),
+        (copy::PICKER_SUGGESTED, &picker.suggested),
+        (copy::PICKER_ALL, &picker.all),
     ]
-    .map(|(key, title, rows)| (key, title, matching_rows(rows, &query)));
-    let list = if groups.iter().all(|(_, _, rows)| rows.is_empty()) {
-        div()
-            .py_2()
-            .child(muted_line(
+    .into_iter()
+    .filter(|(_, rows)| !rows.is_empty())
+    .collect::<Vec<_>>();
+    // A confirmed row's place, its group then its row, names its skill.
+    let skills = groups
+        .iter()
+        .map(|(_, rows)| {
+            rows.iter()
+                .map(|row| row.resource_id.clone())
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
+    let view = view.clone();
+    groups
+        .into_iter()
+        .fold(Command::new(state), |command, (title, rows)| {
+            command.group(
+                CommandGroup::new()
+                    .label(title)
+                    .items(rows.iter().map(picker_item)),
+            )
+        })
+        .placeholder(copy::SEARCH_SKILLS)
+        .max_h(max_list_height)
+        .bordered(bordered)
+        .empty(move |_, _, cx| {
+            div().p_2().child(muted_line(
                 SharedString::from(format!("{id}-none")),
                 copy::NO_MATCHING_SKILL,
                 cx,
             ))
-            .into_any_element()
-    } else {
-        v_flex()
-            .id(SharedString::from(format!("{id}-list")))
-            .when_some(max_list_height, |list, height| {
-                list.max_h(height).overflow_y_scroll()
-            })
-            .gap_2()
-            .children(
-                groups
-                    .into_iter()
-                    .filter(|(_, _, rows)| !rows.is_empty())
-                    .map(|(key, title, rows)| {
-                        picker_group(&format!("{id}-{key}"), title, &rows, view, cx)
-                    }),
-            )
-            .into_any_element()
-    };
-    v_flex()
-        .w_full()
-        .gap_2()
-        .child(Input::new(search).aria_label(copy::SEARCH_SKILLS))
-        .child(list)
+        })
+        .on_confirm(move |at, window, cx| {
+            let Some(resource_id) = skills
+                .get(at.section)
+                .and_then(|rows| rows.get(at.row))
+                .cloned()
+            else {
+                return;
+            };
+            let _ = view.update(cx, |view, cx| view.open_sheet(&resource_id, window, cx));
+        })
         .into_any_element()
 }
 
-/// One of the picker's groups: its heading, which names it, over its rows, each the skill's
-/// name over its usage line, with a chevron.
-fn picker_group(
-    id: &str,
-    title: &'static str,
-    rows: &[&PickerRow],
-    view: &WeakEntity<EvalsView>,
-    cx: &App,
-) -> AnyElement {
-    let muted = cx.theme().muted_foreground;
-    v_flex()
-        .id(SharedString::from(id.to_owned()))
-        .test_support()
-        .role(Role::Group)
-        .aria_label(title)
-        .child(
-            div()
-                .pb_1()
-                .text_xs()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(muted)
-                .child(title),
-        )
-        .children(rows.iter().enumerate().map(|(index, row)| {
-            let view = view.clone();
-            let resource_id = row.resource_id.clone();
-            toolbar_button(SharedString::from(format!("{id}-{index}")), cx)
+/// A picker row: the skill's name over its usage line, with a chevron. The palette searches,
+/// and names the row by, the skill's name.
+fn picker_item(row: &PickerRow) -> CommandItem {
+    let (name, line) = (row.name.clone(), row.line.clone());
+    CommandItem::new()
+        .label(row.name.clone())
+        .child(move |_, cx| {
+            let muted = cx.theme().muted_foreground;
+            h_flex()
                 .w_full()
-                .h(px(PICKER_ROW_HEIGHT))
-                .accessibility_label(row.label.clone())
+                .min_w_0()
+                .justify_between()
+                .gap_2()
                 .child(
-                    h_flex()
-                        .w_full()
+                    v_flex()
                         .min_w_0()
-                        .justify_between()
-                        .gap_2()
+                        .items_start()
+                        .child(div().min_w_0().truncate().child(name.clone()))
                         .child(
-                            v_flex()
+                            div()
                                 .min_w_0()
-                                .items_start()
-                                .child(div().min_w_0().truncate().child(row.name.clone()))
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_xs()
-                                        .text_color(muted)
-                                        .child(row.line.clone()),
-                                ),
-                        )
-                        .child(Icon::new(IconName::ChevronRight).text_color(muted)),
+                                .truncate()
+                                .text_xs()
+                                .text_color(muted)
+                                .child(line.clone()),
+                        ),
                 )
-                .on_click(move |_, window, cx| {
-                    let _ = view.update(cx, |view, cx| view.open_sheet(&resource_id, window, cx));
-                })
-        }))
-        .into_any_element()
+                .child(Icon::new(IconName::ChevronRight).text_color(muted))
+        })
 }
 
 impl EvalsView {
-    fn render_row(row: &EvalRow, index: usize, selected: bool, cx: &Context<Self>) -> AnyElement {
+    fn render_row(row: &EvalRow, selected: bool, cx: &Context<Self>) -> AnyElement {
         let theme = cx.theme();
+        let key = row.resource_id.as_str();
         // The run's own row says how long is left; the count lives in the strip. Not a live
         // region: a screen reader hears the run's start and end there, never each trial.
         let status = row.running.as_ref().map_or_else(
             || {
                 kind_status_line(
-                    ("evals-row-status", index),
+                    keyed_id("evals-row-status", key.to_owned()),
                     row.status.clone(),
                     row.kind,
                     cx,
                 )
             },
             |(mark, running)| {
-                row_run_status(("evals-row-status", index), *mark, running.clone(), cx)
+                row_run_status(
+                    keyed_id("evals-row-status", key.to_owned()),
+                    *mark,
+                    running.clone(),
+                    cx,
+                )
             },
         );
         let resource_id = row.resource_id.clone();
         div()
-            .id(("evals-row", index))
+            .id(keyed_id("evals-row", key.to_owned()))
             .test_support()
             .role(Role::ListBoxOption)
             .aria_label(row.label.clone())
@@ -782,42 +831,55 @@ impl EvalsView {
                     )
                     .child(status),
             )
-            .children(
-                row.tile
-                    .as_ref()
-                    .map(|tile| score_tile(("evals-row-score", index), tile, TileSize::Row, cx)),
-            )
+            .children(row.tile.as_ref().map(|tile| {
+                score_tile(
+                    keyed_id("evals-row-score", key.to_owned()),
+                    tile,
+                    TileSize::Row,
+                    cx,
+                )
+            }))
             .into_any_element()
     }
 
-    /// One group of the list: its heading, then its rows, numbered on from `first`.
-    fn render_group(
-        group: &RowGroup,
-        first: usize,
-        page: &EvalsPage,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let selected = page.selected();
-        v_flex()
+    /// A group's heading in the list, the group's named node: the flat virtual list can't nest
+    /// the rows inside it.
+    fn render_group_heading(group: &RowGroup, cx: &Context<Self>) -> AnyElement {
+        div()
             .id(group.group.id())
             .test_support()
             .role(Role::Group)
             .aria_label(group.group.label())
-            .child(
-                div()
-                    .px_4()
-                    .pt_3()
-                    .pb_1()
-                    .text_xs()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(cx.theme().muted_foreground)
-                    .child(group.title.clone()),
-            )
-            .children(group.rows.iter().enumerate().map(|(offset, row)| {
-                let selected = selected == Some(&row.resource_id);
-                Self::render_row(row, first + offset, selected, cx)
-            }))
+            .h(px(GROUP_HEADING_HEIGHT))
+            .px_4()
+            .pt_3()
+            .pb_1()
+            .text_xs()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(cx.theme().muted_foreground)
+            .child(group.title.clone())
             .into_any_element()
+    }
+
+    /// The list entries `range` holds, as the virtual list asks for them.
+    fn render_list_entries(&self, range: Range<usize>, cx: &Context<Self>) -> Vec<AnyElement> {
+        let Some(page) = self.page.clone() else {
+            return Vec::new();
+        };
+        let selected = page.selected();
+        self.list
+            .entries
+            .get(range)
+            .unwrap_or_default()
+            .iter()
+            .map(|entry| match *entry {
+                ListEntry::Heading(group) => Self::render_group_heading(&page.groups[group], cx),
+                ListEntry::Row(group, row) => {
+                    let row = &page.groups[group].rows[row];
+                    Self::render_row(row, selected == Some(&row.resource_id), cx)
+                }
+            })
+            .collect()
     }
 
     /// The header's Add eval: the picker, as a popover.
@@ -825,15 +887,21 @@ impl EvalsView {
         if page.picker.is_empty() {
             return None;
         }
-        let search = self.picker_search.as_ref()?.0.clone();
+        let state = self.picker.clone()?;
         let rows = std::rc::Rc::clone(&page.picker);
         let view = cx.weak_entity();
         let toggled = view.clone();
+        let focused = state.clone();
         Some(
             Popover::new("evals-add-eval-picker")
                 .open(self.picker_open)
-                .on_open_change(move |open, _, cx| {
+                .on_open_change(move |open, window, cx| {
                     let _ = toggled.update(cx, |view, cx| view.set_picker_open(*open, cx));
+                    // Opened, the search takes the keys: type to narrow, arrows and Return to
+                    // choose.
+                    if *open {
+                        gpui::Focusable::focus_handle(focused.read(cx), cx).focus(window, cx);
+                    }
                 })
                 .trigger(
                     app_button("evals-add-eval", ButtonRole::Neutral)
@@ -851,10 +919,10 @@ impl EvalsView {
                         .child(picker(
                             "evals-picker",
                             &rows,
-                            &search,
-                            Some(px(PICKER_LIST_MAX_HEIGHT)),
+                            &state,
+                            px(PICKER_LIST_MAX_HEIGHT),
+                            false,
                             &view,
-                            cx,
                         ))
                         .child(
                             div()
@@ -894,12 +962,14 @@ impl EvalsView {
     }
 
     fn render_list(&self, page: &EvalsPage, cx: &Context<Self>) -> AnyElement {
-        let mut first = 0;
-        let mut groups = Vec::with_capacity(page.groups.len());
-        for group in &page.groups {
-            groups.push(Self::render_group(group, first, page, cx));
-            first += group.rows.len();
-        }
+        // Only the entries in view are built: a Library of hundreds of skills draws a screenful.
+        let rows = v_virtual_list(
+            cx.entity(),
+            "evals-list-rows",
+            Rc::clone(&self.list.sizes),
+            |view, range, _, cx| view.render_list_entries(range, cx),
+        )
+        .track_scroll(&self.list_scroll);
         v_flex()
             .id("evals-list-pane")
             .w(px(LIST_WIDTH))
@@ -916,9 +986,7 @@ impl EvalsView {
                     .aria_label(copy::LIST_LABEL)
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.list_scroll)
-                    .children(groups),
+                    .child(rows),
             )
             .into_any_element()
     }
@@ -990,7 +1058,7 @@ impl EvalsView {
 
     /// No skill has an eval yet: the page is the picker.
     fn render_picker_page(&self, page: &EvalsPage, cx: &Context<Self>) -> AnyElement {
-        let Some((search, _)) = &self.picker_search else {
+        let Some(state) = &self.picker else {
             return div().into_any_element();
         };
         let theme = cx.theme();
@@ -1031,10 +1099,10 @@ impl EvalsView {
                     .child(picker(
                         "evals-empty-picker",
                         &page.picker,
-                        search,
-                        None,
+                        state,
+                        px(PICKER_PAGE_LIST_MAX_HEIGHT),
+                        true,
                         &cx.weak_entity(),
-                        cx,
                     )),
             )
             .into_any_element()
@@ -2427,7 +2495,7 @@ impl Render for EvalsView {
             .as_ref()
             .is_some_and(|page| !page.picker.is_empty())
         {
-            self.picker_search(window, cx);
+            self.picker_state(window, cx);
         }
         div()
             .id("evals-route")

@@ -14,6 +14,7 @@ use crate::features::collection_route::{
 };
 use crate::presenters::token_label;
 use crate::routes::paged_query_collection::{LOAD_FAILED_DESCRIPTION, REFRESH_FAILED, TRY_AGAIN};
+use desktop_ui::keyed_id;
 use desktop_ui::primitives::button::ClaimActivationKeys as _;
 use desktop_ui::primitives::button::{
     ButtonRole, button as app_button, icon_button, toolbar_button,
@@ -83,13 +84,13 @@ impl ContextView {
         let slug = item.slug.clone();
         Some(
             div()
-                .id(("context-row", index))
+                .id(keyed_id("context-row", id.clone()))
                 .w_full()
                 .h(px(CONTEXT_ROW_HEIGHT))
                 .relative()
                 .child(
                     collection_row(
-                        ("context-row-item", index),
+                        keyed_id("context-row-item", id.clone()),
                         format!(
                             "{title}, ~{}{}",
                             token_label(tokens),
@@ -109,7 +110,11 @@ impl ContextView {
                         this.list_focus_index = Some(index);
                         this.open_collection(&id, window, cx);
                     }))
-                    .child(token_count_badge(("context-row-tokens", index), tokens, cx))
+                    .child(token_count_badge(
+                        keyed_id("context-row-tokens", item.id.to_string()),
+                        tokens,
+                        cx,
+                    ))
                     .context_menu(Self::row_context_menu(slug, cx)),
                 ),
         )

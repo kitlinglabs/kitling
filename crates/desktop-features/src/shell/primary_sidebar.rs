@@ -28,6 +28,7 @@ use desktop_app::eval_runs::EvalRuns;
 use desktop_app::navigation::Route;
 use desktop_app::supervisor::LibraryRequestHandle;
 use desktop_app::workspace_selection::WorkspaceSelection;
+use desktop_ui::keyed_id;
 use desktop_ui::primitives::button::icon_button;
 use desktop_ui::tokens::SIDEBAR_MEASUREMENTS;
 use gpui::{
@@ -218,13 +219,12 @@ impl PrimarySidebarView {
         let mut items = listed
             .shown
             .into_iter()
-            .enumerate()
-            .map(|(index, tag)| {
+            .map(|tag| {
                 let sidebar = cx.weak_entity();
                 let name = tag.name.clone();
                 let count = SharedString::from(tag.resource_count.to_string());
                 SidebarMenuItem::new(tag.name.clone())
-                    .id(("primary-nav-tag", index))
+                    .id(keyed_id("primary-nav-tag", tag.name.clone()))
                     .icon(tag_icon())
                     .accessibility_label(sidebar_tag_label(tag))
                     .active(on_library && self.tag_page.as_deref() == Some(tag.name.as_str()))
@@ -276,8 +276,7 @@ impl PrimarySidebarView {
         let mut items = self
             .projects
             .iter()
-            .enumerate()
-            .map(|(index, project)| {
+            .map(|project| {
                 let active = on_library
                     && matches!(&self.workspace, WorkspaceSelection::Project(id) if *id == project.id);
                 let label = project.attention.as_deref().map_or_else(
@@ -287,7 +286,7 @@ impl PrimarySidebarView {
                 let sidebar = cx.weak_entity();
                 let id = project.id.clone();
                 SidebarMenuItem::new(project.name.clone())
-                    .id(("primary-nav-project", index))
+                    .id(keyed_id("primary-nav-project", project.id.clone()))
                     .icon(Icon::new(IconName::FolderClosed))
                     .accessibility_label(label)
                     .active(active)
@@ -321,8 +320,8 @@ impl PrimarySidebarView {
     fn render_suggestions(&self, cx: &Context<Self>) -> Vec<SidebarMenuItem> {
         self.suggestions
             .iter()
-            .enumerate()
-            .map(|(index, suggestion)| {
+            .map(|suggestion| {
+                let key = suggestion.path.to_string_lossy().into_owned();
                 let labels = suggestion_labels(suggestion);
                 let add = {
                     let sidebar = cx.weak_entity();
@@ -338,7 +337,7 @@ impl PrimarySidebarView {
                 let dismiss_label = labels.dismiss.clone();
                 let dismiss_tooltip = labels.dismiss_tooltip.clone();
                 SidebarMenuItem::new(suggestion.name.clone())
-                    .id(("primary-nav-suggested-project", index))
+                    .id(keyed_id("primary-nav-suggested-project", key.clone()))
                     .icon(Icon::new(IconName::FolderClosed).text_color(cx.theme().muted_foreground))
                     .label_style(
                         gpui::StyleRefinement::default().text_color(cx.theme().muted_foreground),
@@ -349,7 +348,7 @@ impl PrimarySidebarView {
                         let sidebar = sidebar.clone();
                         let path = path.clone();
                         icon_button(
-                            ("primary-nav-dismiss-suggestion", index),
+                            keyed_id("primary-nav-dismiss-suggestion", key.clone()),
                             dismiss_label.clone(),
                             Icon::new(IconName::Close),
                             cx,
@@ -853,29 +852,6 @@ mod tests {
         (home, repository)
     }
 
-    /// The node whose path ends in `id` and then `child`, as last drawn, if it is drawn.
-    fn drawn(
-        id: &gpui::ElementId,
-        child: Option<&'static str>,
-        cx: &mut gpui::VisualTestContext,
-    ) -> Option<gpui_base::test_support::ElementSnapshot> {
-        cx.update(|window, cx| {
-            window.refresh();
-            window.draw(cx).clear(cx);
-            gpui_base::test_support::snapshots(window)
-                .into_iter()
-                .find(|node| {
-                    child.map_or_else(
-                        || node.path().last() == Some(id),
-                        |child| {
-                            node.path()
-                                .ends_with(&[id.clone(), gpui::ElementId::from(child)])
-                        },
-                    )
-                })
-        })
-    }
-
     /// Whether the "Suggested" group is drawn.
     fn suggested_group_drawn(cx: &mut gpui::VisualTestContext) -> bool {
         cx.update(|window, cx| {
@@ -890,14 +866,39 @@ mod tests {
         })
     }
 
+    /// The node drawn for the (only) suggestion: the row keyed `name`, or its `child`.
+    fn suggestion_node(
+        name: &'static str,
+        child: Option<&'static str>,
+        cx: &mut gpui::VisualTestContext,
+    ) -> Option<gpui_base::test_support::ElementSnapshot> {
+        let keyed = gpui::ElementId::from(name);
+        cx.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+            gpui_base::test_support::snapshots(window)
+                .into_iter()
+                .find(|node| {
+                    // The row is the last element, or the one before `child`.
+                    let mut path = node.path().iter().rev();
+                    let last = path.next();
+                    let row = child.map_or(last, |child| {
+                        (last == Some(&gpui::ElementId::from(child)))
+                            .then(|| path.next())
+                            .flatten()
+                    });
+                    matches!(
+                        row,
+                        Some(gpui::ElementId::NamedChild(named, _)) if **named == keyed
+                    )
+                })
+        })
+    }
+
     fn suggestion_row(
         cx: &mut gpui::VisualTestContext,
     ) -> Option<gpui_base::test_support::ElementSnapshot> {
-        drawn(
-            &gpui::ElementId::from(("primary-nav-suggested-project", 0usize)),
-            Some("sidebar-item"),
-            cx,
-        )
+        suggestion_node("primary-nav-suggested-project", Some("sidebar-item"), cx)
     }
 
     /// A repository agents ran in shows under "Suggested", named for what clicking it does;
@@ -978,12 +979,8 @@ mod tests {
             handle.use_scratch_home_for_test(home.path());
         });
         settle_library(cx);
-        let dismiss = drawn(
-            &gpui::ElementId::from(("primary-nav-dismiss-suggestion", 0usize)),
-            None,
-            cx,
-        )
-        .unwrap_or_else(|| panic!("no Don't suggest control is drawn"));
+        let dismiss = suggestion_node("primary-nav-dismiss-suggestion", None, cx)
+            .unwrap_or_else(|| panic!("no Don't suggest control is drawn"));
         assert_eq!(dismiss.label(), Some("Don't suggest comfy-app"));
         cx.simulate_click(dismiss.bounds().center(), gpui::Modifiers::default());
         settle_library(cx);

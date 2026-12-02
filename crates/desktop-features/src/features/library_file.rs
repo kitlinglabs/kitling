@@ -13,7 +13,8 @@ use desktop_ui::primitives::button::{ButtonRole, button as app_button};
 use desktop_ui::primitives::status::{Tone, busy_line, status_line};
 use engine::mutations::{LibraryMutation, MutationOutcome};
 use gpui::{
-    App, Context, Entity, IntoElement, PathPromptOptions, Render, Role, Window, div, prelude::*,
+    App, Context, Entity, IntoElement, PathPromptOptions, Render, Role, Subscription, Task, Window,
+    div, prelude::*,
 };
 use gpui_base::TestSupportExt as _;
 use gpui_component::{ActiveTheme as _, Disableable as _, IconName, h_flex, v_flex};
@@ -200,6 +201,10 @@ pub(crate) struct LibraryFileView {
     mutation_state: Entity<MutationState>,
     placement: Placement,
     status: TransferStatus,
+    /// The file panel in flight, then the transfer it started; dropped with the view.
+    choosing: Option<Task<()>>,
+    transfer: Option<Task<()>>,
+    _subscriptions: [Subscription; 2],
 }
 
 impl LibraryFileView {
@@ -209,13 +214,18 @@ impl LibraryFileView {
         cx: &mut Context<Self>,
     ) -> Self {
         let mutation_state = library.read(cx).mutation_state().clone();
-        cx.observe(&mutation_state, |_, _, cx| cx.notify()).detach();
-        cx.observe(&library, |_, _, cx| cx.notify()).detach();
+        let subscriptions = [
+            cx.observe(&mutation_state, |_, _, cx| cx.notify()),
+            cx.observe(&library, |_, _, cx| cx.notify()),
+        ];
         Self {
             library,
             mutation_state,
             placement,
             status: TransferStatus::Idle,
+            choosing: None,
+            transfer: None,
+            _subscriptions: subscriptions,
         }
     }
 
@@ -244,12 +254,12 @@ impl LibraryFileView {
     }
 
     /// Asks for the file, then exports to it or imports it.
-    pub(crate) fn start(&self, transfer: Transfer, window: &Window, cx: &Context<Self>) {
+    pub(crate) fn start(&mut self, transfer: Transfer, window: &Window, cx: &Context<Self>) {
         if !self.available(cx) {
             return;
         }
         let chosen = Self::choose(transfer, cx);
-        cx.spawn_in(window, async move |view, cx| {
+        self.choosing = Some(cx.spawn_in(window, async move |view, cx| {
             let path = match chosen.path().await {
                 Ok(Some(path)) => path,
                 Ok(None) => return,
@@ -264,8 +274,7 @@ impl LibraryFileView {
                 }
             };
             let _ = view.update_in(cx, |this, window, cx| this.run(transfer, path, window, cx));
-        })
-        .detach();
+        }));
     }
 
     fn run(&mut self, transfer: Transfer, path: PathBuf, window: &Window, cx: &mut Context<Self>) {
@@ -288,7 +297,7 @@ impl LibraryFileView {
         let ticket = self.mutation_state.update(cx, MutationState::begin);
         self.status = TransferStatus::Working(transfer);
         cx.notify();
-        cx.spawn_in(window, async move |view, cx| {
+        self.transfer = Some(cx.spawn_in(window, async move |view, cx| {
             let result = receiver
                 .recv()
                 .await
@@ -334,8 +343,7 @@ impl LibraryFileView {
                 };
                 cx.notify();
             });
-        })
-        .detach();
+        }));
     }
 
     fn status_line(&self, cx: &App) -> Option<gpui::AnyElement> {

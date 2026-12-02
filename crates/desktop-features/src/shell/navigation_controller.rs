@@ -57,8 +57,9 @@ impl KitlingDesktop {
                     .update(cx, |library, cx| library.show_discover(automatic, cx));
             }
             Route::Usage => {
-                // Every visit reads the overview again: it is not in the query store.
-                self.usage_view(window, cx).update(cx, UsageView::refresh);
+                // The overview is not in the query store: a visit reads it again once it is a
+                // minute old or the Library changed since.
+                self.usage_view(window, cx).update(cx, UsageView::show);
             }
             Route::Evals => {
                 // Every visit reads the overview again: Library changes made while another page

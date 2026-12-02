@@ -288,7 +288,11 @@ fn a_narrow_prompts_window_shows_the_list_or_the_editor(cx: &mut gpui::TestAppCo
     assert!(painted("prompt-list", cx), "the list shows first");
     assert!(!painted("back-to-prompts", cx));
 
-    click(("prompt-row-item", 0_usize), cx);
+    let first = cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        crate::test_harness::nth_keyed("prompt-row-item", 0, window)
+    });
+    click(first, cx);
     assert!(!painted("prompt-list", cx), "the editor replaces the list");
     assert!(painted("back-to-prompts", cx));
     assert!(
@@ -394,7 +398,11 @@ fn a_narrow_contexts_window_shows_the_list_or_the_context(cx: &mut gpui::TestApp
     assert!(painted("context-list", cx), "the list shows first");
     assert!(!painted("back-to-contexts", cx));
 
-    click(("context-row-item", 0_usize), cx);
+    let first = cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        crate::test_harness::nth_keyed("context-row-item", 0, window)
+    });
+    click(first, cx);
     assert!(
         !painted("context-list", cx),
         "the context replaces the list"

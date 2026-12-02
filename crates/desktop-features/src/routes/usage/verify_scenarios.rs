@@ -51,9 +51,9 @@ fn empty_state() -> Query {
     by_id("usage-empty-state")
 }
 
-/// Leaves Usage and comes back: every visit reads the overview again.
-fn revisit() -> Act {
-    Act::keys("cmd-1 cmd-5")
+/// Refresh Status (⇧⌘R): the Library reads its status again, and the page shown reads with it.
+fn refresh_status() -> Act {
+    Act::keys("cmd-shift-r")
 }
 
 /// The Usage route's loading, error, and busy states.
@@ -75,13 +75,17 @@ fn states() -> Result<Vec<Scenario>, InvalidScenarioId> {
             .expect(Expectation::Absent(by_id("usage-loading")))
             .expect(Expectation::Absent(empty_state())),
         // A re-read fails after the page showed: the numbers stay, and the header says the
-        // refresh failed. The first four reads (every opening read) answer; three visits make
-        // sure a later read is asked, however many the opening made.
+        // refresh failed. The first four reads (every opening read) answer; three Refresh
+        // Status presses make sure a later read is asked, however many the opening made (a
+        // return to the page within a minute reads nothing).
         Scenario::new(ScenarioRoute::Usage, "refresh-failed", fixture())?
             .fault(overview_fault(FaultAnswer::Fail).after(4))
-            .act(revisit())
-            .act(revisit())
-            .act(revisit())
+            .act(refresh_status())
+            .act(Act::WaitMs(500))
+            .act(refresh_status())
+            .act(Act::WaitMs(500))
+            .act(refresh_status())
+            .act(Act::WaitMs(500))
             .expect(Expectation::Present(content()))
             .expect(Expectation::Present(
                 Query::role(RoleName::Native(gpui::Role::Status)).named(REFRESH_FAILED),

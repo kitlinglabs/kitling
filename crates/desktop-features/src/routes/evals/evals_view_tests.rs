@@ -3,7 +3,7 @@ use crate::actions::ShowEvals;
 use crate::routes::evals::evals_presenters::tests::{card, case, summary};
 use crate::routes::evals::evals_presenters::{EvalsPage, evals_page};
 use crate::shell::desktop_shell::KitlingDesktop;
-use crate::test_harness::{settle, shell_window};
+use crate::test_harness::{notification_counter, settle, shell_window};
 use desktop_ui::rendered_node;
 use domain::eval_result::{GraderFailure, TrialOutcome};
 use domain::eval_suite::CaseId;
@@ -503,7 +503,7 @@ fn the_page_is_derived_per_read_not_per_frame(cx: &mut gpui::TestAppContext) {
                 .map(|inspector| inspector.region_label.as_ref())
         );
         assert_eq!(
-            rendered_node(window, ("evals-row", 1_usize)).selected(),
+            rendered_node(window, desktop_ui::keyed_id("evals-row", "beta")).selected(),
             Some(true)
         );
     });
@@ -944,5 +944,103 @@ fn set_up_evals_shows_what_it_knows_before_the_probe_answers(cx: &mut gpui::Test
             (HarnessId::Codex, false, String::new(), "0.98".to_owned()),
         ]),
         "the probe's answer at once, as saved"
+    );
+}
+
+/// A skill with no eval yet, which the picker offers.
+fn untested(name: &str) -> engine::eval_overview::UntestedSkill {
+    engine::eval_overview::UntestedSkill {
+        resource_id: resource(name),
+        name: name.to_owned(),
+        head: Some((
+            domain::identifiers::RevisionId::try_new(format!("sha256:{}", "c".repeat(64)))
+                .unwrap_or_else(|error| panic!("{error:?}")),
+            1,
+        )),
+        quality: Vec::new(),
+    }
+}
+
+/// No skill has an eval: the page is Kit's command palette. Typing narrows it without
+/// redrawing the page (the palette holds the query), and Return opens the highlighted skill.
+#[gpui::test]
+fn typing_in_the_picker_redraws_only_the_picker(cx: &mut gpui::TestAppContext) {
+    let (shell, cx) = crate::test_harness::root_shell_window(cx);
+    set_up(cx);
+    let view = show_evals(&shell, cx);
+    view.update(cx, |view, cx| {
+        let overview = EvalOverview {
+            untested: vec![untested("code-review"), untested("sql-review")],
+            ..overview_of(Vec::new())
+        };
+        view.show_overview_for_test(overview, 0, cx);
+    });
+    settle(cx);
+    let state = view.read_with(cx, |view, _| {
+        view.picker
+            .clone()
+            .unwrap_or_else(|| panic!("the empty page draws the picker"))
+    });
+    let (notifications, _subscription) = notification_counter(&view, cx);
+    cx.update(|window, cx| {
+        gpui::Focusable::focus_handle(state.read(cx), cx).focus(window, cx);
+    });
+    cx.simulate_input("sql");
+    settle(cx);
+    assert_eq!(notifications.get(), 0, "the page did not redraw");
+    assert_eq!(state.read_with(cx, |state, _| state.matched_count()), 1);
+
+    cx.simulate_keystrokes("enter");
+    settle(cx);
+    assert!(
+        view.read_with(cx, |view, _| view.sheet.is_some()),
+        "Return opens the highlighted skill's sheet"
+    );
+}
+
+/// The list is virtual: a Library of many tested skills builds only the rows in view, and
+/// moving the selection past them scrolls the selected row into view.
+#[gpui::test]
+fn the_list_builds_only_the_rows_in_view(cx: &mut gpui::TestAppContext) {
+    let (shell, cx) = shell_window(cx);
+    set_up(cx);
+    let view = show_evals(&shell, cx);
+    let tested = || {
+        card(
+            summary(
+                Some(92),
+                None,
+                vec![case("asks", 3, None, CaseChange::NoBaseline)],
+            ),
+            false,
+        )
+    };
+    let names = (0..200)
+        .map(|index| format!("skill-{index:03}"))
+        .collect::<Vec<_>>();
+    view.update(cx, |view, cx| {
+        let cards = names.iter().map(|name| named(name, tested())).collect();
+        view.show_overview_for_test(overview_of(cards), 0, cx);
+    });
+    settle(cx);
+    let drawn = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            crate::test_harness::keyed_rows("evals-row", window)
+        })
+    };
+    let first = drawn(cx);
+    assert!(
+        !first.is_empty() && first.len() < 50,
+        "{} of 200 rows built",
+        first.len()
+    );
+
+    view.update(cx, |view, cx| view.select_by(150, cx));
+    settle(cx);
+    assert_eq!(selected(&view, cx).as_deref(), Some("skill-150"));
+    assert!(
+        drawn(cx).contains(&desktop_ui::keyed_id("evals-row", "skill-150")),
+        "the selected row scrolled into view"
     );
 }

@@ -90,15 +90,34 @@ impl EvalSetupView {
             refreshing: false,
             load: None,
         };
+        view.start(cx);
+        view
+    }
+
+    /// Settings › Evals shown again: the form starts over from the saved setup, as it did when
+    /// built, with the Library's request handle as it is now.
+    pub(crate) fn reload_saved(
+        &mut self,
+        request_handle: Option<LibraryRequestHandle>,
+        cx: &mut Context<Self>,
+    ) {
+        self.request_handle = request_handle;
+        self.page = SetupPage::Checking;
+        self.typed.clear();
+        self.touched = false;
+        self.refreshing = false;
+        self.start(cx);
+    }
+
+    fn start(&mut self, cx: &mut Context<Self>) {
         if let Some(harnesses) = EvalHarnesses::cached(cx) {
-            view.page = view.page_of(&harnesses, None, cx);
-        } else if mode == SetupMode::Settings
+            self.page = self.page_of(&harnesses, None, cx);
+        } else if self.mode == SetupMode::Settings
             && let (Some(setup), _) = preference_writer::current_eval_setup(cx)
         {
-            view.page = SetupPage::saved(&setup);
+            self.page = SetupPage::saved(&setup);
         }
-        view.load(false, cx);
-        view
+        self.load(false, cx);
     }
 
     /// Check again: looks for the harnesses from scratch.

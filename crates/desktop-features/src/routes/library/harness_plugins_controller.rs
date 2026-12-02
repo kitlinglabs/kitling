@@ -31,7 +31,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// What to do once the plugins are read.
-type AfterRead = Box<
+pub(super) type AfterRead = Box<
     dyn FnOnce(&mut LibrarySessionController, &mut Window, &mut Context<LibrarySessionController>),
 >;
 
@@ -360,9 +360,10 @@ impl LibrarySessionController {
     }
 
     /// Reads which plugins the user has installed in a harness, from the last observation; no
-    /// harness file is read. Then `then`, if given.
+    /// harness file is read. Then `then`, if given. A read in flight is replaced, and what it
+    /// would have done after runs once this one lands.
     pub(crate) fn read_harness_plugins(
-        &self,
+        &mut self,
         then: Option<AfterRead>,
         window: &Window,
         cx: &Context<Self>,
@@ -372,28 +373,32 @@ impl LibrarySessionController {
         else {
             return;
         };
+        self.pending_after_read.extend(then);
         let harnesses = supervisor.active_harnesses(cx);
         let read = supervisor.handle().read_installed_plugins(&library, cx);
         let plugins = self.harness_plugins.clone();
-        cx.spawn_in(window, async move |this, cx| match read.await {
-            Ok(installed) => {
-                let _ = this.update_in(cx, |this, window, cx| {
-                    plugins.update(cx, |plugins, cx| plugins.receive(installed, harnesses, cx));
-                    if let Some(then) = then {
-                        then(this, window, cx);
+        self.harness_plugins_read = Some(cx.spawn_in(window, async move |this, cx| {
+            let read = read.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                let after = std::mem::take(&mut this.pending_after_read);
+                match read {
+                    Ok(installed) => {
+                        plugins.update(cx, |plugins, cx| plugins.receive(installed, harnesses, cx));
+                        for then in after {
+                            then(this, window, cx);
+                        }
                     }
-                });
-            }
-            Err(error) => tracing::warn!(%error, "could not read the installed plugins"),
-        })
-        .detach();
+                    Err(error) => tracing::warn!(%error, "could not read the installed plugins"),
+                }
+            });
+        }));
     }
 
     /// Harnesses were added: once the plugins are read, offers to move into Kitling the ones
     /// they lack, which Kitling then gives them. Nothing shows when there are none, or while
     /// another sheet is open.
     pub(crate) fn offer_plugins_to(
-        &self,
+        &mut self,
         added: Vec<HarnessId>,
         window: &Window,
         cx: &Context<Self>,

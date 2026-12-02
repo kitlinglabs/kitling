@@ -30,7 +30,7 @@ use gpui::{
     App, Context, Entity, Focusable as _, IntoElement, Role, WeakEntity, Window, div, prelude::*,
     px,
 };
-use gpui_base::TestSupportExt as _;
+use gpui_base::{TestSupportExt as _, Toolbar};
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _,
     button::{Button, ButtonVariants as _},
@@ -978,9 +978,11 @@ impl ResourceCollectionView {
             let route = self.library_route.read(cx);
             many.ids().any(|id| route.resource_mutation_pending(id))
         };
-        h_flex()
-            .id("resource-selection-bar")
-            .role(Role::Toolbar)
+        // Kit's unstyled Toolbar: the toolbar role, and Left and Right moving between its
+        // controls. Laid out as the h_flex it replaced.
+        Toolbar::new("resource-selection-bar")
+            .flex()
+            .flex_row()
             .aria_label("Selection")
             .items_center()
             .gap_2()

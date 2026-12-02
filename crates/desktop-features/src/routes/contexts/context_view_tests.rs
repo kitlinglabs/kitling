@@ -371,15 +371,23 @@ fn sizes_agree_with_the_header_and_say_they_are_tokens(cx: &mut TestAppContext) 
     cx.update(|window, cx| {
         window.draw(cx).clear(cx);
         let node = |id: gpui::ElementId| desktop_ui::rendered_node(window, id);
-        let row = node(("context-row-item", 0usize).into());
+        let row = node(crate::test_harness::nth_keyed(
+            "context-row-item",
+            0,
+            window,
+        ));
         assert_eq!(
             row.label().map(str::to_owned),
             Some(format!("Work, ~{}", crate::presenters::token_label(header)))
         );
         assert_eq!(
-            node(("context-row-tokens", 0usize).into())
-                .label()
-                .map(str::to_owned),
+            node(crate::test_harness::nth_keyed(
+                "context-row-tokens",
+                0,
+                window
+            ))
+            .label()
+            .map(str::to_owned),
             Some(format!("~{}", crate::presenters::token_label(header)))
         );
         let note_tokens = work.documents[0].token_count;
@@ -1322,6 +1330,15 @@ use desktop_app::verify_faults::{ContentRead, FaultAnswer, ReadFault, VerifyFaul
 use std::time::Duration;
 
 /// Whether the element with `id` is painted in the window's next frame.
+/// Whether the list draws any Context row.
+fn any_context_row(cx: &mut VisualTestContext) -> bool {
+    cx.update(|window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+        !crate::test_harness::keyed_rows("context-row-item", window).is_empty()
+    })
+}
+
 fn drawn(id: impl Into<gpui::ElementId>, cx: &mut VisualTestContext) -> bool {
     let id = id.into();
     cx.update(|window, cx| {
@@ -1418,7 +1435,7 @@ fn a_failed_refresh_keeps_the_contexts(cx: &mut TestAppContext) {
         shell.show_contexts(&crate::actions::ShowContexts, window, cx);
     });
     crate::test_harness::settle_library(cx);
-    assert!(drawn(("context-row-item", 0usize), cx));
+    assert!(any_context_row(cx));
     fault_in(&[page_fault(FaultAnswer::Fail)], cx);
     cx.update(|_, cx| {
         let library = shell
@@ -1436,7 +1453,7 @@ fn a_failed_refresh_keeps_the_contexts(cx: &mut TestAppContext) {
             .invalidate_context_queries_for_test(&library);
     });
     crate::test_harness::settle_library(cx);
-    assert!(drawn(("context-row-item", 0usize), cx), "the Contexts stay");
+    assert!(any_context_row(cx), "the Contexts stay");
     assert!(!drawn("contexts-load-error", cx), "no full-page error");
     assert!(!drawn("context-list-error", cx), "no alert over the list");
     cx.update(|window, _| {
@@ -1476,7 +1493,7 @@ fn busy_contexts_are_retried_quietly_until_they_load(cx: &mut TestAppContext) {
         cx.executor().advance_clock(Duration::from_millis(100));
         crate::test_harness::settle_library(cx);
     }
-    assert!(drawn(("context-row-item", 0usize), cx), "the Contexts load");
+    assert!(any_context_row(cx), "the Contexts load");
 }
 
 /// A Library still busy after every quiet retry is a failure after all, with Try again.

@@ -198,6 +198,10 @@ impl UsageRead {
     }
 }
 
+/// How long a shown overview answers a return to the page before the page reads it again; a
+/// Library change while the page was away reads it again sooner.
+const OVERVIEW_FRESH_MS: i64 = 60_000;
+
 pub(crate) struct UsageView {
     pub(super) library: Entity<LibrarySessionController>,
     request_handle: Option<LibraryRequestHandle>,
@@ -207,6 +211,8 @@ pub(crate) struct UsageView {
     pub(super) period: ActivityWindow,
     pub(super) read: UsageRead,
     read_task: Option<Task<()>>,
+    /// The Library changed while the page was away, so the shown overview may be out of date.
+    stale: bool,
     /// The quiet retries of a read the Library answered busy.
     busy: BusyRetry,
     pub(super) scroll: ScrollHandle,
@@ -269,6 +275,7 @@ impl UsageView {
             period: DEFAULT_PERIOD,
             read: UsageRead::default(),
             read_task: None,
+            stale: false,
             busy: BusyRetry::default(),
             scroll: ScrollHandle::new(),
             selected: BTreeSet::new(),
@@ -308,12 +315,29 @@ impl UsageView {
     fn refresh_if_shown(&mut self, cx: &mut Context<Self>) {
         if self.shell_state.read(cx).route() == Route::Usage {
             self.refresh(cx);
+        } else {
+            self.stale = true;
+        }
+    }
+
+    /// The route shows the page: it reads the overview again unless the one shown is this
+    /// period's, read in the last minute, with no Library change since.
+    pub(crate) fn show(&mut self, cx: &mut Context<Self>) {
+        let now_ms = crate::features::relative_time::now_ms(cx);
+        let fresh = !self.stale
+            && self.read.error().is_none()
+            && self.read.shown().is_some_and(|(overview, read_at)| {
+                overview.window == self.period && now_ms.saturating_sub(read_at) < OVERVIEW_FRESH_MS
+            });
+        if !fresh {
+            self.refresh(cx);
         }
     }
 
     /// Reads the overview for the current period. The page keeps what it shows until the
     /// answer arrives, so nothing moves while it reads.
     pub(crate) fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.stale = false;
         if self.request_handle.is_some() {
             self.busy.reset();
             let ticket = self.read.begin(self.period);

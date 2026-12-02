@@ -107,7 +107,7 @@ fn body(notes: &ReleaseNotes, title: &SharedString, cx: &App) -> impl IntoElemen
                 .items_center()
                 .child(
                     div().size(px(44.)).flex_none().child(
-                        img("brand/kitling-avatar.png")
+                        img(crate::routes::setup::setup_view::SMALL_LOGO_PATH)
                             .size_full()
                             .object_fit(ObjectFit::Contain),
                     ),

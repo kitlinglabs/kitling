@@ -14,6 +14,7 @@ use gpui_component::{Theme, ThemeMode};
 use gpui_updater::{UpdateStatus, Updater};
 use runtime::preferences::{AgentEvalSettings, AgentWritePolicy, SetupPreferences};
 
+#[derive(PartialEq)]
 pub(crate) struct SettingsPreferences {
     pub(crate) theme: ThemePreference,
     pub(crate) theme_error: Option<SharedString>,
@@ -133,9 +134,14 @@ impl SettingsRoute {
         }
     }
 
+    /// Re-reads the preferences; the writer notifies for every preference it holds (the window
+    /// frame among them), so only a change Settings shows notifies its views.
     fn refresh_preferences(&mut self, cx: &mut Context<Self>) {
-        self.preferences = SettingsPreferences::read(cx);
-        cx.notify();
+        let preferences = SettingsPreferences::read(cx);
+        if preferences != self.preferences {
+            self.preferences = preferences;
+            cx.notify();
+        }
     }
 
     pub(crate) const fn preferences(&self) -> &SettingsPreferences {
