@@ -13,7 +13,7 @@ use desktop_app::supervisor::LibraryRequestHandle;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
 use desktop_ui::primitives::status::{Tone, status_line};
 use gpui::{
-    Context, Entity, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
+    App, Context, Entity, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
     Subscription, Window, div, prelude::*, px,
 };
 use gpui_component::{
@@ -35,11 +35,11 @@ pub(crate) struct EvalsSettingsView {
     setup: Entity<EvalSetupView>,
     trials_at_once: TrialsAtOnce,
     budget: Option<NonZeroU64>,
-    /// Built on first render, which has the window an input needs.
-    budget_field: Option<Entity<InputState>>,
+    /// Built on first render, which has the window an input needs, with its subscription.
+    budget_field: Option<(Entity<InputState>, Subscription)>,
     /// Why the typed budget wasn't saved, and what was typed then.
     budget_problem: Option<(&'static str, String)>,
-    subscriptions: Vec<Subscription>,
+    _setup_changed: Subscription,
 }
 
 impl EvalsSettingsView {
@@ -53,17 +53,40 @@ impl EvalsSettingsView {
             EvalSetupEvent::Changed => view.save(cx),
             EvalSetupEvent::Saved => {}
         });
-        let saved = preference_writer::current_eval_setup(cx).0;
-        Self {
+        let mut view = Self {
             setup,
-            trials_at_once: saved
-                .as_ref()
-                .map_or(TrialsAtOnce::ONE, EvalSetup::trials_at_once),
-            budget: saved.as_ref().and_then(EvalSetup::run_token_budget),
+            trials_at_once: TrialsAtOnce::ONE,
+            budget: None,
             budget_field: None,
             budget_problem: None,
-            subscriptions: vec![changed],
-        }
+            _setup_changed: changed,
+        };
+        view.read_saved(cx);
+        view
+    }
+
+    /// Back on the page: it starts again from the saved setup, as a first visit does, with
+    /// the Library's request handle as it is now.
+    pub(crate) fn reload_saved(
+        &mut self,
+        request_handle: Option<LibraryRequestHandle>,
+        cx: &mut Context<Self>,
+    ) {
+        self.read_saved(cx);
+        // The next render builds the field again from the saved budget.
+        self.budget_field = None;
+        self.setup
+            .update(cx, |setup, cx| setup.reload_saved(request_handle, cx));
+        cx.notify();
+    }
+
+    fn read_saved(&mut self, cx: &App) {
+        let saved = preference_writer::current_eval_setup(cx).0;
+        self.trials_at_once = saved
+            .as_ref()
+            .map_or(TrialsAtOnce::ONE, EvalSetup::trials_at_once);
+        self.budget = saved.as_ref().and_then(EvalSetup::run_token_budget);
+        self.budget_problem = None;
     }
 
     /// Saves what the page holds now; while the form can't make a setup (nothing ticked, a
@@ -113,32 +136,35 @@ impl EvalsSettingsView {
                 .placeholder(copy::NO_BUDGET)
                 .default_value(format_run_tokens(self.budget))
         });
-        self.subscriptions.push(cx.subscribe_in(
-            &field,
-            window,
-            |view, field, event, window, cx| match event {
-                // Typing clears the error once the text differs from what was refused.
-                InputEvent::Change => {
-                    let typed = field.read(cx).value().to_string();
-                    if view
-                        .budget_problem
-                        .as_ref()
-                        .is_some_and(|(_, refused)| *refused != typed)
-                    {
-                        view.budget_problem = None;
-                        cx.notify();
+        let subscription =
+            cx.subscribe_in(
+                &field,
+                window,
+                |view, field, event, window, cx| match event {
+                    // Typing clears the error once the text differs from what was refused.
+                    InputEvent::Change => {
+                        let typed = field.read(cx).value().to_string();
+                        if view
+                            .budget_problem
+                            .as_ref()
+                            .is_some_and(|(_, refused)| *refused != typed)
+                        {
+                            view.budget_problem = None;
+                            cx.notify();
+                        }
                     }
-                }
-                InputEvent::PressEnter { .. } | InputEvent::Blur => view.save_budget(window, cx),
-                InputEvent::Focus => {}
-            },
-        ));
-        self.budget_field = Some(field);
+                    InputEvent::PressEnter { .. } | InputEvent::Blur => {
+                        view.save_budget(window, cx);
+                    }
+                    InputEvent::Focus => {}
+                },
+            );
+        self.budget_field = Some((field, subscription));
     }
 
     /// Saves the typed budget, or says why it can't; a saved one shows as stored ("500k").
     pub(crate) fn save_budget(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(field) = self.budget_field.clone() else {
+        let Some(field) = self.budget_field.as_ref().map(|(field, _)| field.clone()) else {
             return;
         };
         let typed = field.read(cx).value().to_string();
@@ -191,7 +217,7 @@ impl EvalsSettingsView {
     }
 
     fn render_budget(&self, cx: &Context<Self>) -> impl IntoElement {
-        let field = self.budget_field.as_ref().map(|field| {
+        let field = self.budget_field.as_ref().map(|(field, _)| {
             Input::new(field)
                 .aria_label(copy::TOKEN_BUDGET)
                 .w(px(120.))

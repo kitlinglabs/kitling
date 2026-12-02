@@ -54,11 +54,10 @@ fn open(cx: &mut gpui::TestAppContext) -> (Entity<EvalsSettingsView>, &mut Visua
 
 fn type_budget(view: &Entity<EvalsSettingsView>, typed: &str, cx: &mut VisualTestContext) {
     cx.update(|window, cx| {
-        let field = view
-            .read(cx)
-            .budget_field
-            .clone()
-            .unwrap_or_else(|| panic!("the field is built on first render"));
+        let field = view.read(cx).budget_field.as_ref().map_or_else(
+            || panic!("the field is built on first render"),
+            |(field, _)| field.clone(),
+        );
         field.update(cx, |field, cx| {
             field.set_value(typed.to_owned(), window, cx);
             field.focus(window, cx);
@@ -184,5 +183,51 @@ fn settings_save_through_the_writer_and_open_as_saved(cx: &mut gpui::TestAppCont
                 .with_efforts(high())
             )
         )
+    );
+}
+
+/// Settings keeps the page across visits: shown again, it drops a budget that didn't read and
+/// starts from the saved setup, as a page built afresh does.
+#[gpui::test]
+fn a_page_shown_again_starts_from_the_saved_setup(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| {
+        drop(preference_writer::set_eval_setup_with(
+            setup(&[(HarnessId::ClaudeCode, "sonnet")])
+                .with_run_token_budget(NonZeroU64::new(500_000)),
+            cx,
+            |_| Ok(()),
+        ));
+    });
+    let (view, cx) = open(cx);
+    let form = view.read_with(cx, |view, _| view.setup.clone());
+    type_budget(&view, "lots", cx);
+    form.update(cx, |form, cx| form.toggle(HarnessId::Codex, true, cx));
+    cx.run_until_parked();
+
+    view.update(cx, |view, cx| view.reload_saved(None, cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let (problem, budget, typed, chosen) = cx.update(|_, cx| {
+        let view = view.read(cx);
+        (
+            view.budget_problem.clone(),
+            view.budget,
+            view.budget_field
+                .as_ref()
+                .map(|(field, _)| field.read(cx).value().to_string()),
+            view.setup.read(cx).chosen(cx),
+        )
+    });
+    assert_eq!(problem, None, "the refused budget is gone");
+    assert_eq!(budget, NonZeroU64::new(500_000));
+    assert_eq!(
+        typed.as_deref(),
+        Some("500k"),
+        "the field shows the saved budget"
+    );
+    assert_eq!(
+        chosen,
+        Some(setup(&[(HarnessId::ClaudeCode, "sonnet")])),
+        "the unsaved Codex tick is gone"
     );
 }

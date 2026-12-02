@@ -946,7 +946,8 @@ impl LibrarySessionController {
         self.list_source_folders(cx);
         let controller = cx.entity();
         let sheet = self.source_folder.clone();
-        let body = cx.new(|cx| SourceFolderView::new(sheet.clone(), controller.downgrade(), cx));
+        let body =
+            cx.new(|cx| SourceFolderView::new(sheet.clone(), controller.downgrade(), window, cx));
         let footer =
             cx.new(|cx| SourceFolderFooter::new(sheet.clone(), controller.downgrade(), cx));
         let focus = body.read(cx).focus_handle(cx);

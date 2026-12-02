@@ -577,9 +577,11 @@ pub(crate) struct SettingsView {
     agent_eval_budget: Entity<super::agent_eval_budget::AgentEvalBudgetView>,
     /// Agent access's Kitling skill switch.
     kitling_skill: Entity<super::kitling_skill_view::KitlingSkillView>,
-    /// Settings › Evals, built when the page opens (it probes the harnesses then) and dropped
-    /// when another page shows, so each visit starts from the saved setup.
+    /// Settings › Evals, built when the page first opens (it probes the harnesses then) and
+    /// kept; each later visit starts again from the saved setup.
     evals: Option<Entity<super::evals_settings_view::EvalsSettingsView>>,
+    /// The page shown last, so a return to Evals is told apart from a re-render on it.
+    shown_page: SettingsPage,
     /// What this view last drew from the Library session, Setup, mutation and Resources
     /// state; their notifications re-render it only when this changes.
     shown_facts: ShownFacts,
@@ -653,9 +655,10 @@ impl SettingsView {
             // status.
             cx.observe(&settings_route, |view, route, cx| {
                 let page = route.read(cx).page();
-                if page != SettingsPage::Evals {
-                    view.evals = None;
+                if page == SettingsPage::Evals && view.shown_page != SettingsPage::Evals {
+                    view.show_evals(cx);
                 }
+                view.shown_page = page;
                 // A finished Save logs says so until About is left.
                 if page != SettingsPage::About && view.logs != LogsSave::Saving {
                     view.logs = LogsSave::Idle;
@@ -689,9 +692,11 @@ impl SettingsView {
                 HarnessesEvent::AddPlugins => cx.emit(SettingsEvent::AddPlugins),
             }),
         ];
+        let shown_page = settings_route.read(cx).page();
         let shown_facts =
             ShownFacts::read(&library, &setup_route, &mutation_state, &resource_route, cx);
-        Self {
+        let mut view = Self {
+            shown_page,
             shown_facts,
             settings_route,
             library,
@@ -715,6 +720,24 @@ impl SettingsView {
             logs: LogsSave::Idle,
             logs_task: None,
             subscriptions,
+        };
+        if shown_page == SettingsPage::Evals {
+            view.show_evals(cx);
+        }
+        view
+    }
+
+    /// Settings › Evals is showing: built on the first visit, which probes the harnesses, and
+    /// on a later one started again from the saved setup.
+    fn show_evals(&mut self, cx: &mut Context<Self>) {
+        let handle = self.library.read(cx).request_handle();
+        match &self.evals {
+            Some(evals) => evals.update(cx, |evals, cx| evals.reload_saved(handle, cx)),
+            None => {
+                self.evals = Some(
+                    cx.new(|cx| super::evals_settings_view::EvalsSettingsView::new(handle, cx)),
+                );
+            }
         }
     }
 
@@ -1544,16 +1567,11 @@ impl Render for SettingsView {
                 .child(self.agent_setup.clone())
                 .child(settings_panel("Teach your agents", None).child(self.kitling_skill.clone()))
                 .into_any_element(),
-            SettingsPage::Evals => {
-                let library = self.library.clone();
-                self.evals
-                    .get_or_insert_with(|| {
-                        let handle = library.read(cx).request_handle();
-                        cx.new(|cx| super::evals_settings_view::EvalsSettingsView::new(handle, cx))
-                    })
-                    .clone()
-                    .into_any_element()
-            }
+            // Built by the route observer before Evals first shows.
+            SettingsPage::Evals => self
+                .evals
+                .clone()
+                .map_or_else(|| div().into_any_element(), IntoElement::into_any_element),
             SettingsPage::Sources => self.sources.clone().into_any_element(),
             SettingsPage::Appearance => self.render_appearance_settings(cx).into_any_element(),
             SettingsPage::Account => self.account.clone().into_any_element(),

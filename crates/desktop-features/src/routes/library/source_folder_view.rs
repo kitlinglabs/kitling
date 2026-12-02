@@ -102,9 +102,15 @@ impl SourceFolderView {
     pub(crate) fn new(
         sheet: Entity<SourceFolderSheet>,
         controller: WeakEntity<LibrarySessionController>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let observe = cx.observe(&sheet, |_, _, cx| cx.notify());
+        let observe = cx.observe_in(&sheet, window, |view, _, window, cx| {
+            view.sync_list(window, cx);
+            cx.notify();
+        });
+        // Once the sheet holding this view is open, so the list's focus is not taken back.
+        cx.defer_in(window, Self::sync_list);
         Self {
             sheet,
             controller,
@@ -114,26 +120,29 @@ impl SourceFolderView {
         }
     }
 
-    /// The list of `folders`, made (and focused) the first time they show.
-    fn list(
-        &mut self,
-        folders: &[Option<UpstreamPath>],
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Entity<ListState<FolderList>> {
-        if let Some(list) = &self.list {
-            return list.clone();
+    /// Makes (and focuses) the list the first time the folders show; a retry, which lists them
+    /// again, drops it.
+    fn sync_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let folders = match self.sheet.read(cx).phase() {
+            FolderPhase::Ready(folders) if !folders.is_empty() => folders,
+            FolderPhase::Ready(_) => return,
+            FolderPhase::Closed | FolderPhase::Loading | FolderPhase::Failed => {
+                self.list = None;
+                return;
+            }
+        };
+        if self.list.is_some() {
+            return;
         }
         let delegate = FolderList {
-            folders: folders.to_vec(),
+            folders,
             selected: None,
             sheet: self.sheet.downgrade(),
             controller: self.controller.clone(),
         };
         let list = cx.new(|cx| ListState::new(delegate, window, cx));
         list.update(cx, |list, cx| list.focus(window, cx));
-        self.list = Some(list.clone());
-        list
+        self.list = Some(list);
     }
 }
 
@@ -144,13 +153,9 @@ impl Focusable for SourceFolderView {
 }
 
 impl Render for SourceFolderView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let sheet = self.sheet.read(cx);
         let phase = sheet.phase();
-        if !matches!(phase, FolderPhase::Ready(_)) {
-            // A retry lists the folders again.
-            self.list = None;
-        }
         let body = match &phase {
             FolderPhase::Closed => div().into_any_element(),
             FolderPhase::Loading => v_flex()
@@ -184,7 +189,6 @@ impl Render for SourceFolderView {
             }
             FolderPhase::Ready(folders) => {
                 let rows = folders.len();
-                let list = self.list(folders, window, cx);
                 div()
                     .id("source-folders")
                     .role(Role::Group)
@@ -193,7 +197,11 @@ impl Render for SourceFolderView {
                     .h(px(
                         ROW_HEIGHT * f32::from(u16::try_from(rows).unwrap_or(u16::MAX))
                     ))
-                    .child(List::new(&list).scrollbar_visible(false))
+                    .children(
+                        self.list
+                            .as_ref()
+                            .map(|list| List::new(list).scrollbar_visible(false)),
+                    )
                     .into_any_element()
             }
         };
