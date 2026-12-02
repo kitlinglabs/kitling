@@ -217,6 +217,11 @@ impl EvalSheet {
             catalogs: ModelCatalogs::of(probed),
             other_fields: BTreeMap::new(),
         };
+        // Probed, and Claude Code isn't among the installed: nothing can draft.
+        sheet.model.no_drafter = !probed.is_empty()
+            && !probed
+                .iter()
+                .any(|harness| harness.harness == HarnessId::ClaudeCode && harness.probed.is_ok());
         sheet.read(window, cx);
         sheet
     }
@@ -281,7 +286,10 @@ impl EvalSheet {
         self.other_fields.clear();
         self.source = source.ok();
         self.rebuild_fields(window, cx);
-        if draft {
+        if draft && self.model.no_drafter {
+            // Drafting would only fail: the person writes the cases, starting now.
+            self.write_own(window, cx);
+        } else if draft {
             self.draft(window, cx);
         }
         cx.notify();

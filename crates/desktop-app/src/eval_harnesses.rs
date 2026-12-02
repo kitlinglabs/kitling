@@ -4,26 +4,52 @@
 //! version, and the models it lists itself (`runtime::evals::eval_harnesses`).
 //!
 //! A probe starts each harness's version and model-list commands, so it runs on a thread of its
-//! own, never on the foreground. The verify sandbox and tests install fixed answers
-//! (`fixed_harnesses`), so no process is ever spawned there; with nothing installed, no
-//! harness is found.
+//! own, never on the foreground. Its answer is kept ([`PROBE_FRESH_FOR`]): Settings › Evals and
+//! the Evals page draw the last answer at once and probe again only once it is stale
+//! (stale-while-revalidate), callers asking while a probe runs share it, and the app warms it
+//! on start ([`EvalHarnesses::warm`]). Refresh ([`EvalHarnesses::refresh`]) forgets it, and the
+//! runtime's own probe answers with it, so an install shows at once. The verify sandbox and
+//! tests install fixed answers (`fixed_harnesses`), so no process is ever spawned there; with
+//! nothing installed, no harness is found.
 
+use std::cell::RefCell;
 use std::rc::Rc;
+use std::time::Instant;
 
 #[cfg(any(test, feature = "test-support", feature = "verify"))]
 use domain::harness::HarnessId;
+use futures::FutureExt as _;
+use futures::future::Shared;
 use gpui::{App, AppContext as _, Global, Task};
 use runtime::evals::EvalHarness;
+pub use runtime::evals::PROBE_FRESH_FOR;
 
 /// Probes the harnesses evals can run in.
 pub trait HarnessProbe {
     /// Every harness with a headless mode, each installed (with its version) or not.
     fn probe(&self, cx: &App) -> Task<Vec<EvalHarness>>;
+
+    /// Forgets anything the probe keeps itself, so the next probe asks every harness again.
+    fn forget(&self) {}
 }
 
-/// The app's probe.
+/// The last answer and the probe running now, shared by every caller.
+#[derive(Default)]
+struct Probed {
+    /// The last answer and when it landed.
+    answer: Option<(Instant, Vec<EvalHarness>)>,
+    /// The probe running now; callers asking meanwhile wait for it rather than start another.
+    running: Option<Shared<Task<Vec<EvalHarness>>>>,
+    /// Counts probes started, so a probe Refresh replaced never overwrites a newer answer.
+    started: u64,
+}
+
+/// The app's probe, and its last answer.
 #[derive(Clone)]
-pub struct EvalHarnesses(Rc<dyn HarnessProbe>);
+pub struct EvalHarnesses {
+    probe: Rc<dyn HarnessProbe>,
+    probed: Rc<RefCell<Probed>>,
+}
 
 impl Global for EvalHarnesses {}
 
@@ -31,7 +57,10 @@ impl EvalHarnesses {
     /// `probe`, as installed in tests.
     #[must_use]
     pub fn new(probe: Rc<dyn HarnessProbe>) -> Self {
-        Self(probe)
+        Self {
+            probe,
+            probed: Rc::default(),
+        }
     }
 
     /// Installs the production probe: this process's environment.
@@ -46,14 +75,100 @@ impl EvalHarnesses {
         cx.set_global(Self::new(Rc::new(FixedProbe(installed))));
     }
 
-    /// Probes the harnesses; none when no probe is installed.
-    pub fn probe(cx: &App) -> Task<Vec<EvalHarness>> {
+    /// Starts a probe in the background unless a fresh answer is kept: the app calls it on
+    /// start, so Settings › Evals and the first run find the harnesses already probed.
+    pub fn warm(cx: &App) {
+        Self::probe(cx).detach();
+    }
+
+    /// The last answer, however old; `None` before any probe answered.
+    #[must_use]
+    pub fn cached(cx: &App) -> Option<Vec<EvalHarness>> {
+        let this = cx.try_global::<Self>()?;
+        let probed = this.probed.borrow();
+        probed.answer.as_ref().map(|(_, answer)| answer.clone())
+    }
+
+    /// Whether the last answer is still fresh: a probe now would answer with it.
+    #[must_use]
+    pub fn is_fresh(cx: &App) -> bool {
         cx.try_global::<Self>()
-            .map_or_else(|| Task::ready(Vec::new()), |probe| probe.0.probe(cx))
+            .is_some_and(|this| this.fresh(cx).is_some())
+    }
+
+    /// Whether a probe is running now.
+    #[must_use]
+    pub fn is_probing(cx: &App) -> bool {
+        cx.try_global::<Self>()
+            .is_some_and(|this| this.probed.borrow().running.is_some())
+    }
+
+    /// The harnesses: the last answer while it is fresh, else a probe's (the one running, or a
+    /// new one). None when no probe is installed.
+    pub fn probe(cx: &App) -> Task<Vec<EvalHarness>> {
+        let Some(this) = cx.try_global::<Self>().cloned() else {
+            return Task::ready(Vec::new());
+        };
+        if let Some(answer) = this.fresh(cx) {
+            return Task::ready(answer);
+        }
+        let running = this.running(cx);
+        cx.spawn(async move |_| running.await)
+    }
+
+    /// Refresh: forgets the last answer (and the runtime's own probes) and probes again.
+    pub fn refresh(cx: &App) -> Task<Vec<EvalHarness>> {
+        let Some(this) = cx.try_global::<Self>().cloned() else {
+            return Task::ready(Vec::new());
+        };
+        this.probe.forget();
+        {
+            let mut probed = this.probed.borrow_mut();
+            probed.answer = None;
+            probed.running = None;
+        }
+        let running = this.running(cx);
+        cx.spawn(async move |_| running.await)
+    }
+
+    /// The last answer while it is fresh.
+    fn fresh(&self, cx: &App) -> Option<Vec<EvalHarness>> {
+        let now = cx.background_executor().now();
+        let probed = self.probed.borrow();
+        let (at, answer) = probed.answer.as_ref()?;
+        (now.saturating_duration_since(*at) < PROBE_FRESH_FOR).then(|| answer.clone())
+    }
+
+    /// The probe running now, or a new one, whose answer is kept when it lands.
+    fn running(&self, cx: &App) -> Shared<Task<Vec<EvalHarness>>> {
+        if let Some(running) = self.probed.borrow().running.clone() {
+            return running;
+        }
+        let running = self.probe.probe(cx).shared();
+        let started = {
+            let mut probed = self.probed.borrow_mut();
+            probed.started += 1;
+            probed.running = Some(running.clone());
+            probed.started
+        };
+        let (probed, landed) = (Rc::clone(&self.probed), running.clone());
+        cx.spawn(async move |cx| {
+            let answer = landed.await;
+            let now = cx.background_executor().now();
+            let mut probed = probed.borrow_mut();
+            // Refresh started another probe meanwhile: its answer is the one kept.
+            if probed.started == started {
+                probed.answer = Some((now, answer));
+                probed.running = None;
+            }
+        })
+        .detach();
+        running
     }
 }
 
-/// This process's harnesses, on a thread of its own.
+/// This process's harnesses, on a thread of its own. The runtime keeps each harness's version
+/// probe too ([`runtime::evals::ProbeCache`]), which planning and the model judge share.
 struct ProcessProbe;
 
 impl HarnessProbe for ProcessProbe {
@@ -70,6 +185,10 @@ impl HarnessProbe for ProcessProbe {
             return Task::ready(Vec::new());
         }
         cx.background_spawn(async move { answered.recv().await.unwrap_or_default() })
+    }
+
+    fn forget(&self) {
+        runtime::evals::forget_harness_probes();
     }
 }
 
@@ -167,3 +286,7 @@ pub fn fixed_models(harness: HarnessId) -> Vec<runtime::evals::CatalogModel> {
         _ => Vec::new(),
     }
 }
+
+#[cfg(test)]
+#[path = "eval_harnesses_tests.rs"]
+mod tests;

@@ -135,6 +135,9 @@ pub enum Seed {
     /// [`Seed::EvalsUpdateUnfinished`] before its check ran: the update stays held, and its
     /// check goes for the frame, four minutes left. No harness runs.
     EvalsUpdateChecking,
+    /// [`Seed::EvalsUpdateChecking`] whose check was stopped: the update stays held for a
+    /// check that isn't running, so it waits for the person. No harness runs.
+    EvalsUpdateCheckStopped,
     /// [`Seed::EvalsRunning`] as Commit Message's automatic run after a save (E11).
     EvalsCheckRunning,
     /// No Library is open, and Discover's catalog lists the sandbox's picks

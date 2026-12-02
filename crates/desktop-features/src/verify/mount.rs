@@ -459,6 +459,8 @@ pub enum SeededRunState {
     CheckingSave,
     /// It goes as the automatic run before an update applies, checking the update (E12).
     CheckingUpdate,
+    /// The update's check was stopped: nothing runs, and the update waits for the person.
+    CheckStopped,
 }
 
 impl SeededRunState {
@@ -469,7 +471,9 @@ impl SeededRunState {
                 domain::eval_run::EvalTrigger::Manual
             }
             Self::CheckingSave => domain::eval_run::EvalTrigger::OnSave,
-            Self::CheckingUpdate => domain::eval_run::EvalTrigger::BeforeUpdate,
+            Self::CheckingUpdate | Self::CheckStopped => {
+                domain::eval_run::EvalTrigger::BeforeUpdate
+            }
         }
     }
 }
@@ -502,6 +506,11 @@ pub fn show_eval_run(
         {
             return;
         }
+        if state == SeededRunState::CheckStopped {
+            let runs = desktop_app::eval_runs::EvalRuns::for_library(handle, cx);
+            runs.update(cx, |runs, cx| runs.show_check_stopped(&resource_id, cx));
+            return;
+        }
         let Ok(run_id) = domain::eval_run::EvalRunId::try_new("seeded-person-run") else {
             return;
         };
@@ -521,7 +530,8 @@ pub fn show_eval_run(
             match &state {
                 SeededRunState::Going
                 | SeededRunState::CheckingSave
-                | SeededRunState::CheckingUpdate => {}
+                | SeededRunState::CheckingUpdate
+                | SeededRunState::CheckStopped => {}
                 SeededRunState::PausedOnLimit => {
                     let now = crate::features::relative_time::VERIFY_NOW_MS;
                     runs.show_paused(

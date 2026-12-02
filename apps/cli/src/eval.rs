@@ -100,10 +100,10 @@ pub fn run(arguments: &EvalArgs, json: bool) -> i32 {
         Ok(plan) => plan,
         Err(EvalError::NoHarness { skipped }) => {
             print_skipped(&skipped);
-            return fail("no harness can run the tests");
+            return fail("no harness can run the cases");
         }
         Err(EvalError::NoTests) => {
-            return fail("the skill has no tests: add cases under evals/ (see docs/evals-plan.md)");
+            return fail("the skill has no cases: add them under evals/ (see docs/evals-plan.md)");
         }
         Err(error) => return fail(error),
     };

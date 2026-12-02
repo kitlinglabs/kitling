@@ -38,7 +38,7 @@ use super::run_popover::{
 use super::run_strip::{self, RunningStrip};
 use runtime::harness_catalog::display_name;
 use runtime::outcomes::LibraryMutationError;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::rc::Rc;
 use std::time::Duration;
@@ -1539,38 +1539,101 @@ pub(super) fn finish_notification(card: &EvalSkillCard) -> (String, String) {
     (title, format!("Standard{on}.{took}"))
 }
 
+/// A line under the inspector's result about the last run or change, with the raw error kept
+/// for its Details disclosure when there is one.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct RunNotice {
+    pub(super) message: SharedString,
+    /// The error as Kitling got it, under Details.
+    pub(super) detail: Option<SharedString>,
+}
+
+impl From<String> for RunNotice {
+    fn from(message: String) -> Self {
+        Self {
+            message: message.into(),
+            detail: None,
+        }
+    }
+}
+
+impl RunNotice {
+    fn with_detail(message: &str, detail: &str) -> Self {
+        Self {
+            message: message.to_owned().into(),
+            detail: Some(detail.to_owned().into()),
+        }
+    }
+}
+
+/// "No AI harness can run this eval: Codex isn't installed." from each harness's reason.
+fn no_harness(reasons: &[String]) -> String {
+    if reasons.is_empty() {
+        return "No AI harness can run this eval.".to_owned();
+    }
+    let mut reasons: Vec<&str> = reasons.iter().map(String::as_str).collect();
+    let last = reasons.pop().unwrap_or_default();
+    let listed = if reasons.is_empty() {
+        last.to_owned()
+    } else {
+        format!("{}, and {last}", reasons.join(", "))
+    };
+    format!("No AI harness can run this eval: {listed}.")
+}
+
 /// A finished run's notice, until the next run starts: what a finished run took ("Took 9 min ·
-/// 130k tokens") or why it couldn't run. A stopped run has none: its card's stopped state says
-/// how far it got.
-pub(super) fn finish_notice(finished: &Result<EvalRunFinished, EvalRunFailure>) -> Option<String> {
-    match finished {
+/// 130k tokens") or, in words, why it couldn't run or stopped, with the raw error under
+/// Details. A stopped run has none: its card's stopped state says how far it got.
+pub(super) fn finish_notice(
+    finished: &Result<EvalRunFinished, EvalRunFailure>,
+) -> Option<RunNotice> {
+    let notice = match finished {
         Ok(EvalRunFinished {
             status: EvalRunStatus::Done,
             took: run_took,
             ..
-        }) => Some(took(*run_took)),
+        }) => took(*run_took).into(),
         // A run's end is never `Running` or `Interrupted` (storage refuses them); were one
         // reported, it stopped like a cancelled run.
         Ok(EvalRunFinished {
             status: EvalRunStatus::Cancelled | EvalRunStatus::Interrupted | EvalRunStatus::Running,
             ..
-        }) => None,
+        }) => return None,
         Ok(EvalRunFinished {
             status: EvalRunStatus::Failed,
             ..
-        }) => Some("No trial could finish. See why below.".to_owned()),
-        // The run strip offers Change model beside it.
-        Err(EvalRunFailure {
-            kind: EvalRunFailureKind::ModelRefused(refusal),
-            ..
-        }) => Some(model_refused(refusal)),
-        // The page read before the last results landed: say so, not that it failed.
-        Err(EvalRunFailure {
-            kind: EvalRunFailureKind::UpToDate,
-            ..
-        }) => Some("Up to date: every case already ran on this version.".to_owned()),
-        Err(error) => Some(format!("The run couldn't start: {error}.")),
-    }
+        }) => "No trial could finish. See why below.".to_owned().into(),
+        Err(EvalRunFailure { kind, detail }) => match kind {
+            // The run strip offers Change model beside it.
+            EvalRunFailureKind::ModelRefused(refusal) => model_refused(refusal).into(),
+            // The page read before the last results landed: say so, not that it failed.
+            EvalRunFailureKind::UpToDate => "Up to date: every case already ran on this version."
+                .to_owned()
+                .into(),
+            EvalRunFailureKind::NoHarness { reasons } => no_harness(reasons).into(),
+            // What can't run is already said in words ("this version has no cases: …").
+            EvalRunFailureKind::Plan => format!("The run couldn't start: {detail}.").into(),
+            EvalRunFailureKind::NotSaved => RunNotice::with_detail(
+                "The run stopped: Kitling couldn't save its results.",
+                detail,
+            ),
+            EvalRunFailureKind::Skill => {
+                RunNotice::with_detail("Kitling can't read this eval.", detail)
+            }
+            EvalRunFailureKind::Library => RunNotice::with_detail(
+                "The run couldn't start: Kitling couldn't read this skill from your Library.",
+                detail,
+            ),
+            EvalRunFailureKind::Busy => RunNotice::with_detail(
+                "The run didn't start: your Library is busy or closing.",
+                detail,
+            ),
+            EvalRunFailureKind::Stopped => {
+                RunNotice::with_detail("The run stopped before it finished.", detail)
+            }
+        },
+    };
+    Some(notice)
 }
 
 /// The overview couldn't be read.
@@ -1708,6 +1771,30 @@ pub(super) fn update_waits_unfinished(trials: Option<UnfinishedTrials>) -> Strin
     match how {
         HowUnfinished::TimedOut => format!("Update waits: {count} {trials} timed out"),
         HowUnfinished::Stopped => format!("Update waits: {count} {trials} didn't finish"),
+    }
+}
+
+/// Said of an update whose check was stopped, or couldn't start, and isn't running.
+pub(super) const CHECK_STOPPED: &str = "Check stopped";
+
+/// "The update to v6 waits. Its check stopped before it finished.": why a stopped check's
+/// update hasn't applied, under [`CHECK_STOPPED`].
+pub(super) fn check_stopped_line(head: u32) -> String {
+    format!(
+        "The update to v{} waits. Its check stopped before it finished.",
+        head + 1
+    )
+}
+
+/// The callout for an update whose check was stopped: run it again, or take the update.
+fn check_stopped_callout(card: &EvalSkillCard) -> Callout {
+    Callout {
+        alert: Some(CalloutAlert {
+            title: CHECK_STOPPED.to_owned(),
+            message: check_stopped_line(card.head.as_ref().map_or(0, |(_, number)| *number)),
+        }),
+        actions: vec![CalloutAction::RunCheckAgain, CalloutAction::UseUpdateAnyway],
+        details: None,
     }
 }
 
@@ -2360,8 +2447,14 @@ pub(super) struct QueuedLine {
 pub(super) struct PageRuns<'a> {
     pub(super) current: Option<&'a EvalRun>,
     pub(super) queued: &'a [(ResourceId, Option<Duration>)],
+    /// Skills whose before-update check was stopped, or couldn't start, while their update
+    /// waits on it.
+    pub(super) checks_stopped: &'a BTreeSet<ResourceId>,
     pub(super) zone: chrono::FixedOffset,
 }
+
+/// No check stopped.
+pub(super) static NO_CHECK_STOPPED: BTreeSet<ResourceId> = BTreeSet::new();
 
 impl PageRuns<'_> {
     /// No run in flight or queued.
@@ -2371,8 +2464,19 @@ impl PageRuns<'_> {
         PageRuns {
             current: None,
             queued: &[],
+            checks_stopped: &NO_CHECK_STOPPED,
             zone: chrono::Utc.fix(),
         }
+    }
+
+    /// Whether `card`'s update waits on a check that was stopped and isn't running or queued.
+    fn check_stopped(&self, card: &EvalSkillCard) -> bool {
+        card.update_waiting == Some(engine::upstream::PauseReason::Checking)
+            && self.checks_stopped.contains(&card.resource_id)
+            && self
+                .current
+                .is_none_or(|run| run.resource_id != card.resource_id)
+            && self.starts_in(&card.resource_id).is_none()
     }
 
     /// How long until the queued run of `resource_id` starts; the outer `None` when none waits.
@@ -2462,7 +2566,14 @@ fn row_groups(overview: &EvalOverview, runs: &PageRuns<'_>, now_ms: i64) -> Vec<
                 runs.starts_in(&card.resource_id)
                     .map(|wait| (RowRunMark::Queued, run_strip::queued_row(wait)))
             });
-        row(card, status)
+        let mut row = row(card, status);
+        // Nothing checks the update: the row says so in "Checking an update"'s place.
+        if runs.check_stopped(card) {
+            let checking = self::status(card);
+            row.label = row.label.replace(&checking, CHECK_STOPPED).into();
+            row.status = row.status.replace(&checking, CHECK_STOPPED).into();
+        }
+        row
     };
     let mut cards: Vec<(EvalGroup, String, &EvalSkillCard)> = overview
         .skills
@@ -2551,6 +2662,20 @@ fn inspector_status(card: &EvalSkillCard, callout: Option<&Callout>) -> Option<S
         .map(Into::into)
 }
 
+/// The inspector's callout and the status beside its score: a stopped check's callout says
+/// what its status would ("Checking an update"), so it has none.
+fn callout_and_status(
+    card: &EvalSkillCard,
+    runs: &PageRuns<'_>,
+) -> (Option<Callout>, Option<SharedString>) {
+    if runs.check_stopped(card) {
+        return (Some(check_stopped_callout(card)), None);
+    }
+    let callout = callout(card);
+    let status = inspector_status(card, callout.as_ref());
+    (callout, status)
+}
+
 /// The inspector for `card`, as of `now_ms`, offering runs on `setup`'s harnesses and models,
 /// estimated from `stats`; `runs` says whether a run of it goes or waits.
 pub(super) fn inspector(
@@ -2600,7 +2725,7 @@ pub(super) fn inspector(
         marks: card.ran_on.len() > 1,
         undecided: judge_undecided(card.summary.judge_undecided).map(Into::into),
     });
-    let callout = callout(card);
+    let (callout, inspector_line) = callout_and_status(card, runs);
     let status_elsewhere = status_elsewhere(card);
     let result_label = result_label(card);
     let kind = status_kind(card);
@@ -2612,7 +2737,7 @@ pub(super) fn inspector(
         runnable: !card.cases.is_empty() && card.head.is_some(),
         sheet_action: sheet_action(card),
         tile: score_tile_model(card),
-        status: inspector_status(card, callout.as_ref()),
+        status: inspector_line,
         quick: quick_check(card, setup, stats),
         headline_mark: (status_elsewhere && result_label.is_some())
             .then_some(kind)
@@ -4398,21 +4523,67 @@ pub(super) mod tests {
                 },
             })
         };
+        let said = |finished: &Result<EvalRunFinished, EvalRunFailure>| {
+            finish_notice(finished).map(|notice| {
+                (
+                    notice.message.to_string(),
+                    notice.detail.map(|detail| detail.to_string()),
+                )
+            })
+        };
+        let plain = |message: &str| Some((message.to_owned(), None));
         assert_eq!(
-            finish_notice(&finished(EvalRunStatus::Done, 39)).as_deref(),
-            Some("Took 24 min · 410k tokens")
+            said(&finished(EvalRunStatus::Done, 39)),
+            plain("Took 24 min · 410k tokens")
         );
         assert_eq!(finish_notice(&finished(EvalRunStatus::Cancelled, 7)), None);
         assert_eq!(
-            finish_notice(&Err(EvalRunFailure {
+            said(&Err(EvalRunFailure {
                 kind: runtime::evals::EvalRunFailureKind::Plan,
-                detail: "no harness can run".to_owned(),
-            }))
-            .as_deref(),
-            Some("The run couldn't start: no harness can run.")
+                detail: "this version has no cases: add them under evals/".to_owned(),
+            })),
+            plain("The run couldn't start: this version has no cases: add them under evals/.")
+        );
+        // No harness names why each can't run.
+        assert_eq!(
+            said(&Err(EvalRunFailure {
+                kind: runtime::evals::EvalRunFailureKind::NoHarness {
+                    reasons: vec![
+                        "Codex isn't installed".to_owned(),
+                        "Claude Code 2.0.1 is older than 2.1.0, the oldest version it runs on"
+                            .to_owned(),
+                    ],
+                },
+                detail: "no harness here can run the cases".to_owned(),
+            })),
+            plain(
+                "No AI harness can run this eval: Codex isn't installed, and Claude Code 2.0.1 \
+                 is older than 2.1.0, the oldest version it runs on."
+            )
+        );
+        // A run that began and then couldn't save says it stopped, not that it couldn't
+        // start; the Library's own words stay under Details.
+        assert_eq!(
+            said(&Err(EvalRunFailure {
+                kind: runtime::evals::EvalRunFailureKind::NotSaved,
+                detail: "the run's results couldn't be saved: eval run 3f2 is interrupted"
+                    .to_owned(),
+            })),
+            Some((
+                "The run stopped: Kitling couldn't save its results.".to_owned(),
+                Some("the run's results couldn't be saved: eval run 3f2 is interrupted".to_owned())
+            ))
         );
         assert_eq!(
-            finish_notice(&Err(EvalRunFailure {
+            said(&Err(EvalRunFailure {
+                kind: runtime::evals::EvalRunFailureKind::Skill,
+                detail: "evals/asks/prompt.md is empty".to_owned(),
+            }))
+            .map(|(message, _)| message),
+            Some("Kitling can't read this eval.".to_owned())
+        );
+        assert_eq!(
+            said(&Err(EvalRunFailure {
                 kind: runtime::evals::EvalRunFailureKind::ModelRefused(
                     engine::eval_run::ModelRefusal {
                         harness: HarnessId::ClaudeCode,
@@ -4420,17 +4591,15 @@ pub(super) mod tests {
                     }
                 ),
                 detail: "Claude Code doesn't know the model sonet".to_owned(),
-            }))
-            .as_deref(),
-            Some("Claude Code doesn't know the model “sonet”.")
+            })),
+            plain("Claude Code doesn't know the model “sonet”.")
         );
         assert_eq!(
-            finish_notice(&Err(EvalRunFailure {
+            said(&Err(EvalRunFailure {
                 kind: runtime::evals::EvalRunFailureKind::UpToDate,
                 detail: "up to date: every case already ran on this version".to_owned(),
-            }))
-            .as_deref(),
-            Some("Up to date: every case already ran on this version.")
+            })),
+            plain("Up to date: every case already ran on this version.")
         );
         assert_eq!(
             change_failed(LibraryMutationSubmissionError::LibraryBusy),
@@ -4557,6 +4726,7 @@ pub(super) mod tests {
         let runs = PageRuns {
             current: None,
             queued: &queued,
+            checks_stopped: &NO_CHECK_STOPPED,
             zone: chrono::Utc.fix(),
         };
         let inspector = inspector(

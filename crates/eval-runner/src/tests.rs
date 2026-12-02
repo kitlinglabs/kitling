@@ -466,6 +466,7 @@ fn a_run_counts_every_case_and_records_counts_only() -> Result<(), Box<dyn std::
         scratch: fixture.folder.path().join("scratch"),
         parallelism: Parallelism::ONE_PER_HARNESS,
         judge: None,
+        expected_trial_tokens: None,
     };
     let mut started = 0;
     let report = run_eval(
@@ -518,6 +519,7 @@ fn quick_check(fixture: &Fixture, setups: Vec<HarnessSetup>, workers: u32) -> Ev
         },
         scratch: fixture.folder.path().join("scratch"),
         judge: None,
+        expected_trial_tokens: None,
     }
 }
 
@@ -644,6 +646,7 @@ fn a_standard_run_adds_a_third_trial_only_where_two_disagree()
         scratch: fixture.folder.path().join("scratch"),
         parallelism: Parallelism::ONE_PER_HARNESS,
         judge: None,
+        expected_trial_tokens: None,
     };
     let report = run_eval(
         &request,
@@ -699,6 +702,7 @@ fn a_model_the_harness_does_not_know_stops_the_run() -> Result<(), Box<dyn std::
         scratch: fixture.folder.path().join("scratch"),
         parallelism: Parallelism::ONE_PER_HARNESS,
         judge: None,
+        expected_trial_tokens: None,
     };
     let report = run_eval(
         &request,
@@ -1857,5 +1861,36 @@ fn idle_tokens_without_frontmatter_count_the_delivered_listing()
     let facts = super::arm::revision_facts(&arm).ok_or("a Revision has facts")?;
     assert_eq!(facts.idle_tokens, expected);
     assert!(expected.is_some());
+    Ok(())
+}
+
+/// With trials at once, a trial reserves the tokens it is expected to use before it starts:
+/// one that would take the run past its budget while another goes waits for that one to end,
+/// rather than both starting and overshooting by a full wave. With nothing going it starts, so
+/// the run never stalls short of its budget.
+#[test]
+fn trials_at_once_reserve_their_tokens_so_the_budget_is_not_overshot()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fixture = skill()?;
+    let setup = fake_harness(fixture.folder.path(), &printing(&[INIT, REPLY, RESULT]))?;
+    // Two workers for two cases, each expected (and using) 15 tokens, under a budget of 20.
+    let request = EvalRunRequest {
+        expected_trial_tokens: Some(15),
+        ..quick_check(&fixture, vec![setup], 2)
+    };
+    let waits = NotedWaits::new(20);
+    let (report, noted) = noted_run(&request, &waits);
+    assert_eq!(
+        noted,
+        [
+            "started 1 asks",
+            "finished asks",
+            "started 2 unrelated",
+            "finished unrelated",
+        ],
+        "the second waited for the first rather than start beside it"
+    );
+    assert!(waits.waited().is_empty(), "nothing going: no pause");
+    assert_eq!(report.trials.len(), 2);
     Ok(())
 }

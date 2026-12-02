@@ -269,6 +269,9 @@ fn main() {
         desktop_app::catalog::CatalogService::install(cx);
         desktop_app::eval_drafts::EvalDrafts::install(cx);
         desktop_app::eval_harnesses::EvalHarnesses::install(cx);
+        // Probed once now, off the foreground, so Settings › Evals and the first run start
+        // from an answer rather than a wait.
+        desktop_app::eval_harnesses::EvalHarnesses::warm(cx);
         if let Some(error) = host_preference_error {
             tracing::warn!(error = %error, "failed to load Kitling host preferences");
         } else {

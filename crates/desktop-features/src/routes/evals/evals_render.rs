@@ -897,8 +897,34 @@ impl EvalsView {
             return self
                 .notice
                 .clone()
-                .filter(|notice| inspector.took.as_ref() != Some(notice))
-                .map(|notice| self.render_notice(notice, cx));
+                .filter(|notice| inspector.took.as_ref() != Some(&notice.message))
+                .map(|notice| {
+                    let line = self.render_notice(notice.message, cx);
+                    let Some(detail) = notice.detail else {
+                        return line;
+                    };
+                    v_flex()
+                        .id("evals-run-notice-block")
+                        .gap_1()
+                        .child(line)
+                        .child(disclosure(
+                            "evals-run-notice-details",
+                            copy::DETAILS.into(),
+                            self.open.notice,
+                            cx.listener(|this, _, _, cx| {
+                                this.open.notice = !this.open.notice;
+                                cx.notify();
+                            }),
+                            || {
+                                // Kitling's own words for what failed, kept apart from the
+                                // sentence above.
+                                muted_line("evals-run-notice-details-text", detail, cx)
+                                    .role(Role::Note)
+                                    .into_any_element()
+                            },
+                        ))
+                        .into_any_element()
+                });
         };
         if let Some(strip) = &inspector.running {
             return Some(Self::render_running(strip, run, cx));
@@ -2045,6 +2071,7 @@ impl EvalsView {
 impl Render for EvalsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_setup(cx);
+        self.derive_if_runs_moved(cx);
         if self
             .page
             .as_ref()

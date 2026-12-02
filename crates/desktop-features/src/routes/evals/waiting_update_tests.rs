@@ -23,6 +23,7 @@ fn waiting(because: PauseReason) -> WaitingUpdate {
         runs_on: vec![(HarnessId::ClaudeCode, "sonnet".to_owned())],
         failing: None,
         unfinished: None,
+        check_stopped: false,
     }
 }
 
@@ -183,5 +184,31 @@ fn a_held_update_says_why_and_what_the_person_can_do() {
         ]
         .map(UpdateCheckAction::label),
         ["See cases", "Run check again", "Use the update anyway"]
+    );
+}
+
+/// A check that was stopped, or couldn't start, isn't running: the row and card say so, with
+/// Run check again and Use the update anyway, never "Its check runs …".
+#[test]
+fn a_stopped_check_says_so_and_offers_to_run_it_again_or_take_the_update() {
+    let stopped = WaitingUpdate {
+        check_stopped: true,
+        ..waiting(PauseReason::Checking)
+    };
+    assert_eq!(
+        library_row(&stopped, None, 0, utc()).as_deref(),
+        Some("Update waits: check stopped")
+    );
+    assert_eq!(
+        library_banner(&stopped, None, 0, utc()),
+        Some(UpdateCheckBanner {
+            title: "Check stopped".to_owned(),
+            body: "The update to v6 waits. Its check stopped before it finished.".to_owned(),
+            checking: false,
+            actions: vec![
+                UpdateCheckAction::RunCheckAgain,
+                UpdateCheckAction::UseUpdateAnyway,
+            ],
+        })
     );
 }

@@ -558,20 +558,32 @@ impl ResourceDetailView {
         let lines = plugin_lines(&detail, route.plugin_copy_removal());
         let (follow_banner, check_banner) = {
             let sources = self.sources.read(cx);
+            let mut check_stopped = false;
             let check_banner = sources.eval_runs().and_then(|runs| {
                 let runs = runs.read(cx);
+                let waiting = runs.waiting_update(&resource.id)?;
+                let run = runs.run_of(&resource.id);
+                check_stopped = waiting.check_stopped && run.is_none();
                 crate::routes::evals::waiting_update::library_banner(
-                    runs.waiting_update(&resource.id)?,
-                    runs.run_of(&resource.id),
+                    waiting,
+                    run,
                     crate::features::relative_time::now_ms(cx),
                     crate::features::relative_time::zone(cx),
                 )
             });
             let follow_banner = sources.for_resource(&resource.id).and_then(|status| {
-                follow_banner(
-                    status.updates_of(&resource.id)?,
-                    &crate::routes::library::source_presenters::list_name(&status.source.kind),
-                )
+                let source =
+                    crate::routes::library::source_presenters::list_name(&status.source.kind);
+                let mut banner = follow_banner(status.updates_of(&resource.id)?, &source)?;
+                // Nothing tests the update while its check is stopped: say so, not that it is
+                // being tested.
+                if check_stopped {
+                    banner.body =
+                        crate::routes::resources::resource_presenters::check_stopped_follow(
+                            &source,
+                        );
+                }
+                Some(banner)
             });
             (follow_banner, check_banner)
         };

@@ -98,6 +98,24 @@ impl ClaudeHelper {
         env: Env<'_>,
         cancel: &AtomicBool,
     ) -> Result<Value, HelperError> {
+        self.ask_counted(schema, prompt, timeout, env, cancel)
+            .map(|answer| answer.value)
+    }
+
+    /// [`Self::ask`], with the tokens the question used, from its result event's usage (as a
+    /// trial's are counted: input, cache and output together).
+    ///
+    /// # Errors
+    ///
+    /// Returns why there is no answer, as [`Self::ask`] does.
+    pub fn ask_counted(
+        &self,
+        schema: &str,
+        prompt: &str,
+        timeout: Duration,
+        env: Env<'_>,
+        cancel: &AtomicBool,
+    ) -> Result<Answer, HelperError> {
         let arguments = harnesses::spec::spec(HarnessId::ClaudeCode)
             .headless
             .as_ref()
@@ -140,11 +158,40 @@ impl ClaudeHelper {
                     stderr_tail: tail(&finished.stderr),
                 })
             }
-            Ending::Exited | Ending::StoppedEarly => {
-                structured_output(&output).ok_or(HelperError::NoStructuredOutput)
-            }
+            Ending::Exited | Ending::StoppedEarly => Ok(Answer {
+                value: structured_output(&output).ok_or(HelperError::NoStructuredOutput)?,
+                tokens: used_tokens(&output),
+            }),
         }
     }
+}
+
+/// A question's answer, and the tokens it used.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Answer {
+    pub value: Value,
+    /// Input (cache included) and output tokens together; `None` when the result reported none.
+    pub tokens: Option<u64>,
+}
+
+/// The tokens the result event of Claude Code's `--output-format json` answer reports.
+fn used_tokens(output: &str) -> Option<u64> {
+    let value = serde_json::from_str::<Value>(output.trim()).ok()?;
+    let events = match value {
+        Value::Array(events) => events,
+        single => vec![single],
+    };
+    let usage = events
+        .iter()
+        .filter(|event| event.get("type").and_then(Value::as_str) == Some("result"))
+        .find_map(|event| event.get("usage"))?;
+    let count = |key: &str| usage.get(key).and_then(Value::as_u64).unwrap_or(0);
+    Some(
+        count("input_tokens")
+            + count("cache_creation_input_tokens")
+            + count("cache_read_input_tokens")
+            + count("output_tokens"),
+    )
 }
 
 /// The `structured_output` in Claude Code's `--output-format json` answer: an array of events
@@ -293,6 +340,29 @@ mod tests {
                     if stderr_tail == "Invalid API key · Please run /login"
             ),
             "{answer:?}"
+        );
+        Ok(())
+    }
+
+    /// A judge's tokens count against a run's budget: they are read from the result's usage.
+    #[test]
+    fn an_answer_says_the_tokens_it_used() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let helper = fake_claude(
+            folder.path(),
+            r#"[{"type":"result","structured_output":{"verdict":"pass"},"usage":{"input_tokens":12,"cache_creation_input_tokens":100,"cache_read_input_tokens":300,"output_tokens":8}}]"#,
+        )?;
+        let answer = helper.ask_counted(
+            "{}",
+            "q",
+            Duration::from_secs(20),
+            &env,
+            &AtomicBool::new(false),
+        )?;
+        assert_eq!(answer.tokens, Some(420));
+        assert_eq!(
+            used_tokens(r#"{"type":"result","structured_output":{}}"#),
+            None
         );
         Ok(())
     }

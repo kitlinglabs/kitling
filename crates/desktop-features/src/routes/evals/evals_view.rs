@@ -42,7 +42,7 @@ use super::eval_setup_view::{EvalSetupEvent, EvalSetupView};
 use super::eval_sheet::{AfterSave, title as sheet_title};
 use super::eval_sheet_view::{EVAL_SHEET_WIDTH, EvalSheet, EvalSheetEvent, SheetTarget};
 use super::evals_presenters::{
-    AutomaticRunAsk, CheckKind, EvalsPage, PageRuns, automatic_run_ask, change_failed,
+    AutomaticRunAsk, CheckKind, EvalsPage, PageRuns, RunNotice, automatic_run_ask, change_failed,
     check_failed, evals_page, finish_notice, finish_notification, follow_up_failed, read_failed,
     saved_notice,
 };
@@ -103,6 +103,8 @@ pub(super) struct Disclosures {
     pub(super) details: bool,
     /// The Quality checks to fix, under the Quality row's See checks.
     pub(super) checks: bool,
+    /// The raw error under a run's notice.
+    pub(super) notice: bool,
 }
 
 #[expect(
@@ -126,6 +128,10 @@ pub(crate) struct EvalsView {
     /// The shown overview as words. Deriving sorts and formats every row and the inspector, so
     /// it happens when the overview or the selection changes, never on a frame.
     pub(super) page: Option<Rc<EvalsPage>>,
+    /// A run moved on (or time passed while one goes) since the page was derived: the next
+    /// frame derives it once, however many trial events landed meanwhile, and never while
+    /// the page doesn't show.
+    runs_moved: bool,
     pub(super) error: Option<SharedString>,
     read_task: Option<Task<()>>,
     /// The quiet retries of an overview read the Library answered busy.
@@ -134,7 +140,7 @@ pub(crate) struct EvalsView {
     checks_writing: usize,
     selected: Option<ResourceId>,
     /// The last run's outcome, until the next run starts.
-    pub(super) notice: Option<SharedString>,
+    pub(super) notice: Option<RunNotice>,
     pub(super) focus: FocusHandle,
     pub(super) list_scroll: ScrollHandle,
     pub(super) inspector_scroll: ScrollHandle,
@@ -239,6 +245,7 @@ impl EvalsView {
             setup_models: RunSetup::default(),
             now_ms: 0,
             page: None,
+            runs_moved: false,
             error: None,
             read_task: None,
             busy: BusyRetry::default(),
@@ -261,7 +268,8 @@ impl EvalsView {
             picker_open: false,
             setup: None,
             check_after_setup: None,
-            probed: Rc::from(Vec::new()),
+            // The harnesses last probed, so the first read already knows their versions.
+            probed: Rc::from(EvalHarnesses::cached(cx).unwrap_or_default()),
             probe_task: None,
             run_popover: None,
             run_popover_focus: cx.focus_handle(),
@@ -280,13 +288,17 @@ impl EvalsView {
         view
     }
 
-    /// Probes the harnesses evals run in, then reads the overview again against their
-    /// versions. A probe starts each harness's version command, off the foreground.
+    /// Probes the harnesses evals run in (the kept answer while it is fresh), then reads the
+    /// overview again against their versions, only when they changed: a run's end reads it
+    /// once. A probe starts each harness's version command, off the foreground.
     fn probe_harnesses(&mut self, cx: &Context<Self>) {
         let probe = EvalHarnesses::probe(cx);
         self.probe_task = Some(cx.spawn(async move |this, cx| {
             let probed = probe.await;
             let _ = this.update(cx, |view, cx| {
+                if same_probe(&view.probed, &probed) {
+                    return;
+                }
                 view.probed = Rc::from(probed);
                 if view.overview.is_some() {
                     view.refresh(cx);
@@ -304,10 +316,10 @@ impl EvalsView {
 
     pub(super) fn follow_runs(&mut self, runs: Entity<EvalRuns>, cx: &mut Context<Self>) {
         let subscription = cx.subscribe(&runs, |view, _, event, cx| match event {
-            // A trial started or ended: the row, the strip and its time left follow it.
-            EvalRunsEvent::Changed => {
-                view.now_ms = crate::features::relative_time::now_ms(cx);
-                view.derive_page(cx);
+            // A trial started or ended, or time passed while a run goes: the row, the strip and
+            // its time left follow it on the next frame ([`Self::derive_if_runs_moved`]).
+            EvalRunsEvent::Changed | EvalRunsEvent::Tick => {
+                view.runs_moved = true;
                 cx.notify();
             }
             EvalRunsEvent::Finished {
@@ -459,9 +471,20 @@ impl EvalsView {
         cx.notify();
     }
 
+    /// Derives the page once for every run event since the last frame, as of now: a run with
+    /// 4 trials at once in 2 harnesses sends several events per trial. Called as the page
+    /// draws.
+    pub(super) fn derive_if_runs_moved(&mut self, cx: &App) {
+        if self.runs_moved {
+            self.now_ms = crate::features::relative_time::now_ms(cx);
+            self.derive_page(cx);
+        }
+    }
+
     /// Derives the page from the shown overview and the selection; a selection no longer
     /// listed moves to the first row. An open Run popover follows the new read.
     fn derive_page(&mut self, cx: &App) {
+        self.runs_moved = false;
         let Some(overview) = &self.overview else {
             self.page = None;
             self.run_popover = None;
@@ -471,6 +494,12 @@ impl EvalsView {
         let runs = PageRuns {
             current: self.current_run(cx),
             queued: &queued,
+            checks_stopped: self
+                .runs
+                .as_ref()
+                .map_or(&super::evals_presenters::NO_CHECK_STOPPED, |(runs, _)| {
+                    runs.read(cx).stopped_checks()
+                }),
             zone: crate::features::relative_time::zone(cx),
         };
         let page = evals_page(
@@ -784,7 +813,8 @@ impl EvalsView {
         if notifies(trigger, finished) {
             self.notify_finished = Some(resource_id);
         }
-        self.notice = finish_notice(finished).map(Into::into);
+        self.open.notice = false;
+        self.notice = finish_notice(finished);
         self.refresh(cx);
         self.probe_harnesses(cx);
     }
@@ -1306,6 +1336,11 @@ impl EvalsView {
             return;
         };
         if let Some((runs, _)) = &self.runs {
+            // A stopped check's update still waits on it: it starts again as it is.
+            if runs.read(cx).check_stopped(&resource_id) {
+                runs.update(cx, |runs, cx| runs.restart_stopped_check(&resource_id, cx));
+                return;
+            }
             runs.update(cx, |runs, _| runs.check_again(&resource_id));
         }
         self.submit(
@@ -1369,6 +1404,23 @@ impl EvalsView {
             cx.emit(EvalsViewEvent::OpenResource(selected.clone()));
         }
     }
+}
+
+/// Whether two probes found the same harnesses, at the same versions, listing the same
+/// models: what the overview's reuse and staleness are decided on.
+fn same_probe(before: &[EvalHarness], after: &[EvalHarness]) -> bool {
+    let key = |harness: &EvalHarness| {
+        (
+            harness.harness,
+            harness.probed.as_ref().ok().cloned(),
+            harness
+                .models
+                .iter()
+                .map(|model| model.id.clone())
+                .collect::<Vec<_>>(),
+        )
+    };
+    before.len() == after.len() && before.iter().map(key).eq(after.iter().map(key))
 }
 
 /// Whether a run started by `trigger` that ended as `finished` posts a notification (when

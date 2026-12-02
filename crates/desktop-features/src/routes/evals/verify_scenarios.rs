@@ -410,6 +410,22 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         )))
         .expect(Expectation::Present(button("Run check again")))
         .expect(Expectation::Present(button("Use the update anyway"))),
+        // An update whose before-update check was stopped: nothing checks it, so it waits for
+        // the person with Run check again and Use the update anyway.
+        Scenario::new(
+            ScenarioRoute::Evals,
+            "update-check-stopped",
+            Seed::EvalsUpdateCheckStopped,
+        )?
+        .act(Act::Click(
+            Query::role(RoleName::Native(gpui::Role::ListBoxOption))
+                .named("Release notes, 100 Great, Check stopped"),
+        ))
+        .expect(Expectation::Present(Query::name(
+            "Check stopped. The update to v2 waits. Its check stopped before it finished.",
+        )))
+        .expect(Expectation::Present(button("Run check again")))
+        .expect(Expectation::Present(button("Use the update anyway"))),
         // An update whose before-update check moved a case down without a certain answer
         // (E12): it waits for the person, with See cases and Use the update anyway.
         Scenario::new(

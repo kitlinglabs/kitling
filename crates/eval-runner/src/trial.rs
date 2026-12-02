@@ -118,6 +118,9 @@ pub(crate) struct TrialRun {
     pub events: Vec<TrialEvent>,
     /// With an MCP server under eval, its tool calls, counted from every output line.
     pub server_tool_calls: Option<ServerToolCalls>,
+    /// The tokens its model judges used: counted against the run's budget, apart from the
+    /// trial's own [`Self::metrics`].
+    pub judge_tokens: u64,
 }
 
 /// Why a trial couldn't be prepared or started: an infrastructure failure, never the skill's.
@@ -188,6 +191,7 @@ pub(crate) fn run_trial(request: &TrialRequest<'_>, cancel: &AtomicBool) -> Tria
             transcript: Vec::new(),
             events: Vec::new(),
             server_tool_calls: None,
+            judge_tokens: 0,
         })
 }
 
@@ -233,6 +237,7 @@ fn run_in(
         unknown_model: &spec.model_errors,
         limit: &spec.limit_errors,
     };
+    let mut judge_tokens = 0;
     let outcome = if let Some(outcome) = classify(
         &request.case.kind,
         ending,
@@ -246,7 +251,9 @@ fn run_in(
         // them passed. A trial that already failed is never judged and costs no judge call.
         let graded = grade(request.case, &observation);
         if awaits_judge(&graded) {
-            observation.judgements = judgements(request, &observation, cancel);
+            let (judged, tokens) = judgements(request, &observation, cancel);
+            observation.judgements = judged;
+            judge_tokens = tokens;
             grade(request.case, &observation)
         } else {
             graded
@@ -259,6 +266,7 @@ fn run_in(
         transcript,
         events: observation.events,
         server_tool_calls,
+        judge_tokens,
     })
 }
 
@@ -441,19 +449,20 @@ fn run_harness(
 /// Each judge grader's verdict on a finished trial. A judge that answered "unknown" fails its
 /// grader as undecided ([`engine::eval_trial::JUDGE_UNDECIDED`]); a judge that gave no answer
 /// at all (none set up, or it broke) leaves its criterion ungraded (`NotJudged`), and says why
-/// in the log.
+/// in the log. Returns the verdicts and the tokens every judge that answered used.
 fn judgements(
     request: &TrialRequest<'_>,
     observation: &TrialObservation,
     cancel: &AtomicBool,
-) -> Vec<engine::eval_trial::Judgement> {
+) -> (Vec<engine::eval_trial::Judgement>, u64) {
     let CaseKind::Task { graders } = &request.case.kind else {
-        return Vec::new();
+        return (Vec::new(), 0);
     };
     let Some(judge) = request.judge else {
-        return Vec::new();
+        return (Vec::new(), 0);
     };
-    graders
+    let mut tokens = 0;
+    let judged = graders
         .iter()
         .filter_map(|grader| match grader {
             domain::eval_suite::Grader::Judge { criterion } => Some(criterion),
@@ -470,12 +479,14 @@ fn judgements(
             )
             .inspect_err(|error| tracing::warn!(%error, "the model judge gave no verdict"))
             .ok()?;
+            tokens += verdict.1;
             Some(engine::eval_trial::Judgement {
                 criterion: criterion.clone(),
-                verdict,
+                verdict: verdict.0,
             })
         })
-        .collect()
+        .collect();
+    (judged, tokens)
 }
 
 /// A trial's prepared folders and delivery.

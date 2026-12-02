@@ -32,6 +32,9 @@ pub(crate) const NO_CLAUDE_CODE: &str =
     "Drafting and judging need Claude Code. You can still write cases yourself.";
 pub(crate) const CHOOSE_HARNESS: &str = "Choose an AI harness for evals to run in.";
 pub(crate) const CHECKING: &str = "Looking for AI harnesses…";
+/// The harness group's Refresh: looks for harnesses and their models again.
+pub(crate) const REFRESH: &str = "Refresh";
+pub(crate) const REFRESH_LABEL: &str = "Look for AI harnesses again";
 pub(crate) const OTHER_MODEL_PLACEHOLDER: &str = "Model ID";
 /// Settings › Evals' harness group: it says what it affects, new evals only.
 pub(crate) const NEW_EVALS_RUN_ON: &str = "New evals run on";
@@ -221,6 +224,26 @@ impl SetupPage {
     }
 }
 
+impl SetupPage {
+    /// The saved `setup` before any probe answered: its harnesses ticked on their models, each
+    /// without a version yet, and its drafting model. Settings › Evals shows it at once while
+    /// the harnesses are probed.
+    #[must_use]
+    pub(crate) fn saved(setup: &EvalSetup) -> Self {
+        let harnesses: Vec<EvalHarness> = setup
+            .harnesses()
+            .map(|harness| EvalHarness::of(harness, Some(String::new())))
+            .collect();
+        let Self::Form(mut form) = Self::of(&harnesses, None) else {
+            return Self::Checking;
+        };
+        // A saved setup drafts on Claude Code, which the probe hasn't confirmed yet.
+        form.drafting_menu.get_or_insert_with(ModelCatalog::default);
+        form.seed(setup);
+        Self::Form(form)
+    }
+}
+
 /// The form: one row per installed harness, and drafting and judging.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct SetupForm {
@@ -274,6 +297,27 @@ impl SetupForm {
         if let Some(menu) = &mut self.drafting_menu {
             menu.offer(drafting);
         }
+    }
+
+    /// Keeps what the person chose on `before` (the form shown before a probe answered): each
+    /// harness both list keeps its tick, model and effort, and drafting keeps its model.
+    pub(crate) fn carry_over(&mut self, before: &Self) {
+        for row in &mut self.rows {
+            let Some(old) = before.rows.iter().find(|old| old.harness == row.harness) else {
+                continue;
+            };
+            row.ticked = old.ticked;
+            row.model = old.model.clone();
+            row.effort = old.effort.clone();
+            if let ModelPick::Chosen(model) = &old.model {
+                row.catalog.offer(model);
+            }
+        }
+        self.drafting = before.drafting.clone();
+        if let (ModelPick::Chosen(model), Some(menu)) = (&self.drafting, &mut self.drafting_menu) {
+            menu.offer(model);
+        }
+        self.attempted = before.attempted;
     }
 
     /// Drafting and judging's button label in Settings: the model's name, Other model ID…, or

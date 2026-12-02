@@ -10,12 +10,18 @@
 //! harness signs out mid-run, or when the run used its token budget: the refused trial isn't a
 //! result, no trial starts while the run waits ([`RunWaits::wait`]), and the refused trial runs
 //! again once it goes on. Trials already going finish and are kept.
+//!
+//! The budget counts every token a trial used, its model judges' included. Before a trial
+//! starts, the tokens it is expected to use are reserved: while trials go and the next would
+//! take the run past its budget, it waits for one of them to end rather than start, so a run
+//! goes past its budget by at most the trials going when it reaches it, never by a full wave
+//! of every harness's workers.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU64;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Mutex, PoisonError, mpsc};
+use std::sync::{Condvar, Mutex, PoisonError, mpsc};
 use std::time::Duration;
 
 use domain::eval_result::{Arm, InfrastructureReason, TrialOutcome};
@@ -126,6 +132,10 @@ pub struct EvalRunRequest {
     pub scratch: PathBuf,
     /// The model judge for `llm` graders.
     pub judge: Option<ClaudeHelper>,
+    /// The tokens one trial is expected to use, judges included, until the run's own trials
+    /// say: what a trial reserves of the token budget before it starts. `None` reserves
+    /// nothing until a trial has ended.
+    pub expected_trial_tokens: Option<u64>,
 }
 
 /// Progress for the run strip: "Quick check · 7 of 13 trials".
@@ -154,6 +164,8 @@ pub enum EvalProgress<'a> {
     TrialFinished {
         record: &'a TrialRecord,
         transcript: Vec<u8>,
+        /// The tokens its model judges used, apart from the trial's own metrics.
+        judge_tokens: u64,
     },
     /// The run waits, for `RunPause`'s reason; no trial starts until [`Self::Resumed`].
     Paused(RunPause),
@@ -191,6 +203,9 @@ pub fn run_eval(
         gate: Mutex::new(()),
         ended: AtomicU64::new(0),
         used: AtomicU64::new(0),
+        going: Mutex::new(Going::default()),
+        landed: Condvar::new(),
+        expected: request.expected_trial_tokens,
     };
     let mut run = Passes {
         request,
@@ -275,11 +290,58 @@ struct Pausing<'run> {
     /// Pauses ended so far: a worker whose trial met a limit that a pause already waited out
     /// runs it again at once.
     ended: AtomicU64,
-    /// Tokens the run's own trials used, against its budget.
+    /// Tokens the run's own trials (and their judges) used, against its budget.
     used: AtomicU64,
+    /// The trials going and what they reserved of the budget.
+    going: Mutex<Going>,
+    /// Signalled whenever a trial going ends.
+    landed: Condvar,
+    /// What a trial is expected to use before any has ended.
+    expected: Option<u64>,
 }
 
-impl Pausing<'_> {
+/// The trials going, what they reserved, and what the ended ones used.
+#[derive(Default)]
+struct Going {
+    trials: u64,
+    reserved: u64,
+    ended: u64,
+    ended_tokens: u64,
+}
+
+impl Going {
+    /// What the next trial is expected to use: the mean of those ended, else `prior`.
+    fn expected(&self, prior: Option<u64>) -> u64 {
+        self.ended_tokens
+            .checked_div(self.ended)
+            .unwrap_or_else(|| prior.unwrap_or(0))
+    }
+}
+
+/// How long a worker waiting for a trial to end looks again for a cancel.
+const LANDED_POLL: Duration = Duration::from_millis(200);
+
+/// A trial's reservation of the budget, released when it drops.
+struct Reserved<'pausing, 'run> {
+    pausing: &'pausing Pausing<'run>,
+    tokens: u64,
+}
+
+impl Drop for Reserved<'_, '_> {
+    fn drop(&mut self) {
+        let mut going = self
+            .pausing
+            .going
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        going.trials = going.trials.saturating_sub(1);
+        going.reserved = going.reserved.saturating_sub(self.tokens);
+        drop(going);
+        self.pausing.landed.notify_all();
+    }
+}
+
+impl<'run> Pausing<'run> {
     /// Waits out `pause`, telling the run's thread as it starts and ends. The caller holds the
     /// gate.
     fn wait_out(&self, pause: &RunPause, sender: &mpsc::Sender<Worked<'_>>, cancel: &AtomicBool) {
@@ -290,18 +352,55 @@ impl Pausing<'_> {
     }
 
     /// Before a trial starts: waits while another worker waits, and while the run's token
-    /// budget is used up. `false` once the run is cancelled.
-    fn before_trial(&self, sender: &mpsc::Sender<Worked<'_>>, cancel: &AtomicBool) -> bool {
-        let _gate = self.gate.lock().unwrap_or_else(PoisonError::into_inner);
-        let used = self.used.load(Ordering::Relaxed);
-        if self
-            .waits
-            .budget()
-            .is_some_and(|budget| used >= budget.get())
-        {
-            self.wait_out(&RunPause::Budget { used }, sender, cancel);
+    /// budget is used up (the run pauses); while trials go and this one would take the run
+    /// past its budget, waits for one of them to end. Returns the trial's reservation; `None`
+    /// once the run is cancelled.
+    fn before_trial<'pausing>(
+        &'pausing self,
+        sender: &mpsc::Sender<Worked<'_>>,
+        cancel: &AtomicBool,
+    ) -> Option<Reserved<'pausing, 'run>> {
+        loop {
+            {
+                let _gate = self.gate.lock().unwrap_or_else(PoisonError::into_inner);
+                let used = self.used.load(Ordering::Relaxed);
+                if self
+                    .waits
+                    .budget()
+                    .is_some_and(|budget| used >= budget.get())
+                {
+                    self.wait_out(&RunPause::Budget { used }, sender, cancel);
+                }
+            }
+            if cancel.load(Ordering::Relaxed) {
+                return None;
+            }
+            let mut going = self.going.lock().unwrap_or_else(PoisonError::into_inner);
+            let expected = going.expected(self.expected);
+            let over = self.waits.budget().is_some_and(|budget| {
+                self.used
+                    .load(Ordering::Relaxed)
+                    .saturating_add(going.reserved)
+                    .saturating_add(expected)
+                    > budget.get()
+            });
+            // Nothing going: the trial starts, and the budget pauses the one after it.
+            if over && going.trials > 0 {
+                let (still_going, _) = self
+                    .landed
+                    .wait_timeout(going, LANDED_POLL)
+                    .unwrap_or_else(PoisonError::into_inner);
+                drop(still_going);
+                continue;
+            }
+            going.trials += 1;
+            going.reserved += expected;
+            drop(going);
+            return Some(Reserved {
+                pausing: self,
+                tokens: expected,
+            });
         }
-        !cancel.load(Ordering::Relaxed)
     }
 
     /// Runs `trial` until it is a result: a trial a limit or a sign-out refused is waited out
@@ -310,19 +409,24 @@ impl Pausing<'_> {
         &self,
         sender: &mpsc::Sender<Worked<'_>>,
         cancel: &AtomicBool,
-        mut run: impl FnMut() -> (TrialRecord, Vec<u8>),
-    ) -> Option<(TrialRecord, Vec<u8>)> {
+        mut run: impl FnMut() -> (TrialRecord, Vec<u8>, u64),
+    ) -> Option<(TrialRecord, Vec<u8>, u64)> {
         loop {
             let ended_before = self.ended.load(Ordering::Relaxed);
-            let (record, transcript) = run();
+            let (record, transcript, judge_tokens) = run();
             let Some(pause) =
                 RunPause::of_outcome(&record.outcome, record.harness, self.waits.now_ms())
                     .filter(|pause| self.waits.pauses_on(pause))
             else {
                 let tokens = record.metrics.input_tokens.unwrap_or(0)
-                    + record.metrics.output_tokens.unwrap_or(0);
+                    + record.metrics.output_tokens.unwrap_or(0)
+                    + judge_tokens;
                 self.used.fetch_add(tokens, Ordering::Relaxed);
-                return Some((record, transcript));
+                let mut going = self.going.lock().unwrap_or_else(PoisonError::into_inner);
+                going.ended += 1;
+                going.ended_tokens += tokens;
+                drop(going);
+                return Some((record, transcript, judge_tokens));
             };
             let gate = self.gate.lock().unwrap_or_else(PoisonError::into_inner);
             // A pause that ended since this trial started already waited this limit out.
@@ -352,7 +456,7 @@ struct Passes<'run, 'progress> {
 /// What a worker tells the run's thread.
 enum Worked<'a> {
     Started(&'a PlannedTrial<'a>),
-    Finished(Box<TrialRecord>, Vec<u8>),
+    Finished(Box<TrialRecord>, Vec<u8>, u64),
     Paused(RunPause),
     Resumed,
 }
@@ -397,13 +501,14 @@ impl Passes<'_, '_> {
                             else {
                                 return;
                             };
-                            if !pausing.before_trial(&sender, cancel)
-                                || sender.send(Worked::Started(trial)).is_err()
-                            {
+                            let Some(reserved) = pausing.before_trial(&sender, cancel) else {
+                                return;
+                            };
+                            if sender.send(Worked::Started(trial)).is_err() {
                                 return;
                             }
-                            let Some((record, transcript)) =
-                                pausing.run_until_result(&sender, cancel, || {
+                            let Some((record, transcript, judge_tokens)) = pausing
+                                .run_until_result(&sender, cancel, || {
                                     run_one(request, trial, env, cancel)
                                 })
                             else {
@@ -413,11 +518,14 @@ impl Passes<'_, '_> {
                                 refused.store(true, Ordering::Relaxed);
                             }
                             if sender
-                                .send(Worked::Finished(Box::new(record), transcript))
+                                .send(Worked::Finished(Box::new(record), transcript, judge_tokens))
                                 .is_err()
                             {
                                 return;
                             }
+                            // Its tokens count as used now, and it ended before the next starts:
+                            // the reservation ends.
+                            drop(reserved);
                         }
                     });
                 }
@@ -443,7 +551,7 @@ impl Passes<'_, '_> {
                     harness: self.harnesses[trial.harness],
                 });
             }
-            Worked::Finished(record, transcript) => {
+            Worked::Finished(record, transcript, judge_tokens) => {
                 if matches!(
                     record.outcome,
                     TrialOutcome::Infrastructure {
@@ -455,6 +563,7 @@ impl Passes<'_, '_> {
                 (self.progress)(EvalProgress::TrialFinished {
                     record: &record,
                     transcript,
+                    judge_tokens,
                 });
                 self.report.trials.push(*record);
             }
@@ -464,13 +573,14 @@ impl Passes<'_, '_> {
     }
 }
 
-/// Runs one planned trial and says what it was, with its transcript.
+/// Runs one planned trial and says what it was, with its transcript and the tokens its
+/// judges used.
 fn run_one(
     request: &EvalRunRequest,
     planned: &PlannedTrial<'_>,
     env: Env<'_>,
     cancel: &AtomicBool,
-) -> (TrialRecord, Vec<u8>) {
+) -> (TrialRecord, Vec<u8>, u64) {
     let case = planned.case;
     let setup = &request.harnesses[planned.harness];
     let arm_input = &request.arms[planned.arm];
@@ -519,7 +629,7 @@ fn run_one(
             .map(|judge| judge.model.clone()),
         events: run.events,
     };
-    (record, run.transcript)
+    (record, run.transcript, run.judge_tokens)
 }
 
 /// Whether the harness refused the trial's model.

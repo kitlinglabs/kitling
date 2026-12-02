@@ -585,6 +585,11 @@ impl ResourceRoute {
             .eval_runs()
             .cloned();
         if let Some(runs) = runs {
+            // A stopped check's update still waits on it: it starts again as it is.
+            if runs.read(cx).check_stopped(&resource_id) {
+                runs.update(cx, |runs, cx| runs.restart_stopped_check(&resource_id, cx));
+                return;
+            }
             runs.update(cx, |runs, _| runs.check_again(&resource_id));
         }
         self.submit_follow_change(

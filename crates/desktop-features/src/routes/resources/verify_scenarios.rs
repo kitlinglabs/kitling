@@ -361,6 +361,23 @@ fn update_check() -> Result<Vec<Scenario>, InvalidScenarioId> {
             "Update to v2 waits for its check. Running the 3 cases v1 passed every time, in \
              Claude Code, haiku. About 4 min left.",
         ))),
+        // The check was stopped: the card says so, with Run check again and Use the update
+        // anyway, and the follow banner no longer says Evals is testing it.
+        Scenario::new(
+            ScenarioRoute::Resources,
+            "update-check-stopped",
+            Seed::EvalsUpdateCheckStopped,
+        )?
+        .act(Act::Type {
+            target: search_box(),
+            text: SEEDED_RELEASE_NOTES.to_owned(),
+        })
+        .act(Act::Click(Query::role(RoleName::Listitem)))
+        .expect(Expectation::Present(card(
+            "Check stopped. The update to v2 waits. Its check stopped before it finished.",
+        )))
+        .expect(Expectation::Present(button("Run check again")))
+        .expect(Expectation::Present(button("Use the update anyway"))),
         // The check found it too close to call: See cases and Use the update anyway.
         Scenario::new(
             ScenarioRoute::Resources,

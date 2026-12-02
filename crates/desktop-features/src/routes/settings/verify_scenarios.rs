@@ -364,6 +364,7 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
             ))
             .expect(Expectation::Present(button("Model for Claude Code")))
             .expect(Expectation::Absent(button("Model for Codex")))
+            .expect(Expectation::Present(button("Look for AI harnesses again")))
             .expect(Expectation::Present(heading("Drafting and judging")))
             .expect(Expectation::Present(heading(evals_settings::RUNS)))
             .expect(Expectation::Present(button(evals_settings::TRIALS_AT_ONCE)))

@@ -119,7 +119,8 @@ pub(crate) fn judge_prompt(
     )
 }
 
-/// Asks the judge whether `observation` of `case` meets `criterion`.
+/// Asks the judge whether `observation` of `case` meets `criterion`: its verdict, and the
+/// tokens the judge used (0 when it reported none), which count against the run's budget.
 ///
 /// # Errors
 ///
@@ -131,10 +132,10 @@ pub(crate) fn judge(
     observation: &TrialObservation,
     env: Env<'_>,
     cancel: &AtomicBool,
-) -> Result<JudgeVerdict, HelperError> {
+) -> Result<(JudgeVerdict, u64), HelperError> {
     let prompt = judge_prompt(case, criterion, observation);
-    let answer = helper.ask(SCHEMA, &prompt, JUDGE_TIMEOUT, env, cancel)?;
-    Ok(verdict(&answer))
+    let answer = helper.ask_counted(SCHEMA, &prompt, JUDGE_TIMEOUT, env, cancel)?;
+    Ok((verdict(&answer.value), answer.tokens.unwrap_or(0)))
 }
 
 /// The verdict in a judge's structured answer.

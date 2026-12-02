@@ -13,6 +13,11 @@
 //! of the queue), and closing the scheduler cancels the run in flight and every queued one.
 //! Hosts that show runs they did not start (the app showing an agent's) read
 //! [`EvalLane::current`] and wake on [`EvalLane::watch`]; a paused run says why there.
+//!
+//! One admission can record more than one run: a before-update check that lets its update apply
+//! records the update's own cases next, under a new id, on the same admission
+//! ([`EvalAdmission::recording`]). [`EvalLane::recording`] lists every id the run going records,
+//! so a reader never takes one of them for a run a quit left behind.
 
 use domain::eval_run::EvalRunId;
 use domain::eval_suite::CaseId;
@@ -78,6 +83,9 @@ pub enum EvalLaneRefusal {
 #[derive(Default)]
 struct Slot {
     running: Option<(RunningRun, Arc<AtomicBool>)>,
+    /// Every other run id the run going records under (the update's own cases after its
+    /// check); emptied whenever the lane changes hands.
+    recording: Vec<EvalRunId>,
     /// Runs waiting for the lane, first in first out, each with its cancel flag.
     queue: VecDeque<(RunningRun, Arc<AtomicBool>)>,
     closed: bool,
@@ -100,6 +108,7 @@ impl Slot {
     /// Gives the free lane to the first queued run.
     fn hand_on(&mut self) {
         if self.running.is_none() {
+            self.recording.clear();
             self.running = self.queue.pop_front();
         }
     }
@@ -226,6 +235,18 @@ impl EvalLane {
             .running
             .as_ref()
             .map(|(running, _)| running.run_id.clone())
+    }
+
+    /// Every run id the run going records under: its own, then each later run it records on the
+    /// same admission ([`EvalAdmission::recording`]). Empty while nothing goes.
+    #[must_use]
+    pub fn recording(&self) -> Vec<EvalRunId> {
+        let slot = self.lock();
+        slot.running
+            .iter()
+            .map(|(running, _)| running.run_id.clone())
+            .chain(slot.recording.iter().cloned())
+            .collect()
     }
 
     /// The run going now with its label and progress, if any.
@@ -371,6 +392,22 @@ impl EvalAdmission {
     pub fn paused(&self, pause: Option<RunPause>) {
         self.change(|running| running.paused = pause);
     }
+
+    /// Says this admission records `run_id` too (the update's own cases after its check), so
+    /// [`EvalLane::recording`] lists it while the admission holds the lane. Cancel still reaches
+    /// it through the admission's own id.
+    pub fn recording(&self, run_id: &EvalRunId) {
+        let mut slot = self.lane.lock();
+        if slot
+            .running
+            .as_ref()
+            .is_some_and(|(running, _)| running.run_id == self.run_id)
+            && &self.run_id != run_id
+            && !slot.recording.contains(run_id)
+        {
+            slot.recording.push(run_id.clone());
+        }
+    }
 }
 
 impl Drop for EvalAdmission {
@@ -382,6 +419,7 @@ impl Drop for EvalAdmission {
             .is_some_and(|(running, _)| running.run_id == self.run_id)
         {
             slot.running = None;
+            slot.recording.clear();
             slot.hand_on();
             slot.wake();
             drop(slot);
@@ -495,6 +533,32 @@ mod tests {
             closing.admit(id("later"), label(None)).err(),
             Some(EvalLaneRefusal::Closed)
         );
+    }
+
+    /// A run that records a second run on its admission (the update's own cases after its
+    /// check) lists both ids while it goes, and neither once it ends.
+    #[test]
+    fn an_admission_lists_every_run_it_records_until_it_ends() {
+        let lane = EvalLane::default();
+        assert!(lane.recording().is_empty());
+        let check = lane
+            .admit(id("check"), label(None))
+            .unwrap_or_else(|error| panic!("{error}"));
+        check.recording(&id("check"));
+        check.recording(&id("own-cases"));
+        check.recording(&id("own-cases"));
+        assert_eq!(lane.recording(), [id("check"), id("own-cases")]);
+        assert_eq!(
+            lane.running(),
+            Some(id("check")),
+            "cancel still names the check"
+        );
+        let next = lane
+            .enqueue(id("next"), label(None))
+            .unwrap_or_else(|error| panic!("{error}"));
+        drop(check);
+        assert_eq!(lane.recording(), [id("next")]);
+        drop(next);
     }
 
     /// Queued runs take the lane in the order they queued, each as the one before ends; an
