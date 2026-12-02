@@ -2479,16 +2479,20 @@ impl Interactivity {
             window.set_focus_handle(focus_handle, cx);
 
             if window.a11y.is_active() {
-                let focused = focus_handle.is_focused(window);
-                let path = global_id
-                    .cloned()
-                    .unwrap_or_else(|| window.element_id_stack.global_id());
-                window.a11y.register_focusable(
-                    global_id.map(GlobalElementId::accesskit_node_id),
-                    focus_handle.id,
-                    path,
-                    focused,
-                );
+                if let Some(global_id) = global_id {
+                    let node_id = global_id.accesskit_node_id();
+                    window.a11y.set_focusable(node_id, focus_handle.id);
+                    if focus_handle.is_focused(window) {
+                        window.a11y.set_focus(node_id);
+                    }
+                } else if focus_handle.is_focused(window) {
+                    // Focusable, but with no element id it can't have an
+                    // accessibility node, so screen readers fall back to the
+                    // whole window.
+                    window
+                        .a11y
+                        .note_focus_without_node(focus_handle.id, "it has no element id");
+                }
             }
         }
 
@@ -2745,25 +2749,9 @@ impl Interactivity {
                                                 );
                                             }
 
-                                            // An element with click listeners is
-                                            // clicked by assistive technology
-                                            // through them, unless it handles the
-                                            // Click action itself.
-                                            let a11y_click_node = global_id
-                                                .filter(|_| {
-                                                    window.a11y.is_active()
-                                                        && !self.a11y_action_listeners.iter().any(
-                                                            |(action, _)| {
-                                                                *action
-                                                                    == accesskit::Action::Click
-                                                            },
-                                                        )
-                                                })
-                                                .map(GlobalElementId::accesskit_node_id);
                                             self.paint_mouse_listeners(
                                                 hitbox,
                                                 element_state.as_mut(),
-                                                a11y_click_node,
                                                 window,
                                                 cx,
                                             );
@@ -2934,7 +2922,6 @@ impl Interactivity {
         &mut self,
         hitbox: &Hitbox,
         element_state: Option<&mut InteractiveElementState>,
-        a11y_click_node: Option<accesskit::NodeId>,
         window: &mut Window,
         cx: &mut App,
     ) {
@@ -3195,30 +3182,6 @@ impl Interactivity {
                         }
                     }
                 });
-
-                // Assistive technology's Click (AXPress) calls the click
-                // listeners directly, as a keyboard activation does: no hit
-                // test, so it works on a control scrolled out of view, and the
-                // mouse position is left alone.
-                if let Some(node_id) = a11y_click_node
-                    && !click_listeners.is_empty()
-                {
-                    let click_listeners = click_listeners.clone();
-                    let bounds = hitbox.bounds;
-                    window.on_a11y_action(
-                        node_id,
-                        accesskit::Action::Click,
-                        move |_, window, cx| {
-                            let click_event = ClickEvent::Keyboard(KeyboardClickEvent {
-                                button: KeyboardButton::Enter,
-                                bounds,
-                            });
-                            for listener in &click_listeners {
-                                listener(&click_event, window, cx);
-                            }
-                        },
-                    );
-                }
 
                 if is_focused {
                     // Record the focus generation at which an enter/space key

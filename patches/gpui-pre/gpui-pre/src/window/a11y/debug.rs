@@ -101,15 +101,22 @@ impl A11yDebug {
         self.last_node_info = node_info.clone();
     }
 
-    /// Serialize the last tree update to a readable JSON string. Nodes are
-    /// keyed by their AccessKit id, which is stable across frames (it hashes
-    /// the element's global id), so two dumps can be compared.
+    /// Serialize the last tree update to a readable JSON string. Node ids are
+    /// replaced with short ephemeral ids (`a`, `b`, ..., `z`, `aa`, ...).
     pub(crate) fn to_json(&self) -> Option<String> {
         let update = self.last_tree_update.as_ref()?;
 
+        let mut ephemeral: FxHashMap<NodeId, String> = FxHashMap::default();
+        for (index, (id, _)) in update.nodes.iter().enumerate() {
+            ephemeral.insert(*id, ephemeral_id(index));
+        }
+
         let mut nodes = serde_json::Map::new();
         for (id, node) in &update.nodes {
-            let key = id.0.to_string();
+            let key = ephemeral
+                .get(id)
+                .cloned()
+                .unwrap_or_else(|| id.0.to_string());
             #[cfg(debug_assertions)]
             let provenance = self
                 .last_node_info
@@ -125,7 +132,7 @@ impl A11yDebug {
                 .unwrap_or_default();
             #[cfg(not(debug_assertions))]
             let provenance = NodeProvenance::default();
-            let value = node_to_json(*id, node, &provenance);
+            let value = node_to_json(*id, node, &ephemeral, &provenance);
             nodes.insert(key, value);
         }
 
@@ -144,13 +151,16 @@ impl A11yDebug {
             })
         });
 
-        let root = update.tree.as_ref().map(|tree| tree.root.0.to_string());
+        let root = update
+            .tree
+            .as_ref()
+            .map(|tree| tree.root)
+            .and_then(|id| ephemeral.get(&id).cloned());
 
         let value = serde_json::json!({
             "root": root,
-            "focus": update.focus.0.to_string(),
-            "gpui_focus": self.last_gpui_focus.map(|id| id.0.to_string()),
-            "active_descendant_focus": self.last_active_descendant.map(|id| id.0.to_string()),
+            "gpui_focus": self.last_gpui_focus.and_then(|id| ephemeral.get(&id).cloned()),
+            "active_descendant_focus": self.last_active_descendant.and_then(|id| ephemeral.get(&id).cloned()),
             "frame": frame,
             "nodes": nodes,
         });
@@ -169,6 +179,7 @@ struct NodeProvenance<'a> {
 fn node_to_json(
     id: NodeId,
     node: &accesskit::Node,
+    ephemeral: &FxHashMap<NodeId, String>,
     provenance: &NodeProvenance,
 ) -> serde_json::Value {
     use serde_json::json;
@@ -179,7 +190,12 @@ fn node_to_json(
     let children: Vec<String> = node
         .children()
         .iter()
-        .map(|child| child.0.to_string())
+        .map(|child| {
+            ephemeral
+                .get(child)
+                .cloned()
+                .unwrap_or_else(|| child.0.to_string())
+        })
         .collect();
     if !children.is_empty() {
         map.insert("children".into(), json!(children));
@@ -301,4 +317,19 @@ fn node_to_json(
     map.insert("aria".into(), serde_json::Value::Object(aria));
 
     serde_json::Value::Object(map)
+}
+
+/// Maps a 0-based index to a short id in the sequence `a, b, ..., z, aa, ab,
+/// ...` (bijective base-26).
+fn ephemeral_id(mut index: usize) -> String {
+    let mut bytes = Vec::new();
+    loop {
+        bytes.push(b'a' + (index % 26) as u8);
+        if index < 26 {
+            break;
+        }
+        index = index / 26 - 1;
+    }
+    bytes.reverse();
+    String::from_utf8(bytes).unwrap_or_default()
 }

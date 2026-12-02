@@ -23,8 +23,8 @@ pristine crates (`a/` is pristine, `b/` is vendored).
 - `gpui-pre/src/window.rs`: adds `Window::background_appearance()`, which returns the effective
   appearance the platform chose, and `Window::focus_within(&FocusHandle)`, whether the element
   tracking the handle is focused or contains focus in the most recently drawn frame. Unlike
-  `FocusHandle::contains_focused` called while painting, it reads the frame as drawn, so an
-  element a cached view replays reports current focus (`gpui-base`'s `test_support` snapshots
+  `FocusHandle::contains_focused` called while painting, it reads the frame as drawn, so a
+  control inside a cached view that was not painted again reports current focus (`gpui-base`'s `test_support` snapshots
   and `gpui-verify` read focus through it). Passes `constrain_to_screen` to the platform.
 - `gpui-pre/src/app/visual_test_context.rs`: `open_offscreen_window` opens its window with
   `constrain_to_screen: false`, so a `cargo xtask verify` frame keeps its size on a display
@@ -35,20 +35,13 @@ pristine crates (`a/` is pristine, `b/` is vendored).
   and `Switch` use it); and `aria_hidden(bool)`, written as `hidden`, which takes an element and
   everything inside it out of the accessibility tree (Kitling hides its window content behind an
   open dialog with it).
-- `gpui-pre/src/window/a11y.rs`, `window/a11y/debug.rs`, `window/a11y/window_tests.rs` (new),
-  `window.rs`, `element.rs`, `elements/div.rs`: accessibility for macOS screen readers.
-  Every builder step (push, pop, leaf, bounds, focusable, active descendant) is appended to a
-  per-frame history and action listeners to a per-frame list; `PrepaintStateIndex`/`PaintIndex`
-  carry their lengths, and `reuse_prepaint`/`reuse_paint` replay a cached view's range (nodes
-  cloned, listeners moved), so a cache hit keeps its nodes, ids, focus and actions. A frame drawn
-  right after accessibility turns on redraws every cached view. Focus on an element without a
-  node is reported on the innermost ancestor node; of several such elements tracking the focused
-  handle, the innermost node wins, and an element's own node wins over any. An element with
-  click listeners registers an
-  accessibility Click that calls them with a keyboard `ClickEvent` (no hit test), unless it
-  handles Click itself. `aria_has_popup`. `GlobalElementId::accesskit_node_id(_of)` is public.
-  The debug JSON keys nodes by AccessKit id. Test hooks (`test-support`):
-  `Window::force_a11y_active_for_tests`, `last_a11y_tree`, `dispatch_a11y_action`.
+- `gpui-pre/src/window/a11y.rs`, `window/a11y/debug.rs`, `window.rs`, `elements/div.rs`: test
+  hooks (`test-support`): `Window::force_a11y_active_for_tests`, which turns accessibility on as
+  a connected screen reader does, `last_a11y_tree`, the last tree update built, and
+  `dispatch_a11y_action`; and `aria_has_popup`, written to the node as `has_popup`. A cached view
+  that hits its cache is not painted, so upstream drops its accessibility nodes from that frame;
+  Kitling draws its cached panes uncached while accessibility is active instead
+  (`desktop_ui::primitives::cached_view::cached_unless_a11y`).
 - `gpui-pre/src/platform.rs`, `gpui-pre/src/app.rs`, `gpui-pre/src/platform/test/platform.rs`,
   `gpui-pre/src/app/test_context.rs`: adds `Platform::on_system_notification_undeliverable`
   (default: never called) and `App::on_system_notification_undeliverable`, the handler that
@@ -64,20 +57,9 @@ pristine crates (`a/` is pristine, `b/` is vendored).
   and the `AriaProperties::live` it sets, written to the node as `live`; a `Role::Alert` with no
   `aria_live` is `Assertive`, every other role opts in (Kitling's status lines are `Polite`).
   `gpui::Live` is re-exported. One test.
-- `gpui-pre/src/window/a11y.rs`, `gpui-pre/src/elements/div.rs`: each focusable record carries
-  its element path (its `GlobalElementId`, or the id stack above it), and the "focused element
-  has no accessibility node" log names that path. `A11y::set_focus` returns whether a node took
-  focus, so the caller logs the miss with the path.
 - `gpui-pre/src/elements/div.rs`: a `Div` with an id and an accessible label but no role (so it
   has no accessibility node and its label is never read) panics in `test-support` builds and
   logs one warning in other debug builds, naming the element and its source location.
-- `gpui-pre/src/platform.rs`, `gpui-pre/src/window.rs`, `gpui-pre-macos/src/window.rs`:
-  `NativeA11ySnapshot`/`NativeA11yElement`, `PlatformWindow::native_a11y_snapshot` (default
-  `None`) and `Window::native_a11y_snapshot` (`test-support`): what the platform's
-  accessibility API serves for the window. The macOS window asks its `GPUIView` through
-  `NSAccessibility` (`accessibilityFocusedUIElement`, then `accessibilityChildren` down, each
-  element's role, subrole, and title, label or value), as `VoiceOver` does; `gpui-verify` checks it
-  (a dialog is an `AXWindow` with subrole `AXDialog`, so the subrole tells it from the window).
 - `gpui-pre-macos/src/window.rs`: the AccessKit adapter attaches to `GPUIView`
   (`SubclassingAdapter::new` on the native view), the window's first responder, instead of the
   content view (`SubclassingAdapter::for_window`). AppKit resolves `AXFocusedUIElement` through

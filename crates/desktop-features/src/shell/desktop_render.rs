@@ -18,6 +18,7 @@ use crate::{
 };
 use desktop_app::navigation::Route;
 use desktop_ui::primitives::button::{icon_button, keyshortcut};
+use desktop_ui::primitives::cached_view::cached_unless_a11y;
 use desktop_ui::tokens::{SIDEBAR_MEASUREMENTS, WINDOW_TOOLBAR_HEIGHT};
 use domain::resource::ResourceKind;
 use gpui::{
@@ -481,56 +482,41 @@ impl KitlingDesktop {
     /// The cached view of the route's content. [`Self::set_route`] builds each route's view
     /// before it shows. The Resources route's view is not cached: it only places the collection
     /// and detail panes, which cache themselves.
-    fn render_route_content(&self, route: Route, cx: &App) -> gpui::AnyElement {
+    fn render_route_content(&self, route: Route, window: &Window, cx: &App) -> gpui::AnyElement {
         match route {
             Route::Settings => self.settings_view.clone().map_or_else(
                 || div().into_any_element(),
                 |view| {
-                    view.cached(StyleRefinement::default().flex_1().min_w_0().h_full())
-                        .into_any_element()
+                    cached_unless_a11y(
+                        view,
+                        StyleRefinement::default().flex_1().min_w_0().h_full(),
+                        window,
+                    )
                 },
             ),
             Route::Prompts => self.prompt_view.clone().map_or_else(
                 || div().into_any_element(),
-                |view| {
-                    view.cached(StyleRefinement::default().size_full())
-                        .into_any_element()
-                },
+                |view| cached_unless_a11y(view, StyleRefinement::default().size_full(), window),
             ),
             Route::Contexts => self.context_view.clone().map_or_else(
                 || div().into_any_element(),
-                |view| {
-                    view.cached(StyleRefinement::default().size_full())
-                        .into_any_element()
-                },
+                |view| cached_unless_a11y(view, StyleRefinement::default().size_full(), window),
             ),
             Route::Setup => self.setup_view.clone().map_or_else(
                 || div().into_any_element(),
-                |view| {
-                    view.cached(StyleRefinement::default().size_full())
-                        .into_any_element()
-                },
+                |view| cached_unless_a11y(view, StyleRefinement::default().size_full(), window),
             ),
             Route::Discover => self.discover_view.clone().map_or_else(
                 || div().into_any_element(),
-                |view| {
-                    view.cached(StyleRefinement::default().size_full())
-                        .into_any_element()
-                },
+                |view| cached_unless_a11y(view, StyleRefinement::default().size_full(), window),
             ),
             Route::Usage => self.usage_view.clone().map_or_else(
                 || div().into_any_element(),
-                |view| {
-                    view.cached(StyleRefinement::default().size_full())
-                        .into_any_element()
-                },
+                |view| cached_unless_a11y(view, StyleRefinement::default().size_full(), window),
             ),
             Route::Evals => self.evals_view.clone().map_or_else(
                 || div().into_any_element(),
-                |view| {
-                    view.cached(StyleRefinement::default().size_full())
-                        .into_any_element()
-                },
+                |view| cached_unless_a11y(view, StyleRefinement::default().size_full(), window),
             ),
             Route::Resources => self
                 .resource_route
@@ -542,21 +528,25 @@ impl KitlingDesktop {
     }
 
     /// The cached sidebar view for the route; Setup has none.
-    fn render_sidebar(&self, route: Route, sidebar_collapsed: bool, cx: &App) -> gpui::AnyElement {
+    fn render_sidebar(
+        &self,
+        route: Route,
+        sidebar_collapsed: bool,
+        window: &Window,
+        cx: &App,
+    ) -> gpui::AnyElement {
         match route {
             Route::Settings => self.settings_view.as_ref().map_or_else(
                 || div().into_any_element(),
                 |view| {
-                    view.read(cx)
-                        .sidebar()
-                        .clone()
-                        .cached(
-                            StyleRefinement::default()
-                                .w(SIDEBAR_MEASUREMENTS.width(false))
-                                .h_full()
-                                .flex_shrink_0(),
-                        )
-                        .into_any_element()
+                    cached_unless_a11y(
+                        view.read(cx).sidebar().clone(),
+                        StyleRefinement::default()
+                            .w(SIDEBAR_MEASUREMENTS.width(false))
+                            .h_full()
+                            .flex_shrink_0(),
+                        window,
+                    )
                 },
             ),
             Route::Setup => div()
@@ -571,16 +561,14 @@ impl KitlingDesktop {
             | Route::Contexts
             | Route::Discover
             | Route::Usage
-            | Route::Evals => self
-                .primary_sidebar
-                .clone()
-                .cached(
-                    StyleRefinement::default()
-                        .w(SIDEBAR_MEASUREMENTS.width(sidebar_collapsed))
-                        .h_full()
-                        .flex_shrink_0(),
-                )
-                .into_any_element(),
+            | Route::Evals => cached_unless_a11y(
+                self.primary_sidebar.clone(),
+                StyleRefinement::default()
+                    .w(SIDEBAR_MEASUREMENTS.width(sidebar_collapsed))
+                    .h_full()
+                    .flex_shrink_0(),
+                window,
+            ),
         }
     }
 
@@ -591,18 +579,20 @@ impl KitlingDesktop {
         &self,
         route: Route,
         sidebar_collapsed: bool,
+        window: &Window,
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
         let unavailable =
             route != Route::Settings && self.library.read(cx).unavailable_screen().is_some();
         if unavailable || route == Route::Setup {
             let content = if unavailable {
-                self.library_unavailable
-                    .clone()
-                    .cached(StyleRefinement::default().size_full())
-                    .into_any_element()
+                cached_unless_a11y(
+                    self.library_unavailable.clone(),
+                    StyleRefinement::default().size_full(),
+                    window,
+                )
             } else {
-                self.render_route_content(route, cx)
+                self.render_route_content(route, window, cx)
             };
             return div()
                 .id(if unavailable {
@@ -624,7 +614,7 @@ impl KitlingDesktop {
                 .child(content)
                 .into_any_element();
         }
-        let content = self.render_route_content(route, cx);
+        let content = self.render_route_content(route, window, cx);
         let drop_background = cx.theme().accent.opacity(0.35);
         let shell_state = self.shell_state().read(cx);
         // Settings' sidebar does not collapse; it ignores the primary sidebar's toggle.
@@ -637,16 +627,16 @@ impl KitlingDesktop {
         );
         desktop_shell(
             DesktopShellOptions {
-                sidebar: self.render_sidebar(route, sidebar_collapsed, cx),
+                sidebar: self.render_sidebar(route, sidebar_collapsed, window, cx),
                 sidebar_visible,
                 sidebar_background: shell_state.surface_mode().background(cx.theme().sidebar),
                 content,
                 content_background: cx.theme().background,
-                titlebar_controls: self
-                    .titlebar_controls
-                    .clone()
-                    .cached(StyleRefinement::default().size_full())
-                    .into_any_element(),
+                titlebar_controls: cached_unless_a11y(
+                    self.titlebar_controls.clone(),
+                    StyleRefinement::default().size_full(),
+                    window,
+                ),
                 // The collection routes' toolbars draw the hairline below the titlebar; Settings'
                 // pages start with their own headings.
                 titlebar_divider: !content_draws_titlebar && route != Route::Settings,
@@ -680,12 +670,12 @@ impl Render for KitlingDesktop {
     /// any view inside it notifies and reads only the route and the sidebar width from
     /// [`ShellState`]. Each child observes and renders its own state, and is reused from its
     /// cache when it did not notify.
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (route, sidebar_collapsed) = {
             let state = self.shell_state().read(cx);
             (state.route(), state.sidebar_collapsed())
         };
-        let shell = self.render_frame(route, sidebar_collapsed, cx);
+        let shell = self.render_frame(route, sidebar_collapsed, window, cx);
 
         let root = div()
             .id("kitling-root")
