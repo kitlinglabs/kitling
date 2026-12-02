@@ -997,3 +997,50 @@ fn typing_in_the_picker_redraws_only_the_picker(cx: &mut gpui::TestAppContext) {
         "Return opens the highlighted skill's sheet"
     );
 }
+
+/// The list is virtual: a Library of many tested skills builds only the rows in view, and
+/// moving the selection past them scrolls the selected row into view.
+#[gpui::test]
+fn the_list_builds_only_the_rows_in_view(cx: &mut gpui::TestAppContext) {
+    let (shell, cx) = shell_window(cx);
+    set_up(cx);
+    let view = show_evals(&shell, cx);
+    let tested = || {
+        card(
+            summary(
+                Some(92),
+                None,
+                vec![case("asks", 3, None, CaseChange::NoBaseline)],
+            ),
+            false,
+        )
+    };
+    let names = (0..200)
+        .map(|index| format!("skill-{index:03}"))
+        .collect::<Vec<_>>();
+    view.update(cx, |view, cx| {
+        let cards = names.iter().map(|name| named(name, tested())).collect();
+        view.show_overview_for_test(overview_of(cards), 0, cx);
+    });
+    settle(cx);
+    let drawn = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            crate::test_harness::keyed_rows("evals-row", window)
+        })
+    };
+    let first = drawn(cx);
+    assert!(
+        !first.is_empty() && first.len() < 50,
+        "{} of 200 rows built",
+        first.len()
+    );
+
+    view.update(cx, |view, cx| view.select_by(150, cx));
+    settle(cx);
+    assert_eq!(selected(&view, cx).as_deref(), Some("skill-150"));
+    assert!(
+        drawn(cx).contains(&desktop_ui::keyed_id("evals-row", "skill-150")),
+        "the selected row scrolled into view"
+    );
+}

@@ -52,6 +52,7 @@ use super::run_popover::{
     PopoverAction, QueueAhead, RunChoices, RunPopover, RunSetup, run_popover,
 };
 use desktop_app::preference_writer;
+use gpui_component::VirtualListScrollHandle;
 use gpui_component::WindowExt as _;
 use gpui_component::command::CommandState;
 
@@ -145,7 +146,10 @@ pub(crate) struct EvalsView {
     /// The last run's outcome, until the next run starts.
     pub(super) notice: Option<RunNotice>,
     pub(super) focus: FocusHandle,
-    pub(super) list_scroll: ScrollHandle,
+    pub(super) list_scroll: VirtualListScrollHandle,
+    /// The list's entries (group headings and rows) and their heights, for its virtual list:
+    /// laid out when the page is derived, never on a frame.
+    pub(super) list: super::evals_render::ListLayout,
     pub(super) inspector_scroll: ScrollHandle,
     /// The baseline the person chose per skill with Compare with.
     baselines: BTreeMap<ResourceId, RevisionId>,
@@ -219,6 +223,7 @@ impl EvalsView {
                 view.request_handle = None;
                 view.overview = None;
                 view.page = None;
+                view.list = super::evals_render::ListLayout::default();
                 view.error = None;
                 view.selected = None;
                 cx.notify();
@@ -258,7 +263,8 @@ impl EvalsView {
             selected: None,
             notice: None,
             focus: cx.focus_handle(),
-            list_scroll: ScrollHandle::new(),
+            list_scroll: VirtualListScrollHandle::new(),
+            list: super::evals_render::ListLayout::default(),
             inspector_scroll: ScrollHandle::new(),
             open: Disclosures::default(),
             more: BTreeSet::new(),
@@ -493,6 +499,7 @@ impl EvalsView {
         self.runs_moved = false;
         let Some(overview) = &self.overview else {
             self.page = None;
+            self.list = super::evals_render::ListLayout::default();
             self.run_popover = None;
             return;
         };
@@ -516,6 +523,7 @@ impl EvalsView {
             &runs,
         );
         self.selected = page.selected().cloned();
+        self.list = super::evals_render::ListLayout::of(&page);
         self.page = Some(Rc::new(page));
         if let Some(open) = self.run_popover.take() {
             self.run_popover = self
@@ -591,7 +599,10 @@ impl EvalsView {
         let Some(row) = page.rows().nth(index) else {
             return;
         };
-        self.list_scroll.scroll_to_item(index);
+        if let Some(entry) = self.list.entry_of(&page, &row.resource_id) {
+            self.list_scroll
+                .scroll_to_item(entry, gpui::ScrollStrategy::Nearest);
+        }
         self.select(row.resource_id.clone(), cx);
     }
 

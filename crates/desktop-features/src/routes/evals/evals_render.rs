@@ -30,9 +30,12 @@ use desktop_ui::primitives::status::{
 use desktop_ui::tokens;
 use engine::eval_records::CheckSwitch;
 use engine::eval_scoring::ScoreBand;
+use std::ops::Range;
+use std::rc::Rc;
+
 use gpui::{
     AnyElement, App, ClickEvent, Context, Entity, FontWeight, Hsla, IntoElement, Pixels, Render,
-    Role, SharedString, WeakEntity, Window, div, prelude::*, px,
+    Role, SharedString, Size, WeakEntity, Window, div, prelude::*, px, size,
 };
 use gpui_base::TestSupportExt as _;
 use gpui_component::{
@@ -47,7 +50,7 @@ use gpui_component::{
     progress::Progress,
     scroll::ScrollableElement as _,
     tab::{Tab, TabBar},
-    v_flex,
+    v_flex, v_virtual_list,
 };
 use gpui_component::{Selectable as _, Sizable as _};
 use runtime::harness_catalog::display_name;
@@ -74,6 +77,64 @@ const PICKER_WIDTH: f32 = 400.;
 const PICKER_LIST_MAX_HEIGHT: f32 = 320.;
 /// The empty page's list scrolls past this height.
 const PICKER_PAGE_LIST_MAX_HEIGHT: f32 = 480.;
+
+/// A group's heading in the list: its title, with room above.
+const GROUP_HEADING_HEIGHT: f32 = 35.5;
+
+/// One entry of the list: a group's heading, or a row of it (group, row).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ListEntry {
+    Heading(usize),
+    Row(usize, usize),
+}
+
+/// The list as its virtual list draws it: each group's heading then its rows, with their
+/// heights. Laid out once per derived page.
+#[derive(Default)]
+pub(super) struct ListLayout {
+    entries: Vec<ListEntry>,
+    sizes: Rc<Vec<Size<Pixels>>>,
+}
+
+impl ListLayout {
+    pub(super) fn of(page: &EvalsPage) -> Self {
+        let entries = page
+            .groups
+            .iter()
+            .enumerate()
+            .flat_map(|(group, rows)| {
+                std::iter::once(ListEntry::Heading(group))
+                    .chain((0..rows.rows.len()).map(move |row| ListEntry::Row(group, row)))
+            })
+            .collect::<Vec<_>>();
+        let sizes = entries
+            .iter()
+            .map(|entry| {
+                let height = match entry {
+                    ListEntry::Heading(_) => GROUP_HEADING_HEIGHT,
+                    ListEntry::Row(..) => ROW_HEIGHT,
+                };
+                size(px(0.), px(height))
+            })
+            .collect();
+        Self {
+            entries,
+            sizes: Rc::new(sizes),
+        }
+    }
+
+    /// Where `resource_id`'s row is among the entries.
+    pub(super) fn entry_of(
+        &self,
+        page: &EvalsPage,
+        resource_id: &domain::identifiers::ResourceId,
+    ) -> Option<usize> {
+        self.entries.iter().position(|entry| {
+            matches!(*entry, ListEntry::Row(group, row)
+                if page.groups[group].rows[row].resource_id == *resource_id)
+        })
+    }
+}
 
 /// A score tile's size: the row's small one, or the inspector's, which adds the band word.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -781,29 +842,44 @@ impl EvalsView {
             .into_any_element()
     }
 
-    /// One group of the list: its heading, then its rows.
-    fn render_group(group: &RowGroup, page: &EvalsPage, cx: &Context<Self>) -> AnyElement {
-        let selected = page.selected();
-        v_flex()
+    /// A group's heading in the list, the group's named node: the flat virtual list can't nest
+    /// the rows inside it.
+    fn render_group_heading(group: &RowGroup, cx: &Context<Self>) -> AnyElement {
+        div()
             .id(group.group.id())
             .test_support()
             .role(Role::Group)
             .aria_label(group.group.label())
-            .child(
-                div()
-                    .px_4()
-                    .pt_3()
-                    .pb_1()
-                    .text_xs()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(cx.theme().muted_foreground)
-                    .child(group.title.clone()),
-            )
-            .children(group.rows.iter().map(|row| {
-                let selected = selected == Some(&row.resource_id);
-                Self::render_row(row, selected, cx)
-            }))
+            .h(px(GROUP_HEADING_HEIGHT))
+            .px_4()
+            .pt_3()
+            .pb_1()
+            .text_xs()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(cx.theme().muted_foreground)
+            .child(group.title.clone())
             .into_any_element()
+    }
+
+    /// The list entries `range` holds, as the virtual list asks for them.
+    fn render_list_entries(&self, range: Range<usize>, cx: &Context<Self>) -> Vec<AnyElement> {
+        let Some(page) = self.page.clone() else {
+            return Vec::new();
+        };
+        let selected = page.selected();
+        self.list
+            .entries
+            .get(range)
+            .unwrap_or_default()
+            .iter()
+            .map(|entry| match *entry {
+                ListEntry::Heading(group) => Self::render_group_heading(&page.groups[group], cx),
+                ListEntry::Row(group, row) => {
+                    let row = &page.groups[group].rows[row];
+                    Self::render_row(row, selected == Some(&row.resource_id), cx)
+                }
+            })
+            .collect()
     }
 
     /// The header's Add eval: the picker, as a popover.
@@ -886,11 +962,14 @@ impl EvalsView {
     }
 
     fn render_list(&self, page: &EvalsPage, cx: &Context<Self>) -> AnyElement {
-        let groups = page
-            .groups
-            .iter()
-            .map(|group| Self::render_group(group, page, cx))
-            .collect::<Vec<_>>();
+        // Only the entries in view are built: a Library of hundreds of skills draws a screenful.
+        let rows = v_virtual_list(
+            cx.entity(),
+            "evals-list-rows",
+            Rc::clone(&self.list.sizes),
+            |view, range, _, cx| view.render_list_entries(range, cx),
+        )
+        .track_scroll(&self.list_scroll);
         v_flex()
             .id("evals-list-pane")
             .w(px(LIST_WIDTH))
@@ -907,9 +986,7 @@ impl EvalsView {
                     .aria_label(copy::LIST_LABEL)
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.list_scroll)
-                    .children(groups),
+                    .child(rows),
             )
             .into_any_element()
     }
