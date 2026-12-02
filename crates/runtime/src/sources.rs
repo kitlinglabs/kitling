@@ -747,16 +747,16 @@ pub fn preview_installed_plugin(
     folder: &Path,
     project_id: Option<&str>,
 ) -> Result<GitPreview, SourceError> {
-    let (files, skipped) =
-        harnesses::folder_import::read_plugin_folder(folder).map_err(|error| {
+    use harnesses::folder_import::{InstalledPluginError, read_installed_plugin};
+    let copy = read_installed_plugin(folder, None).map_err(|error| match error {
+        InstalledPluginError::Unreadable(error) => {
             tracing::info!(%error, "could not read a plugin's installed copy");
             SourceError::PluginUnavailable("its installed copy could not be read".to_owned())
-        })?;
-    let contents = plugin_contents(&files, None)?;
-    if contents.members.is_empty() {
-        return Err(SourceError::NothingToAdd);
-    }
-    let snapshot = UpstreamSnapshot::new(marketplace.commit.clone(), files)
+        }
+        InstalledPluginError::Contents(error) => SourceError::Catalog(error),
+        InstalledPluginError::NothingToAdd => SourceError::NothingToAdd,
+    })?;
+    let snapshot = UpstreamSnapshot::new(marketplace.commit.clone(), copy.files)
         .map_err(|error| SourceError::PluginUnavailable(remote_text(&error.message)))?;
     let location = plugin_location(
         &marketplace.source,
@@ -770,7 +770,15 @@ pub fn preview_installed_plugin(
         location,
         definition: None,
     };
-    plugin_preview(runtime, kind, snapshot, skipped, contents, &[], project_id)
+    plugin_preview(
+        runtime,
+        kind,
+        snapshot,
+        copy.skipped,
+        copy.contents,
+        &[],
+        project_id,
+    )
 }
 
 /// The install preview of the plugin `kind` whose files are `snapshot`, with the parts Not
@@ -900,6 +908,7 @@ pub fn install_from_upstream(
             members,
             request_id,
             project_id,
+            origin: engine::upstream::InstallOrigin::Reviewed,
         }),
     }
 }
@@ -1514,6 +1523,7 @@ pub fn resolve_update(
                 .map_err(|refusal| SourceError::Library(remote_text(&refusal.to_string())))?,
             request_id: None,
             project_id: None,
+            origin: engine::upstream::InstallOrigin::Reviewed,
         }),
     })
 }
@@ -1848,6 +1858,16 @@ impl SourceReferences {
         ) {
             return;
         }
+        self.rewrite(coordinator, library_root);
+    }
+
+    /// Rewrites the file from the Library's sources now: after a commit that may change them
+    /// ([`Self::after_commit`]), or a run that brought in harness plugins. Failures are logged.
+    pub(crate) fn rewrite(
+        &self,
+        coordinator: &LibraryCoordinator<SqliteLibraryBackend>,
+        library_root: &Path,
+    ) {
         let Some(git) = self
             .git
             .lock()

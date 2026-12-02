@@ -41,6 +41,9 @@ pub struct PluginChanges {
     /// Whether what a display peeked changed though nothing must reconcile: the first
     /// observation found plugins after a list was shown without them.
     display_changed: Arc<AtomicBool>,
+    /// Whether a committed observation read plugins Kitling may bring in on its own, so an
+    /// adoption run is due.
+    adoption_due: Arc<AtomicBool>,
 }
 
 impl PluginChanges {
@@ -60,6 +63,12 @@ impl PluginChanges {
     #[must_use]
     pub fn take_display(&self) -> bool {
         self.display_changed.swap(false, Ordering::AcqRel)
+    }
+
+    /// Whether an adoption run is due, clearing it.
+    #[must_use]
+    pub fn take_adoption(&self) -> bool {
+        self.adoption_due.swap(false, Ordering::AcqRel)
     }
 
     /// Whether the inventory is the fallback after observations kept failing.
@@ -187,7 +196,13 @@ impl PluginCache {
         let Some(PluginObservation(read)) = observation else {
             return false;
         };
-        self.install(PluginInventory::Observed(read.plugins), read.state)
+        // Only an observation that read the records finds something new to bring in: every
+        // candidate an earlier run left is followed, declined, or failed on the same files.
+        let inventory = PluginInventory::Observed(read.plugins);
+        if !engine::plugin_provision::adoption_candidates(&inventory).is_empty() {
+            self.changes.adoption_due.store(true, Ordering::Release);
+        }
+        self.install(inventory, read.state)
     }
 
     fn install(&self, inventory: PluginInventory, read: PluginReadState) -> bool {

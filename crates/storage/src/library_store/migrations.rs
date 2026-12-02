@@ -30,7 +30,7 @@ pub(super) type MigrationStep = fn(&Connection) -> Result<(), LibraryError>;
 
 /// `MIGRATIONS[i]` upgrades a Library from `FIRST_RELEASED_SCHEMA_VERSION + i` to the next
 /// version.
-pub(super) const MIGRATIONS: &[MigrationStep] = &[upgrade_31_to_32];
+pub(super) const MIGRATIONS: &[MigrationStep] = &[upgrade_31_to_32, upgrade_32_to_33];
 
 /// 31 → 32. Drops `usage_session_models` (model menus list each harness's own catalog; only
 /// development builds had it). Discards old eval results: `eval_runs`, `eval_arm_runs` and
@@ -133,6 +133,30 @@ fn upgrade_31_to_32(connection: &Connection) -> Result<(), LibraryError> {
              ) STRICT, WITHOUT ROWID;",
         )
         .map_err(|source| sqlite_error("upgrade the Library from version 31 to 32", source))
+}
+
+/// 32 → 33. Adds `harness_plugin_adoptions`, the harness plugins Kitling brought into the
+/// Library on its own. It starts empty: the first adoption pass records a row for each source an
+/// earlier Move into Kitling already follows.
+fn upgrade_32_to_33(connection: &Connection) -> Result<(), LibraryError> {
+    connection
+        .execute_batch(
+            "CREATE TABLE harness_plugin_adoptions (
+                 harness TEXT NOT NULL CHECK (length(CAST(harness AS BLOB)) BETWEEN 1 AND 512),
+                 plugin_id TEXT NOT NULL CHECK (length(CAST(plugin_id AS BLOB)) BETWEEN 3 AND 257),
+                 repository TEXT NOT NULL CHECK (length(CAST(repository AS BLOB)) BETWEEN 1 AND 1024),
+                 source_id TEXT,
+                 harness_commit TEXT
+                     CHECK (harness_commit IS NULL OR length(CAST(harness_commit AS BLOB)) IN (40, 64)),
+                 present INTEGER NOT NULL CHECK (present IN (0, 1)),
+                 PRIMARY KEY (harness, plugin_id),
+                 FOREIGN KEY (source_id) REFERENCES upstream_sources(source_id) ON DELETE SET NULL
+             ) STRICT, WITHOUT ROWID;
+
+             CREATE INDEX harness_plugin_adoptions_source_idx
+                 ON harness_plugin_adoptions (source_id);",
+        )
+        .map_err(|source| sqlite_error("upgrade the Library from version 32 to 33", source))
 }
 
 const _: () = assert!(

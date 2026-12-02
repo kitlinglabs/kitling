@@ -440,6 +440,9 @@ pub enum BackgroundLibraryMaintenance {
     Reconcile(ReconcileRequest),
     /// Observe metadata-only harness activity.
     Activity(ActivityScanRequest),
+    /// Bring in the harness plugins a committed plugin observation found (auto-adoption), a
+    /// few per run so user writes wait for no more than one short run.
+    AdoptPlugins,
 }
 
 #[cfg(test)]

@@ -1253,3 +1253,52 @@ fn team_plugins_are_read_from_the_committed_settings_only() -> Result<(), Box<dy
     assert_eq!(super::team_plugins(project.path()).len(), 1);
     Ok(())
 }
+
+/// Claude Code's installed copy reads as the plugin's files alone: the markers it keeps at the
+/// folder's root (a session's `.in_use/<pid>`, a stale version's `.orphaned_at`) are left out,
+/// so a plugin of one root skill holds only its own files.
+#[test]
+fn an_installed_copy_leaves_out_the_harness_markers() -> TestResult {
+    let fixture = Fixture::new()?;
+    let folder = fixture.claude("plugins/cache/acme/acme-tools/1.0.0");
+    write(&folder.join("SKILL.md"), SKILL)?;
+    write(&folder.join(".in_use/4242"), "4242")?;
+    write(&folder.join(".orphaned_at"), "1764547200000")?;
+    let copy = crate::folder_import::read_installed_plugin(&folder, None)?;
+    assert_eq!(
+        copy.files
+            .iter()
+            .map(|file| file.path.as_str())
+            .collect::<Vec<_>>(),
+        ["SKILL.md"]
+    );
+    assert_eq!(copy.contents.members, [(None, ResourceKind::Skill)]);
+    Ok(())
+}
+
+/// A marketplace's catalog is read from the harness's clone of it, and never through a link.
+#[test]
+fn a_clone_catalog_is_read_locally_and_never_through_a_link() -> TestResult {
+    let fixture = Fixture::new()?;
+    let clone = fixture.claude("plugins/marketplaces/acme");
+    fs::create_dir_all(&clone)?;
+    assert_eq!(
+        super::read_clone_catalog(&clone, "github.com/acme/tools").err(),
+        Some(crate::marketplace::CatalogError::Missing)
+    );
+    let catalog = r#"{"name": "acme", "plugins": [{"name": "acme-tools", "source": "./tools"}]}"#;
+    write(&clone.join(".claude-plugin/marketplace.json"), catalog)?;
+    let (read, harness) = super::read_clone_catalog(&clone, "github.com/acme/tools")?;
+    assert_eq!(harness, HarnessId::ClaudeCode);
+    assert!(
+        read.plugin(&domain::upstream::UpstreamName::parse("acme-tools")?)
+            .is_some()
+    );
+
+    let elsewhere = fixture.home.join("elsewhere");
+    write(&elsewhere.join("marketplace.json"), catalog)?;
+    fs::remove_dir_all(clone.join(".claude-plugin"))?;
+    symlink(&elsewhere, clone.join(".claude-plugin"))?;
+    assert!(super::read_clone_catalog(&clone, "github.com/acme/tools").is_err());
+    Ok(())
+}

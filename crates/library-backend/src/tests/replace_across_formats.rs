@@ -117,6 +117,7 @@ fn review(
         members: engine::one_click::one_click_members(&preview, choices)?,
         request_id: None,
         project_id: None,
+        origin: engine::upstream::InstallOrigin::Reviewed,
     })
 }
 

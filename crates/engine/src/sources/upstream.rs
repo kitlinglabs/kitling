@@ -81,6 +81,17 @@ impl MemberChoice {
     }
 }
 
+/// Who decided a new source's install.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum InstallOrigin {
+    /// The user reviewed it (Add source, Discover, a one-click install), or it is an update.
+    #[default]
+    Reviewed,
+    /// Kitling brought in a plugin a harness has installed, on its own (auto-adoption) and with
+    /// the safe defaults: its marketplace is not followed, so it never asks about new plugins.
+    HarnessPlugin,
+}
+
 /// What the user reviewed for an upstream install or update.
 ///
 /// It names the source (kind with its URL, path, and reference), the pin an update was read
@@ -101,6 +112,8 @@ pub struct ReviewedUpstream {
     /// The Project a new source installs into: its new Resources belong to that Project only,
     /// never to user scope. `None` installs for every project (an update keeps membership).
     pub project_id: Option<String>,
+    /// Who decided the install.
+    pub origin: InstallOrigin,
 }
 
 impl ReviewedUpstream {
@@ -1247,6 +1260,7 @@ mod tests {
                 }],
                 request_id: None,
                 project_id: None,
+                origin: InstallOrigin::Reviewed,
             })
         };
         let taken = [preview(true)];
@@ -1377,6 +1391,7 @@ mod tests {
             members: Vec::new(),
             request_id: None,
             project_id: None,
+            origin: InstallOrigin::Reviewed,
         };
         assert_eq!(reviewed.check_snapshot(&snapshot), Ok(()));
         let mut moved = snapshot.clone();

@@ -271,12 +271,17 @@ impl Publisher<'_> {
 
     fn publish_maintenance(&self, outcome: MaintenanceOutcome) -> Publication {
         // Changed harness plugins change which Targets any Resource is provided to; the first
-        // observation can also change what a list shown before it says.
+        // observation can also change what a list shown before it says, and plugins brought in
+        // add sources and Resources.
         let reconciled =
             runtime::execution::maintenance::reconcile_after_plugin_change(self.scheduler);
         let display_changed =
             runtime::execution::maintenance::plugin_display_changed(self.scheduler);
-        if (reconciled || display_changed)
+        let adopted = matches!(
+            outcome,
+            MaintenanceOutcome::PluginsAdopted { changed: true }
+        );
+        if (reconciled || display_changed || adopted)
             && !self.with_registry(|state, library| {
                 invalidate_and_deliver(state, library, None, invalidate_resource_mutation_queries);
             })
@@ -349,6 +354,8 @@ impl Publisher<'_> {
                 runtime::execution::maintenance::requeue_plugin_observation(self.scheduler);
                 Publication::Delivered
             }
+            // Its delivery and any further run were admitted as it ran.
+            MaintenanceOutcome::PluginsAdopted { .. } => Publication::Delivered,
         }
     }
 

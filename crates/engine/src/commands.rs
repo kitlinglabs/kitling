@@ -239,6 +239,10 @@ library_commands! {
         /// Reads the active harnesses' plugin records again (sources plan, Phase 8), outside
         /// any mutation, so delivery decisions consult a fresh plugin inventory.
         ObservePlugins {} => Maintenance, PluginsObserved;
+        /// Brings into the Library, as sources with the safe one-click defaults, the plugins the
+        /// last plugin observation found enabled at user scope from a git marketplace, read
+        /// from the harness's own files alone; at most a few per run.
+        AdoptHarnessPlugins {} => Maintenance, PluginsAdopted;
         /// Observes bounded local harness activity records without reading prompts or responses.
         ObserveActivity { request: ActivityScanRequest } => Maintenance, ActivityObserved;
         /// Reads one bounded page of resource summaries for the observed generation.
@@ -438,6 +442,8 @@ library_commands! {
         } publishes read_model;
         /// A plugin observation completed; `changed` when Resources must reconcile again.
         PluginsObserved { changed: bool };
+        /// A plugin adoption run completed.
+        PluginsAdopted { pass: crate::plugin_provision::PluginAdoptionPass };
         /// A bounded harness activity scan completed for the current generation.
         ActivityObserved {
             read_model: LibraryStatusReadModel,
@@ -600,6 +606,11 @@ fn execute_application<B: LibraryBackend>(
         LibraryCommand::ObservePlugins { .. } => {
             completed(backend.observe_plugins(library, operation), |changed| {
                 ExecutionResult::PluginsObserved { changed }
+            })
+        }
+        LibraryCommand::AdoptHarnessPlugins { .. } => {
+            completed(backend.adopt_harness_plugins(library, operation), |pass| {
+                ExecutionResult::PluginsAdopted { pass }
             })
         }
         LibraryCommand::ObserveActivity { request, .. } => {

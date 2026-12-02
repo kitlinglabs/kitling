@@ -520,6 +520,8 @@ impl LibraryRuntime {
             MaintenanceOutcome::PluginObservationSuperseded => {
                 requeue_plugin_observation(&self.scheduler);
             }
+            // Its delivery and any further run were admitted as it ran.
+            MaintenanceOutcome::PluginsAdopted { .. } => {}
         }
     }
 

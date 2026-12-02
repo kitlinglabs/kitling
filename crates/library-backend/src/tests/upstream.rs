@@ -179,6 +179,7 @@ fn answer(
             .collect(),
         request_id: None,
         project_id: None,
+        origin: engine::upstream::InstallOrigin::Reviewed,
     }
 }
 

@@ -87,7 +87,9 @@ pub fn read_folder(path: &Path) -> Result<FolderBundle, FolderImportError> {
 /// Reads an installed plugin folder (a harness's plugin cache copy) as upstream snapshot files.
 ///
 /// The folder goes through the same entry checks as a skill folder; the entries left out
-/// (version-control folders, links, and special files) are returned beside the files.
+/// (version-control folders, links, and special files) are returned beside the files. The
+/// markers a harness keeps at the folder's root (`.in_use/`, `.orphaned_at`) are not the
+/// plugin's and are left out of both.
 ///
 /// # Errors
 ///
@@ -96,15 +98,73 @@ pub fn read_plugin_folder(
     path: &Path,
 ) -> Result<(Vec<domain::upstream::UpstreamFile>, Vec<SkippedEntry>), FolderImportError> {
     let (files, skipped) = read_checked_folder(path)?;
+    let marker = |relative: &str| {
+        relative
+            .split('/')
+            .next()
+            .is_some_and(|first| crate::plugins::is_harness_marker(first.as_ref()))
+    };
     let files = files
         .into_iter()
+        .filter(|file| !marker(&file.manifest.relative_path))
         .map(|file| domain::upstream::UpstreamFile {
             path: file.manifest.relative_path,
             content: file.content,
             executable: file.manifest.executable,
         })
         .collect();
+    let skipped = skipped
+        .into_iter()
+        .filter(|entry| !marker(&entry.path))
+        .collect();
     Ok((files, skipped))
+}
+
+/// A harness's installed copy of a plugin ([`read_installed_plugin`]).
+#[derive(Debug)]
+pub struct InstalledPluginCopy {
+    pub files: Vec<domain::upstream::UpstreamFile>,
+    /// The entries left out ([`read_plugin_folder`]).
+    pub skipped: Vec<SkippedEntry>,
+    /// Its skills, agents, and commands, and the parts Not imported.
+    pub contents: crate::marketplace::plugin::PluginContents,
+}
+
+/// Why a plugin's installed copy could not be read as a source.
+#[derive(Debug, thiserror::Error)]
+pub enum InstalledPluginError {
+    #[error("its installed copy could not be read: {0}")]
+    Unreadable(#[from] FolderImportError),
+    #[error(transparent)]
+    Contents(#[from] crate::marketplace::CatalogError),
+    #[error("it holds no skill, agent, or command")]
+    NothingToAdd,
+}
+
+/// Reads a harness's installed copy of a plugin at `folder` (Claude Code's `installPath`).
+///
+/// Its files are read as a marketplace plugin's ([`read_plugin_folder`]), and its members found
+/// by the marketplace plugin layout rule (`definition` is its catalog entry's, for a plugin the
+/// catalog defines). Reads nothing else.
+///
+/// # Errors
+///
+/// Returns why the copy could not be read, a manifest that could not be read, or a plugin with
+/// no member.
+pub fn read_installed_plugin(
+    folder: &Path,
+    definition: Option<&str>,
+) -> Result<InstalledPluginCopy, InstalledPluginError> {
+    let (files, skipped) = read_plugin_folder(folder)?;
+    let contents = crate::marketplace::plugin::plugin_contents(&files, definition)?;
+    if contents.members.is_empty() {
+        return Err(InstalledPluginError::NothingToAdd);
+    }
+    Ok(InstalledPluginCopy {
+        files,
+        skipped,
+        contents,
+    })
 }
 
 /// Reads a harness copy to keep as a version: a skill folder, or one file (an agent, a command,

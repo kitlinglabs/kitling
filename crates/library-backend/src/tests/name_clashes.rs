@@ -37,6 +37,7 @@ fn one_click_with(
         members: one_click_members(&preview, choices)?,
         request_id: None,
         project_id: None,
+        origin: engine::upstream::InstallOrigin::Reviewed,
     })
 }
 

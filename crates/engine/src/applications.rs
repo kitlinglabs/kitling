@@ -170,6 +170,19 @@ pub trait LibraryBackend: Send {
         operation: &OperationContext,
     ) -> Result<OperationResult<bool>, Self::Error>;
 
+    /// Brings in, as Library sources, the harness plugins the committed plugin inventory finds
+    /// enabled at user scope from a git marketplace and not yet followed or declined, reading
+    /// only the harness's own files (`crate::plugin_provision::PluginAdoptionPass`).
+    ///
+    /// # Errors
+    ///
+    /// Returns the Adapter error when the Library's sources or adoptions cannot be read.
+    fn adopt_harness_plugins(
+        &mut self,
+        library: &LibraryId,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<crate::plugin_provision::PluginAdoptionPass>, Self::Error>;
+
     /// Scans bounded Harness activity and records metadata-only observations.
     ///
     /// # Errors

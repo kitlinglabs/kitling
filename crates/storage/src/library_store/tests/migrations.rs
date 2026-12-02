@@ -447,6 +447,7 @@ fn a_version_31_library_from_a_development_build_upgrades() -> TestResult {
         "ALTER TABLE eval_arm_runs DROP COLUMN asked_effort;
          ALTER TABLE eval_trials DROP COLUMN effort;
          DROP TABLE resource_off;
+         DROP TABLE harness_plugin_adoptions;
          CREATE TABLE usage_session_models (
              session_key TEXT NOT NULL CHECK (length(CAST(session_key AS BLOB)) = 64),
              model TEXT NOT NULL CHECK (length(CAST(model AS BLOB)) BETWEEN 1 AND 256),
@@ -465,5 +466,41 @@ fn a_version_31_library_from_a_development_build_upgrades() -> TestResult {
         stored_version(&store.connection)?,
         DATABASE_SCHEMA_VERSION.to_string()
     );
+    Ok(())
+}
+
+/// A version 32 Library gains `harness_plugin_adoptions`, and a row there outlives the source it
+/// names: removing the source leaves the row with no source, which declines the plugin.
+#[test]
+fn a_version_32_upgrade_adds_harness_plugin_adoptions() -> TestResult {
+    let (reference_root, root) = (tempdir()?, tempdir()?);
+    let reference = schema_shape(&current_library(reference_root.path())?)?;
+    let mut old = current_library(root.path())?;
+    old.execute_batch(
+        "DROP TABLE harness_plugin_adoptions;
+         UPDATE workspace_meta SET value = '32' WHERE key = 'schema_version';",
+    )?;
+
+    upgrade_library(&mut old, &root.path().join(UPGRADE_BACKUP_FILE))?;
+
+    assert_eq!(stored_version(&old)?, DATABASE_SCHEMA_VERSION.to_string());
+    assert_eq!(schema_shape(&old)?, reference);
+    old.execute_batch(
+        "INSERT INTO upstream_sources
+             (source_id, kind, kind_json, pin_commit, pin_upstream_digest, added_at_ms)
+             VALUES ('source-1', 'marketplace', '{}', '0123456789abcdef0123456789abcdef01234567',
+                     'sha256:pin', 0);
+         INSERT INTO harness_plugin_adoptions
+             (harness, plugin_id, repository, source_id, harness_commit, present)
+             VALUES ('claude-code', 'release-tools@acme', 'github.com/acme/tools', 'source-1',
+                     '0123456789abcdef0123456789abcdef01234567', 1);
+         DELETE FROM upstream_sources WHERE source_id = 'source-1';",
+    )?;
+    let source: Option<String> = old.query_row(
+        "SELECT source_id FROM harness_plugin_adoptions WHERE plugin_id = 'release-tools@acme'",
+        [],
+        |row| row.get(0),
+    )?;
+    assert_eq!(source, None);
     Ok(())
 }

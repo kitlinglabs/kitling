@@ -315,6 +315,30 @@ impl SqliteLibraryBackend {
         Ok((reads, yours))
     }
 
+    /// What installing `snapshot` as a new source of `kind` would do, into the trusted Project
+    /// `project_id` or user scope.
+    pub(super) fn upstream_install_preview(
+        &self,
+        kind: &UpstreamSourceKind,
+        snapshot: &UpstreamSnapshot,
+        project_id: Option<&str>,
+    ) -> Result<UpstreamInstallPreview, SqliteLibraryBackendError> {
+        let project = self.install_project(project_id, None)?;
+        let (members, yours) = self.read_members(kind, snapshot, project.as_ref())?;
+        Ok(UpstreamInstallPreview {
+            kind: kind.clone(),
+            pin: snapshot.pin(),
+            members: members
+                .into_iter()
+                .map(|member| UpstreamMemberPreview {
+                    upstream_path: member.upstream_path,
+                    preview: member.preview.map(|(preview, _)| preview),
+                })
+                .collect(),
+            yours,
+        })
+    }
+
     /// Answers one upstream read.
     pub(super) fn upstream_answer(
         &self,
@@ -334,22 +358,11 @@ impl SqliteLibraryBackend {
                 kind,
                 snapshot,
                 project_id,
-            } => {
-                let project = self.install_project(project_id.as_deref(), None)?;
-                let (members, yours) = self.read_members(kind, snapshot, project.as_ref())?;
-                UpstreamAnswer::PreviewInstall(UpstreamInstallPreview {
-                    kind: kind.clone(),
-                    pin: snapshot.pin(),
-                    members: members
-                        .into_iter()
-                        .map(|member| UpstreamMemberPreview {
-                            upstream_path: member.upstream_path,
-                            preview: member.preview.map(|(preview, _)| preview),
-                        })
-                        .collect(),
-                    yours,
-                })
-            }
+            } => UpstreamAnswer::PreviewInstall(self.upstream_install_preview(
+                kind,
+                snapshot,
+                project_id.as_deref(),
+            )?),
             UpstreamQuery::PlanUpdate {
                 source_id,
                 kind,

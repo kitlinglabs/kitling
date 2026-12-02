@@ -481,6 +481,7 @@ impl PluginFixture {
                     members,
                     request_id: None,
                     project_id: None,
+                    origin: engine::upstream::InstallOrigin::Reviewed,
                 }),
             },
         )?;
@@ -1336,6 +1337,138 @@ fn a_later_reconciliation_keeps_an_edit_taken_in_from_a_harness() -> TestResult 
     assert_eq!(
         codex_receipt(&detail).ok_or("no Codex receipt")?.status,
         domain::installation::InstallationStatus::InSync
+    );
+    Ok(())
+}
+
+/// The commit Claude Code records for a plugin it installed from a git marketplace.
+const COMMIT: &str = "f8c5e7a1dcb71b10cb74586224b5401f3de5db28";
+
+impl PluginFixture {
+    /// Claude Code installs and enables `acme-tools@acme` (holding the skill `text`) from the
+    /// `acme` marketplace at `github.com/acme/tools`, as `claude plugin install` records it: the
+    /// commit it installed, and its clone of the marketplace, whose catalog lists the plugin.
+    fn install_git_plugin(&self, text: &str) -> TestResult {
+        let plugins = self.home.join(".claude/plugins");
+        let folder = plugins.join("cache/acme/acme-tools/1.0.0");
+        Self::write(&folder.join("skills/release-notes/SKILL.md"), text)?;
+        let clone = plugins.join("marketplaces/acme");
+        Self::write(
+            &clone.join(".claude-plugin/marketplace.json"),
+            r#"{"name": "acme", "plugins": [{"name": "acme-tools", "source": "./plugins/acme-tools"}]}"#,
+        )?;
+        Self::write(
+            &plugins.join("known_marketplaces.json"),
+            &serde_json::json!({
+                "acme": {
+                    "source": { "source": "github", "repo": "acme/tools" },
+                    "installLocation": clone,
+                }
+            })
+            .to_string(),
+        )?;
+        Self::write(
+            &plugins.join("installed_plugins.json"),
+            &serde_json::json!({
+                "version": 2,
+                "plugins": {
+                    "acme-tools@acme": [{
+                        "scope": "user",
+                        "installPath": folder,
+                        "gitCommitSha": COMMIT,
+                    }]
+                }
+            })
+            .to_string(),
+        )?;
+        self.enable_plugin(true)
+    }
+
+    /// Tracks the Library's git references in a cache whose `git` can't be found, so any fetch
+    /// would fail and show.
+    fn track_git(&self) -> std::sync::Arc<crate::git::sources::GitSources> {
+        let git = std::sync::Arc::new(crate::git::sources::GitSources::with_locator(
+            Some(self.root.path().join("git-cache")),
+            Box::new(|| Err(crate::git::GitError::Missing)),
+        ));
+        self.harness
+            .runtime
+            .track_source_references(std::sync::Arc::clone(&git));
+        git
+    }
+}
+
+/// A plugin Claude Code installed from a git marketplace is brought into the Library when the
+/// plugins are observed, from Claude Code's own files with no `git` at all: every other harness
+/// gets its skill from Kitling, Claude Code keeps loading the plugin's own, and the new source
+/// waits for its daily check like any other.
+#[test]
+fn an_installed_plugin_is_brought_in_locally_and_delivered_elsewhere() -> TestResult {
+    let fixture = PluginFixture::new()?;
+    let git = fixture.track_git();
+    fixture.install_git_plugin(SKILL)?;
+
+    fixture.observe();
+
+    let sources = crate::sources::source_statuses(&fixture.harness.runtime)
+        .map_err(|failure| failure.detail)?;
+    let [source] = sources.as_slice() else {
+        return Err(format!("expected one source: {sources:?}").into());
+    };
+    assert_eq!(source.source.pin.commit.as_str(), COMMIT);
+    assert!(
+        engine::upstream::due_sources(&sources, storage::library_store::file_approvals::now_ms())
+            .is_empty(),
+        "no check is due at once"
+    );
+    assert!(
+        fixture.has_codex_copy(),
+        "other harnesses get it from Kitling"
+    );
+    assert!(
+        !fixture.has_claude_copy(),
+        "Claude Code keeps loading the plugin's own"
+    );
+    assert!(!git.looked_for_git(), "no git ran");
+    assert!(
+        fixture
+            .root
+            .path()
+            .join("git-cache/referenced")
+            .read_dir()?
+            .next()
+            .is_some(),
+        "the Library's references are recorded"
+    );
+    Ok(())
+}
+
+/// With bringing in plugins turned off in Kitling's settings, an installed plugin stays out of
+/// the Library, and Claude Code's settings and files are never touched.
+#[test]
+fn turned_off_an_installed_plugin_stays_out() -> TestResult {
+    let fixture = PluginFixture::new()?;
+    fixture.install_git_plugin(SKILL)?;
+    let settings = crate::preferences::preference_file_path_in(&fixture.home);
+    PluginFixture::write(
+        &settings,
+        "version=11\nlifecycle=complete\nautomatic_source_checks=true\nlaunch_at_login=false\n\
+         harness_configuration_confirmed=true\nenabled_harnesses_mask=3\n\
+         adopt_harness_plugins=false\ndismissed_announcement_id=0\n",
+    )?;
+    let records = std::fs::read(fixture.home.join(".claude/plugins/installed_plugins.json"))?;
+
+    fixture.observe();
+
+    assert!(
+        crate::sources::source_statuses(&fixture.harness.runtime)
+            .map_err(|failure| failure.detail)?
+            .is_empty()
+    );
+    assert!(!fixture.has_codex_copy());
+    assert_eq!(
+        std::fs::read(fixture.home.join(".claude/plugins/installed_plugins.json"))?,
+        records
     );
     Ok(())
 }

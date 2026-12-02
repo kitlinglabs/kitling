@@ -182,6 +182,79 @@ pub fn installed_plugins(inventory: &PluginInventory) -> Vec<InstalledPlugin> {
         .collect()
 }
 
+/// A plugin a harness has installed that Kitling may bring into the Library on its own.
+///
+/// It is read from the harness's own files (auto-adoption): the commit it installed, its
+/// installed folder, and the harness's clone of its marketplace.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AdoptionCandidate {
+    pub harness: HarnessId,
+    /// The plugin's name in its marketplace: untrusted text.
+    pub plugin: String,
+    /// The marketplace's name in the harness: untrusted text.
+    pub marketplace: String,
+    /// The repository the marketplace was added from (`github.com/acme/tools`).
+    pub repository: String,
+    pub commit: CommitId,
+    pub folder: PathBuf,
+    pub marketplace_clone: PathBuf,
+}
+
+impl AdoptionCandidate {
+    /// The id the harness knows the plugin by (`release-tools@acme`): untrusted text.
+    #[must_use]
+    pub fn id(&self) -> String {
+        format!("{}@{}", self.plugin, self.marketplace)
+    }
+}
+
+/// The plugins of `inventory` Kitling may bring in on its own, by harness and plugin id.
+///
+/// Each is loaded at user scope ([`PluginMember::user`]: enabled there, including by managed
+/// settings, and turned off by none; a Project or local install never counts), from a
+/// marketplace whose git repository the harness records, with a valid installed commit, one
+/// installed folder, and the harness's clone of the marketplace, and provides at least one
+/// member. Whether the Library already follows or declined it is the caller's to check.
+#[must_use]
+pub fn adoption_candidates(inventory: &PluginInventory) -> Vec<AdoptionCandidate> {
+    let mut candidates = std::collections::BTreeMap::new();
+    for member in inventory.members().iter().filter(|member| member.user) {
+        let (Some(repository), Some(commit), Some(folder), Some(marketplace_clone)) = (
+            &member.marketplace_repository,
+            &member.commit,
+            &member.folder,
+            &member.marketplace_clone,
+        ) else {
+            continue;
+        };
+        candidates
+            .entry((
+                member.harness,
+                member.plugin.as_str(),
+                member.marketplace.as_str(),
+            ))
+            .or_insert_with(|| AdoptionCandidate {
+                harness: member.harness,
+                plugin: member.plugin.clone(),
+                marketplace: member.marketplace.clone(),
+                repository: repository.clone(),
+                commit: commit.clone(),
+                folder: folder.clone(),
+                marketplace_clone: marketplace_clone.clone(),
+            });
+    }
+    candidates.into_values().collect()
+}
+
+/// What one plugin adoption run did.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct PluginAdoptionPass {
+    /// Plugins brought in as new sources.
+    pub adopted: usize,
+    /// Whether candidates were left for another run.
+    pub remaining: bool,
+}
+
 /// The Resource's upstream source when it is a marketplace plugin: the catalog repository's
 /// identity, the plugin's name, and the member's folder in the plugin.
 #[derive(Clone, Debug, Eq, PartialEq)]

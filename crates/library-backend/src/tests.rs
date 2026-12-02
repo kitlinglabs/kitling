@@ -67,6 +67,7 @@ mod new_members;
 mod numbered_copies;
 #[cfg(unix)]
 mod own_delivery;
+mod plugin_adoption;
 mod plugin_move;
 mod project_trust;
 mod refresh_recovery;
