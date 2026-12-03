@@ -4,6 +4,7 @@
 
 use super::*;
 use domain::resource::{Resource, SourceStatus};
+use domain::revision::RevisionOrigin;
 use std::error::Error;
 
 const LIBRARY_SKILL: &str =
@@ -336,8 +337,68 @@ fn a_joined_copy_edited_again_stays_the_users_own() -> Result<(), Box<dyn Error>
     Ok(())
 }
 
-/// Use Kitling's version keeps the user's copy as a version, leaves the Library's head as it
-/// was, and writes the Library's version over the copy, which is then Kitling's to update.
+/// Asserts that taking over a copy left the head and published revision count unchanged, added
+/// no `Restored` row, and recorded exactly one saved-copy revision on `head_before` holding
+/// `expected_content`.
+fn assert_one_saved_copy(
+    library: &Path,
+    resource_id: &ResourceId,
+    head_before: &domain::lineage::ResourceHead,
+    published_before: usize,
+    expected_harness: Option<HarnessId>,
+    expected_content: &str,
+) -> Result<(), Box<dyn Error>> {
+    let mut store = LibraryStore::open(library)?;
+    assert_eq!(
+        store.resource_head(resource_id)?,
+        Some(head_before.clone()),
+        "head revision does not move"
+    );
+    assert_eq!(
+        store.resource_revisions(resource_id.as_str(), 10)?.len(),
+        published_before,
+        "no extra published or Restored revision"
+    );
+    let history = store.resource_revision_history(resource_id.as_str(), 10)?;
+    let saved = history
+        .iter()
+        .filter(|revision| revision.is_saved_copy())
+        .collect::<Vec<_>>();
+    assert_eq!(saved.len(), 1, "exactly one saved copy row: {history:?}");
+    assert_eq!(
+        saved[0].parents.as_slice(),
+        std::slice::from_ref(&head_before.revision_id)
+    );
+    assert!(
+        match (saved[0].origin(), expected_harness) {
+            (Some(RevisionOrigin::SavedFromHarness { harness, .. }), Some(expected)) => {
+                *harness == expected
+            }
+            (Some(RevisionOrigin::SavedFromHarness { .. }), None) => true,
+            _ => false,
+        },
+        "{:?}",
+        saved[0].origin()
+    );
+    assert!(
+        history
+            .iter()
+            .all(|revision| !matches!(revision.origin(), Some(RevisionOrigin::Restored { .. }))),
+        "no Restored row: {history:?}"
+    );
+    assert!(
+        store.revision_holds_file(
+            resource_id,
+            &harnesses::fingerprint::sha256(expected_content.as_bytes()),
+        )?,
+        "the copy is kept as a saved copy"
+    );
+    Ok(())
+}
+
+/// Use Kitling's version saves the user's copy as a saved copy, leaves the Library's head
+/// unchanged without adding a `Restored` row, and writes the Library's version over the copy,
+/// which is then Kitling's to update.
 #[cfg(unix)]
 #[test]
 fn using_kitlings_version_keeps_the_copy_as_a_version_and_updates_it() -> Result<(), Box<dyn Error>>
@@ -347,6 +408,13 @@ fn using_kitlings_version_keeps_the_copy_as_a_version_and_updates_it() -> Result
     fixture.edit_library(EDITED_SKILL)?;
     let target_ids = fixture.detail()?.taken_copies[0].target_ids.clone();
     let resource_id = fixture.resource()?.id.clone();
+    let mut store = LibraryStore::open(fixture.library.path())?;
+    let head_before = store
+        .resource_head(&resource_id)?
+        .ok_or("head missing before take over")?;
+    let published_before = store.resource_revisions(resource_id.as_str(), 10)?.len();
+    drop(store);
+
     fixture.coordinator.execute(LibraryCommand::Mutate {
         generation: fixture.coordinator.current_generation()?,
         mutation: LibraryMutation::TakeOverCopies {
@@ -360,13 +428,14 @@ fn using_kitlings_version_keeps_the_copy_as_a_version_and_updates_it() -> Result
         delivered.contains("# Library review, edited"),
         "{delivered}"
     );
-    assert!(
-        LibraryStore::open(fixture.library.path())?.revision_holds_file(
-            &resource_id,
-            &harnesses::fingerprint::sha256(USER_SKILL.as_bytes()),
-        )?,
-        "the copy is kept as a version"
-    );
+    assert_one_saved_copy(
+        fixture.library.path(),
+        &resource_id,
+        &head_before,
+        published_before,
+        None,
+        USER_SKILL,
+    )?;
     assert_eq!(
         fixture.detail()?.taken_copies,
         [] as [engine::read_models::TakenCopy; 0]
@@ -425,6 +494,12 @@ fn using_kitlings_version_moves_a_copy_beside_the_plugin_into_it() -> Result<(),
         "{taken:?}"
     );
     let resource_id = fixture.resource()?.id.clone();
+    let mut store = LibraryStore::open(fixture.library.path())?;
+    let head_before = store
+        .resource_head(&resource_id)?
+        .ok_or("head missing before take over")?;
+    let published_before = store.resource_revisions(resource_id.as_str(), 10)?.len();
+    drop(store);
     fixture.coordinator.execute(LibraryCommand::Mutate {
         generation: fixture.coordinator.current_generation()?,
         mutation: LibraryMutation::TakeOverCopies {
@@ -441,12 +516,14 @@ fn using_kitlings_version_moves_a_copy_beside_the_plugin_into_it() -> Result<(),
             .join(".claude/skills/kitling/skills/code-review/SKILL.md"),
     )?;
     assert!(plugin_copy.ends_with("# Library review\n"), "{plugin_copy}");
-    assert!(
-        LibraryStore::open(fixture.library.path())?.revision_holds_file(
-            &resource_id,
-            &harnesses::fingerprint::sha256(USER_SKILL.as_bytes()),
-        )?
-    );
+    assert_one_saved_copy(
+        fixture.library.path(),
+        &resource_id,
+        &head_before,
+        published_before,
+        Some(HarnessId::ClaudeCode),
+        USER_SKILL,
+    )?;
     assert_eq!(fixture.own_copy_targets()?, [] as [std::string::String; 0]);
     Ok(())
 }
@@ -522,6 +599,13 @@ fn using_kitlings_version_takes_over_a_commands_own_file() -> Result<(), Box<dyn
     };
     assert!(copy.path.ends_with("commands/fix-lint.md"), "{copy:?}");
 
+    let mut store = LibraryStore::open(library.path())?;
+    let head_before = store
+        .resource_head(&resource_id)?
+        .ok_or("head missing before take over")?;
+    let published_before = store.resource_revisions(resource_id.as_str(), 10)?.len();
+    drop(store);
+
     coordinator.execute(LibraryCommand::Mutate {
         generation: coordinator.current_generation()?,
         mutation: LibraryMutation::TakeOverCopies {
@@ -535,13 +619,14 @@ fn using_kitlings_version_takes_over_a_commands_own_file() -> Result<(), Box<dyn
         delivered.contains("Fix every lint finding reported"),
         "Kitling's version reached the file: {delivered}"
     );
-    assert!(
-        LibraryStore::open(library.path())?.revision_holds_file(
-            &resource_id,
-            &harnesses::fingerprint::sha256(USER_COMMAND.as_bytes()),
-        )?,
-        "the user's file is kept as a version"
-    );
+    assert_one_saved_copy(
+        library.path(),
+        &resource_id,
+        &head_before,
+        published_before,
+        Some(HarnessId::OpenCode),
+        USER_COMMAND,
+    )?;
     assert_eq!(
         fs::read_to_string(commands.join("other.md"))?,
         "Another command.\n"
