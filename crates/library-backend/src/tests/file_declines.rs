@@ -370,7 +370,7 @@ fn unreadable_declined_permissions_surface_cleanly_without_per_harness_errors()
     let fixture = fixture()?;
     let folder = write_folder(
         &fixture,
-        "---\ndescription: Generate AI daily news report\nargument-hint: [day|week|month] [--save [path]]\n---\n# AI Daily\n",
+        "---\ndescription: Generate AI daily news report\nallowed-tools: [Bash, Read\n---\n# AI Daily\n",
     )?;
     let preview = preview(&fixture, &folder)?;
     let resource_id = imported_id(import_as(

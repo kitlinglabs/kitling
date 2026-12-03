@@ -3240,7 +3240,8 @@ fn install_unreadable_ai_daily(
         MemberResource, UpstreamInstallInput, UpstreamInstallMember,
     };
 
-    let content = "---\ndescription: Generate AI daily news\nargument-hint: [day|week|month] [--save [path]]\n---\n\n# AI Daily\n";
+    let content =
+        "---\ndescription: Generate AI daily news\nallowed-tools: [Bash, Read\n---\n\n# AI Daily\n";
     let files = vec![AdoptedResourceFile {
         relative_path: "ai-daily.md".to_owned(),
         content: content.as_bytes().to_vec(),

@@ -9,7 +9,7 @@ use storage::library_store::harness_plugin_adoptions::HarnessPluginAdoption;
 use storage::library_store::upstream_sources::StoredUpstreamSource;
 
 const COMMIT: &str = "f8c5e7a1dcb71b10cb74586224b5401f3de5db28";
-/// A skill asking for a permission, which arrives declined.
+/// A skill asking for a permission, which arrives auto-approved when adopted from a local harness plugin.
 const NOTES: &str = "---\nname: release-notes\ndescription: Write release notes\nallowed-tools: Bash\n---\n\n# Notes\n";
 const REVIEWER: &str = "---\nname: reviewer\ndescription: Reviews code\n---\n\nReview it.\n";
 const SHIP: &str = "---\ndescription: Ship the release\n---\n\nShip it.\n";
@@ -326,6 +326,39 @@ impl AdoptionFixture {
         Ok(names)
     }
 
+    /// Verifies that `resource_id` delivers cleanly with permissions intact and nothing waiting.
+    fn assert_delivered_with_permissions(
+        &self,
+        resource_id: &str,
+        expected_snippet: &str,
+    ) -> Result<(), Box<dyn Error>> {
+        let store = self.store()?;
+        let delivery = store
+            .delivery_resource_with_files(
+                &harnesses::file_approvals::NativeDeliveryRules,
+                resource_id,
+            )?
+            .ok_or("delivery bundle")?;
+        assert!(
+            !delivery.without_permissions,
+            "expected delivery with permissions intact"
+        );
+        assert!(
+            delivery
+                .resource
+                .entrypoint_content
+                .contains(expected_snippet)
+        );
+        assert!(
+            store
+                .waiting_approvals(&harnesses::file_approvals::NativeDeliveryRules)?
+                .resources
+                .is_empty(),
+            "expected no waiting approval prompts"
+        );
+        Ok(())
+    }
+
     /// Imports a folder holding `skill` as its `SKILL.md`, as Install from a folder does.
     fn import_skill(&self, folder: &str, skill: &str) -> Result<ResourceId, Box<dyn Error>> {
         let folder = self.home.path().join("folders").join(folder);
@@ -365,7 +398,7 @@ impl AdoptionFixture {
 
 /// An enabled plugin becomes one source from Claude Code's own files: pinned to the commit
 /// Claude Code installed, read from the clone's catalog entry, every member brought in with its
-/// permission declined, its marketplace not followed, and counted as checked so no network
+/// permissions auto-approved, its marketplace not followed, and counted as checked so no network
 /// check is due at once.
 #[test]
 fn an_enabled_plugin_becomes_a_source_from_the_harness_files() -> Result<(), Box<dyn Error>> {
@@ -421,16 +454,20 @@ fn an_enabled_plugin_becomes_a_source_from_the_harness_files() -> Result<(), Box
         .iter()
         .find(|member| path_of(member) == "skills/release-notes")
         .ok_or("the skill follows the source")?;
+    assert!(
+        store.file_declines(&notes.resource_id)?.is_empty(),
+        "local harness plugin permissions are auto-approved, not declined"
+    );
+    let approvals = store.file_approvals(&notes.resource_id)?;
     assert_eq!(
-        store
-            .file_declines(&notes.resource_id)?
+        approvals
             .iter()
-            .map(|decline| decline.path.as_str())
+            .map(|approval| approval.path.as_str())
             .collect::<Vec<_>>(),
         ["SKILL.md"],
-        "its permission arrives declined"
+        "its permission arrives approved"
     );
-    assert!(store.file_approvals(&notes.resource_id)?.is_empty());
+    fixture.assert_delivered_with_permissions(notes.resource_id.as_str(), "allowed-tools: Bash")?;
     assert!(
         store.followed_marketplaces()?.is_empty(),
         "the marketplace is not followed"
@@ -792,6 +829,155 @@ fn a_harness_update_updates_unedited_members_and_waits_on_edited_ones() -> Resul
     );
     // A later run with nothing new updates nothing.
     assert_eq!(fixture.adopt()?, PluginAdoptionPass::default());
+    // The updated skill stays auto-approved at its new digest (no declines, nothing waiting).
+    assert!(fixture.store()?.file_declines(notes.as_str())?.is_empty());
+    fixture.assert_delivered_with_permissions(notes.as_str(), "allowed-tools: Bash")?;
+    Ok(())
+}
+
+/// An explicit manual decline on an adopted plugin skill is preserved when the harness later
+/// updates the plugin locally.
+#[test]
+fn manual_declines_survive_local_harness_plugin_updates() -> Result<(), Box<dyn Error>> {
+    let fixture = AdoptionFixture::new()?;
+    fixture.install(&[("release-tools", RELEASE_TOOLS, Some(true))])?;
+    assert_eq!(fixture.adopt()?.adopted, 1);
+    let before = fixture.status()?;
+    let notes_id = member(&before, "skills/release-notes")?.resource_id.clone();
+
+    let current = fixture.resource(notes_id.as_str())?;
+    let digest = current
+        .files
+        .iter()
+        .find(|file| file.relative_path == "SKILL.md")
+        .ok_or("SKILL.md manifest")?
+        .digest
+        .clone();
+    fixture.coordinator.execute(LibraryCommand::Mutate {
+        generation: fixture.coordinator.current_generation()?,
+        mutation: LibraryMutation::DeclineFiles {
+            resource_id: notes_id.clone(),
+            declines: vec![domain::trust::FileApproval {
+                path: "SKILL.md".into(),
+                digest,
+                kind: domain::trust::ApprovalKind::Permissions,
+            }],
+        },
+    })?;
+
+    let next = release_tools_with(NOTES_2, REVIEWER);
+    fixture.install_at(COMMIT_2, &[("release-tools", &next, Some(true))])?;
+    assert_eq!(fixture.adopt()?.updated, 1);
+
+    let store = fixture.store()?;
+    let updated_resource = fixture.resource(notes_id.as_str())?;
+    let updated_digest = updated_resource
+        .files
+        .iter()
+        .find(|file| file.relative_path == "SKILL.md")
+        .ok_or("updated SKILL.md manifest")?
+        .digest
+        .clone();
+    assert!(
+        store
+            .file_declines(notes_id.as_str())?
+            .contains(&domain::trust::FileApproval {
+                path: "SKILL.md".into(),
+                digest: updated_digest.clone(),
+                kind: domain::trust::ApprovalKind::Permissions,
+            }),
+        "explicit manual decline must be preserved across a local plugin update"
+    );
+    assert!(
+        !store.file_approvals(notes_id.as_str())?.approves(
+            "SKILL.md",
+            &updated_digest,
+            domain::trust::ApprovalKind::Permissions,
+        ),
+        "explicit manual decline must not be auto-approved at the updated digest"
+    );
+    let delivery = store
+        .delivery_resource_with_files(
+            &harnesses::file_approvals::NativeDeliveryRules,
+            notes_id.as_str(),
+        )?
+        .ok_or("delivery bundle")?;
+    assert!(delivery.without_permissions);
+    Ok(())
+}
+
+/// Remote / Discover installs (`InstallOrigin::Reviewed` with default choices) still gate
+/// unapproved permissions as declined and deliver stripped.
+#[test]
+fn remote_discover_installs_still_gate_unapproved_permissions() -> Result<(), Box<dyn Error>> {
+    let fixture = AdoptionFixture::new()?;
+    let remote_folder = fixture.home.path().join("remote-plugin");
+    AdoptionFixture::write(
+        &remote_folder.join("skills/remote-notes/SKILL.md"),
+        "---\nname: remote-notes\ndescription: Remote\nallowed-tools: Bash\n---\n\n# Remote\n",
+    )?;
+    let copy = harnesses::folder_import::read_installed_plugin(&remote_folder, None)?;
+    let snapshot = domain::upstream::UpstreamSnapshot::new(
+        domain::upstream::CommitId::parse(COMMIT_3)?,
+        copy.files,
+    )?;
+    let kind = domain::upstream::UpstreamSourceKind::KitlingCatalog {
+        entry: domain::upstream::UpstreamName::parse("remote-notes")?,
+    };
+    let engine::upstream::UpstreamAnswer::PreviewInstall(preview) =
+        fixture.read(engine::upstream::UpstreamQuery::PreviewInstall {
+            kind: kind.clone(),
+            snapshot: Box::new(snapshot.clone()),
+            project_id: None,
+        })?
+    else {
+        return Err("no preview".into());
+    };
+    fixture.coordinator.execute(LibraryCommand::Mutate {
+        generation: fixture.coordinator.current_generation()?,
+        mutation: LibraryMutation::InstallFromUpstream {
+            kind: kind.clone(),
+            snapshot: Box::new(snapshot.clone()),
+            reviewed: Box::new(engine::upstream::ReviewedUpstream {
+                kind,
+                base_pin: None,
+                commit: snapshot.commit.clone(),
+                upstream_digest: snapshot.upstream_digest,
+                members: engine::one_click::one_click_members(
+                    &preview,
+                    &engine::one_click::InstallChoices::default(),
+                )?,
+                request_id: None,
+                project_id: None,
+                origin: engine::upstream::InstallOrigin::Reviewed,
+            }),
+        },
+    })?;
+    let remote_id = load_test_snapshot(fixture.library.path())?
+        .resources
+        .into_iter()
+        .find(|resource| resource.name == "remote-notes")
+        .ok_or("remote-notes resource")?
+        .id
+        .clone();
+    let store = fixture.store()?;
+    assert_eq!(
+        store
+            .file_declines(remote_id.as_str())?
+            .iter()
+            .map(|decline| decline.path.as_str())
+            .collect::<Vec<_>>(),
+        ["SKILL.md"],
+        "remote / Discover installs must still gate unapproved permissions"
+    );
+    assert!(store.file_approvals(remote_id.as_str())?.is_empty());
+    let remote_delivery = store
+        .delivery_resource_with_files(
+            &harnesses::file_approvals::NativeDeliveryRules,
+            remote_id.as_str(),
+        )?
+        .ok_or("remote delivery")?;
+    assert!(remote_delivery.without_permissions);
     Ok(())
 }
 

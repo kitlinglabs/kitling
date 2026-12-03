@@ -54,7 +54,7 @@ pub fn harness_plugins(runtime: &LibraryRuntime) -> Result<HarnessPluginsReport,
 /// many it brought in.
 ///
 /// Each is read from its marketplace (one catalog read per marketplace, one fetch per plugin)
-/// and installed through `submit` (the app's write path) with the one-click defaults and its
+/// and installed through `submit` (the app's write path) with permissions allowed and its
 /// marketplace not followed, as the adoption run installs one, and counts as checked now.
 /// Nothing happens unless bringing in plugins and Harness checks are both on. A plugin that
 /// fails is logged and tried again on the next pass; a cancelled pass stops between plugins.
@@ -126,7 +126,11 @@ fn adopt(
     };
     let marketplace = catalogs.read(git, &catalog, caller)?;
     let preview = preview_plugin(runtime, git, marketplace, &plugin, None, caller)?;
-    let members = one_click_members(&preview.preview, &InstallChoices::default())
+    let choices = InstallChoices {
+        allow_permissions: true,
+        ..InstallChoices::default()
+    };
+    let members = one_click_members(&preview.preview, &choices)
         .map_err(|refusal| SourceError::Library(remote_text(&refusal.to_string())))?;
     let snapshot = (*preview.snapshot).clone();
     let MutationOutcome::UpstreamCommitted { source_id, .. } =
