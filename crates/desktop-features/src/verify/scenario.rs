@@ -176,6 +176,10 @@ pub enum Seed {
     /// read the fixture's Fix Lint Command too (`skills/kitling/skills/fix-lint`): the Command's
     /// details name the Skill there.
     NameInUse,
+    /// The fixture Library on a Mac with Codex, Cursor, `OpenCode`, and Pi chosen, plus a Command
+    /// (`ai-daily`) whose frontmatter permissions cannot be read and arrived declined: not sent
+    /// to any of the four harnesses until allowed.
+    PermissionsUnreadable,
     /// The fixture Library on a Mac with Pi installed and chosen, where `~/.pi/agent/skills`
     /// holds `old-notes`, a link to a folder that is gone: the check skips it, and Harnesses
     /// says so.
