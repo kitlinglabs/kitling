@@ -1956,24 +1956,25 @@ fn replace_and_keep_send_their_own_intent(cx: &mut gpui::TestAppContext) {
     );
 }
 
-/// The own copies banner's Use Kitling's version and Keep theirs each send their intent for
-/// every copy it gathers, and announce which copies they act on.
+/// A saved-copy note renders calmly under Versions ("Cursor's copy was saved in Version
+/// history · View") and clicking View emits `ViewSavedCopy` for that saved revision.
 #[gpui::test]
-fn own_copies_banner_sends_its_bulk_intents(cx: &mut gpui::TestAppContext) {
-    use crate::routes::resources::resource_presenters::TakenFileChoice;
+fn saved_copy_note_under_versions_opens_version_history_on_that_revision(
+    cx: &mut gpui::TestAppContext,
+) {
     use crate::routes::resources::resource_route::detail_view::ResourceDetailEvent;
     let (view, harness, cx) = mount(cx, Route::Resources, 0, ResourceDetailHarness::new);
+    let saved_revision =
+        desktop_app::test_id::<domain::identifiers::RevisionId>("rev-saved-cursor");
+    let mut detail = provided_detail(None, false);
+    detail.recent_saved_copies = vec![engine::read_models::SavedCopyNote {
+        harness: domain::harness::HarnessId::Cursor,
+        revision_id: saved_revision.clone(),
+    }];
     view.update_in(cx, |view, window, cx| {
         select_resource(view, "resource-1", Some(true), cx);
         view.resource_route.update(cx, |route, cx| {
-            route.replace_detail(
-                with_edited_copy(provided_detail(
-                    Some(domain::installation::InstallationStatus::Modified),
-                    false,
-                )),
-                window,
-                cx,
-            );
+            route.replace_detail(detail, window, cx);
         });
     });
     let detail_view = harness.update_in(cx, ResourceDetailHarness::detail);
@@ -1988,31 +1989,73 @@ fn own_copies_banner_sends_its_bulk_intents(cx: &mut gpui::TestAppContext) {
             .detach();
         }
     });
-    for (id, label) in [
-        (
-            "resource-own-copies-use",
-            "Use Kitling's version in Claude Code",
-        ),
-        ("resource-own-copies-keep", "Keep theirs in Claude Code"),
-    ] {
-        cx.run_until_parked();
-        let bounds = cx.update(|window, cx| {
-            window.refresh();
-            window.draw(cx).clear(cx);
-            let button = desktop_ui::rendered_node(window, id);
-            assert_eq!(button.label(), Some(label));
-            button.bounds()
-        });
-        cx.simulate_click(bounds.center(), gpui::Modifiers::default());
-        settle(cx);
-    }
+    let bounds = cx.update(|window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+        let note = desktop_ui::rendered_node(window, ("resource-saved-copy", 0_usize));
+        assert_eq!(note.role(), Some(gpui::Role::Status));
+        assert_eq!(
+            note.label(),
+            Some("Cursor's copy was saved in Version history")
+        );
+        let view_btn = desktop_ui::rendered_node(window, ("resource-saved-copy-view", 0_usize));
+        assert_eq!(view_btn.role(), Some(gpui::Role::Button));
+        assert_eq!(view_btn.label(), Some("View Cursor's saved copy"));
+        view_btn.bounds()
+    });
+    cx.simulate_click(bounds.center(), gpui::Modifiers::default());
+    settle(cx);
     assert_eq!(
         *events.borrow(),
-        [
-            ResourceDetailEvent::AllOwnCopies(TakenFileChoice::Replace),
-            ResourceDetailEvent::AllOwnCopies(TakenFileChoice::Keep),
-        ]
+        [ResourceDetailEvent::ViewSavedCopy(saved_revision)]
     );
+}
+
+/// The one-time D1 Library sync notice renders when `auto_sync_notice_count > 0`, and clicking
+/// Dismiss submits `DismissAutoSyncNotice` and clears it permanently.
+#[gpui::test]
+fn auto_sync_notice_dismisses_and_clears_counter(cx: &mut gpui::TestAppContext) {
+    use crate::test_harness::{TempLibrary, open_library, settle_library};
+    let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+    library
+        .create_skill("Review", "# Review")
+        .unwrap_or_else(|error| panic!("{error}"));
+    {
+        let store = storage::library_store::LibraryStore::open(library.path())
+            .unwrap_or_else(|error| panic!("{error}"));
+        store
+            .record_auto_sync_notice_copy()
+            .unwrap_or_else(|error| panic!("{error}"));
+        store
+            .record_auto_sync_notice_copy()
+            .unwrap_or_else(|error| panic!("{error}"));
+    }
+    let (_view, cx) = open_library(cx, &library);
+    let bounds = cx.update(|window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+        let notice = desktop_ui::rendered_node(window, "library-auto-sync-notice");
+        assert_eq!(notice.role(), Some(gpui::Role::Status));
+        assert_eq!(
+            notice.label(),
+            Some("Kitling synced 2 copies; their previous versions are in Version history")
+        );
+        let dismiss = desktop_ui::rendered_node(window, "library-auto-sync-notice-dismiss");
+        assert_eq!(dismiss.role(), Some(gpui::Role::Button));
+        assert_eq!(dismiss.label(), Some("Dismiss"));
+        dismiss.bounds()
+    });
+    cx.simulate_click(bounds.center(), gpui::Modifiers::default());
+    settle_library(cx);
+    assert!(
+        !is_rendered("library-auto-sync-notice", cx),
+        "dismissing clears the notice"
+    );
+    let remaining = storage::library_store::LibraryStore::open(library.path())
+        .unwrap_or_else(|error| panic!("{error}"))
+        .pending_auto_sync_notice_count()
+        .unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(remaining, 0, "dismissal is persisted in workspace_meta");
 }
 
 /// A Target a plugin provides reads as installed there (S4b): the Source row names the harness's
@@ -2181,15 +2224,16 @@ fn remove_copy_without_a_library_says_why_on_its_line(cx: &mut gpui::TestAppCont
     });
 }
 
-/// `detail` with the copy at `provided_detail`'s Target listed as the user's own, as the read
-/// model lists a delivered copy edited in its harness.
+/// `detail` with the copy at `provided_detail`'s Target listed as a residual unreadable copy.
 fn with_edited_copy(
     mut detail: engine::read_models::ResourceDetail,
 ) -> engine::read_models::ResourceDetail {
     detail.taken_copies = vec![engine::read_models::TakenCopy {
         target_ids: vec!["target-cc".into()],
         path: "/installed/.claude/skills/review".into(),
-        reason: engine::read_models::TakenCopyReason::OwnEdits,
+        reason: engine::read_models::TakenCopyReason::Unreadable(
+            "its frontmatter isn't valid".into(),
+        ),
     }];
     detail
 }
@@ -2221,25 +2265,12 @@ fn an_edited_copy_does_not_hide_a_missing_copy_elsewhere(cx: &mut gpui::TestAppC
     );
 }
 
-/// Opens the own copies banner's Details, where each copy's line offers its own choices.
-fn open_own_copies(cx: &mut gpui::VisualTestContext) {
-    let bounds = cx.update(|window, cx| {
-        window.refresh();
-        window.draw(cx).clear(cx);
-        desktop_ui::rendered_node(window, "resource-own-copies-details").bounds()
-    });
-    cx.simulate_click(bounds.center(), gpui::Modifiers::default());
-    cx.run_until_parked();
-}
-
-/// An edited copy at a provided Target: its plugin line only says "Has its own edits", with no
-/// action and no Remove copy. The own copies banner names Claude Code once and keeps the copy's
-/// line behind Details, which offers Use Claude Code's version, Use Kitling's version, and Keep
-/// theirs, in that order. Nothing on the page offers Review, and the strip neither repeats the
-/// edit nor counts it.
+/// An unreadable edited copy at a provided Target: its plugin line only says "Has its own edits",
+/// with no Remove copy, and the residual "Not synced: …" line offers Show in Finder (never Use
+/// Kitling's version or Review).
 #[gpui::test]
-fn an_edited_provided_copy_offers_its_choices_and_never_review(cx: &mut gpui::TestAppContext) {
-    use crate::routes::resources::resource_presenters::{KEEP_THEIRS, USE_KITLINGS_VERSION};
+fn an_edited_provided_copy_offers_show_in_finder_and_never_review(cx: &mut gpui::TestAppContext) {
+    use crate::routes::resources::resource_presenters::SHOW_COPY_IN_FINDER;
     let (_, cx) = show_detail_pane(
         with_edited_copy(provided_detail(
             Some(domain::installation::InstallationStatus::Modified),
@@ -2247,20 +2278,6 @@ fn an_edited_provided_copy_offers_its_choices_and_never_review(cx: &mut gpui::Te
         )),
         cx,
     );
-    cx.update(|window, cx| {
-        window.refresh();
-        window.draw(cx).clear(cx);
-        assert_eq!(
-            desktop_ui::rendered_node(window, "resource-own-copies").label(),
-            Some("Claude Code already has its own copy")
-        );
-        assert!(
-            gpui_base::test_support::find(window, &[], &("resource-taken-copy", 0_usize).into())
-                .is_none(),
-            "Details is closed"
-        );
-    });
-    open_own_copies(cx);
     cx.update(|window, cx| {
         window.refresh();
         window.draw(cx).clear(cx);
@@ -2278,34 +2295,11 @@ fn an_edited_provided_copy_offers_its_choices_and_never_review(cx: &mut gpui::Te
         );
         assert_eq!(
             node("resource-taken-copy").label(),
-            Some("Claude Code has its own copy")
+            Some("Not synced: Claude Code's copy can't be read (its frontmatter isn't valid).")
         );
-        let choices = [
-            "resource-taken-copy-use-copy",
-            "resource-taken-copy-use",
-            "resource-taken-copy-keep",
-        ]
-        .map(node);
-        assert_eq!(
-            choices.each_ref().map(|choice| choice.label()),
-            [
-                Some("Use Claude Code's version"),
-                Some(USE_KITLINGS_VERSION),
-                Some(KEEP_THEIRS),
-            ]
-        );
-        assert!(
-            choices
-                .windows(2)
-                .all(|pair| pair[0].bounds().origin.x < pair[1].bounds().origin.x),
-            "Use Claude Code's version · Use Kitling's version · Keep theirs"
-        );
-        assert!(
-            choices
-                .iter()
-                .all(|choice| choice.role() == Some(gpui::Role::Button)),
-            "each choice is a button, not a link"
-        );
+        let show = node("resource-taken-copy-show");
+        assert_eq!(show.role(), Some(gpui::Role::Button));
+        assert_eq!(show.label(), Some(SHOW_COPY_IN_FINDER));
         assert!(
             gpui_base::test_support::snapshots(window)
                 .iter()
@@ -2320,91 +2314,6 @@ fn an_edited_provided_copy_offers_its_choices_and_never_review(cx: &mut gpui::Te
     assert!(
         !is_rendered("resource-attention", cx),
         "nor counted as needing attention"
-    );
-}
-
-/// Use Cursor's version submits the copy's version for the copy its line names: the Library,
-/// whose own read lists no such copy, refuses it, and the window says so as that choice.
-#[gpui::test]
-fn use_cursors_version_submits_the_copys_version(cx: &mut gpui::TestAppContext) {
-    use crate::test_harness::{TempLibrary, open_library, settle_library};
-    let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
-    let resource_id = library
-        .create_skill("Review", "# Review")
-        .unwrap_or_else(|error| panic!("{error}"));
-    let (view, cx) = open_library(cx, &library);
-    let collection = view.read_with(cx, crate::test_harness::collection_pane);
-    collection.update(cx, |_, cx| {
-        cx.emit(
-            crate::routes::library::library_collection_view::ResourceCollectionEvent::Select {
-                resource_id: resource_id.clone(),
-            },
-        );
-    });
-    settle_library(cx);
-    let mut detail = view
-        .read_with(cx, |view, cx| {
-            view.resource_route.read(cx).selected_detail().cloned()
-        })
-        .unwrap_or_else(|| panic!("the Skill's detail is read"));
-    detail.targets = vec![domain::installation::HarnessTarget {
-        id: desktop_app::test_id("target-cursor"),
-        harness: domain::harness::HarnessId::Cursor,
-        scope: domain::resource::Scope::User,
-        label: "User".into(),
-        root_path: "/installed".into(),
-        install_roots: domain::installation::ResourceInstallRoots::default(),
-        project_id: None,
-        available: true,
-    }];
-    detail.installation_receipts = vec![domain::installation::InstallationReceipt {
-        id: desktop_app::test_id("installation-cursor"),
-        resource_id: resource_id.clone(),
-        target_id: desktop_app::test_id("target-cursor"),
-        harness: domain::harness::HarnessId::Cursor,
-        scope: domain::resource::Scope::User,
-        target_label: "User".into(),
-        absolute_path: "/installed/.cursor/skills/review".into(),
-        artifact_root: "/installed/.cursor/skills/review".into(),
-        digest: "digest".into(),
-        files: Vec::new(),
-        installed_at: "2026-09-10T00:00:00.000Z".into(),
-        status: domain::installation::InstallationStatus::Modified,
-        shared_skill_harnesses: Vec::new(),
-        linked_alias: None,
-    }];
-    detail.taken_copies = vec![engine::read_models::TakenCopy {
-        target_ids: vec!["target-cursor".into()],
-        path: "/installed/.cursor/skills/review".into(),
-        reason: engine::read_models::TakenCopyReason::OwnEdits,
-    }];
-    view.update_in(cx, |view, window, cx| {
-        view.resource_route
-            .update(cx, |route, cx| route.replace_detail(detail, window, cx));
-    });
-    cx.run_until_parked();
-    open_own_copies(cx);
-    let bounds = cx.update(|window, cx| {
-        window.refresh();
-        window.draw(cx).clear(cx);
-        let use_copy = desktop_ui::rendered_node(window, ("resource-taken-copy-use-copy", 0_usize));
-        assert_eq!(use_copy.label(), Some("Use Cursor's version"));
-        use_copy.bounds()
-    });
-    cx.simulate_click(bounds.center(), gpui::Modifiers::default());
-    settle_library(cx);
-    let alerts = cx.update(|window, cx| {
-        window.refresh();
-        window.draw(cx).clear(cx);
-        gpui_base::test_support::snapshots(window)
-            .iter()
-            .filter(|node| node.role() == Some(gpui::Role::Alert))
-            .filter_map(|node| node.label().map(str::to_owned))
-            .collect::<Vec<_>>()
-    });
-    assert_eq!(
-        alerts,
-        ["Couldn’t use their version: the copy is no longer the user's own."]
     );
 }
 

@@ -1,15 +1,17 @@
 //! What [`Seed::HarnessEdit`] sets up before a frame (L6, Edited in a harness): Kitling
 //! delivers a Skill to harness folders, then the person edits a copy there.
 //!
-//! An observation takes an edit in, or leaves its receipt modified for the person, only once
-//! the copy has been quiet for about 30 seconds of real time, which a verify frame never waits.
-//! So the seed records what that observation leaves: the edited copy's receipt reads modified,
-//! and a copy taken in goes through Use the copy's version, the path the observation takes.
+//! An observation takes an edit in, backs up and syncs it, or leaves its receipt modified only
+//! once the copy has been quiet for about 30 seconds of real time, which a verify frame never
+//! waits. So the seed records what that observation leaves.
 
-use desktop_features::verify::scenario::{HarnessEditSeed, SourceUpdateSeed};
+use desktop_features::verify::scenario::HarnessEditSeed;
 use domain::harness::HarnessId;
 use domain::identifiers::ResourceId;
 use domain::installation::{InstallationReceipt, InstallationStatus};
+use domain::resource::{
+    NativeSourceRef, RepresentationFormat, Scope, SourceOwnership, SourceStatus,
+};
 use engine::commands::{CommandResult, LibraryCommand};
 use gpui_verify::app::HookError;
 use std::path::Path;
@@ -24,10 +26,23 @@ pub(super) fn seed(seed: HarnessEditSeed, library: &Path, home: &Path) -> Result
             let resource_id = code_review(library)?;
             let receipts = deliver(library, home, &resource_id, seed.harnesses())?;
             edit(&receipts, |skill| format!("{skill}{ADDED_LINE}"))?;
-            mark_modified(library, &receipts)?;
-            use_copy_version(library, home, &resource_id, &receipts, seed.harnesses())
+            record_edited_in_harness(library, home, &resource_id, &receipts[0], seed.harnesses())
         }
-        HarnessEditSeed::EditedDifferently => {
+        HarnessEditSeed::Unreadable => {
+            let resource_id = code_review(library)?;
+            let receipts = deliver(library, home, &resource_id, seed.harnesses())?;
+            edit(&receipts, |skill| {
+                skill.replacen("---\n", "---\nname: [code-review\n", 1)
+            })?;
+            mark_modified(library, &receipts)
+        }
+        HarnessEditSeed::Synced => {
+            // In the frame's home, where the frame's runtime reads it: never the process
+            // `HOME`, which under `cargo test` is the real user's.
+            runtime::preferences::save_agent_write_policy_in(
+                home,
+                runtime::preferences::AgentWritePolicy::Off,
+            )?;
             let resource_id = code_review(library)?;
             let receipts = deliver(library, home, &resource_id, seed.harnesses())?;
             for receipt in &receipts {
@@ -40,37 +55,8 @@ pub(super) fn seed(seed: HarnessEditSeed, library: &Path, home: &Path) -> Result
                     format!("{skill}{line}")
                 })?;
             }
-            mark_modified(library, &receipts)
-        }
-        HarnessEditSeed::UpdateChangedSameFile => {
-            super::source_update::seed_with(SourceUpdateSeed::Applied, library, || {
-                let resource_id = release_notes(library)?;
-                let receipts = deliver(library, home, &resource_id, seed.harnesses())?;
-                edit(&receipts, |skill| {
-                    skill.replace("Name who merged it.\n", "Name who merged it and when.\n")
-                })?;
-                mark_modified(library, &receipts)
-            })
-        }
-        HarnessEditSeed::Unreadable => {
-            let resource_id = code_review(library)?;
-            let receipts = deliver(library, home, &resource_id, seed.harnesses())?;
-            edit(&receipts, |skill| {
-                skill.replacen("---\n", "---\nname: [code-review\n", 1)
-            })?;
-            mark_modified(library, &receipts)
-        }
-        HarnessEditSeed::AgentWritesOff => {
-            // In the frame's home, where the frame's runtime reads it: never the process
-            // `HOME`, which under `cargo test` is the real user's.
-            runtime::preferences::save_agent_write_policy_in(
-                home,
-                runtime::preferences::AgentWritePolicy::Off,
-            )?;
-            let resource_id = code_review(library)?;
-            let receipts = deliver(library, home, &resource_id, seed.harnesses())?;
-            edit(&receipts, |skill| format!("{skill}{ADDED_LINE}"))?;
-            mark_modified(library, &receipts)
+            mark_modified(library, &receipts)?;
+            sync_copies(library, home, &resource_id, &receipts, seed.harnesses())
         }
     }
 }
@@ -84,18 +70,6 @@ fn code_review(library: &Path) -> Result<ResourceId, HookError> {
         .find(|resource| resource.name == "Code Review")
         .ok_or("the fixture has no Code Review")?
         .id
-        .clone())
-}
-
-/// Release notes, installed from Kitling's catalog.
-fn release_notes(library: &Path) -> Result<ResourceId, HookError> {
-    Ok(storage::library_store::LibraryStore::open(library)?
-        .upstream_source("source-release-notes")?
-        .ok_or("Release notes follows no source")?
-        .members
-        .first()
-        .ok_or("Release notes' source has no member")?
-        .resource_id
         .clone())
 }
 
@@ -213,9 +187,54 @@ pub(super) fn mark_modified(
     Ok(())
 }
 
-/// Takes the edited copies in through Use the copy's version, as an observation does once the
-/// edit settled: the current version becomes "Edited in <Harness>".
-fn use_copy_version(
+/// Records the edited copy as the new head ("Edited in <Harness>") and refreshes its receipt,
+/// matching what an observation pass does once a clean edit settles.
+fn record_edited_in_harness(
+    library: &Path,
+    home: &Path,
+    resource_id: &ResourceId,
+    receipt: &InstallationReceipt,
+    harnesses: &[HarnessId],
+) -> Result<(), HookError> {
+    let runtime = open_runtime(library, home, harnesses)?;
+    let detail = read(&runtime, resource_id)?;
+    let resource = &detail.resource;
+    let skill_bytes = std::fs::read(Path::new(&receipt.artifact_root).join("SKILL.md"))?;
+    let source = NativeSourceRef {
+        id: format!("delivered:{}", receipt.id),
+        harness: receipt.harness,
+        scope: Scope::User,
+        project_id: None,
+        logical_path: receipt.artifact_root.clone(),
+        real_path: receipt.artifact_root.clone(),
+        format: RepresentationFormat::AgentSkill,
+        adopted_digest: resource.bundle_digest.as_str().to_owned(),
+        delivered_bundle_digest: None,
+        status: SourceStatus::InSync,
+        ownership: SourceOwnership::Uncommitted,
+        approved_digest: None,
+        observed_digest: None,
+    };
+    storage::authoring::ResourceAuthoring::default().record_copy_revision(
+        library,
+        resource_id.as_str(),
+        resource.bundle_digest.as_str(),
+        (&source, storage::authoring::CopyOrigin::EditedInHarness),
+        vec![storage::authoring::AdoptedResourceFile {
+            relative_path: resource.entrypoint_path.clone(),
+            content: skill_bytes,
+            executable: false,
+            media_type: "text/markdown".to_owned(),
+        }],
+    )?;
+    drop(runtime);
+    deliver(library, home, resource_id, harnesses)?;
+    Ok(())
+}
+
+/// Backs up each edited copy into Version history and syncs Kitling's head over it (arming the
+/// one-time D1 sync notice).
+fn sync_copies(
     library: &Path,
     home: &Path,
     resource_id: &ResourceId,
@@ -225,7 +244,7 @@ fn use_copy_version(
     let runtime = open_runtime(library, home, harnesses)?;
     runtime.execute(LibraryCommand::Mutate {
         generation: runtime.coordinator().current_generation()?,
-        mutation: engine::mutations::LibraryMutation::UseCopyVersion {
+        mutation: engine::mutations::LibraryMutation::SyncCopies {
             resource_id: resource_id.clone(),
             target_ids: receipts
                 .iter()

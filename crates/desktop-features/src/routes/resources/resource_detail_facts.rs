@@ -17,11 +17,11 @@ use crate::routes::library::source_presenters::{SourceAction, SourceLine};
 use crate::routes::library::tag_presenters::{ADD_TAG_LABEL, ADD_TAG_PROMPT, TAGS, open_tag_label};
 use crate::routes::resources::resource_inspector::ResourceInspectorView;
 use crate::routes::resources::resource_presenters::{
-    COPIED, COPY_COMMAND, COPY_EDITED, COPY_REMOVED, CopyAsk, CopyAskAction, DeliveryException,
-    FollowBanner, InstallationFact, KEEP_THEIRS, OPEN_OTHER_RESOURCE, OwnCopies, PluginLine,
-    PluginLineState, REMOVE_COPY, REMOVING_COPY, ResourceLocation, SHOW_COPY_IN_FINDER, TURN_ON,
-    TakenFileChoice, USE_KITLINGS_VERSION, USE_UPDATE, delivery_exception_copy, resource_locations,
-    resource_locations_label, unnamed_attention,
+    COPIED, COPY_COMMAND, COPY_EDITED, COPY_REMOVED, DeliveryException, FollowBanner,
+    InstallationFact, KEEP_THEIRS, OPEN_OTHER_RESOURCE, PluginLine, PluginLineState, REMOVE_COPY,
+    REMOVING_COPY, REVIEW_PROJECT, ResourceLocation, SHOW_COPY_IN_FINDER, SavedCopyNoteLine,
+    TURN_ON, TakenCopyKind, TakenFileChoice, USE_UPDATE, VIEW_SAVED_COPY, delivery_exception_copy,
+    resource_locations, resource_locations_label, unnamed_attention,
 };
 use desktop_ui::primitives::button::{
     ButtonRole, CONTROL_HEIGHT, button as app_button, icon_button, quiet_button, tag_button,
@@ -34,9 +34,8 @@ use gpui::{
 };
 use gpui_base::TestSupportExt as _;
 use gpui_component::{
-    ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, StyledExt as _,
-    collapsible::Collapsible, h_flex, input::InputState, popover::Popover, skeleton::Skeleton,
-    tooltip::Tooltip, v_flex,
+    ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, StyledExt as _, h_flex,
+    input::InputState, popover::Popover, skeleton::Skeleton, tooltip::Tooltip, v_flex,
 };
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -61,6 +60,8 @@ pub(super) struct FactsStrip {
     /// "3 versions · changed 2m ago": opens the version history. None until the count is read,
     /// when the row keeps its place with a placeholder.
     pub(super) versions: Option<String>,
+    /// Calm saved-copy notes under Versions, one per harness with a backup parented on head.
+    pub(super) saved_copies: Arc<[SavedCopyNoteLine]>,
     /// The Resource's tags: a row of chips, each opening its tag's page, then Add tag.
     pub(super) tags: Arc<[String]>,
     /// State for the inline tag picker popover alongside the tag chips.
@@ -101,6 +102,7 @@ impl RenderOnce for FactsStrip {
         let Self {
             invocation,
             versions,
+            saved_copies,
             tags,
             tag_picker,
             publications,
@@ -198,7 +200,7 @@ impl RenderOnce for FactsStrip {
                     source_value(source_line, plugins, view.clone(), cx),
                 ))
             })
-            .child(versions_row(versions, labels, &view, cx))
+            .child(versions_row(versions, &saved_copies, labels, &view, cx))
             .child(tags_row(&tags, tag_picker, labels, &view, cx))
             .when(permissions, |this| {
                 this.child(permissions_row(labels, view.clone(), cx))
@@ -210,10 +212,6 @@ impl RenderOnce for FactsStrip {
                     .map(|(index, row)| publication_row(index, row, labels, &view, cx)),
             )
             .when(on, |this| {
-                let own_lines = taken_copies
-                    .own
-                    .as_ref()
-                    .map_or(&[][..], |own| own.lines.as_slice());
                 this.children(
                     excluded_targets
                         .iter()
@@ -226,24 +224,12 @@ impl RenderOnce for FactsStrip {
                         .enumerate()
                         .map(|(index, text)| taken_file_line(index, text.clone(), &view)),
                 )
-                .when_some(taken_copies.own.clone(), |this, own| {
-                    let open = inspector.read(cx).own_copies_open();
-                    this.child(own_copies_banner(
-                        &own,
-                        &taken_copies.lines,
-                        open,
-                        &view,
-                        &inspector,
-                        cx,
-                    ))
-                })
                 .children(
                     taken_copies
                         .lines
                         .iter()
                         .enumerate()
-                        .filter(|(index, _)| !own_lines.iter().any(|(own, _)| own == index))
-                        .map(|(index, line)| taken_copy_line(index, line, None, &view, cx)),
+                        .map(|(index, line)| taken_copy_line(index, line, &view, cx)),
                 )
                 .children(
                     override_files
@@ -567,36 +553,82 @@ fn tags_row(
 }
 
 /// The Versions row: "3 versions · changed 2m ago ›", one quiet button that opens Version
-/// history; its tooltip says so. Every Resource has a version, so the row is always there: until
-/// its count is read a quiet bar as tall as the button holds the place, and the body does not
-/// move when the count arrives.
+/// history; its tooltip says so. When Kitling backed up a harness copy against the current head,
+/// one calm note per harness sits directly under it ("Cursor's copy was saved in Version history ·
+/// View"), opening Version history on that saved revision.
 fn versions_row(
     versions: Option<String>,
+    saved_copies: &[SavedCopyNoteLine],
     labels: Pixels,
     view: &WeakEntity<ResourceDetailView>,
     cx: &App,
-) -> impl IntoElement {
-    fact_row(
-        "resource-versions-fact-value",
-        "Versions",
-        labels,
-        versions.map_or_else(
-            || versions_placeholder(cx),
-            |versions| {
-                quiet_button("resource-versions-fact", cx)
-                    .label(versions)
-                    .tooltip(VERSION_HISTORY_LABEL)
-                    .child(Icon::new(IconName::ChevronRight).xsmall())
-                    .xsmall()
-                    .min_w_0()
-                    .on_click(emit_on_click(
-                        view.clone(),
-                        ResourceDetailEvent::ShowVersionHistory,
-                    ))
-                    .into_any_element()
-            },
-        ),
-    )
+) -> AnyElement {
+    let control = versions.map_or_else(
+        || versions_placeholder(cx),
+        |versions| {
+            quiet_button("resource-versions-fact", cx)
+                .label(versions)
+                .tooltip(VERSION_HISTORY_LABEL)
+                .child(Icon::new(IconName::ChevronRight).xsmall())
+                .xsmall()
+                .min_w_0()
+                .on_click(emit_on_click(
+                    view.clone(),
+                    ResourceDetailEvent::ShowVersionHistory,
+                ))
+                .into_any_element()
+        },
+    );
+    if saved_copies.is_empty() {
+        return fact_row("resource-versions-fact-value", "Versions", labels, control)
+            .into_any_element();
+    }
+    h_flex()
+        .items_start()
+        .gap_2()
+        .min_w_0()
+        .child(
+            h_flex()
+                .flex_none()
+                .w(labels)
+                .h(px(CONTROL_HEIGHT))
+                .items_center()
+                .child("Versions"),
+        )
+        .child(
+            v_flex()
+                .id("resource-versions-fact-value")
+                .test_support()
+                .flex_1()
+                .min_w_0()
+                .gap_0p5()
+                .child(h_flex().min_w_0().child(control))
+                .children(saved_copies.iter().enumerate().map(|(index, note)| {
+                    let text = SharedString::from(note.text.clone());
+                    h_flex()
+                        .id(("resource-saved-copy", index))
+                        .test_support()
+                        .role(Role::Status)
+                        .aria_label(text.clone())
+                        .flex_wrap()
+                        .items_center()
+                        .gap_1()
+                        .child(div().min_w_0().child(text))
+                        .child(div().flex_none().child("·"))
+                        .child(
+                            quiet_button(("resource-saved-copy-view", index), cx)
+                                .label(VIEW_SAVED_COPY)
+                                .accessibility_label(SharedString::from(note.view_label.clone()))
+                                .xsmall()
+                                .ml(px(-SEPARATOR_PULL))
+                                .on_click(emit_on_click(
+                                    view.clone(),
+                                    ResourceDetailEvent::ViewSavedCopy(note.revision_id.clone()),
+                                )),
+                        )
+                })),
+        )
+        .into_any_element()
 }
 
 /// See changes' glyph: a file with + and −.
@@ -1281,167 +1313,54 @@ fn taken_file_line(
         ))
 }
 
-/// The user's own copies as the details show them.
+/// Residual copies automatic sync left alone, as the details show them.
 #[derive(Clone, Default)]
 pub(super) struct TakenCopies {
     /// One line each, in the detail's order, so a line's position names its copy.
     pub(super) lines: Arc<[TakenCopyLine]>,
-    /// The banner over the user's own copies, and which lines its Details lists.
-    pub(super) own: Option<OwnCopies>,
     /// The Targets the lines name, whose copies the attention count leaves out.
     pub(super) targets: Arc<[String]>,
 }
 
-/// "Claude Code has its own copy", and why Kitling could not update it when it tried.
+/// One residual "Not synced: …" copy line, and why Kitling could not update it when it tried.
 #[derive(Clone)]
 pub(super) struct TakenCopyLine {
     pub(super) text: SharedString,
     pub(super) reason: Option<SharedString>,
-    /// "Use Cursor's version", where the Library can make the copy its version.
-    pub(super) use_copy: Option<SharedString>,
-    /// Another Resource's copy holds the place: the line offers Open (that Resource) in place
-    /// of Use Kitling's version.
-    pub(super) held_by_other: bool,
-    /// The question an edit made in a harness folder asks (L6 states), in place of the own
-    /// copy choices.
-    pub(super) ask: Option<CopyAsk>,
+    pub(super) kind: TakenCopyKind,
 }
 
-/// "Cursor has its own copy · Use Cursor's version · Use Kitling's version · Keep theirs":
-/// automatic delivery leaves the user's own copy alone. Use Cursor's version makes their copy
-/// the Library's version (offered where the Library can read it); Use Kitling's version keeps
-/// their copy as a version and writes the Library's over it; Keep theirs stops sending the
-/// Resource there. A copy Kitling could not update shows why on hover. Where another
-/// Resource's copy holds the place ("Claude Code: the skill “fix-lint” already uses this
-/// name"), Open shows that Resource instead. `shown` replaces the visible words (not the
-/// accessible name) under the own copies banner, whose summary already says the rest.
+/// One residual "Not synced: …" line for a copy automatic sync left alone:
+/// - `CouldntUpdate`: reason on hover, no action buttons;
+/// - `NameInUse`: `Open` (the other Resource) and `Keep theirs`;
+/// - `Unreadable`: `Show in Finder`;
+/// - `UntrustedProject`: `Review project`.
 fn taken_copy_line(
     index: usize,
     line: &TakenCopyLine,
-    shown: Option<SharedString>,
     view: &WeakEntity<ResourceDetailView>,
     cx: &App,
 ) -> AnyElement {
-    if let Some(ask) = &line.ask {
-        return edit_ask_line(index, line, ask, view, cx);
-    }
-    let choice = |id: &'static str, label: SharedString, event: ResourceDetailEvent| {
-        let view = view.clone();
+    let action_button = |id: &'static str, label: &'static str, event: ResourceDetailEvent| {
         app_button((id, index), ButtonRole::Neutral)
             .label(label)
             .xsmall()
-            .on_click(move |_, _, cx| {
-                let _ = view.update(cx, |_, cx| cx.emit(event.clone()));
-            })
+            .on_click(emit_on_click(view.clone(), event))
     };
-    // Under the banner the words are a harness's name: a column as wide as the facts' labels
-    // lines the choices up.
-    let text = div()
-        .min_w_0()
-        .when(shown.is_some(), |this| this.min_w(px(FACT_LABEL_WIDTH)))
-        .truncate()
-        .child(shown.unwrap_or_else(|| line.text.clone()));
+    let text = div().min_w_0().child(line.text.clone());
     h_flex()
         .id(("resource-taken-copy", index))
         .test_support()
         .role(Role::Group)
         .aria_label(line.text.clone())
+        .flex_wrap()
         .items_center()
         .gap_2()
-        .map(|this| match line.reason.clone() {
-            Some(reason) => this.child(
-                text.id(("resource-taken-copy-reason", index))
-                    .tooltip(move |window, cx| Tooltip::new(reason.clone()).build(window, cx)),
-            ),
-            None => this.child(text),
-        })
-        .when_some(line.use_copy.clone(), |this, label| {
-            this.child(choice(
-                "resource-taken-copy-use-copy",
-                label,
-                ResourceDetailEvent::TakenCopy(index, TakenFileChoice::UseCopy),
-            ))
-        })
-        .map(|this| {
-            if line.held_by_other {
-                this.child(choice(
-                    "resource-taken-copy-open",
-                    OPEN_OTHER_RESOURCE.into(),
-                    ResourceDetailEvent::OpenTakenCopyHolder(index),
-                ))
-            } else {
-                this.child(choice(
-                    "resource-taken-copy-use",
-                    USE_KITLINGS_VERSION.into(),
-                    ResourceDetailEvent::TakenCopy(index, TakenFileChoice::Replace),
-                ))
-            }
-        })
-        .child(choice(
-            "resource-taken-copy-keep",
-            KEEP_THEIRS.into(),
-            ResourceDetailEvent::TakenCopy(index, TakenFileChoice::Keep),
-        ))
-        .into_any_element()
-}
-
-/// "Claude Code's copy was changed. Agents can't change your Library, so Kitling asks first.",
-/// after a warning icon, then Show in Finder and the case's buttons (L6 states): Keep
-/// <Harness>'s, Keep this edit, Use update, Use Kitling's version, Review project. A line whose
-/// question another line already asks draws nothing.
-fn edit_ask_line(
-    index: usize,
-    line: &TakenCopyLine,
-    ask: &CopyAsk,
-    view: &WeakEntity<ResourceDetailView>,
-    cx: &App,
-) -> AnyElement {
-    if ask.hidden {
-        return div().into_any_element();
-    }
-    let buttons = ask.actions.iter().map(|(label, action)| {
-        let (id, event) = match action {
-            CopyAskAction::UseCopy(line) => (
-                ("resource-taken-copy-use-copy", *line),
-                ResourceDetailEvent::TakenCopy(*line, TakenFileChoice::UseCopy),
-            ),
-            CopyAskAction::Replace => (
-                ("resource-taken-copy-use", index),
-                ResourceDetailEvent::TakenCopy(index, TakenFileChoice::Replace),
-            ),
-            CopyAskAction::ReviewProject => (
-                ("resource-taken-copy-review-project", index),
-                ResourceDetailEvent::ReviewTakenCopyProject(index),
-            ),
-        };
-        app_button(id, ButtonRole::Neutral)
-            .label(SharedString::from(label.clone()))
-            .xsmall()
-            .on_click(emit_on_click(view.clone(), event))
-    });
-    let show_in_finder = ask.show_in_finder.then(|| {
-        icon_button(
-            ("resource-taken-copy-show", index),
-            SHOW_COPY_IN_FINDER,
-            Icon::new(IconName::FolderOpen),
-            cx,
-        )
-        .xsmall()
-        .on_click(emit_on_click(
-            view.clone(),
-            ResourceDetailEvent::ShowTakenCopy(index),
-        ))
-    });
-    v_flex()
-        .id(("resource-taken-copy", index))
-        .test_support()
-        .role(Role::Group)
-        .aria_label(line.text.clone())
-        .gap_1()
         .child(
             h_flex()
+                .min_w_0()
                 .items_start()
-                .gap_2()
+                .gap_1p5()
                 .child(
                     Icon::new(IconName::TriangleAlert)
                         .size_3()
@@ -1449,116 +1368,44 @@ fn edit_ask_line(
                         .mt(px(3.))
                         .text_color(cx.theme().warning),
                 )
-                .child(div().min_w_0().child(line.text.clone())),
-        )
-        .child(
-            h_flex()
-                .items_center()
-                .gap_2()
-                .children(show_in_finder)
-                .children(buttons),
-        )
-        .into_any_element()
-}
-
-/// The Details toggle's words; the chevron after them says whether it is open.
-const OWN_COPIES_DETAILS: &str = "Details";
-
-/// The user's own copies in one calm banner: "3 harnesses already have their own copy (Codex,
-/// Cursor, Pi)", then Use Kitling's version and Keep theirs for all of them, and a
-/// closed Details › that lists each copy's own line with its own choices.
-fn own_copies_banner(
-    own: &OwnCopies,
-    lines: &[TakenCopyLine],
-    open: bool,
-    view: &WeakEntity<ResourceDetailView>,
-    inspector: &Entity<ResourceInspectorView>,
-    cx: &App,
-) -> AnyElement {
-    let summary = SharedString::from(own.summary.clone());
-    let bulk = |id: &'static str, label: &'static str, spoken: &str, choice| {
-        app_button(id, ButtonRole::Neutral)
-            .label(label)
-            .accessibility_label(SharedString::from(spoken.to_owned()))
-            .xsmall()
-            .on_click(emit_on_click(
-                view.clone(),
-                ResourceDetailEvent::AllOwnCopies(choice),
-            ))
-    };
-    let toggle = inspector.downgrade();
-    let details = quiet_button("resource-own-copies-details", cx)
-        .label(OWN_COPIES_DETAILS)
-        .child(
-            Icon::new(if open {
-                IconName::ChevronDown
-            } else {
-                IconName::ChevronRight
-            })
-            .xsmall(),
-        )
-        .xsmall()
-        .aria_expanded(open)
-        .on_click(move |_, _, cx| {
-            let _ = toggle.update(cx, ResourceInspectorView::toggle_own_copies);
-        });
-    v_flex()
-        .id("resource-own-copies")
-        .test_support()
-        .role(Role::Group)
-        .aria_label(summary.clone())
-        .w_full()
-        .gap_1p5()
-        .px_3()
-        .py_2()
-        .rounded_lg()
-        .bg(cx.theme().secondary)
-        .child(
-            div()
-                .id("resource-own-copies-summary")
-                .test_support()
-                .role(Role::Label)
-                .aria_label(summary.clone())
-                .text_color(cx.theme().foreground)
-                .child(summary),
-        )
-        .child(
-            Collapsible::new()
-                .open(open)
-                .gap(px(6.))
-                .child(
-                    h_flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_2()
-                        .child(bulk(
-                            "resource-own-copies-use",
-                            USE_KITLINGS_VERSION,
-                            &own.use_kitlings_label,
-                            TakenFileChoice::Replace,
+                .map(|this| match line.reason.clone() {
+                    Some(reason) => {
+                        this.child(text.id(("resource-taken-copy-reason", index)).tooltip(
+                            move |window, cx| Tooltip::new(reason.clone()).build(window, cx),
                         ))
-                        .child(bulk(
-                            "resource-own-copies-keep",
-                            KEEP_THEIRS,
-                            &own.keep_theirs_label,
-                            TakenFileChoice::Keep,
-                        ))
-                        .child(details),
-                )
-                .content(v_flex().id("resource-own-copies-lines").gap_1p5().children(
-                    own.lines.iter().filter_map(|(index, shown)| {
-                        lines.get(*index).map(|line| {
-                            taken_copy_line(
-                                *index,
-                                line,
-                                Some(SharedString::from(shown.clone())),
-                                view,
-                                cx,
-                            )
-                        })
-                    }),
-                )),
+                    }
+                    None => this.child(text),
+                }),
         )
+        .map(|this| match line.kind {
+            TakenCopyKind::CouldntUpdate => this,
+            TakenCopyKind::NameInUse => this.child(
+                h_flex()
+                    .flex_none()
+                    .items_center()
+                    .gap_2()
+                    .child(action_button(
+                        "resource-taken-copy-open",
+                        OPEN_OTHER_RESOURCE,
+                        ResourceDetailEvent::OpenTakenCopyHolder(index),
+                    ))
+                    .child(action_button(
+                        "resource-taken-copy-keep",
+                        KEEP_THEIRS,
+                        ResourceDetailEvent::KeepTakenCopy(index),
+                    )),
+            ),
+            TakenCopyKind::Unreadable => this.child(action_button(
+                "resource-taken-copy-show",
+                SHOW_COPY_IN_FINDER,
+                ResourceDetailEvent::ShowTakenCopy(index),
+            )),
+            TakenCopyKind::UntrustedProject => this.child(action_button(
+                "resource-taken-copy-review-project",
+                REVIEW_PROJECT,
+                ResourceDetailEvent::ReviewTakenCopyProject(index),
+            )),
+        })
         .into_any_element()
 }
 

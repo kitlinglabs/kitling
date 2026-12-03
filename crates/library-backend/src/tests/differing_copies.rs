@@ -314,7 +314,7 @@ fn a_copy_with_body_edits_is_saved_and_synced_rather_than_asking() -> Result<(),
         .len();
     fixture.coordinator.execute(LibraryCommand::Mutate {
         generation: fixture.coordinator.current_generation()?,
-        mutation: LibraryMutation::TakeOverCopies {
+        mutation: LibraryMutation::SyncCopies {
             resource_id: resource_id.clone(),
             target_ids: vec![fixture.codex_user_target()?],
         },
@@ -459,7 +459,7 @@ fn using_kitlings_version_keeps_the_copy_as_a_version_and_updates_it() -> Result
 
     fixture.coordinator.execute(LibraryCommand::Mutate {
         generation: fixture.coordinator.current_generation()?,
-        mutation: LibraryMutation::TakeOverCopies {
+        mutation: LibraryMutation::SyncCopies {
             resource_id: resource_id.clone(),
             target_ids,
         },
@@ -516,7 +516,7 @@ fn keeping_theirs_stops_listing_the_copy() -> Result<(), Box<dyn Error>> {
             .coordinator
             .execute(LibraryCommand::Mutate {
                 generation: fixture.coordinator.current_generation()?,
-                mutation: LibraryMutation::TakeOverCopies {
+                mutation: LibraryMutation::SyncCopies {
                     resource_id,
                     target_ids: vec![codex],
                 },
@@ -555,7 +555,7 @@ fn using_kitlings_version_moves_a_copy_beside_the_plugin_into_it() -> Result<(),
     drop(store);
     fixture.coordinator.execute(LibraryCommand::Mutate {
         generation: fixture.coordinator.current_generation()?,
-        mutation: LibraryMutation::TakeOverCopies {
+        mutation: LibraryMutation::SyncCopies {
             resource_id: resource_id.clone(),
             target_ids: vec![claude],
         },
@@ -668,7 +668,7 @@ fn using_kitlings_version_takes_over_a_commands_own_file() -> Result<(), Box<dyn
 
     coordinator.execute(LibraryCommand::Mutate {
         generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::TakeOverCopies {
+        mutation: LibraryMutation::SyncCopies {
             resource_id: resource_id.clone(),
             target_ids: vec![opencode_target],
         },
@@ -868,7 +868,7 @@ fn a_folder_held_by_another_resource_of_the_same_name_is_named_and_never_taken_o
     let command_head = LibraryStore::open(library.path())?.resource_head(&command_id)?;
     let refused = coordinator.execute(LibraryCommand::Mutate {
         generation: coordinator.current_generation()?,
-        mutation: LibraryMutation::TakeOverCopies {
+        mutation: LibraryMutation::SyncCopies {
             resource_id: command_id.clone(),
             target_ids: vec![claude],
         },

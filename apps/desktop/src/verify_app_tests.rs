@@ -386,7 +386,7 @@ fn agent_writes_off_stays_in_its_frames_home(cx: &TestAppContext) {
     let agent_writes_off = Scenario::new(
         ScenarioRoute::Resources,
         "agent-writes-off-isolation",
-        Seed::HarnessEdit(desktop_features::verify::scenario::HarnessEditSeed::AgentWritesOff),
+        Seed::HarnessEdit(desktop_features::verify::scenario::HarnessEditSeed::Synced),
     )
     .unwrap_or_else(|error| panic!("{error}"))
     .act(Act::WaitMs(500));

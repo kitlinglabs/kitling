@@ -227,7 +227,9 @@ fn edited_copy(target_id: &str) -> engine::read_models::TakenCopy {
     engine::read_models::TakenCopy {
         target_ids: vec![target_id.into()],
         path: format!("/installed/{harness}/skills/review"),
-        reason: engine::read_models::TakenCopyReason::OwnEdits,
+        reason: engine::read_models::TakenCopyReason::Unreadable(
+            "its frontmatter isn't valid".into(),
+        ),
     }
 }
 
@@ -309,10 +311,7 @@ fn an_edited_provided_copy_shows_its_edits_on_the_plugin_line() {
         unnamed_attention(&facts, &taken_copy_targets(&detail), None),
         0
     );
-    assert_eq!(
-        taken_copy_use_labels(&detail),
-        [Some("Use Claude Code's version".to_owned())]
-    );
+    assert_eq!(taken_copy_kinds(&detail), [TakenCopyKind::Unreadable]);
     // An edit wins over a failed Remove copy that found it.
     assert_eq!(
         plugin_state(
@@ -1133,34 +1132,13 @@ fn replace_and_keep_submit_their_own_mutations() {
         })
     );
     assert_eq!(taken_file_mutation(&detail, 1, TakenFileChoice::Keep), None);
-    assert_eq!(
-        taken_file_mutation(&detail, 0, TakenFileChoice::UseCopy),
-        None,
-        "an instruction file never becomes the version"
-    );
 }
 
-/// A Skill whose `~/.agents` copy (read by Codex and Cursor, tracked as Codex's source) has the
-/// user's edits, and whose Claude Code copy Kitling could not update.
+/// A Skill whose `~/.agents` copy (read by Codex and Cursor) could not be updated, and whose
+/// Claude Code copy could not be read.
 fn taken_copies_detail() -> engine::read_models::ResourceDetail {
     let mut detail = taken_detail();
     detail.taken_instruction_files.clear();
-    let mut fields = (*detail.resource).clone();
-    fields.sources = detail_with_copies(
-        &[(domain::harness::HarnessId::Codex, SourceStatus::InSync)],
-        &[],
-    )
-    .resource
-    .sources
-    .iter()
-    .map(|source| domain::resource::NativeSourceRef {
-        logical_path: "/home/.agents/skills/review".into(),
-        real_path: "/home/.agents/skills/review".into(),
-        ..source.clone()
-    })
-    .collect();
-    detail.resource = domain::resource::Resource::try_from_fields(fields)
-        .unwrap_or_else(|error| panic!("test resource should be valid: {error}"));
     let user_target = |id: &str, harness| domain::installation::HarnessTarget {
         id: desktop_app::test_id(id),
         harness,
@@ -1178,233 +1156,111 @@ fn taken_copies_detail() -> engine::read_models::ResourceDetail {
         engine::read_models::TakenCopy {
             target_ids: vec!["codex:user:user".into(), "cursor:user:user".into()],
             path: "/home/.agents/skills/review".into(),
-            reason: engine::read_models::TakenCopyReason::OwnEdits,
+            reason: engine::read_models::TakenCopyReason::CouldntUpdate(
+                "the folder is read-only".into(),
+            ),
         },
         engine::read_models::TakenCopy {
             target_ids: vec!["claude-code:user:user".into()],
             path: "/home/.claude/skills/review".into(),
-            reason: engine::read_models::TakenCopyReason::CouldntUpdate(
-                "the folder is read-only".into(),
+            reason: engine::read_models::TakenCopyReason::Unreadable(
+                "its frontmatter isn't valid".into(),
             ),
         },
     ];
     detail
 }
 
-/// Each taken copy is one line naming the harnesses that read it; one Kitling could not update
-/// says so and keeps why for its description. The banner gathers both, naming each harness once
-/// in Target order; a lone copy's banner names its harness alone.
+/// Residual taken copies read as "Not synced: …", with each case's kind, hover reason, holder,
+/// project, and Keep theirs mutation.
 #[test]
-fn taken_copies_are_one_line_each_naming_their_harnesses() {
-    let detail = taken_copies_detail();
+fn residual_taken_copies_say_not_synced_and_keep_only_their_residual_actions() {
+    use engine::read_models::{OtherResource, TakenCopy, TakenCopyReason};
+    let mut detail = taken_copies_detail();
+    let skill = desktop_app::test_id::<domain::identifiers::ResourceId>("skill-1");
+    detail.taken_copies.push(TakenCopy {
+        target_ids: vec!["claude-code:user:user".into()],
+        path: "/home/.claude/skills/fix-lint".into(),
+        reason: TakenCopyReason::NameInUse(OtherResource {
+            resource_id: skill.clone(),
+            name: "fix-lint".into(),
+            kind: domain::resource::ResourceKind::Skill,
+        }),
+    });
+    detail.taken_copies.push(TakenCopy {
+        target_ids: vec!["cursor:user:user".into()],
+        path: "/repo/.cursor/skills/review".into(),
+        reason: TakenCopyReason::UntrustedProject {
+            project_id: "project-1".into(),
+            project: "comfy-app".into(),
+        },
+    });
     assert_eq!(
         taken_copy_lines(&detail),
         [
-            "Codex and Cursor have their own copy",
-            "Couldn't update the copy Claude Code reads",
+            "Not synced: couldn't update the copy Codex and Cursor read",
+            "Not synced: Claude Code's copy can't be read (its frontmatter isn't valid).",
+            "Not synced: the skill “fix-lint” already uses this name in Claude Code",
+            "Not synced: trust comfy-app to sync its copy.",
+        ]
+    );
+    assert_eq!(
+        taken_copy_kinds(&detail),
+        [
+            TakenCopyKind::CouldntUpdate,
+            TakenCopyKind::Unreadable,
+            TakenCopyKind::NameInUse,
+            TakenCopyKind::UntrustedProject,
         ]
     );
     assert_eq!(
         taken_copy_reasons(&detail),
-        [None, Some("the folder is read-only".to_owned())]
+        [Some("the folder is read-only".to_owned()), None, None, None]
     );
+    assert_eq!(taken_copy_holders(&detail), [None, None, Some(skill), None]);
+    assert_eq!(taken_copy_project(&detail, 3).as_deref(), Some("project-1"));
     assert_eq!(
-        own_copies(&detail),
-        Some(OwnCopies {
-            summary: "3 harnesses already have their own copy (Codex, Cursor, Claude Code)"
-                .to_owned(),
-            use_kitlings_label: "Use Kitling's version in all 3".to_owned(),
-            keep_theirs_label: "Keep theirs in all 3".to_owned(),
-            lines: vec![
-                (0, "Codex and Cursor".to_owned()),
-                (1, "Claude Code · couldn't update".to_owned()),
-            ],
-        })
-    );
-    let mut lone = detail;
-    lone.taken_copies.remove(0);
-    assert_eq!(
-        own_copies(&lone),
-        Some(OwnCopies {
-            summary: "Claude Code already has its own copy".to_owned(),
-            use_kitlings_label: "Use Kitling's version in Claude Code".to_owned(),
-            keep_theirs_label: "Keep theirs in Claude Code".to_owned(),
-            lines: vec![(0, "Claude Code · couldn't update".to_owned())],
-        })
-    );
-    lone.taken_copies.clear();
-    assert!(taken_copy_lines(&lone).is_empty());
-    assert_eq!(own_copies(&lone), None);
-}
-
-/// Use their version makes the one copy the Library's version, Use Kitling's version takes the
-/// copy over at every Target reading it, Keep theirs excludes each of them, and the banner's
-/// Use Kitling's version takes every copy over at once while its Keep theirs keeps each. A copy
-/// Kitling could not update offers no Use their version, and submits none.
-#[test]
-fn taken_copy_choices_submit_their_own_mutations() {
-    let detail = taken_copies_detail();
-    let resource_id = desktop_app::test_id::<domain::identifiers::ResourceId>("resource-1");
-    assert_eq!(
-        taken_copy_use_labels(&detail),
-        [Some(USE_THEIR_VERSION.to_owned()), None]
-    );
-    assert_eq!(
-        taken_copy_mutations(&detail, 0, TakenFileChoice::UseCopy),
-        [engine::mutations::LibraryMutation::UseCopyVersion {
-            resource_id: resource_id.clone(),
-            target_ids: vec!["codex:user:user".into(), "cursor:user:user".into()],
-        }]
-    );
-    assert!(taken_copy_mutations(&detail, 1, TakenFileChoice::UseCopy).is_empty());
-    assert_eq!(
-        taken_copy_mutations(&detail, 0, TakenFileChoice::Replace),
-        [engine::mutations::LibraryMutation::TakeOverCopies {
-            resource_id: resource_id.clone(),
-            target_ids: vec!["codex:user:user".into(), "cursor:user:user".into()],
-        }]
-    );
-    assert_eq!(
-        taken_copy_mutations(&detail, 0, TakenFileChoice::Keep),
-        ["codex:user:user", "cursor:user:user"].map(|target_id| {
-            engine::mutations::LibraryMutation::ExcludeTarget {
-                resource_id: resource_id.clone(),
-                target_id: target_id.into(),
-            }
-        })
-    );
-    assert!(taken_copy_mutations(&detail, 2, TakenFileChoice::Keep).is_empty());
-    assert!(taken_copy_mutations(&detail, 2, TakenFileChoice::UseCopy).is_empty());
-    assert_eq!(
-        own_copies_mutations(&detail, TakenFileChoice::Replace),
-        [engine::mutations::LibraryMutation::TakeOverCopies {
-            resource_id: resource_id.clone(),
-            target_ids: vec![
-                "codex:user:user".into(),
-                "cursor:user:user".into(),
-                "claude-code:user:user".into(),
-            ],
-        }]
-    );
-    assert_eq!(
-        own_copies_mutations(&detail, TakenFileChoice::Keep),
-        [
-            "codex:user:user",
-            "cursor:user:user",
-            "claude-code:user:user"
-        ]
-        .map(|target_id| {
-            engine::mutations::LibraryMutation::ExcludeTarget {
-                resource_id: resource_id.clone(),
-                target_id: target_id.into(),
-            }
-        })
-    );
-    assert!(own_copies_mutations(&detail, TakenFileChoice::UseCopy).is_empty());
-}
-
-/// Cursor's delivered copy, edited in Cursor after the Library moved on, is one taken copy line
-/// offering Use Cursor's version, Use Kitling's version, and Keep theirs, each submitting its
-/// own mutation; a copy Kitling holds nothing about offers no Use Cursor's version.
-#[test]
-fn an_edited_delivered_copy_offers_all_three_choices() {
-    use domain::harness::HarnessId::Cursor;
-    let mut detail = detail_with_copies(&[], &[(Cursor, InstallationStatus::Modified)]);
-    detail.targets = vec![domain::installation::HarnessTarget {
-        id: desktop_app::test_id("target-Cursor"),
-        harness: Cursor,
-        scope: domain::resource::Scope::User,
-        label: "User".into(),
-        root_path: "/installed".into(),
-        install_roots: domain::installation::ResourceInstallRoots::default(),
-        project_id: None,
-        available: true,
-    }];
-    detail.taken_copies = vec![edited_copy("target-Cursor")];
-    let resource_id = desktop_app::test_id::<domain::identifiers::ResourceId>("resource-1");
-    assert_eq!(taken_copy_lines(&detail), ["Cursor has its own copy"]);
-    assert_eq!(
-        taken_copy_use_labels(&detail),
-        [Some("Use Cursor's version".to_owned())]
-    );
-    assert_eq!(
-        delivery_exception(&detail, None),
-        None,
-        "no Review anywhere"
-    );
-    assert_eq!(
-        taken_copy_mutations(&detail, 0, TakenFileChoice::UseCopy),
-        [engine::mutations::LibraryMutation::UseCopyVersion {
-            resource_id: resource_id.clone(),
-            target_ids: vec!["target-Cursor".into()],
-        }]
-    );
-    assert_eq!(
-        taken_copy_mutations(&detail, 0, TakenFileChoice::Replace),
-        [engine::mutations::LibraryMutation::TakeOverCopies {
-            resource_id: resource_id.clone(),
-            target_ids: vec!["target-Cursor".into()],
-        }]
-    );
-    assert_eq!(
-        taken_copy_mutations(&detail, 0, TakenFileChoice::Keep),
-        [engine::mutations::LibraryMutation::ExcludeTarget {
-            resource_id,
-            target_id: "target-Cursor".into(),
-        }]
-    );
-
-    // The same folder, but no edited receipt and no tracked source there: the Library could
-    // not read it as a copy of this Resource.
-    detail.installation_receipts.clear();
-    assert_eq!(taken_copy_use_labels(&detail), [None]);
-    assert!(taken_copy_mutations(&detail, 0, TakenFileChoice::UseCopy).is_empty());
-}
-
-/// A copy another Resource holds names that Resource on its line ("Claude Code: the skill
-/// “fix-lint” already uses this name"), offers Open on it, and never Use Kitling's version,
-/// alone or from the own copies banner, which leaves it out.
-#[test]
-fn a_copy_another_resource_holds_names_it_and_is_never_taken_over() {
-    let mut detail = taken_copies_detail();
-    let skill = desktop_app::test_id::<domain::identifiers::ResourceId>("skill-1");
-    detail.taken_copies[1].reason =
-        engine::read_models::TakenCopyReason::NameInUse(engine::read_models::OtherResource {
-            resource_id: skill.clone(),
-            name: "fix-lint".into(),
-            kind: domain::resource::ResourceKind::Skill,
-        });
-    assert_eq!(
-        taken_copy_lines(&detail)[1],
-        "Claude Code: the skill “fix-lint” already uses this name"
-    );
-    assert_eq!(taken_copy_reasons(&detail), [None, None]);
-    assert_eq!(taken_copy_holders(&detail), [None, Some(skill)]);
-    assert_eq!(
-        taken_copy_use_labels(&detail)[1],
-        None,
-        "another Resource's copy never becomes this one's version"
-    );
-    assert!(taken_copy_mutations(&detail, 1, TakenFileChoice::Replace).is_empty());
-    assert!(taken_copy_mutations(&detail, 1, TakenFileChoice::UseCopy).is_empty());
-    assert_eq!(
-        taken_copy_mutations(&detail, 1, TakenFileChoice::Keep),
+        taken_copy_keep_mutations(&detail, 2),
         [engine::mutations::LibraryMutation::ExcludeTarget {
             resource_id: desktop_app::test_id("resource-1"),
             target_id: "claude-code:user:user".into(),
         }]
     );
+    assert!(taken_copy_keep_mutations(&detail, 99).is_empty());
+    assert_eq!(SHOW_COPY_IN_FINDER, "Show in Finder");
+    assert_eq!(REVIEW_PROJECT, "Review project");
+}
+
+/// Recent saved copies produce one calm note per harness pointing at its saved revision.
+#[test]
+fn saved_copy_notes_name_each_harness_and_revision() {
+    let mut detail = taken_copies_detail();
+    let cursor_rev = desktop_app::test_id::<domain::identifiers::RevisionId>("rev-cursor");
+    let pi_rev = desktop_app::test_id::<domain::identifiers::RevisionId>("rev-pi");
+    detail.recent_saved_copies = vec![
+        engine::read_models::SavedCopyNote {
+            harness: domain::harness::HarnessId::Cursor,
+            revision_id: cursor_rev.clone(),
+        },
+        engine::read_models::SavedCopyNote {
+            harness: domain::harness::HarnessId::Pi,
+            revision_id: pi_rev.clone(),
+        },
+    ];
     assert_eq!(
-        own_copies(&detail).map(|own| own.lines),
-        Some(vec![(0, "Codex and Cursor".to_owned())]),
-        "the banner gathers only the copy that can be taken over"
-    );
-    assert_eq!(
-        own_copies_mutations(&detail, TakenFileChoice::Replace),
-        [engine::mutations::LibraryMutation::TakeOverCopies {
-            resource_id: desktop_app::test_id("resource-1"),
-            target_ids: vec!["codex:user:user".into(), "cursor:user:user".into()],
-        }]
+        saved_copy_notes(&detail),
+        [
+            SavedCopyNoteLine {
+                text: "Cursor's copy was saved in Version history".to_owned(),
+                view_label: "View Cursor's saved copy".to_owned(),
+                revision_id: cursor_rev,
+            },
+            SavedCopyNoteLine {
+                text: "Pi's copy was saved in Version history".to_owned(),
+                view_label: "View Pi's saved copy".to_owned(),
+                revision_id: pi_rev,
+            },
+        ]
     );
 }
 
@@ -1412,7 +1268,7 @@ fn a_copy_another_resource_holds_names_it_and_is_never_taken_over() {
 #[test]
 fn a_failed_delivery_choice_says_what_and_why() {
     let resource_id = desktop_app::test_id::<domain::identifiers::ResourceId>("resource-1");
-    let take_over = engine::mutations::LibraryMutation::TakeOverCopies {
+    let sync = engine::mutations::LibraryMutation::SyncCopies {
         resource_id: resource_id.clone(),
         target_ids: vec!["claude-code:user:user".into()],
     };
@@ -1421,29 +1277,16 @@ fn a_failed_delivery_choice_says_what_and_why() {
         target_id: "claude-code:user:user".into(),
     };
     assert_eq!(
-        delivery_choice_failed(
-            &take_over,
-            "the skill “fix-lint” already uses this name there"
-        ),
-        "Couldn’t use Kitling’s version: the skill “fix-lint” already uses this name there."
+        delivery_choice_failed(&sync, "the skill “fix-lint” already uses this name there"),
+        "Couldn’t sync the copy: the skill “fix-lint” already uses this name there."
     );
     assert_eq!(
-        delivery_choice_failed(&take_over, "the copy could not be read."),
-        "Couldn’t use Kitling’s version: the copy could not be read."
+        delivery_choice_failed(&sync, "the copy could not be read."),
+        "Couldn’t sync the copy: the copy could not be read."
     );
     assert_eq!(
         delivery_choice_failed(&keep, ""),
         "Couldn’t keep their copy. Try again."
-    );
-    assert_eq!(
-        delivery_choice_failed(
-            &engine::mutations::LibraryMutation::UseCopyVersion {
-                resource_id: desktop_app::test_id("resource-1"),
-                target_ids: vec!["cursor:user:user".into()],
-            },
-            "the copy could not be read."
-        ),
-        "Couldn’t use their version: the copy could not be read."
     );
 }
 
@@ -1665,138 +1508,4 @@ fn only_an_opening_title_that_repeats_the_name_is_left_out() {
         "# Code Review\n"
     );
     assert_eq!(without_repeated_title("# \nBody", ""), "# \nBody");
-}
-
-/// An edit made in a harness folder that Kitling asks about (L6 states): each case's warning
-/// line and buttons, in order. Copies edited differently ask once, offering each harness's
-/// edit and Kitling's version, which goes over every one of them; an update that changed the
-/// same file offers Use update; an untrusted Project's copy offers only Review project.
-#[test]
-#[allow(clippy::too_many_lines)] // One case after another, read top to bottom.
-fn edits_kitling_asks_about_say_why_and_offer_each_cases_choices() {
-    use engine::read_models::{TakenCopy, TakenCopyReason};
-    let mut detail = taken_copies_detail();
-    let resource_id = desktop_app::test_id::<domain::identifiers::ResourceId>("resource-1");
-    let copy = |target: &str, path: &str, reason| TakenCopy {
-        target_ids: vec![target.into()],
-        path: path.into(),
-        reason,
-    };
-    detail.taken_copies = vec![
-        copy(
-            "claude-code:user:user",
-            "/home/.claude/skills/review",
-            TakenCopyReason::EditedDifferently {
-                others: vec![domain::harness::HarnessId::Cursor],
-            },
-        ),
-        copy(
-            "cursor:user:user",
-            "/home/.cursor/skills/review",
-            TakenCopyReason::EditedDifferently {
-                others: vec![domain::harness::HarnessId::ClaudeCode],
-            },
-        ),
-    ];
-    assert_eq!(
-        taken_copy_lines(&detail)[0],
-        "Claude Code's and Cursor's copies were changed differently."
-    );
-    let asks = taken_copy_asks(&detail);
-    assert_eq!(
-        asks[0],
-        Some(CopyAsk {
-            show_in_finder: true,
-            actions: vec![
-                ("Keep Claude Code's".to_owned(), CopyAskAction::UseCopy(0)),
-                ("Keep Cursor's".to_owned(), CopyAskAction::UseCopy(1)),
-                ("Use Kitling's version".to_owned(), CopyAskAction::Replace),
-            ],
-            hidden: false,
-        })
-    );
-    assert!(asks[1].as_ref().is_some_and(|ask| ask.hidden), "one card");
-    assert_eq!(
-        taken_copy_mutations(&detail, 0, TakenFileChoice::Replace),
-        [engine::mutations::LibraryMutation::TakeOverCopies {
-            resource_id,
-            target_ids: vec!["claude-code:user:user".into(), "cursor:user:user".into()],
-        }]
-    );
-    assert_eq!(own_copies(&detail), None, "the card asks instead");
-
-    let ask = |reason| {
-        let mut detail = taken_copies_detail();
-        detail.taken_copies = vec![copy(
-            "claude-code:user:user",
-            "/home/.claude/skills/review",
-            reason,
-        )];
-        (
-            taken_copy_lines(&detail).remove(0),
-            taken_copy_asks(&detail).remove(0).map(|ask| {
-                (
-                    ask.show_in_finder,
-                    ask.actions
-                        .into_iter()
-                        .map(|(label, _)| label)
-                        .collect::<Vec<_>>(),
-                )
-            }),
-        )
-    };
-    assert_eq!(
-        ask(TakenCopyReason::ChangedOnBothSides {
-            files: vec!["SKILL.md".into()],
-            update: Some("acme/skills".into()),
-        }),
-        (
-            "Claude Code's copy and an update from acme/skills both changed SKILL.md.".to_owned(),
-            Some((
-                true,
-                vec!["Keep Claude Code's".to_owned(), "Use update".to_owned()]
-            ))
-        )
-    );
-    assert_eq!(
-        ask(TakenCopyReason::Unreadable(
-            "its frontmatter isn't valid".into()
-        )),
-        (
-            "Claude Code's copy was changed and can't be read: its frontmatter isn't valid."
-                .to_owned(),
-            Some((true, vec!["Use Kitling's version".to_owned()]))
-        )
-    );
-    assert_eq!(
-        ask(TakenCopyReason::UntrustedProject {
-            project_id: "project-1".into(),
-            project: "comfy-app".into(),
-        }),
-        (
-            "comfy-app's copy was changed. Trust comfy-app to take it in.".to_owned(),
-            Some((false, vec!["Review project".to_owned()]))
-        )
-    );
-    assert_eq!(
-        ask(TakenCopyReason::AgentWritesOff),
-        (
-            "Claude Code's copy was changed. Agents can't change your Library, so Kitling asks \
-             first."
-                .to_owned(),
-            Some((
-                true,
-                vec![
-                    "Keep this edit".to_owned(),
-                    "Use Kitling's version".to_owned()
-                ]
-            ))
-        )
-    );
-    assert_eq!(
-        ask(TakenCopyReason::OwnEdits).1,
-        None,
-        "own copy choices stay"
-    );
-    assert_eq!(SHOW_COPY_IN_FINDER, "Show in Finder");
 }

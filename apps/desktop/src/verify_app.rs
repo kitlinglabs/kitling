@@ -226,14 +226,8 @@ impl VerifyApp for KitlingVerify {
             cx,
         )?;
         seed_other_harnesses(frame.scenario.seed == Seed::EveryHarness, cx)?;
-        if frame.scenario.seed == Seed::TakenCopies {
-            seed_taken_copies(frame.data_dir, &home)?;
-        }
         if let Seed::HarnessEdit(seed) = frame.scenario.seed {
             harness_edit::seed(seed, frame.data_dir, &home)?;
-        }
-        if frame.scenario.seed == Seed::EditedCopy {
-            seed_edited_copy(frame.data_dir, &home)?;
         }
         if frame.scenario.seed == Seed::BrokenLinks {
             seed_broken_link(&home)?;
@@ -511,11 +505,8 @@ fn choose_seeded_harnesses(seed: &Seed, cx: &mut App) {
         | Seed::ClaudeCodePlugins
         | Seed::ClaudeCodePluginTurnedOff
         | Seed::NameInUse => &[HarnessId::ClaudeCode],
-        // Both chosen, so Kitling would deliver Code Review to each, over their own copies,
-        // and checks Pi's folder, where `Seed::BrokenLinks` left a broken link.
-        Seed::TakenCopies | Seed::BrokenLinks => &[HarnessId::Cursor, HarnessId::Pi],
-        // Chosen, so Kitling would deliver Code Review there, over the person's edit.
-        Seed::EditedCopy => &[HarnessId::Cursor],
+        // Both chosen, so Kitling checks Pi's folder, where `Seed::BrokenLinks` left a broken link.
+        Seed::BrokenLinks => &[HarnessId::Cursor, HarnessId::Pi],
         // Chosen, so the copies Kitling delivered there are its to review.
         Seed::HarnessEdit(seed) => seed.harnesses(),
         Seed::ClaudeCodeAndCodex => &[HarnessId::ClaudeCode, HarnessId::Codex],
@@ -556,8 +547,6 @@ fn plan(
         | Seed::ClaudeCodeSessions
         | Seed::ClaudeCodeManySessions
         | Seed::ClaudeCodeAndCodex
-        | Seed::TakenCopies
-        | Seed::EditedCopy
         | Seed::BrokenLinks
         | Seed::NumberedCopies
         | Seed::NameInUse
@@ -2432,125 +2421,6 @@ fn seed_agent_history(wanted: bool, cx: &App) -> Result<(), HookError> {
 /// The skill `seed_project` writes into the sandboxed Project.
 const SEEDED_SKILL: &str =
     "---\nname: deploy\ndescription: Deploy the app to staging\n---\n\n# Deploy\n";
-
-/// Writes the person's own edited copies of Code Review into Cursor's and Pi's skill folders
-/// and adopts them into the frame's Library ([`Seed::TakenCopies`]).
-fn seed_taken_copies(library: &Path, home: &Path) -> Result<(), HookError> {
-    for folder in [".cursor/skills/code-review", ".pi/agent/skills/code-review"] {
-        let copy = home.join(folder);
-        std::fs::create_dir_all(&copy)?;
-        std::fs::write(
-            copy.join("SKILL.md"),
-            "---\nname: code-review\ndescription: My own review\n---\n\n# My own review\n",
-        )?;
-    }
-    adopt_harness_folders(
-        library,
-        home,
-        [
-            domain::harness::HarnessId::Cursor,
-            domain::harness::HarnessId::Pi,
-        ],
-    )
-}
-
-/// Delivers Code Review to Cursor, moves the Library on to a newer version, then edits the copy
-/// Cursor got and records its receipt modified, as an observation leaves it once the edit
-/// settled ([`Seed::EditedCopy`]): the copy started from the older version and both changed
-/// SKILL.md, so the edit waits for the person.
-fn seed_edited_copy(library: &Path, home: &Path) -> Result<(), HookError> {
-    use domain::harness::HarnessId;
-    use domain::resource::ResourceKind;
-    use engine::commands::{CommandResult, LibraryCommand};
-    std::fs::create_dir_all(home.join(".cursor/skills"))?;
-    let resource_id = storage::library_store::LibraryStore::open(library)?
-        .authoritative_snapshot()?
-        .resources
-        .into_iter()
-        .find(|resource| resource.name == "Code Review")
-        .ok_or("the fixture has no Code Review")?
-        .id
-        .clone();
-    let host = runtime::harness_host::HarnessHost::at_home(home, true, [HarnessId::Cursor]);
-    let runtime = host.open_library(engine::ids::LibraryLocation {
-        id: engine::ids::LibraryId::from_u128(1),
-        root: library.to_path_buf(),
-    })?;
-    let generation = || runtime.coordinator().current_generation();
-    let read = || -> Result<engine::read_models::ResourceDetail, HookError> {
-        let CommandResult::Resource { detail, .. } =
-            runtime.execute(LibraryCommand::ReadResource {
-                generation: generation()?,
-                resource_id: resource_id.clone(),
-            })?
-        else {
-            return Err("reading Code Review returned another result".into());
-        };
-        Ok(*detail)
-    };
-    let detail = read()?;
-    let cursor = detail
-        .targets
-        .iter()
-        .find(|target| {
-            target.harness == HarnessId::Cursor && target.scope == domain::resource::Scope::User
-        })
-        .ok_or("Cursor is not a Target")?;
-    let CommandResult::TargetInstallPlan { plan, .. } =
-        runtime.execute(LibraryCommand::PrepareInstallPlan {
-            generation: generation()?,
-            resource_id: resource_id.clone(),
-            target_id: cursor.id.to_string(),
-            expected_target_root: cursor
-                .install_root(ResourceKind::Skill)
-                .to_string_lossy()
-                .into_owned(),
-            precondition: detail.precondition(),
-            targets: None,
-        })?
-    else {
-        return Err("planning Code Review for Cursor returned another result".into());
-    };
-    runtime.execute(LibraryCommand::Mutate {
-        generation: generation()?,
-        mutation: engine::mutations::LibraryMutation::Install {
-            plan: Box::new(plan.into_plan()),
-        },
-    })?;
-    // The Library moves on without delivering: Cursor's copy is now behind.
-    let resource = &detail.resource;
-    storage::authoring::ResourceAuthoring::default().update_resource(
-        library,
-        domain::inputs::UpdateResourceInput {
-            id: resource_id.clone(),
-            name: resource.name.clone(),
-            description: resource.description.clone(),
-            content: format!(
-                "{}\n\nAlso check the error states.\n",
-                resource.entrypoint_content
-            ),
-            tags: resource.tags.clone(),
-            invocation_policy: resource.invocation_policy,
-        },
-        &detail.precondition(),
-    )?;
-    // The person edits the copy Cursor has, which the next scan finds.
-    let copy = read()?
-        .installation_receipts
-        .into_iter()
-        .find(|receipt| receipt.harness == HarnessId::Cursor)
-        .ok_or("Code Review was not delivered to Cursor")?;
-    let skill = Path::new(&copy.artifact_root).join("SKILL.md");
-    let content = std::fs::read_to_string(&skill)?;
-    std::fs::write(
-        &skill,
-        format!("{content}\nAlways name the file and line.\n"),
-    )?;
-    // An observation leaves the edited copy's receipt modified once the edit settled, after a
-    // quiet period a verify frame never waits for: the seed records it.
-    drop(runtime);
-    harness_edit::mark_modified(library, &[copy])
-}
 
 /// Leaves `old-notes` in Pi's skills folder as a link to a folder that is gone
 /// ([`Seed::BrokenLinks`]); a check skips it.
