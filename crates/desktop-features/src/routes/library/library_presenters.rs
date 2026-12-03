@@ -312,34 +312,16 @@ pub struct ResourceRowLabels {
     pub installed_nowhere: bool,
     /// The Resource is off: its description leads with "Off" and its kind icon dims.
     pub off: bool,
-    /// What became of an edit made in a harness folder, shown before the description.
-    pub edit_lead: Option<EditLead>,
+    /// What became of an edit made in a harness folder ("Edited in Claude Code · just now"),
+    /// shown before the description.
+    pub edit_lead: Option<SharedString>,
 }
 
-/// A row's word on an edit made in a harness folder (docs/library-control-plan.md, Phase 5).
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct EditLead {
-    /// "Edited in Claude Code · just now", or "Needs you · Claude Code's copy was changed".
-    pub text: SharedString,
-    /// The edit waits for the user: the lead reads in the warning colour beside a warning icon.
-    pub needs_you: bool,
-}
-
-/// The row's lead for an edit `row` took in from a harness, or one that waits for the user;
-/// `None` for neither. `now_ms` is the clock the time reads against.
-pub(crate) fn edit_lead(row: &ResourceListEntry, now_ms: i64) -> Option<EditLead> {
-    if let Some(harness) = row.waiting_edit {
-        return Some(EditLead {
-            text: format!(
-                "Needs you · {}'s copy was changed",
-                runtime::harness_catalog::display_name(harness)
-            )
-            .into(),
-            needs_you: true,
-        });
-    }
-    row.edited_in.as_ref().map(|edited| EditLead {
-        text: format!(
+/// The row's lead for an edit `row` took in from a harness ("Edited in Claude Code · just now");
+/// `None` otherwise. `now_ms` is the clock the time reads against.
+pub(crate) fn edit_lead(row: &ResourceListEntry, now_ms: i64) -> Option<SharedString> {
+    row.edited_in.as_ref().map(|edited| {
+        format!(
             "Edited in {} · {}",
             runtime::harness_catalog::display_name(edited.harness),
             crate::features::relative_time::ago(
@@ -348,8 +330,7 @@ pub(crate) fn edit_lead(row: &ResourceListEntry, now_ms: i64) -> Option<EditLead
                 crate::features::relative_time::AgoStyle::Words
             )
         )
-        .into(),
-        needs_you: false,
+        .into()
     })
 }
 
@@ -423,7 +404,7 @@ pub(crate) fn resource_row_labels(
             let edit_lead = edit_lead(row, now_ms);
             if let Some(lead) = &edit_lead {
                 accessible_label.push_str(", ");
-                accessible_label.push_str(&lead.text.replace(" · ", ", "));
+                accessible_label.push_str(&lead.replace(" · ", ", "));
             }
             let summary = resource_description_summary(&row.description);
             let (description, full_description) = match &origin {
@@ -444,7 +425,7 @@ pub(crate) fn resource_row_labels(
             };
             // The tooltip leads with the edit too; the row draws it as its own coloured part.
             let full_description = match &edit_lead {
-                Some(lead) => row_description(&full_description, &lead.text),
+                Some(lead) => row_description(&full_description, lead),
                 None => full_description,
             };
             ResourceRowLabels {

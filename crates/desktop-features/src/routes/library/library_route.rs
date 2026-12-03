@@ -78,10 +78,6 @@ pub enum ResourcePageAcceptance {
     Revalidating,
 }
 
-#[allow(
-    clippy::struct_excessive_bools,
-    reason = "independent filters the user sets one by one"
-)]
 pub(crate) struct LibraryViewState {
     pub(crate) projects: Vec<Project>,
     /// Repositories agents ran in recently that are not Projects yet, newest first, for the
@@ -92,8 +88,6 @@ pub(crate) struct LibraryViewState {
     pub(crate) kind_operator: engine::queries::ResourceFilterOperator,
     pub(crate) harness_filter: Option<HarnessId>,
     pub(crate) harness_operator: engine::queries::ResourceFilterOperator,
-    /// Only Resources needing attention (the attention notification's Open sets it).
-    pub(crate) needs_attention: bool,
     /// Only Resources that are off (Filters › Off).
     pub(crate) only_off: bool,
     /// Only one tag's Resources, or the untagged ones (Filters › Tag, or a tag's page).
@@ -300,10 +294,6 @@ impl LibraryRoute {
         self.model.harness_operator = value;
     }
 
-    pub(crate) const fn set_needs_attention(&mut self, value: bool) {
-        self.model.needs_attention = value;
-    }
-
     pub(crate) const fn set_only_off(&mut self, value: bool) {
         self.model.only_off = value;
     }
@@ -353,7 +343,6 @@ impl LibraryRoute {
         .with_instruction_filter(
             crate::routes::library::library_projection::LIBRARY_RESOURCE_INSTRUCTION_FILTER,
         )
-        .with_needs_attention(self.model.needs_attention)
         .with_only_off(self.model.only_off)
         .with_tag(self.model.tag_filter.clone());
         let request = match &self.model.workspace_selection {
@@ -390,7 +379,6 @@ impl LibraryRoute {
                 kind_operator: engine::queries::ResourceFilterOperator::Is,
                 harness_filter: None,
                 harness_operator: engine::queries::ResourceFilterOperator::Is,
-                needs_attention: false,
                 only_off: false,
                 tag_filter: None,
                 tag_page: false,

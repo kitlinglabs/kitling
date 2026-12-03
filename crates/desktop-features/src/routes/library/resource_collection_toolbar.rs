@@ -45,9 +45,6 @@ use runtime::harness_catalog::harnesses as supported_harnesses;
 /// The selection bar keeps the toolbar's height, so the list does not jump when it replaces it.
 const SELECTION_BAR_HEIGHT: f32 = 45.;
 
-/// The attention filter's name, in the Filters menu and on its chip.
-const NEEDS_ATTENTION_LABEL: &str = "Needs attention";
-
 /// The two filter properties a query chip can express.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ResourceFilterProperty {
@@ -288,7 +285,6 @@ fn resource_property_menu(
     let route = route.read(cx);
     let kind = route.model().kind_filter;
     let harness = route.model().harness_filter;
-    let needs_attention = route.model().needs_attention;
     let only_off = route.model().only_off;
     let tags = route
         .model()
@@ -327,7 +323,7 @@ fn resource_property_menu(
                     )
                 })
         });
-    // Filters (not a chip's property menu) also offers the Tag, Off and attention filters,
+    // Filters (not a chip's property menu) also offers the Tag and Off filters,
     // which have no property or operator of their own.
     if replacing.is_some() {
         return menu;
@@ -340,27 +336,14 @@ fn resource_property_menu(
         None => menu,
     };
     let off_emit = emit.clone();
-    let attention_emit = emit.clone();
-    menu.item(PopupMenuItem::separator())
-        .item(
-            PopupMenuItem::new(OFF)
-                .icon(power_icon())
-                .checked(only_off)
-                .on_click(move |_, _, cx| {
-                    off_emit.emit(ResourceCollectionEvent::OffFilter(!only_off), cx);
-                }),
-        )
-        .item(
-            PopupMenuItem::new(NEEDS_ATTENTION_LABEL)
-                .icon(IconName::TriangleAlert)
-                .checked(needs_attention)
-                .on_click(move |_, _, cx| {
-                    attention_emit.emit(
-                        ResourceCollectionEvent::AttentionFilter(!needs_attention),
-                        cx,
-                    );
-                }),
-        )
+    menu.item(PopupMenuItem::separator()).item(
+        PopupMenuItem::new(OFF)
+            .icon(power_icon())
+            .checked(only_off)
+            .on_click(move |_, _, cx| {
+                off_emit.emit(ResourceCollectionEvent::OffFilter(!only_off), cx);
+            }),
+    )
 }
 
 impl ResourceCollectionView {
@@ -372,7 +355,7 @@ impl ResourceCollectionView {
         resource_filter_button("add-resource-filter", "Filters", cx)
             .icon(IconName::Plus)
             .disabled(disabled)
-            .tooltip("Add a Resource, Harness, Tag, Off or Needs attention filter")
+            .tooltip("Add a Resource, Harness, Tag or Off filter")
             .dropdown_menu(move |menu, window, cx| {
                 resource_property_menu(menu, None, &route, &emit, window, cx)
             })
@@ -488,18 +471,6 @@ impl ResourceCollectionView {
                     }),
             )
             .into_any_element()
-    }
-
-    /// The attention filter's chip: its name and a remove button.
-    fn render_attention_filter(cx: &Context<Self>) -> gpui::AnyElement {
-        Self::render_flag_filter(
-            "resource-attention-filter-chip",
-            NEEDS_ATTENTION_LABEL,
-            Icon::new(IconName::TriangleAlert),
-            "remove-attention-filter",
-            ResourceCollectionEvent::AttentionFilter(false),
-            cx,
-        )
     }
 
     /// The Off filter's chip: its name and a remove button.
@@ -907,7 +878,6 @@ impl ResourceCollectionView {
         let model = self.library_route.read(cx).model();
         let (selected_kind, kind_operator) = (model.kind_filter, model.kind_operator);
         let (harness, harness_operator) = (model.harness_filter, model.harness_operator);
-        let needs_attention = model.needs_attention;
         let only_off = model.only_off;
         // A tag's page names its tag in its header, not in a chip.
         let tag_filter = (!model.tag_page)
@@ -929,9 +899,6 @@ impl ResourceCollectionView {
                 bar.child(Self::render_tag_filter(&filter, cx))
             })
             .when(only_off, |bar| bar.child(Self::render_off_filter(cx)))
-            .when(needs_attention, |bar| {
-                bar.child(Self::render_attention_filter(cx))
-            })
             .child(self.render_add_resource_filter(library_is_empty, cx))
     }
 

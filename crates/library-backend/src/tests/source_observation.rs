@@ -519,7 +519,6 @@ fn detection_loss_pauses_deepseek_source_observation_without_marking_it_missing(
     }));
     let page = LibraryStore::open(library.path())?.indexed_resource_page(
         &ResourcePageRequest::new(0, 100, "", None).for_harness(HarnessId::DeepSeek),
-        &AwaitedDelivery::Nothing,
     )?;
     assert_eq!(page.total_count, 1);
     Ok(())

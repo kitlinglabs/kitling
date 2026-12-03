@@ -54,8 +54,6 @@ pub struct ResourcePageRequest {
     pub sort: ResourceSort,
     /// Whether user/global instruction resources are included in the page.
     pub instruction_filter: ResourceInstructionFilter,
-    /// Only resources needing attention: a source gone missing or an installation out of sync.
-    pub needs_attention: bool,
     /// Only Resources that are off (Turn off).
     pub only_off: bool,
     /// Only Resources carrying one tag, or only those with none.
@@ -175,7 +173,6 @@ impl ResourcePageRequest {
             activity_window: crate::insights::activity::ActivityWindow::Lifetime,
             sort: crate::insights::resource_ordering::ResourceSort::Name,
             instruction_filter: ResourceInstructionFilter::All,
-            needs_attention: false,
             only_off: false,
             tag: None,
         }
@@ -249,13 +246,6 @@ impl ResourcePageRequest {
         self
     }
 
-    /// Restricts this request to resources needing attention, or lifts that restriction.
-    #[must_use]
-    pub const fn with_needs_attention(mut self, needs_attention: bool) -> Self {
-        self.needs_attention = needs_attention;
-        self
-    }
-
     /// Restricts this request to Resources that are off (Filters › Off), or lifts that
     /// restriction.
     #[must_use]
@@ -320,7 +310,6 @@ mod tests {
                     .with_harness_operator(crate::queries::ResourceFilterOperator::IsNot)
             )
         );
-        assert!(!page.matches_request(&request.clone().with_needs_attention(true)));
         assert!(!page.matches_request(&request.clone().with_only_off(true)));
         assert!(!page.matches_request(&request.with_tag(Some(ResourceTagFilter::Untagged))));
     }

@@ -122,9 +122,7 @@ pub(super) fn installed_target_count(connection: &Connection) -> Result<usize, L
 
 /// The value the parameter of [`needing_attention`] binds for `awaited`: the ids of the Resources
 /// it covers as a JSON array, or NULL when it covers every Resource.
-pub(super) fn awaited_delivery_value(
-    awaited: &AwaitedDelivery,
-) -> Result<Option<String>, LibraryError> {
+fn awaited_delivery_value(awaited: &AwaitedDelivery) -> Result<Option<String>, LibraryError> {
     match awaited {
         AwaitedDelivery::Nothing => Ok(Some("[]".to_owned())),
         AwaitedDelivery::Resources(resource_ids) => serde_json::to_string(&**resource_ids)
@@ -148,10 +146,9 @@ fn awaits_delivery(installation: &str, awaited: &str) -> String {
 
 /// The ids of Resources needing attention: one of their installations is not in sync, and is not
 /// an `Outdated` copy an automatic delivery that is queued or running will update. A native copy
-/// that is gone settles on its own, so it is not one. The attention names and the Resources
-/// "Needs attention" filter both use this one definition; `awaited` names the parameter binding
+/// that is gone settles on its own, so it is not one. `awaited` names the parameter binding
 /// [`awaited_delivery_value`].
-pub(super) fn needing_attention(awaited: &str) -> String {
+fn needing_attention(awaited: &str) -> String {
     format!(
         "SELECT installation.resource_id FROM installations AS installation
          WHERE installation.status != 'in-sync' AND NOT {}",

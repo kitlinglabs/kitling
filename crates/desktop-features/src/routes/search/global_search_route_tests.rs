@@ -302,7 +302,6 @@ fn resource_page(id: &str) -> engine::read_models::ResourcePage {
         off: false,
         origin_summary: None,
         edited_in: None,
-        waiting_edit: None,
     });
     page
 }

@@ -263,7 +263,6 @@ pub(crate) fn seed_resource_page_with(
                     off: false,
                     origin_summary: None,
                     edited_in: None,
-                    waiting_edit: None,
                 };
                 edit(&mut entry);
                 Ok(entry)

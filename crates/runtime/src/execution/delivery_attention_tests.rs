@@ -1,14 +1,13 @@
 //! Attention while automatic delivery runs. Saving a new version of a delivered skill (here an
 //! eval, as the Add eval sheet does) makes its Harness copies Outdated until the delivery the
 //! commit queues writes them. A copy Kitling is about to update is not something the person has
-//! to fix: only a copy still not in sync once that delivery has finished needs attention, in the
-//! status (the menu-bar notification) and in the Library's Needs attention list alike.
+//! to fix: only a copy still not in sync once that delivery has finished needs attention in the
+//! status (the menu-bar notification).
 
 use super::*;
 use crate::execution::writes::settle_mutation;
 use domain::identifiers::ResourceId;
 use engine::mutations::{LibraryMutation, MutationOutcome};
-use engine::queries::ResourcePageRequest;
 use engine::read_models::LibraryStatusReadModel;
 use std::path::PathBuf;
 
@@ -165,23 +164,6 @@ impl DeliveredSkill {
         }
     }
 
-    /// The names the Library's Needs attention filter lists now.
-    fn needing_attention(&self) -> Result<Vec<String>, Box<dyn std::error::Error>> {
-        match self.harness.runtime.execute_direct(
-            LibraryCommand::ReadResourcePage {
-                generation: self.harness.coordinator().current_generation()?,
-                request: ResourcePageRequest::new(0, 25, "", None).with_needs_attention(true),
-            },
-            engine::operation::Actor::app(),
-        ) {
-            Ok(CommandResult::Page { page, .. }) => {
-                Ok(page.entries.into_iter().map(|entry| entry.name).collect())
-            }
-            Ok(_) => Err("the page read answered another result".into()),
-            Err(failure) => Err(failure.detail.into()),
-        }
-    }
-
     fn receipt_statuses(
         &self,
     ) -> Result<Vec<domain::installation::InstallationStatus>, Box<dyn std::error::Error>> {
@@ -236,11 +218,6 @@ fn no_attention_while_delivery_waits(
         nothing(),
         "a status read while the delivery is queued"
     );
-    assert_eq!(
-        skill.needing_attention()?,
-        Vec::<String>::new(),
-        "Needs attention while the delivery is queued"
-    );
 
     skill.harness.runtime.run_until_idle();
     assert_eq!(attention(&skill.status()?), nothing());
@@ -273,7 +250,6 @@ fn a_copy_still_outdated_after_its_delivery_needs_attention() -> TestResult {
     skill.save_edit()?;
     skill.harness.runtime.run_until_idle();
     let status = skill.status();
-    let listed = skill.needing_attention();
     for folder in [&shared, &copy] {
         std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o755))?;
     }
@@ -281,7 +257,6 @@ fn a_copy_still_outdated_after_its_delivery_needs_attention() -> TestResult {
     let (records, resources, names) = attention(&status?);
     assert!(records >= 1, "the Outdated Codex copy counts");
     assert_eq!((resources, names), (1, vec!["Instant Skill".to_owned()]));
-    assert_eq!(listed?, vec!["Instant Skill".to_owned()]);
     Ok(())
 }
 
@@ -296,7 +271,6 @@ fn a_save_while_automatic_work_is_paused_needs_attention() -> TestResult {
     let (records, resources, names) = attention(&committed);
     assert!(records >= 1, "the Outdated copies count");
     assert_eq!((resources, names), (1, vec!["Instant Skill".to_owned()]));
-    assert_eq!(skill.needing_attention()?, vec!["Instant Skill".to_owned()]);
 
     skill.harness.scheduler().set_automatic_paused(false);
     skill.harness.runtime.run_until_idle();

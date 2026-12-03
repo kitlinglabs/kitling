@@ -700,7 +700,6 @@ impl KitlingDesktop {
     #[expect(clippy::too_many_lines, reason = "one flat list of action handlers")]
     fn shell_actions(root: Stateful<Div>, cx: &Context<Self>) -> Stateful<Div> {
         root.on_action(cx.listener(Self::show_resources))
-            .on_action(cx.listener(Self::show_resources_needing_attention))
             .on_action(cx.listener(Self::show_prompts))
             .on_action(cx.listener(Self::show_discover))
             .on_action(cx.listener(Self::reveal_discover))

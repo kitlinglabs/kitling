@@ -27,7 +27,6 @@ fn entry(id: &str, window: ActivityWindow) -> ResourceListEntry {
         off: false,
         origin_summary: None,
         edited_in: None,
-        waiting_edit: None,
     }
 }
 

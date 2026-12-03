@@ -227,9 +227,7 @@ impl SqliteLibraryBackend {
             return Ok(OperationResult::Cancelled);
         }
 
-        let awaited = self.awaited_delivery.current();
-        let indexed_page =
-            self.with_index_store(|store| store.indexed_resource_page(request, &awaited))?;
+        let indexed_page = self.with_index_store(|store| store.indexed_resource_page(request))?;
         if operation.is_cancelled() {
             return Ok(OperationResult::Cancelled);
         }
@@ -291,7 +289,6 @@ impl SqliteLibraryBackend {
             activity_window: request.activity_window,
             sort: request.sort,
             instruction_filter: request.instruction_filter,
-            needs_attention: request.needs_attention,
             only_off: request.only_off,
             tag: request.tag.clone(),
             offset: request.offset,
