@@ -680,7 +680,7 @@ mod asking {
             settle_library(cx);
             assert_eq!(
                 label(cx, "resource-declined-permissions").as_deref(),
-                Some("Runs without its tool permissions")
+                Some("Asks before running")
             );
             assert_eq!(
                 label(cx, "resource-declined-permissions-allow").as_deref(),

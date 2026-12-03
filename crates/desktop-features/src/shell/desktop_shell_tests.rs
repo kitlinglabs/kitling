@@ -1956,8 +1956,67 @@ fn replace_and_keep_send_their_own_intent(cx: &mut gpui::TestAppContext) {
     );
 }
 
-/// A Target a plugin provides reads as installed there (S4b): its line names the harness and
-/// state once, the reason is its own focusable ⓘ (announced once, not also in the line's
+/// The own copies banner's Use Kitling's version and Keep theirs each send their intent for
+/// every copy it gathers, and announce which copies they act on.
+#[gpui::test]
+fn own_copies_banner_sends_its_bulk_intents(cx: &mut gpui::TestAppContext) {
+    use crate::routes::resources::resource_presenters::TakenFileChoice;
+    use crate::routes::resources::resource_route::detail_view::ResourceDetailEvent;
+    let (view, harness, cx) = mount(cx, Route::Resources, 0, ResourceDetailHarness::new);
+    view.update_in(cx, |view, window, cx| {
+        select_resource(view, "resource-1", Some(true), cx);
+        view.resource_route.update(cx, |route, cx| {
+            route.replace_detail(
+                with_edited_copy(provided_detail(
+                    Some(domain::installation::InstallationStatus::Modified),
+                    false,
+                )),
+                window,
+                cx,
+            );
+        });
+    });
+    let detail_view = harness.update_in(cx, ResourceDetailHarness::detail);
+    settle(cx);
+    let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    cx.update({
+        let events = events.clone();
+        |_, cx| {
+            cx.subscribe(&detail_view, move |_, event: &ResourceDetailEvent, _| {
+                events.borrow_mut().push(event.clone());
+            })
+            .detach();
+        }
+    });
+    for (id, label) in [
+        (
+            "resource-own-copies-use",
+            "Use Kitling's version in Claude Code",
+        ),
+        ("resource-own-copies-keep", "Keep theirs in Claude Code"),
+    ] {
+        cx.run_until_parked();
+        let bounds = cx.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+            let button = desktop_ui::rendered_node(window, id);
+            assert_eq!(button.label(), Some(label));
+            button.bounds()
+        });
+        cx.simulate_click(bounds.center(), gpui::Modifiers::default());
+        settle(cx);
+    }
+    assert_eq!(
+        *events.borrow(),
+        [
+            ResourceDetailEvent::AllOwnCopies(TakenFileChoice::Replace),
+            ResourceDetailEvent::AllOwnCopies(TakenFileChoice::Keep),
+        ]
+    );
+}
+
+/// A Target a plugin provides reads as installed there (S4b): the Source row names the harness's
+/// plugin once, the reason is its own focusable ⓘ (announced once, not also in the line's
 /// name), and nothing says "Not installed" while the plugin provides it.
 #[gpui::test]
 fn a_provided_target_reads_as_installed_with_its_reason_once(cx: &mut gpui::TestAppContext) {
@@ -1965,7 +2024,13 @@ fn a_provided_target_reads_as_installed_with_its_reason_once(cx: &mut gpui::Test
     cx.update(|window, _| {
         let line = desktop_ui::rendered_node(window, ("resource-plugin-provided", 0_usize));
         assert_eq!(line.role(), Some(gpui::Role::Group));
-        assert_eq!(line.label(), Some("Claude Code · Provided by plugin"));
+        assert_eq!(line.label(), Some("Claude Code plugin"));
+        assert!(
+            desktop_ui::rendered_node(window, "resource-source-fact-value")
+                .bounds()
+                .contains(&line.bounds().center()),
+            "it sits in the Source row"
+        );
         let reason =
             desktop_ui::rendered_node(window, ("resource-plugin-provided-reason", 0_usize));
         assert_eq!(
@@ -2156,10 +2221,22 @@ fn an_edited_copy_does_not_hide_a_missing_copy_elsewhere(cx: &mut gpui::TestAppC
     );
 }
 
+/// Opens the own copies banner's Details, where each copy's line offers its own choices.
+fn open_own_copies(cx: &mut gpui::VisualTestContext) {
+    let bounds = cx.update(|window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+        desktop_ui::rendered_node(window, "resource-own-copies-details").bounds()
+    });
+    cx.simulate_click(bounds.center(), gpui::Modifiers::default());
+    cx.run_until_parked();
+}
+
 /// An edited copy at a provided Target: its plugin line only says "Has its own edits", with no
-/// action and no Remove copy, and its taken copy line offers Use Claude Code's version, Use
-/// Kitling's version, and Keep theirs, in that order. Nothing on the page offers Review, and
-/// the strip neither repeats the edit nor counts it.
+/// action and no Remove copy. The own copies banner names Claude Code once and keeps the copy's
+/// line behind Details, which offers Use Claude Code's version, Use Kitling's version, and Keep
+/// theirs, in that order. Nothing on the page offers Review, and the strip neither repeats the
+/// edit nor counts it.
 #[gpui::test]
 fn an_edited_provided_copy_offers_its_choices_and_never_review(cx: &mut gpui::TestAppContext) {
     use crate::routes::resources::resource_presenters::{KEEP_THEIRS, USE_KITLINGS_VERSION};
@@ -2170,6 +2247,20 @@ fn an_edited_provided_copy_offers_its_choices_and_never_review(cx: &mut gpui::Te
         )),
         cx,
     );
+    cx.update(|window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+        assert_eq!(
+            desktop_ui::rendered_node(window, "resource-own-copies").label(),
+            Some("Claude Code already has its own copy")
+        );
+        assert!(
+            gpui_base::test_support::find(window, &[], &("resource-taken-copy", 0_usize).into())
+                .is_none(),
+            "Details is closed"
+        );
+    });
+    open_own_copies(cx);
     cx.update(|window, cx| {
         window.refresh();
         window.draw(cx).clear(cx);
@@ -2292,6 +2383,7 @@ fn use_cursors_version_submits_the_copys_version(cx: &mut gpui::TestAppContext) 
             .update(cx, |route, cx| route.replace_detail(detail, window, cx));
     });
     cx.run_until_parked();
+    open_own_copies(cx);
     let bounds = cx.update(|window, cx| {
         window.refresh();
         window.draw(cx).clear(cx);

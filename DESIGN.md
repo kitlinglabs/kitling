@@ -116,7 +116,9 @@ Settings panels: one raised panel per conceptual group, inline errors, semantic 
 
 Buttons: create them through `components::primitives::button::button` with a `ButtonRole` (`Primary`, `Neutral`, `Toolbar`, `Destructive`). Do not restyle action-button colors, shadows, or corners in feature views. Icon controls share the same height and radius and come from `button::icon_button`, whose tooltip and accessible name are the same label. Neutral covers secondary actions, Cancel, pagination, and sign out. Reserve destructive styling for deletion and clearing saved data. Every button needs hover, pressed, disabled, accessible-label, and keyboard-focus behavior.
 
-Harness marks: always go through the shared harness icon component, which picks light or dark assets. Views never choose appearance-specific assets. Every enabled harness has every Resource, so the Library never restates that: rows and the detail pane show no harness marks for a Resource that is everywhere. Only an exception is shown, in words ("Not in Claude Code" on a row; "Not sent to Cursor · Send" or "Provided by plugin" in the detail pane). A mark always sits beside its harness's name, as in the harness filter chip and Settings, never alone.
+Tags: a tag on an item is a `button::tag_button` pill (muted fill, no border, full radius, `text_xs`), so it reads as a label and not an action, while it still opens its tag and takes keyboard focus.
+
+Harness marks: always go through the shared harness icon component, which picks light or dark assets. Views never choose appearance-specific assets. Every enabled harness has every Resource, so the Library never restates that: rows and the detail pane show no harness marks for a Resource that is everywhere. Only an exception is shown, in words ("Not in Claude Code" on a row; "Not sent to Cursor · Send", or "Claude Code plugin" in the Source row, in the detail pane). A mark always sits beside its harness's name, as in the harness filter chip and Settings, never alone.
 
 ## Light and dark mode
 

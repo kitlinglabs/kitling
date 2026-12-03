@@ -185,7 +185,7 @@ fn a_plugin_provided_target_shows_one_line_and_its_copy_asks_for_nothing_else() 
         [PluginLine {
             target_id: "target-ClaudeCode".into(),
             harness: domain::harness::HarnessId::ClaudeCode,
-            text: "Claude Code · Provided by plugin".into(),
+            text: "Claude Code plugin".into(),
             reason: "Loaded from its own plugin, acme-tools.".into(),
             state: PluginLineState::Removable,
             acted_on: false,
@@ -396,10 +396,7 @@ fn several_provided_targets_list_in_order_with_their_project() {
         .collect::<Vec<_>>();
     assert_eq!(
         texts,
-        [
-            "Claude Code · Provided by plugin",
-            "Claude Code · comfy-app · Provided by plugin"
-        ]
+        ["Claude Code plugin", "Claude Code plugin in comfy-app"]
     );
 }
 
@@ -1195,7 +1192,8 @@ fn taken_copies_detail() -> engine::read_models::ResourceDetail {
 }
 
 /// Each taken copy is one line naming the harnesses that read it; one Kitling could not update
-/// says so and keeps why for its description; a lone copy offers no take-over-all.
+/// says so and keeps why for its description. The banner gathers both, naming each harness once
+/// in Target order; a lone copy's banner names its harness alone.
 #[test]
 fn taken_copies_are_one_line_each_naming_their_harnesses() {
     let detail = taken_copies_detail();
@@ -1210,17 +1208,39 @@ fn taken_copies_are_one_line_each_naming_their_harnesses() {
         taken_copy_reasons(&detail),
         [None, Some("the folder is read-only".to_owned())]
     );
+    assert_eq!(
+        own_copies(&detail),
+        Some(OwnCopies {
+            summary: "3 harnesses already have their own copy (Codex, Cursor, Claude Code)"
+                .to_owned(),
+            use_kitlings_label: "Use Kitling's version in all 3".to_owned(),
+            keep_theirs_label: "Keep theirs in all 3".to_owned(),
+            lines: vec![
+                (0, "Codex and Cursor".to_owned()),
+                (1, "Claude Code · couldn't update".to_owned()),
+            ],
+        })
+    );
     let mut lone = detail;
-    lone.taken_copies.truncate(1);
-    assert_eq!(take_over_all_copies(&lone), None);
+    lone.taken_copies.remove(0);
+    assert_eq!(
+        own_copies(&lone),
+        Some(OwnCopies {
+            summary: "Claude Code already has its own copy".to_owned(),
+            use_kitlings_label: "Use Kitling's version in Claude Code".to_owned(),
+            keep_theirs_label: "Keep theirs in Claude Code".to_owned(),
+            lines: vec![(0, "Claude Code · couldn't update".to_owned())],
+        })
+    );
     lone.taken_copies.clear();
     assert!(taken_copy_lines(&lone).is_empty());
+    assert_eq!(own_copies(&lone), None);
 }
 
 /// Use their version makes the one copy the Library's version, Use Kitling's version takes the
-/// copy over at every Target reading it, Keep theirs excludes each of them, and Take over these
-/// copies takes every copy over at once. A copy Kitling could not update offers no Use their
-/// version, and submits none.
+/// copy over at every Target reading it, Keep theirs excludes each of them, and the banner's
+/// Use Kitling's version takes every copy over at once while its Keep theirs keeps each. A copy
+/// Kitling could not update offers no Use their version, and submits none.
 #[test]
 fn taken_copy_choices_submit_their_own_mutations() {
     let detail = taken_copies_detail();
@@ -1256,19 +1276,31 @@ fn taken_copy_choices_submit_their_own_mutations() {
     assert!(taken_copy_mutations(&detail, 2, TakenFileChoice::Keep).is_empty());
     assert!(taken_copy_mutations(&detail, 2, TakenFileChoice::UseCopy).is_empty());
     assert_eq!(
-        take_over_all_copies(&detail),
-        Some((
-            "Take over these copies (2)".to_owned(),
-            engine::mutations::LibraryMutation::TakeOverCopies {
-                resource_id,
-                target_ids: vec![
-                    "codex:user:user".into(),
-                    "cursor:user:user".into(),
-                    "claude-code:user:user".into(),
-                ],
-            }
-        ))
+        own_copies_mutations(&detail, TakenFileChoice::Replace),
+        [engine::mutations::LibraryMutation::TakeOverCopies {
+            resource_id: resource_id.clone(),
+            target_ids: vec![
+                "codex:user:user".into(),
+                "cursor:user:user".into(),
+                "claude-code:user:user".into(),
+            ],
+        }]
     );
+    assert_eq!(
+        own_copies_mutations(&detail, TakenFileChoice::Keep),
+        [
+            "codex:user:user",
+            "cursor:user:user",
+            "claude-code:user:user"
+        ]
+        .map(|target_id| {
+            engine::mutations::LibraryMutation::ExcludeTarget {
+                resource_id: resource_id.clone(),
+                target_id: target_id.into(),
+            }
+        })
+    );
+    assert!(own_copies_mutations(&detail, TakenFileChoice::UseCopy).is_empty());
 }
 
 /// Cursor's delivered copy, edited in Cursor after the Library moved on, is one taken copy line
@@ -1331,7 +1363,7 @@ fn an_edited_delivered_copy_offers_all_three_choices() {
 
 /// A copy another Resource holds names that Resource on its line ("Claude Code: the skill
 /// “fix-lint” already uses this name"), offers Open on it, and never Use Kitling's version,
-/// alone or in Take over these copies.
+/// alone or from the own copies banner, which leaves it out.
 #[test]
 fn a_copy_another_resource_holds_names_it_and_is_never_taken_over() {
     let mut detail = taken_copies_detail();
@@ -1363,9 +1395,16 @@ fn a_copy_another_resource_holds_names_it_and_is_never_taken_over() {
         }]
     );
     assert_eq!(
-        take_over_all_copies(&detail),
-        None,
-        "one copy can be taken over"
+        own_copies(&detail).map(|own| own.lines),
+        Some(vec![(0, "Codex and Cursor".to_owned())]),
+        "the banner gathers only the copy that can be taken over"
+    );
+    assert_eq!(
+        own_copies_mutations(&detail, TakenFileChoice::Replace),
+        [engine::mutations::LibraryMutation::TakeOverCopies {
+            resource_id: desktop_app::test_id("resource-1"),
+            target_ids: vec!["codex:user:user".into(), "cursor:user:user".into()],
+        }]
     );
 }
 
@@ -1684,7 +1723,7 @@ fn edits_kitling_asks_about_say_why_and_offer_each_cases_choices() {
             target_ids: vec!["claude-code:user:user".into(), "cursor:user:user".into()],
         }]
     );
-    assert_eq!(take_over_all_copies(&detail), None, "the card asks instead");
+    assert_eq!(own_copies(&detail), None, "the card asks instead");
 
     let ask = |reason| {
         let mut detail = taken_copies_detail();

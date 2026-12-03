@@ -130,6 +130,8 @@ pub struct ResourceInspectorView {
     rendered_preview: Option<SharedString>,
     /// Whether the summary lists every file the Resource is installed at.
     locations_expanded: bool,
+    /// Whether the own copies banner's Details lists each copy with its own choices.
+    own_copies_open: bool,
     /// The reason (ⓘ) on the plugin line a Remove copy started from, where focus lands when
     /// the action it had is gone.
     plugin_reason_focus: FocusHandle,
@@ -183,6 +185,7 @@ impl ResourceInspectorView {
             content_text,
             rendered_preview: None,
             locations_expanded: false,
+            own_copies_open: false,
             plugin_reason_focus: cx.focus_handle().tab_stop(true),
             content_truncated: false,
             content_kind: ResourceContentKind::Markdown,
@@ -263,6 +266,18 @@ impl ResourceInspectorView {
     /// list's first item, so it is remeasured.
     pub(crate) fn set_locations_expanded(&mut self, expanded: bool, cx: &mut Context<Self>) {
         self.locations_expanded = expanded;
+        self.remeasure_summary();
+        cx.notify();
+    }
+
+    pub(crate) const fn own_copies_open(&self) -> bool {
+        self.own_copies_open
+    }
+
+    /// Opens or closes the own copies banner's Details. The summary is the preview list's first
+    /// item, so it is remeasured.
+    pub(crate) fn toggle_own_copies(&mut self, cx: &mut Context<Self>) {
+        self.own_copies_open = !self.own_copies_open;
         self.remeasure_summary();
         cx.notify();
     }
@@ -429,6 +444,7 @@ impl ResourceInspectorView {
         self.invocation_copied = false;
         self.invocation_copied_timer.cancel();
         self.locations_expanded = false;
+        self.own_copies_open = false;
         self.editing = false;
     }
 
