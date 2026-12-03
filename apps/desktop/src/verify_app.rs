@@ -2541,9 +2541,8 @@ fn seed_name_in_use(library: &Path, home: &Path) -> Result<(), HookError> {
     Ok(())
 }
 
-/// Adds a Command `ai-daily` whose frontmatter has invalid strict YAML (`argument-hint:
-/// [day|week|month] [--save [path]]`) and whose permissions arrived declined
-/// ([`Seed::PermissionsUnreadable`]).
+/// Adds a Command `ai-daily` whose frontmatter has malformed capability YAML (`allowed-tools:
+/// [Bash, Read`) and whose permissions arrived declined ([`Seed::PermissionsUnreadable`]).
 fn seed_permissions_unreadable(library: &Path) -> Result<(), HookError> {
     use domain::trust::{ApprovalKind, FileApproval};
     use domain::upstream::{CommitId, UpstreamName, UpstreamPin, UpstreamSourceKind};
@@ -2554,7 +2553,7 @@ fn seed_permissions_unreadable(library: &Path) -> Result<(), HookError> {
     };
 
     let content = "---\ndescription: Generate AI daily/weekly news report from Reddit communities\n\
-                   argument-hint: [day|week|month] [--save [path]]\n---\n\n# AI Daily\n\n\
+                   allowed-tools: [Bash, Read\n---\n\n# AI Daily\n\n\
                    Summarize the latest AI news threads from the requested timeframe.\n";
     let files = vec![AdoptedResourceFile {
         relative_path: "ai-daily.md".to_owned(),

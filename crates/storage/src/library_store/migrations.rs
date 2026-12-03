@@ -30,8 +30,12 @@ pub(super) type MigrationStep = fn(&Connection) -> Result<(), LibraryError>;
 
 /// `MIGRATIONS[i]` upgrades a Library from `FIRST_RELEASED_SCHEMA_VERSION + i` to the next
 /// version.
-pub(super) const MIGRATIONS: &[MigrationStep] =
-    &[upgrade_31_to_32, upgrade_32_to_33, upgrade_33_to_34];
+pub(super) const MIGRATIONS: &[MigrationStep] = &[
+    upgrade_31_to_32,
+    upgrade_32_to_33,
+    upgrade_33_to_34,
+    upgrade_34_to_35,
+];
 
 /// 31 → 32. Drops `usage_session_models` (model menus list each harness's own catalog; only
 /// development builds had it). Discards old eval results: `eval_runs`, `eval_arm_runs` and
@@ -190,6 +194,57 @@ fn upgrade_33_to_34(connection: &Connection) -> Result<(), LibraryError> {
                  BEGIN SELECT RAISE(ABORT, 'a saved copy revision cannot be the head'); END;",
         )
         .map_err(|source| sqlite_error("upgrade the Library from version 33 to 34", source))
+}
+
+/// 34 → 35. Promotes auto-declined permission rows for currently-present locally adopted harness
+/// plugins (`harness_plugin_adoptions` with `present = 1`) from `file_declines` to
+/// `file_approvals`. Earlier builds brought local harness plugins in with every permission
+/// declined; only declines recorded alongside the source install or a Resource revision (within
+/// five seconds) are promoted, so explicit later manual declines and remote/Discover declines
+/// stay untouched.
+fn upgrade_34_to_35(connection: &Connection) -> Result<(), LibraryError> {
+    connection
+        .execute_batch(
+            "INSERT OR IGNORE INTO file_approvals
+                 (resource_id, path, file_digest, kind, approved_at_ms)
+             SELECT d.resource_id, d.path, d.file_digest, d.kind, d.declined_at_ms
+             FROM file_declines AS d
+             JOIN upstream_members AS m ON m.resource_id = d.resource_id
+             JOIN upstream_sources AS s ON s.source_id = m.source_id
+             JOIN harness_plugin_adoptions AS a
+               ON a.source_id = m.source_id AND a.present = 1
+             WHERE d.kind = 'permissions'
+               AND d.declined_at_ms <= MAX(
+                   s.added_at_ms,
+                   COALESCE(
+                       (SELECT MAX(r.created_at_ms)
+                        FROM resource_revisions AS r
+                        WHERE r.resource_id = d.resource_id),
+                       s.added_at_ms
+                   )
+               ) + 5000;
+
+             DELETE FROM file_declines
+             WHERE kind = 'permissions'
+               AND EXISTS (
+                   SELECT 1
+                   FROM upstream_members AS m
+                   JOIN upstream_sources AS s ON s.source_id = m.source_id
+                   JOIN harness_plugin_adoptions AS a
+                     ON a.source_id = m.source_id AND a.present = 1
+                   WHERE m.resource_id = file_declines.resource_id
+                     AND file_declines.declined_at_ms <= MAX(
+                         s.added_at_ms,
+                         COALESCE(
+                             (SELECT MAX(r.created_at_ms)
+                              FROM resource_revisions AS r
+                              WHERE r.resource_id = file_declines.resource_id),
+                             s.added_at_ms
+                         )
+                     ) + 5000
+               );",
+        )
+        .map_err(|source| sqlite_error("upgrade the Library from version 34 to 35", source))
 }
 
 const _: () = assert!(

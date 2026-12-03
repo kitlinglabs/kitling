@@ -4395,7 +4395,7 @@ fn a_plugin_its_harness_records_no_commit_for_is_brought_in_by_a_check() -> Test
     else {
         return Ok(());
     };
-    write_market(&fixture, "1.0.0", NOTES)?;
+    write_market(&fixture, "1.0.0", NOTES_WITH_TOOLS)?;
     let commit = fixture.commit("market")?;
     claude_installed_without_commit(&fixture)?;
     assert!(source_statuses(fixture.runtime())?.is_empty());
@@ -4423,6 +4423,31 @@ fn a_plugin_its_harness_records_no_commit_for_is_brought_in_by_a_check() -> Test
     assert!(
         store.followed_marketplaces()?.is_empty(),
         "its marketplace is not followed"
+    );
+    let notes_member = status
+        .members
+        .iter()
+        .find(|member| member.name == "release-notes")
+        .ok_or("expected release-notes member")?;
+    assert!(
+        store
+            .file_declines(notes_member.resource_id.as_str())?
+            .is_empty(),
+        "locally installed awaiting plugin auto-approves its permissions"
+    );
+    assert!(
+        !store
+            .file_approvals(notes_member.resource_id.as_str())?
+            .is_empty(),
+        "file_approvals must record the auto-approved permission"
+    );
+    let cursor_skill = fixture
+        .temp
+        .path()
+        .join("home/.cursor/skills/release-notes/SKILL.md");
+    assert!(
+        fs::read_to_string(&cursor_skill)?.contains("allowed-tools: Bash(git push:*)"),
+        "locally adopted plugin delivers to Cursor with permissions intact without prompting"
     );
     let [row] = store
         .harness_plugin_adoptions()?

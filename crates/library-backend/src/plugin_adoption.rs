@@ -10,10 +10,10 @@
 //! (`runtime::sources::adopt_awaiting_plugins`); one from any other marketplace is never brought
 //! in, only counted ([`SqliteLibraryBackend::harness_plugins_report`]).
 //!
-//! It installs as a one-click install with the defaults ([`InstallChoices::default`]): every
-//! permission is declined, so the harness asks before each tool; a name the Library already has
-//! with other content stays the user's (the member is skipped), and one with the same content is
-//! linked or replaced, which loses nothing. Its marketplace is not followed
+//! It installs as a one-click install with permissions allowed (`allow_permissions: true`),
+//! because the user already installed and trusted the plugin in their harness; a name the Library
+//! already has with other content stays the user's (the member is skipped), and one with the same
+//! content is linked or replaced, which loses nothing. Its marketplace is not followed
 //! ([`InstallOrigin::HarnessPlugin`]), and the install counts as the source's first update check,
 //! so the new source is not due for a network check at once. The harness's own plugin stays
 //! installed: Kitling never uninstalls it or writes its settings.
@@ -287,7 +287,11 @@ impl SqliteLibraryBackend {
             return Ok(None);
         };
         let preview = self.upstream_install_preview(&kind, &snapshot, None)?;
-        let members = match one_click_members(&preview, &InstallChoices::default()) {
+        let choices = InstallChoices {
+            allow_permissions: true,
+            ..InstallChoices::default()
+        };
+        let members = match one_click_members(&preview, &choices) {
             Ok(members) => members,
             Err(refusal) => {
                 tracing::info!(%refusal, harness = %candidate.harness, "a harness plugin was not brought in");
@@ -360,7 +364,7 @@ impl SqliteLibraryBackend {
         if plan.pin != stored.pin {
             return Ok(false);
         }
-        let reviews = match engine::upstream::declined_reviews(&plan) {
+        let reviews = match self.local_update_reviews(&plan)? {
             Ok(reviews) => reviews,
             Err(refusal) => {
                 tracing::info!(%refusal, harness = %candidate.harness, "a harness plugin's update was not applied");
@@ -390,6 +394,56 @@ impl SqliteLibraryBackend {
         self.record_commit(row, candidate)?;
         self.record_checked(source_id, kind, &snapshot);
         Ok(true)
+    }
+
+    /// Reviews for a local harness plugin update: incoming permissions are approved because the
+    /// user already installed the updated plugin in their harness, except on a `(path, kind)` the
+    /// user explicitly declined.
+    fn local_update_reviews(
+        &self,
+        plan: &engine::upstream::UpstreamUpdatePlan,
+    ) -> Result<
+        Result<Vec<engine::upstream::ReviewedMember>, engine::install_preview::InstallRefusal>,
+        SqliteLibraryBackendError,
+    > {
+        let mut reviews = Vec::with_capacity(plan.members.len());
+        for member in &plan.members {
+            let incoming = match &member.incoming {
+                Ok(incoming) => incoming,
+                Err(refusal) => return Ok(Err(refusal.clone())),
+            };
+            let existing_declines = self.with_projection_index_store(|store| {
+                store.file_declines(member.resource_id.as_str())
+            })?;
+            let mut allowed = Vec::new();
+            let mut declined = Vec::new();
+            for approval in incoming
+                .decisions
+                .iter()
+                .flat_map(engine::install_preview::InstallDecision::approvals)
+            {
+                if existing_declines.iter().any(|existing| {
+                    existing.path == approval.path && existing.kind == approval.kind
+                }) {
+                    declined.push(approval);
+                } else {
+                    allowed.push(approval);
+                }
+            }
+            reviews.push(engine::upstream::ReviewedMember {
+                upstream_path: member.upstream_path.clone(),
+                review: engine::install_preview::ReviewedInstall {
+                    bundle_digest: Some(incoming.bundle_digest.clone()),
+                    allowed,
+                    declined,
+                    excluded_target_ids: Vec::new(),
+                    request_id: None,
+                    project_id: incoming.project_id.clone(),
+                },
+                choice: engine::upstream::MemberChoice::Install,
+            });
+        }
+        Ok(Ok(reviews))
     }
 
     /// Records `plugin` as brought in, and followed by `source_id`.

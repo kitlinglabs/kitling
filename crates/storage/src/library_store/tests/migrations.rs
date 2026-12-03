@@ -566,3 +566,79 @@ fn a_version_33_upgrade_adds_saved_copy_revisions() -> TestResult {
     assert_eq!(remaining, 0);
     Ok(())
 }
+
+/// A version 34 Library promotes install/update-time auto-declined permission rows of currently
+/// present locally adopted harness plugins from `file_declines` to `file_approvals`, while leaving
+/// explicit later manual declines, uninstalled plugins (`present = 0`), and remote/Discover
+/// sources untouched.
+#[test]
+fn a_version_34_upgrade_promotes_local_plugin_auto_declines() -> TestResult {
+    let (reference_root, root) = (tempdir()?, tempdir()?);
+    let reference = schema_shape(&current_library(reference_root.path())?)?;
+    let mut old = current_library(root.path())?;
+    old.execute_batch(
+        "UPDATE workspace_meta SET value = '34' WHERE key = 'schema_version';
+
+         INSERT INTO resources (id, name, description, kind, tags_json, file_count, source_count)
+             VALUES ('local-auto', 'local-auto', 'd', 'skill', '[]', 0, 0),
+                    ('local-updated', 'local-updated', 'd', 'skill', '[]', 0, 0),
+                    ('local-manual', 'local-manual', 'd', 'skill', '[]', 0, 0),
+                    ('local-gone', 'local-gone', 'd', 'skill', '[]', 0, 0),
+                    ('remote-skill', 'remote-skill', 'd', 'skill', '[]', 0, 0);
+
+         INSERT INTO upstream_sources
+             (source_id, kind, kind_json, pin_commit, pin_upstream_digest, added_at_ms)
+             VALUES ('src-present', 'marketplace', '{}',
+                     '0123456789abcdef0123456789abcdef01234567', 'sha256:p1', 100000),
+                    ('src-gone', 'marketplace', '{}',
+                     '0123456789abcdef0123456789abcdef01234567', 'sha256:p2', 100000),
+                    ('src-remote', 'kitling-catalog', '{}',
+                     '0123456789abcdef0123456789abcdef01234567', 'sha256:p3', 100000);
+
+         INSERT INTO upstream_members (resource_id, source_id, upstream_path, baseline_digest)
+             VALUES ('local-auto', 'src-present', 'skills/a', 'sha256:b1'),
+                    ('local-updated', 'src-present', 'skills/b', 'sha256:b2'),
+                    ('local-manual', 'src-present', 'skills/c', 'sha256:b3'),
+                    ('local-gone', 'src-gone', 'skills/d', 'sha256:b4'),
+                    ('remote-skill', 'src-remote', '', 'sha256:b5');
+
+         INSERT INTO resource_revisions
+             (revision_id, resource_id, bundle_digest, payload_json, created_at_ms,
+              publication_order, content_available)
+             VALUES ('rev-auto', 'local-auto', 'sha256:b1', '{}', 100000, 0, 1),
+                    ('rev-upd-1', 'local-updated', 'sha256:b2', '{}', 100000, 0, 1),
+                    ('rev-upd-2', 'local-updated', 'sha256:b2b', '{}', 200000, 1, 1),
+                    ('rev-man', 'local-manual', 'sha256:b3', '{}', 100000, 0, 1);
+
+         INSERT INTO harness_plugin_adoptions
+             (harness, plugin_id, repository, source_id, harness_commit, present)
+             VALUES ('claude-code', 'rust-skills@acme', 'github.com/acme/rust', 'src-present',
+                     '0123456789abcdef0123456789abcdef01234567', 1),
+                    ('claude-code', 'old-plugin@acme', 'github.com/acme/old', 'src-gone',
+                     '0123456789abcdef0123456789abcdef01234567', 0);
+
+         INSERT INTO file_declines (resource_id, path, file_digest, kind, declined_at_ms)
+             VALUES ('local-auto', 'SKILL.md', 'sha256:d1', 'permissions', 99950),
+                    ('local-updated', 'SKILL.md', 'sha256:d2', 'permissions', 199990),
+                    ('local-manual', 'SKILL.md', 'sha256:d3', 'permissions', 160000),
+                    ('local-gone', 'SKILL.md', 'sha256:d4', 'permissions', 99950),
+                    ('remote-skill', 'SKILL.md', 'sha256:d5', 'permissions', 99950);",
+    )?;
+
+    upgrade_library(&mut old, &root.path().join(UPGRADE_BACKUP_FILE))?;
+
+    assert_eq!(stored_version(&old)?, DATABASE_SCHEMA_VERSION.to_string());
+    assert_eq!(schema_shape(&old)?, reference);
+
+    let approved: Vec<String> = old
+        .prepare("SELECT resource_id FROM file_approvals ORDER BY resource_id")?
+        .query_map([], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let declined: Vec<String> = old
+        .prepare("SELECT resource_id FROM file_declines ORDER BY resource_id")?
+        .query_map([], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    assert_eq!(approved, ["local-auto", "local-updated"]);
+    assert_eq!(declined, ["local-gone", "local-manual", "remote-skill"]);
+    Ok(())
+}

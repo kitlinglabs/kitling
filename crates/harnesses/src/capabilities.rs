@@ -10,6 +10,8 @@
 //! capability key remains.
 
 use crate::spec::policy::shared::{FrontmatterBlock, frontmatter_block};
+use crate::trust_flags::capability_keys;
+use domain::resource::ResourceKind;
 use domain::skill_frontmatter::split_skill_frontmatter;
 use yaml_rust2::{
     Yaml, YamlEmitter, YamlLoader,
@@ -39,10 +41,28 @@ pub struct CapabilityField {
 /// by tool; any other capability field is compared whole.
 pub const TOOL_FIELDS: [&str; 2] = ["allowed-tools", "tools"];
 
+/// Every frontmatter capability key across all resource kinds, for [`frontmatter_reads`].
+fn all_frontmatter_capability_keys() -> Vec<&'static str> {
+    let mut keys = Vec::new();
+    for kind in [
+        ResourceKind::Skill,
+        ResourceKind::Agent,
+        ResourceKind::Command,
+    ] {
+        for key in capability_keys(kind) {
+            if !keys.contains(&key) {
+                keys.push(key);
+            }
+        }
+    }
+    keys
+}
+
 /// Whether `text`'s leading `---` frontmatter, when it has one, can be read.
 ///
-/// Its boundary is exact and its YAML is one mapping. A Markdown file that fails this is a copy
-/// Kitling can't take in ("its frontmatter isn't valid").
+/// Its boundary is exact and its YAML is one mapping (tolerating loose single-line scalar values
+/// on non-capability keys). A Markdown file that fails this is a copy Kitling can't take in
+/// ("its frontmatter isn't valid").
 #[must_use]
 pub fn frontmatter_reads(text: &str) -> bool {
     match frontmatter_block(text) {
@@ -52,10 +72,23 @@ pub fn frontmatter_reads(text: &str) -> bool {
             yaml_start,
             yaml_end,
             ..
-        } => matches!(
-            YamlLoader::load_from_str(&text[yaml_start..yaml_end]).as_deref(),
-            Ok([] | [Yaml::Null | Yaml::Hash(_)])
-        ),
+        } => {
+            let yaml = &text[yaml_start..yaml_end];
+            if matches!(
+                YamlLoader::load_from_str(yaml).as_deref(),
+                Ok([] | [Yaml::Null | Yaml::Hash(_)])
+            ) {
+                return true;
+            }
+            let keys = all_frontmatter_capability_keys();
+            within_bounds(yaml)
+                && normalize_loose_frontmatter(yaml, &keys).is_some_and(|normalized| {
+                    matches!(
+                        YamlLoader::load_from_str(&normalized).as_deref(),
+                        Ok([] | [Yaml::Null | Yaml::Hash(_)])
+                    )
+                })
+        }
     }
 }
 
@@ -252,9 +285,9 @@ fn plain_structure(yaml: &str) -> bool {
     }
 }
 
-/// The top-level mapping of `yaml`, or `Err` when it is not one the reader accounts for.
-/// Empty YAML is an empty mapping.
-fn top_level(yaml: &str) -> Result<yaml_rust2::yaml::Hash, StripRefused> {
+/// The top-level mapping of `yaml` under strict YAML parsing, or `Err` when it is not one the
+/// reader accounts for. Empty YAML is an empty mapping.
+fn top_level_strict(yaml: &str) -> Result<yaml_rust2::yaml::Hash, StripRefused> {
     if !within_bounds(yaml) || !plain_structure(yaml) {
         return Err(StripRefused);
     }
@@ -264,6 +297,176 @@ fn top_level(yaml: &str) -> Result<yaml_rust2::yaml::Hash, StripRefused> {
         [Yaml::Hash(hash)] => Ok(hash.clone()),
         _ => Err(StripRefused),
     }
+}
+
+/// Whether `key` is a plain identifier that is not a capability key (matched case-insensitively)
+/// and not a YAML merge key or structural marker.
+fn is_loose_non_capability_key(key: &str, capability_keys: &[&str]) -> bool {
+    let mut bytes = key.bytes();
+    let Some(first) = bytes.next() else {
+        return false;
+    };
+    if !(first.is_ascii_alphabetic() || first == b'_') {
+        return false;
+    }
+    if !bytes.all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.')) {
+        return false;
+    }
+    !capability_keys
+        .iter()
+        .any(|capability| capability.eq_ignore_ascii_case(key))
+}
+
+/// Splits a top-level `key: value` line body (after stripping the mapping indentation) into
+/// `(key, trimmed_value)` when `key` is a plain identifier followed by `:` and ASCII whitespace.
+fn split_plain_entry(content: &str) -> Option<(&str, &str)> {
+    let bytes = content.as_bytes();
+    for (index, &byte) in bytes.iter().enumerate() {
+        if byte == b':' {
+            let next = bytes.get(index + 1).copied();
+            if matches!(next, Some(b' ' | b'\t')) {
+                return Some((&content[..index], content[index + 1..].trim()));
+            }
+            return None;
+        }
+        if !(byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.')) {
+            return None;
+        }
+    }
+    None
+}
+
+/// Encodes `raw` as a double-quoted single-line YAML scalar, or `None` when `raw` holds
+/// disallowed control characters.
+fn yaml_double_quote(raw: &str) -> Option<String> {
+    let mut out = String::with_capacity(raw.len() + 2);
+    out.push('"');
+    for character in raw.chars() {
+        match character {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\t' => out.push_str("\\t"),
+            c if c.is_control() => return None,
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    Some(out)
+}
+
+/// Whether the next non-blank line in `rest` is indented deeper than `indent`.
+fn has_indented_continuation(rest: &[&str], indent: usize) -> bool {
+    for &line in rest {
+        let body = line.trim_end_matches(['\r', '\n']);
+        if body.trim().is_empty() {
+            continue;
+        }
+        let line_indent = body.len() - body.trim_start_matches(' ').len();
+        return line_indent > indent;
+    }
+    false
+}
+
+/// Splits a line into its content without line ending and its original line ending.
+fn split_line_ending(line: &str) -> (&str, &str) {
+    line.strip_suffix("\r\n").map_or_else(
+        || {
+            line.strip_suffix('\n')
+                .map_or((line, ""), |stripped| (stripped, "\n"))
+        },
+        |stripped| (stripped, "\r\n"),
+    )
+}
+
+/// Whether `value` opens a single- or double-quoted scalar without closing it on the same line.
+fn starts_unclosed_quote(value: &str) -> bool {
+    (value.starts_with('"') && value.matches('"').count() == 1)
+        || (value.starts_with('\'') && value.matches('\'').count() == 1)
+}
+
+/// Rewrites unparseable unquoted single-line scalar values on non-capability top-level keys into
+/// double-quoted YAML strings, keeping every other line verbatim.
+///
+/// Returns `None` if no line was rewritten or if the mapping indentation is broken. The caller
+/// still parses the returned text with [`top_level_strict`], so malformed capability keys,
+/// duplicate keys, anchors/aliases, merge keys, and broken structure still fail closed.
+fn normalize_loose_frontmatter(yaml: &str, capability_keys: &[&str]) -> Option<String> {
+    let lines = yaml.split_inclusive('\n').collect::<Vec<_>>();
+    let is_blank_or_comment = |line: &str| {
+        let trimmed = line.trim();
+        trimmed.is_empty() || trimmed.starts_with('#')
+    };
+    let first = lines.iter().find(|line| !is_blank_or_comment(line))?;
+    let indent = first.len() - first.trim_start_matches(' ').len();
+
+    let mut out = String::with_capacity(yaml.len() + 32);
+    let mut changed = false;
+
+    for (index, &line) in lines.iter().enumerate() {
+        let (body, ending) = split_line_ending(line);
+        if is_blank_or_comment(body) {
+            out.push_str(line);
+            continue;
+        }
+        let line_indent = body.len() - body.trim_start_matches(' ').len();
+        if line_indent < indent {
+            return None;
+        }
+        if line_indent > indent {
+            out.push_str(line);
+            continue;
+        }
+        let content = &body[indent..];
+        let rewrite = split_plain_entry(content)
+            .filter(|(key, value)| {
+                !value.is_empty()
+                    && is_loose_non_capability_key(key, capability_keys)
+                    && !value.starts_with(['&', '*', '!', '|', '>'])
+                    && !starts_unclosed_quote(value)
+                    // A key followed by indented lines is multiline (block/nested), not a
+                    // single-line scalar.
+                    && !has_indented_continuation(&lines[index + 1..], indent)
+                    // Only normalize values that fail strict single-line YAML parsing.
+                    && top_level_strict(&format!("{key}: {value}\n")).is_err()
+            })
+            .and_then(|(key, value)| Some((key, yaml_double_quote(value)?)));
+        if let Some((key, quoted)) = rewrite {
+            out.push_str(&body[..indent]);
+            out.push_str(key);
+            out.push_str(": ");
+            out.push_str(&quoted);
+            out.push_str(ending);
+            changed = true;
+        } else {
+            out.push_str(line);
+        }
+    }
+
+    changed.then_some(out)
+}
+
+/// The top-level mapping of `yaml`, or `Err` when it is not one the reader accounts for.
+///
+/// Tries strict YAML first. For [`YamlShape::Frontmatter`], when strict parsing fails, tolerates
+/// loose unquoted single-line scalar values on non-capability top-level keys (such as
+/// `argument-hint: [day|week|month] [--save [path]]`) while still failing closed on malformed
+/// capability keys, duplicate keys, anchors/aliases, merge keys, and broken structure.
+fn top_level(
+    yaml: &str,
+    shape: YamlShape,
+    keys: &[&str],
+) -> Result<yaml_rust2::yaml::Hash, StripRefused> {
+    if !within_bounds(yaml) {
+        return Err(StripRefused);
+    }
+    if let Ok(hash) = top_level_strict(yaml) {
+        return Ok(hash);
+    }
+    if shape != YamlShape::Frontmatter {
+        return Err(StripRefused);
+    }
+    let normalized = normalize_loose_frontmatter(yaml, keys).ok_or(StripRefused)?;
+    top_level_strict(&normalized)
 }
 
 fn flatten(value: &Yaml, into: &mut Vec<String>) {
@@ -301,7 +504,7 @@ pub fn read_capabilities(text: &str, shape: YamlShape, keys: &[&'static str]) ->
         Ok(None) => return Capabilities::None,
         Err(StripRefused) => return Capabilities::Unreadable,
     };
-    let Ok(map) = top_level(yaml) else {
+    let Ok(map) = top_level(yaml, shape, keys) else {
         return Capabilities::Unreadable;
     };
     if keys
@@ -452,8 +655,8 @@ pub fn with_capabilities_of(
     let (result_start, result_end) = yaml_span(&result, shape)?.ok_or(StripRefused)?;
     let (text_start, text_end) = yaml_span(text, shape)?.ok_or(StripRefused)?;
     if read_capabilities(&result, shape, keys) != wanted
-        || without_keys(&result[result_start..result_end], keys)?
-            != without_keys(&text[text_start..text_end], keys)?
+        || without_keys(&result[result_start..result_end], shape, keys)?
+            != without_keys(&text[text_start..text_end], shape, keys)?
     {
         return Err(StripRefused);
     }
@@ -485,7 +688,10 @@ pub fn with_added_permissions(
     let (start, end) = yaml_span(text, shape)?.ok_or(StripRefused)?;
     let (asked_start, asked_end) = yaml_span(requested, shape)?.ok_or(StripRefused)?;
     let (now_yaml, asked_yaml) = (&text[start..end], &requested[asked_start..asked_end]);
-    let (now, asked) = (top_level(now_yaml)?, top_level(asked_yaml)?);
+    let (now, asked) = (
+        top_level(now_yaml, shape, keys)?,
+        top_level(asked_yaml, shape, keys)?,
+    );
     let entries = |value: Option<&Yaml>| {
         let mut parts = Vec::new();
         if let Some(value) = value {
@@ -617,8 +823,12 @@ fn split_lines(yaml: &str, keys: &[&str]) -> Option<(String, String)> {
 }
 
 /// The mapping `yaml` reads as once `keys` are removed, for comparing results.
-fn without_keys(yaml: &str, keys: &[&str]) -> Result<yaml_rust2::yaml::Hash, StripRefused> {
-    let mut map = top_level(yaml)?;
+fn without_keys(
+    yaml: &str,
+    shape: YamlShape,
+    keys: &[&str],
+) -> Result<yaml_rust2::yaml::Hash, StripRefused> {
+    let mut map = top_level(yaml, shape, keys)?;
     for key in keys {
         map.remove(&Yaml::String((*key).to_owned()));
     }
@@ -644,9 +854,9 @@ pub fn strip_capabilities(
         return Ok(text.to_owned());
     };
     let yaml = &text[start..end];
-    let expected = without_keys(yaml, keys)?;
+    let expected = without_keys(yaml, shape, keys)?;
     let spliced = splice(yaml, keys)
-        .filter(|candidate| top_level(candidate).is_ok_and(|map| map == expected));
+        .filter(|candidate| top_level(candidate, shape, keys).is_ok_and(|map| map == expected));
     let replacement = if let Some(spliced) = spliced {
         spliced
     } else {
@@ -1040,5 +1250,97 @@ mod tests {
             Capabilities::Unreadable
         );
         Ok(())
+    }
+
+    #[test]
+    fn loose_non_capability_frontmatter_values_read_cleanly() -> Result<(), StripRefused> {
+        let ai_daily = "---\ndescription: Generate AI daily/weekly news report from Reddit communities\nargument-hint: [day|week|month] [--save [path]]\n---\n# AI Daily\n";
+        assert_eq!(
+            read_capabilities(ai_daily, YamlShape::Frontmatter, &KEYS),
+            Capabilities::None
+        );
+        assert!(frontmatter_reads(ai_daily));
+        assert_eq!(
+            strip_capabilities(ai_daily, YamlShape::Frontmatter, &KEYS)?,
+            ai_daily
+        );
+
+        let achievement = "---\nname: achievement\ndescription: Track milestones: daily & weekly\nargument-hint: [list|stats|reset] [--all]\n---\n# Achievement\n";
+        assert_eq!(
+            read_capabilities(achievement, YamlShape::Frontmatter, &KEYS),
+            Capabilities::None
+        );
+        assert!(frontmatter_reads(achievement));
+
+        // CRLF line endings and unquoted colons/brackets on non-capability keys.
+        let crlf = "---\r\ndescription: Run: step 1\r\nargument-hint: [day|week|month] [--save [path]]\r\n---\r\n# Body\r\n";
+        assert_eq!(
+            read_capabilities(crlf, YamlShape::Frontmatter, &KEYS),
+            Capabilities::None
+        );
+        assert!(frontmatter_reads(crlf));
+        Ok(())
+    }
+
+    #[test]
+    fn loose_non_capability_line_alongside_capability_key_detects_and_strips_cleanly()
+    -> Result<(), StripRefused> {
+        let text = "---\nname: achievement\nargument-hint: [list|stats|reset] [--all]\nallowed-tools:\n  - Bash(git status)\n  - Read\n---\n# Achievement\n";
+        let read = read_capabilities(text, YamlShape::Frontmatter, &KEYS);
+        assert_eq!(names(&read), vec!["allowed-tools"]);
+        let stripped = strip_capabilities(text, YamlShape::Frontmatter, &KEYS)?;
+        assert_eq!(
+            stripped,
+            "---\nname: achievement\nargument-hint: [list|stats|reset] [--all]\n---\n# Achievement\n"
+        );
+        assert_eq!(
+            read_capabilities(&stripped, YamlShape::Frontmatter, &KEYS),
+            Capabilities::None
+        );
+
+        // `with_capabilities_of` and `with_added_permissions` also preserve loose non-capability lines.
+        let source = "---\nname: old\nallowed-tools: Read\n---\n# Old\n";
+        let taken = with_capabilities_of(text, source, YamlShape::Frontmatter, &KEYS)?;
+        assert!(taken.contains("argument-hint: [list|stats|reset] [--all]"));
+        assert_eq!(
+            read_capabilities(&taken, YamlShape::Frontmatter, &KEYS),
+            read_capabilities(source, YamlShape::Frontmatter, &KEYS)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn malformed_capability_keys_duplicates_and_aliases_still_fail_closed() {
+        for unreadable in [
+            // Malformed capability keys must never be normalized.
+            "---\ndescription: ok\nallowed-tools: [Bash, Read\n---\n# Body\n",
+            "---\nargument-hint: [day|week|month] [--save [path]]\nallowed-tools: [Bash] [Read]\n---\n",
+            "---\nargument-hint: [day|week|month] [--save [path]]\nALLOWED-TOOLS: [Bash] [Read]\n---\n",
+            "---\nargument-hint: [day|week|month] [--save [path]]\nhooks:\n  PreToolUse: [broken\n---\n",
+            "---\nargument-hint: [day|week|month] [--save [path]]\nmodel: [opus] [sonnet]\n---\n",
+            // Duplicate keys (capability or non-capability) must fail closed.
+            "---\nargument-hint: [a] [b]\nallowed-tools: Read\nallowed-tools: Bash(*)\n---\n",
+            "---\nargument-hint: [a] [b]\nargument-hint: [c] [d]\n---\n",
+            // Anchors, aliases, merge keys, multi-document streams, and multiline continuations.
+            "---\nbase: &b\n  allowed-tools: Bash(*)\nargument-hint: [a] [b]\n<<: *b\n---\n",
+            "---\nargument-hint: &a [foo] [bar]\n---\n",
+            "---\nargument-hint: *alias\n---\n",
+            "---\nargument-hint: [a] [b]\n...\nallowed-tools: Bash(*)\n---\n",
+            "---\nargument-hint: [unclosed\n  allowed-tools: Bash(*)\n---\n",
+        ] {
+            assert_eq!(
+                read_capabilities(unreadable, YamlShape::Frontmatter, &KEYS),
+                Capabilities::Unreadable,
+                "{unreadable:?} must fail closed"
+            );
+            assert_eq!(
+                strip_capabilities(unreadable, YamlShape::Frontmatter, &KEYS),
+                Err(StripRefused),
+                "{unreadable:?} must refuse stripping"
+            );
+        }
+        assert!(!frontmatter_reads(
+            "---\ndescription: ok\nallowed-tools: [Bash, Read\n---\n# Body\n"
+        ));
     }
 }
