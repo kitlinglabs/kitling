@@ -69,6 +69,7 @@ mod repository;
 mod resource_queries;
 pub mod source_reconciliation;
 mod sources;
+pub mod sync_guard;
 mod taken_instruction;
 #[cfg(feature = "test-hooks")]
 pub mod test_hooks;
@@ -174,6 +175,9 @@ pub struct SqliteLibraryBackend {
     trash: trash::Trash,
     /// When an edit made to Kitling's copy in a harness is taken in, shared by every lane.
     edit_flow: edit_flow::EditFlow,
+    /// Per-`(Resource, Target)` automatic overwrite counter preventing ping-pong with external
+    /// tools, shared across every lane.
+    sync_guard: sync_guard::SyncGuard,
     runtime_evidence: Vec<(HarnessId, HarnessRuntimeEvidence)>,
     token_footprints_initialized: bool,
     #[cfg(test)]
@@ -203,6 +207,8 @@ impl SqliteLibraryBackend {
         forgotten: &[source_reconciliation::ForgottenTrackedSource],
         deselected: &[(&str, Vec<String>)],
         settling: &[domain::identifiers::InstallationId],
+        synced_receipts: &[domain::identifiers::InstallationId],
+        synced_sources: &[String],
         operation_id: u64,
     ) -> Result<bool, SqliteLibraryBackendError> {
         let reviewed_copies = self.source_inventory.reviewed_copies();
@@ -254,19 +260,25 @@ impl SqliteLibraryBackend {
                 let resource_id = resource.id.to_string();
                 // A Resource whose Library files are gone keeps the bytes it last read: nothing
                 // can be published for a Library missing a head, so recording them would fail
-                // every observation until the files are restored.
+                // every observation until the files are restored. Tracked sources synced during
+                // this observation already updated their observed digest and are skipped here so
+                // stale pre-sync digests never overwrite them.
                 let observed = if observed.iter().any(|copy| copy.resource_id == resource_id)
                     && store.resource_files_missing(resource).unwrap_or(false)
                 {
-                    &[]
+                    Vec::new()
                 } else {
                     observed
+                        .iter()
+                        .filter(|copy| !synced_sources.contains(&copy.source_id))
+                        .cloned()
+                        .collect()
                 };
                 changed |= apply_source_membership_changes(
                     resource,
                     &resource_id,
                     ownership_changes,
-                    observed,
+                    &observed,
                     forgotten,
                 )?;
                 if source_changes.is_empty() {
@@ -284,10 +296,10 @@ impl SqliteLibraryBackend {
                 *resource = next_resource;
                 changed = true;
             }
-            for reviewed in reviewed_copies
-                .iter()
-                .filter(|reviewed| !settling.contains(&reviewed.receipt.id))
-            {
+            for reviewed in reviewed_copies.iter().filter(|reviewed| {
+                !settling.contains(&reviewed.receipt.id)
+                    && !synced_receipts.contains(&reviewed.receipt.id)
+            }) {
                 if let Some(receipt) = snapshot
                     .installation_receipts
                     .iter_mut()
@@ -341,6 +353,7 @@ impl SqliteLibraryBackend {
             awaited_delivery: awaited_delivery::SharedAwaitedDelivery::default(),
             trash,
             edit_flow: edit_flow::EditFlow::default(),
+            sync_guard: sync_guard::SyncGuard::default(),
             runtime_evidence: Vec::new(),
             token_footprints_initialized: false,
             #[cfg(test)]

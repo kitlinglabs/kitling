@@ -157,6 +157,12 @@ pub struct TargetInstallPlan {
     pub target: TargetIdentity,
     /// The wire-compatible domain `InstallPlan`.
     pub plan: InstallPlan,
+    /// Whether another Library Resource already holds the file or folder this plan would replace
+    /// (`NameInUse`, or another Instruction's copy under D8): automatic sync leaves it alone.
+    pub held_by_other_resource: bool,
+    /// Whether the in-memory fight guard is blocking automatic overwrites for this
+    /// `(resource_id, target_id)` because the copy kept changing.
+    pub sync_blocked_by_guard: bool,
 }
 
 impl TargetInstallPlan {
@@ -324,10 +330,6 @@ pub fn automatic_target_is_eligible(
             .plugin_deferred
             .iter()
             .any(|deferred| deferred.as_str() == target.id.as_str())
-        && !detail
-            .own_copy_targets
-            .iter()
-            .any(|own| own.as_str() == target.id.as_str())
         && !committed_copy_serves_target(&detail.resource, target)
         && target_matches_resource(
             &detail.resource,
@@ -763,6 +765,8 @@ where
                 head_revision_id: context.head_revision_id.clone(),
                 target: TargetIdentity::for_resource(&context.target, context.resource.kind),
                 plan,
+                held_by_other_resource: false,
+                sync_blocked_by_guard: false,
             },
             delivery,
         ))
@@ -1642,6 +1646,7 @@ mod tests {
             taken_instruction_files: Vec::new(),
             instruction_overrides: Vec::new(),
             taken_copies: Vec::new(),
+            recent_saved_copies: Vec::new(),
         };
         assert!(automatic_target_is_eligible(&detail, &target));
         detail.projects[0]
@@ -1682,6 +1687,7 @@ mod tests {
             taken_instruction_files: Vec::new(),
             instruction_overrides: Vec::new(),
             taken_copies: Vec::new(),
+            recent_saved_copies: Vec::new(),
         };
         assert!(automatic_target_is_eligible(&detail, &target));
         detail.off = true;
@@ -1770,6 +1776,7 @@ mod tests {
             taken_instruction_files: Vec::new(),
             instruction_overrides: Vec::new(),
             taken_copies: Vec::new(),
+            recent_saved_copies: Vec::new(),
         };
         detail.withheld_by_project = true;
         assert!(!automatic_target_is_eligible(&detail, &target));
@@ -1789,10 +1796,11 @@ mod tests {
         assert!(!automatic_target_is_eligible(&detail, &target));
         detail.plugin_provided.clear();
 
-        // A Target where the user keeps their own, edited copy is not delivered to either:
-        // their copy wins over Kitling's plugin copy.
+        // A Target where the user has a copy beside Kitling's plugin is eligible for automatic
+        // reconciliation (D4): reconciliation saves it in Version history and moves it into the
+        // plugin.
         detail.own_copy_targets = vec![target.id.to_string()];
-        assert!(!automatic_target_is_eligible(&detail, &target));
+        assert!(automatic_target_is_eligible(&detail, &target));
         detail.own_copy_targets.clear();
         assert!(automatic_target_is_eligible(&detail, &target));
     }
@@ -1826,6 +1834,7 @@ mod tests {
             taken_instruction_files: Vec::new(),
             instruction_overrides: Vec::new(),
             taken_copies: Vec::new(),
+            recent_saved_copies: Vec::new(),
         }
     }
 
@@ -1941,6 +1950,8 @@ mod tests {
                 linked_alias: None,
                 changes: Vec::new(),
             },
+            held_by_other_resource: false,
+            sync_blocked_by_guard: false,
         };
         assert!(!projection.needs_automatic_delivery(&resource));
         projection
@@ -2027,6 +2038,8 @@ mod tests {
                 linked_alias: None,
                 changes: vec![change(ChangeKind::Restore)],
             },
+            held_by_other_resource: false,
+            sync_blocked_by_guard: false,
         };
         assert_eq!(
             projection.instruction_file_taken(&instruction),
@@ -2078,6 +2091,8 @@ mod tests {
                     binary: false,
                 }],
             },
+            held_by_other_resource: false,
+            sync_blocked_by_guard: false,
         };
         assert_eq!(projection.instruction_file_taken(&instruction), None);
     }
@@ -2120,6 +2135,7 @@ mod tests {
             taken_instruction_files: Vec::new(),
             instruction_overrides: Vec::new(),
             taken_copies: Vec::new(),
+            recent_saved_copies: Vec::new(),
         }
     }
 

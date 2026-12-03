@@ -366,7 +366,7 @@ fn taking_over_a_harness_copy_does_not_pause_upstream_updates() -> Result<(), Bo
     let (fixture, clock) = clocked_fixture()?;
     let (source_id, _) = install(&fixture, &two_skills('a', NOTES, REVIEW)?, &[])?;
     let notes = member_named(&fixture, &source_id, "release-notes")?;
-    let (cursor, cursor_copy) = deliver_to_cursor(&fixture, &notes)?;
+    let (_cursor, cursor_copy) = deliver_to_cursor(&fixture, &notes)?;
 
     // Upstream updates to v2, and Cursor's copy is edited locally -> conflict on both sides.
     apply_update(
@@ -378,6 +378,13 @@ fn taking_over_a_harness_copy_does_not_pause_upstream_updates() -> Result<(), Bo
         updates_of(&fixture, &source_id, &notes)?,
         FollowState::Following
     );
+    let mut store = LibraryStore::open(fixture.library.path())?;
+    let head_before = store
+        .resource_head(&notes)?
+        .ok_or("head missing before observation")?;
+    let published_before = store.resource_revisions(notes.as_str(), 10)?.len();
+    drop(store);
+
     fs::write(&cursor_copy, notes_at("cursor edit"))?;
     for advance in [0, EDIT_QUIET_PERIOD.as_secs()] {
         clock.fetch_add(advance, Ordering::SeqCst);
@@ -389,25 +396,10 @@ fn taking_over_a_harness_copy_does_not_pause_upstream_updates() -> Result<(), Bo
             })?;
     }
 
-    let mut store = LibraryStore::open(fixture.library.path())?;
-    let head_before = store
-        .resource_head(&notes)?
-        .ok_or("head missing before take over")?;
-    let published_before = store.resource_revisions(notes.as_str(), 10)?.len();
-    drop(store);
-
-    mutate(
-        &fixture,
-        LibraryMutation::TakeOverCopies {
-            resource_id: notes.clone(),
-            target_ids: vec![cursor.id.to_string()],
-        },
-    )?;
-
     assert_eq!(
         updates_of(&fixture, &source_id, &notes)?,
         FollowState::Following,
-        "taking over a harness copy must not set PauseReason::WentBack"
+        "automatically syncing over a harness copy must not set PauseReason::WentBack"
     );
     assert!(
         fs::read_to_string(&cursor_copy)?.ends_with("# Notes 2\n"),

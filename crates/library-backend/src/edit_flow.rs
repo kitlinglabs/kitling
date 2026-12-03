@@ -83,6 +83,12 @@ impl EditFlow {
         (self.agent_writes)()
     }
 
+    /// Current clock reading, shared with [`crate::sync_guard::SyncGuard`] so injected test
+    /// clocks drive both settling and the fight guard's sliding window.
+    pub(crate) fn now(&self) -> Duration {
+        (self.clock)()
+    }
+
     /// Notes that the copy `receipt` names holds `digest` now, and returns how long until it
     /// has held it for the quiet period: zero once it has. Bytes other than those last noted
     /// start the period again.

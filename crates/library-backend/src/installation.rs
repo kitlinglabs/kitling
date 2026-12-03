@@ -244,6 +244,8 @@ impl SqliteLibraryBackend {
             head_revision_id,
             target: identity,
             plan,
+            held_by_other_resource: false,
+            sync_blocked_by_guard: false,
         }))
     }
 

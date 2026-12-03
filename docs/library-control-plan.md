@@ -323,6 +323,21 @@ and `detail-edited-copy` checked by eye in light/dark, regular/compact against L
 `off-own-copy` regressed only by its row's new "Needs you" lead, checked and re-recorded.
 `library-start-new` (compact) still differs only in its date, as before, and was left.
 
+Superseded in part (2026-12-03, "Kitling as single source of truth, backed by Version history"
+Phase 4): clean single-harness edits with agent writes on still adopt into head as above, while
+conflicts (`EditedDifferently`, `ChangedOnBothSides`), `AgentWritesOff`, linked/own copies,
+beside-plugin copies, unmanaged files, and user-owned global instruction files are now
+automatically backed up into Version history (`saved_copy_revisions`, plan-first fingerprint
+check, head unchanged) and synced to Kitling's head behind an in-memory per-`(Resource, Target)`
+fight guard (3 automatic overwrites per hour). `ResourceDetail::taken_copies` is reduced to
+residual reasons (`CouldntUpdate`, `NameInUse`, `Unreadable`, `UntrustedProject`),
+`ResourceDetail::recent_saved_copies` exposes backups parented on the current head, and
+`LibraryStatusReadModel::auto_sync_notice_count` tracks the one-time sync notice count. Untrusted
+Project copies (never backed up), unreadable copies (Trash path removed), symlinks, committed
+Project files, permission/I/O errors, `NameInUse`, another Instruction's file, plugin-provided
+Targets, and excluded Targets are never overwritten. The 5 obsolete conflict/ask verify scenarios
+and their 20 baselines were deleted; UI deletion and the quiet saved-copy note land in Phase 5.
+
 **Phase 6 (More AI harnesses, Add a harness): built (2026-11-30).** Built and tested (harness
 side): skills-only built-in specs `gemini.toml` (Gemini CLI),
 `copilot.toml` (GitHub Copilot), `cline.toml`, `kiro.toml`, `amp.toml` in

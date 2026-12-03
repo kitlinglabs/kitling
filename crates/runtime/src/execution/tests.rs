@@ -511,20 +511,21 @@ fn completed_skill_create_gives_claude_its_own_copy_in_the_plugin()
 }
 
 #[test]
-fn partial_create_delivery_preserves_resource_and_unmanaged_file()
+fn partial_create_delivery_backs_up_unmanaged_file_and_installs()
 -> Result<(), Box<dyn std::error::Error>> {
     let root = tempfile::tempdir()?;
     let home = root.path().join("home");
+    let library = root.path().join("library");
     let unmanaged = home.join(".claude/skills/kitling/skills/instant-skill/SKILL.md");
     std::fs::create_dir_all(unmanaged.parent().ok_or("missing parent")?)?;
     std::fs::write(&unmanaged, "# Unmanaged\n")?;
     let outcome = create_skill(
         &home,
-        &root.path().join("library"),
+        &library,
         linked_configuration(),
         domain::resource::InvocationPolicy::default(),
     )?;
-    let (read_model, warning) = match outcome {
+    let (read_model, delivery) = match outcome {
         ExecutionOutcome::Write(WriteOutcome::Mutation {
             update:
                 LibraryMutationUpdate::Completed {
@@ -538,22 +539,46 @@ fn partial_create_delivery_preserves_resource_and_unmanaged_file()
             other => return Err(format!("delivery was not attempted: {other:?}").into()),
         },
         ExecutionOutcome::Write(WriteOutcome::Mutation { update, .. }) => {
-            return Err(format!("expected delivery warning: {update:?}").into());
+            return Err(format!("expected delivery outcome: {update:?}").into());
         }
         _ => return Err("unexpected create outcome".into()),
     };
     assert_eq!(read_model.resource_count, 1);
-    assert_eq!(
-        warning.collisions,
-        [domain::harness::HarnessId::ClaudeCode],
-        "{warning:?}"
+    assert!(delivery.collisions.is_empty(), "{delivery:?}");
+    assert!(delivery.failed.is_empty(), "{delivery:?}");
+    assert!(
+        delivery
+            .delivered
+            .contains(&domain::harness::HarnessId::ClaudeCode),
+        "{delivery:?}"
     );
     assert!(
-        !warning.failed.contains(&domain::harness::HarnessId::Codex),
-        "{warning:?}"
+        delivery
+            .delivered
+            .contains(&domain::harness::HarnessId::Codex),
+        "{delivery:?}"
     );
-    assert_eq!(std::fs::read_to_string(unmanaged)?, "# Unmanaged\n");
+    let installed = std::fs::read_to_string(&unmanaged)?;
+    assert!(
+        installed.contains("# Instant Skill"),
+        "Kitling's version installed over unmanaged file: {installed}"
+    );
     assert!(home.join(".agents/skills/instant-skill/SKILL.md").is_file());
+    let mut store = storage::library_store::LibraryStore::open(&library)?;
+    let resource_id = store.authoritative_snapshot()?.resources[0].id.clone();
+    let history = store.resource_revision_history(resource_id.as_str(), 10)?;
+    assert_eq!(
+        history
+            .iter()
+            .filter(|revision| revision.is_saved_copy())
+            .count(),
+        1,
+        "unmanaged file saved as backup: {history:?}"
+    );
+    assert!(store.revision_holds_file(
+        &resource_id,
+        &harnesses::fingerprint::sha256(b"# Unmanaged\n"),
+    )?);
     Ok(())
 }
 
@@ -1623,10 +1648,11 @@ fn an_untrusted_project_skill_never_merges_into_the_users_own_skill()
         .resources
         .iter()
         .filter(|resource| {
-            resource
-                .sources
-                .iter()
-                .any(|source| source.scope == domain::resource::Scope::User)
+            resource.slug.as_str().starts_with("deploy")
+                && !resource
+                    .sources
+                    .iter()
+                    .any(|source| source.scope == domain::resource::Scope::Project)
         })
         .collect::<Vec<_>>();
     assert_eq!(users.len(), 1);
@@ -2163,8 +2189,10 @@ fn a_stale_install_plan_plans_the_same_target_again() -> Result<(), Box<dyn std:
 /// holds the shared copy, planning Claude Code must not try to replace that folder with a link
 /// (which failed every launch with "the target changed after the plan was created"). The folder
 /// is the person's own copy beside the plugin, so nothing is delivered there on its own.
+/// Adopting a Claude Code user skill beside Kitling's plugin moves it into Kitling's plugin
+/// during automatic reconciliation (D4) while Codex also receives the skill in `~/.agents/skills`.
 #[test]
-fn an_adopted_claude_skill_plans_cleanly_after_codex_receives_the_shared_copy()
+fn an_adopted_claude_skill_moves_into_the_plugin_and_reaches_codex()
 -> Result<(), Box<dyn std::error::Error>> {
     let root = tempfile::tempdir()?;
     let home = root.path().join("home");
@@ -2185,78 +2213,40 @@ fn an_adopted_claude_skill_plans_cleanly_after_codex_receives_the_shared_copy()
         "Codex receives the adopted skill"
     );
     assert!(
-        std::fs::symlink_metadata(&source)?.is_dir(),
-        "the adopted Claude Code folder stays a real folder"
+        !source.exists(),
+        "beside-plugin copy moved into Kitling's plugin (D4)"
     );
-    assert_eq!(std::fs::read_to_string(source.join("SKILL.md"))?, original);
+    let plugin_copy = home.join(".claude/skills/kitling/skills/adopted-skill/SKILL.md");
+    assert!(plugin_copy.is_file(), "plugin copy installed");
+    assert!(
+        std::fs::read_to_string(&plugin_copy)?.contains("Adopted."),
+        "plugin copy holds the adopted skill"
+    );
 
     let snapshot =
         storage::library_store::LibraryStore::open(&library)?.authoritative_snapshot()?;
-    let resource_id = snapshot
-        .resources
-        .iter()
-        .find(|resource| !resource.sources.is_empty())
-        .ok_or("the Claude Code skill was not adopted")?
-        .id
-        .clone();
+    let [resource] = snapshot.resources.as_slice() else {
+        return Err(format!("expected one Resource: {:?}", snapshot.resources).into());
+    };
     let detail = match harness.runtime.execute(LibraryCommand::ReadResource {
         generation: harness.coordinator().current_generation()?,
-        resource_id: resource_id.clone(),
+        resource_id: resource.id.clone(),
     }) {
         Ok(CommandResult::Resource { detail, .. }) => *detail,
         Ok(_) => return Err("read returned another result".into()),
         Err(failure) => return Err(failure.detail.into()),
     };
-    let target = detail
-        .targets
-        .iter()
-        .find(|target| {
-            target.harness == domain::harness::HarnessId::ClaudeCode
-                && target.scope == domain::resource::Scope::User
-        })
-        .ok_or("no Claude Code user target")?;
-    let planned = harness.runtime.execute(LibraryCommand::PrepareInstallPlan {
-        generation: harness.coordinator().current_generation()?,
-        resource_id,
-        target_id: target.id.to_string(),
-        expected_target_root: target
-            .install_root(detail.resource.kind)
-            .to_string_lossy()
-            .into_owned(),
-        precondition: detail.precondition(),
-        targets: None,
-    });
-    let plan = match planned {
-        Ok(CommandResult::TargetInstallPlan { plan, .. }) => plan,
-        Ok(_) => return Err("planning returned another result".into()),
-        Err(failure) => {
-            return Err(format!("planning Claude Code failed: {}", failure.detail).into());
-        }
-    };
-    // The adopted folder is the person's own copy beside Kitling's plugin (Phase 1, P1): automatic
-    // delivery skips Claude Code until they take it over, and Kitling delivered nothing there.
     assert!(
-        detail.own_copy_targets.contains(&target.id.to_string()),
-        "the adopted folder is Claude Code's own copy: {:?}",
+        detail.own_copy_targets.is_empty(),
+        "no copy remains beside the plugin: {:?}",
         detail.own_copy_targets
     );
     assert!(
-        !detail
+        detail
             .installation_receipts
             .iter()
-            .any(|receipt| receipt.target_id == target.id),
-        "no second copy is delivered beside it"
-    );
-    // Taking it over installs into the plugin and never replaces the folder with a link.
-    assert!(
-        plan.plan.linked_alias.is_none()
-            && plan
-                .plan
-                .changes
-                .iter()
-                .all(|change| !std::path::Path::new(&change.path).starts_with(&source)),
-        "the plan leaves the adopted folder alone: {:?}",
-        plan.plan
+            .any(|receipt| receipt.harness == domain::harness::HarnessId::ClaudeCode),
+        "Claude Code receipt recorded in Kitling's plugin"
     );
     Ok(())
 }
@@ -2428,11 +2418,10 @@ fn a_rebuilt_library_records_an_identical_copy_it_finds_at_its_target()
     Ok(())
 }
 
-/// The guard beside the identical copy: a copy at the target that differs from what Kitling
-/// would write is the user's until they choose, so reconciliation neither overwrites nor
-/// records it.
+/// An unmanaged differing copy at a Target is saved into Version history as a saved copy before
+/// automatic delivery writes Kitling's version over it and records the receipt.
 #[test]
-fn a_rebuilt_library_leaves_a_differing_copy_at_its_target_alone()
+fn a_rebuilt_library_saves_and_syncs_a_differing_copy_at_its_target()
 -> Result<(), Box<dyn std::error::Error>> {
     let root = tempfile::tempdir()?;
     let home = root.path().canonicalize()?.join("home");
@@ -2479,24 +2468,29 @@ fn a_rebuilt_library_leaves_a_differing_copy_at_its_target_alone()
     );
     harness.runtime.run_until_idle();
 
-    assert_eq!(
-        std::fs::read_to_string(&copy)?,
-        "# Edited outside Kitling\n",
-        "the differing copy is never overwritten"
+    assert!(
+        std::fs::read_to_string(&copy)?.contains("# Review"),
+        "Kitling's version replaced the unmanaged differing copy"
     );
     let Ok(CommandResult::Resource { detail, .. }) =
         harness.runtime.execute(LibraryCommand::ReadResource {
             generation: harness.coordinator().current_generation()?,
-            resource_id,
+            resource_id: resource_id.clone(),
         })
     else {
         return Err("detail read failed".into());
     };
-    assert!(
-        detail.installation_receipts.is_empty(),
-        "the differing copy is not recorded: {:?}",
-        detail.installation_receipts
+    assert_eq!(detail.installation_receipts.len(), 1);
+    assert_eq!(detail.recent_saved_copies.len(), 1);
+    assert_eq!(
+        detail.recent_saved_copies[0].harness,
+        domain::harness::HarnessId::ClaudeCode
     );
+    let store = storage::library_store::LibraryStore::open(&library)?;
+    assert!(store.revision_holds_file(
+        &resource_id,
+        &harnesses::fingerprint::sha256(b"# Edited outside Kitling\n"),
+    )?);
     Ok(())
 }
 
@@ -2644,5 +2638,592 @@ fn the_old_shared_budget_refused_direct_reads_while_every_lane_was_busy()
             engine::errors::FailureClass::Busy
         );
     }
+    Ok(())
+}
+
+/// D4: A user's differing copy beside Kitling's plugin (`~/.claude/skills/<slug>`) is saved as a
+/// saved copy in Version history, removed from beside the plugin, and replaced by Kitling's
+/// version inside the plugin during reconciliation.
+#[test]
+fn beside_plugin_differing_copy_is_saved_and_moved_into_plugin()
+-> Result<(), Box<dyn std::error::Error>> {
+    const LIBRARY_SKILL: &str =
+        "---\nname: code-review\ndescription: Library review\n---\n\n# Library review\n";
+    const USER_SKILL: &str =
+        "---\nname: code-review\ndescription: User review\n---\n\n# My own review\n";
+
+    let root = tempfile::tempdir()?;
+    let home = root.path().canonicalize()?.join("home");
+    let library = root.path().join("library");
+    std::fs::create_dir_all(&library)?;
+    std::fs::create_dir_all(home.join(".claude"))?;
+    storage::authoring::ResourceAuthoring::default().create_resource(
+        &library,
+        domain::inputs::CreateResourceInput {
+            name: "code-review".into(),
+            description: "Library review".into(),
+            kind: domain::resource::ResourceKind::Skill,
+            content: LIBRARY_SKILL.into(),
+            tags: Vec::new(),
+            invocation_policy: domain::resource::InvocationPolicy::default(),
+        },
+    )?;
+    let beside = home.join(".claude/skills/code-review");
+    std::fs::create_dir_all(&beside)?;
+    std::fs::write(beside.join("SKILL.md"), USER_SKILL)?;
+
+    let config = HarnessConfiguration::new(true, [domain::harness::HarnessId::ClaudeCode]);
+    let harness = CreateHarness::new(&home, &library, &config);
+    observe_and_adopt(&harness)?;
+    harness.runtime.run_until_idle();
+
+    assert!(
+        !beside.exists(),
+        "copy beside Kitling's plugin was moved into the plugin"
+    );
+    let plugin_copy = home.join(".claude/skills/kitling/skills/code-review/SKILL.md");
+    assert!(
+        std::fs::read_to_string(&plugin_copy)?.contains("# Library review"),
+        "Kitling's version is installed in the plugin"
+    );
+    let mut store = storage::library_store::LibraryStore::open(&library)?;
+    let resource_id = store.authoritative_snapshot()?.resources[0].id.clone();
+    assert_eq!(
+        store
+            .resource_revision_history(resource_id.as_str(), 10)?
+            .into_iter()
+            .filter(domain::revision::ResourceRevision::is_saved_copy)
+            .count(),
+        1,
+        "beside-plugin copy saved in Version history"
+    );
+    assert!(store.revision_holds_file(
+        &resource_id,
+        &harnesses::fingerprint::sha256(USER_SKILL.as_bytes()),
+    )?);
+    let Ok(CommandResult::Resource { detail, .. }) =
+        harness.runtime.execute(LibraryCommand::ReadResourceReview {
+            generation: harness.coordinator().current_generation()?,
+            resource_id,
+        })
+    else {
+        return Err("detail read failed".into());
+    };
+    assert!(detail.taken_copies.is_empty(), "{:?}", detail.taken_copies);
+    assert_eq!(detail.recent_saved_copies.len(), 1);
+    assert_eq!(
+        detail.recent_saved_copies[0].harness,
+        domain::harness::HarnessId::ClaudeCode
+    );
+    Ok(())
+}
+
+/// Never-overwrite guard: a permission-denied Target directory (`chmod 000`) is left alone by
+/// automatic sync and surfaces a residual `CouldntUpdate` error on the Resource detail.
+#[cfg(unix)]
+#[test]
+fn permission_denied_target_is_left_alone_and_surfaces_error()
+-> Result<(), Box<dyn std::error::Error>> {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    struct RestorePermissions(std::path::PathBuf);
+    impl Drop for RestorePermissions {
+        fn drop(&mut self) {
+            let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+        }
+    }
+
+    let root = tempfile::tempdir()?;
+    let home = root.path().canonicalize()?.join("home");
+    let library = root.path().join("library");
+    std::fs::create_dir_all(&library)?;
+    let blocked_dir = home.join(".cursor/skills/guarded-skill");
+    std::fs::create_dir_all(&blocked_dir)?;
+    let original = "---\nname: guarded-skill\ndescription: Mine\n---\n\n# Locked\n";
+    std::fs::write(blocked_dir.join("SKILL.md"), original)?;
+    let restore_guard = RestorePermissions(blocked_dir.clone());
+    std::fs::set_permissions(&blocked_dir, std::fs::Permissions::from_mode(0o000))?;
+
+    let config = HarnessConfiguration::new(true, [domain::harness::HarnessId::Cursor]);
+    let harness = CreateHarness::new(&home, &library, &config);
+    let engine::mutations::MutationOutcome::Resource { resource_id } = mutate(
+        &harness,
+        engine::mutations::LibraryMutation::CreateResource {
+            input: domain::inputs::CreateResourceInput {
+                name: "guarded-skill".into(),
+                description: "Library copy".into(),
+                kind: domain::resource::ResourceKind::Skill,
+                content: "# Library\n".into(),
+                tags: Vec::new(),
+                invocation_policy: domain::resource::InvocationPolicy::default(),
+            },
+            project_id: None,
+            idempotency_key: None,
+        },
+    )?
+    else {
+        return Err("create failed".into());
+    };
+    assert!(
+        harness
+            .scheduler()
+            .enqueue_harness_reconciliation_request(HarnessReconciliationRequest::all_active())
+    );
+    harness.runtime.run_until_idle();
+
+    let Ok(CommandResult::Resource { detail, .. }) =
+        harness.runtime.execute(LibraryCommand::ReadResourceReview {
+            generation: harness.coordinator().current_generation()?,
+            resource_id: resource_id.clone(),
+        })
+    else {
+        return Err("detail read failed".into());
+    };
+    assert!(
+        detail.taken_copies.iter().any(|copy| matches!(
+            copy.reason,
+            engine::read_models::TakenCopyReason::CouldntUpdate(_)
+        )),
+        "permission denied must surface as CouldntUpdate: {:?}",
+        detail.taken_copies
+    );
+    assert!(detail.recent_saved_copies.is_empty());
+
+    // Restore permissions and verify the locked file was never modified.
+    drop(restore_guard);
+    assert_eq!(
+        std::fs::read_to_string(blocked_dir.join("SKILL.md"))?,
+        original
+    );
+    let mut store = storage::library_store::LibraryStore::open(&library)?;
+    assert_eq!(
+        store
+            .resource_revision_history(resource_id.as_str(), 10)?
+            .into_iter()
+            .filter(domain::revision::ResourceRevision::is_saved_copy)
+            .count(),
+        0
+    );
+    Ok(())
+}
+
+/// Never-overwrite guard: a symlink at a Target path is never clobbered by automatic sync and
+/// surfaces a residual `CouldntUpdate` error.
+#[cfg(unix)]
+#[test]
+fn symlink_at_target_is_left_alone_and_surfaces_error() -> Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    let home = root.path().canonicalize()?.join("home");
+    let library = root.path().join("library");
+    let external = root.path().canonicalize()?.join("external-skill");
+    std::fs::create_dir_all(&library)?;
+    std::fs::create_dir_all(&external)?;
+    let external_content = "---\nname: linked-skill\ndescription: External\n---\n\n# External\n";
+    std::fs::write(external.join("SKILL.md"), external_content)?;
+    std::fs::create_dir_all(home.join(".cursor/skills"))?;
+    let link_path = home.join(".cursor/skills/linked-skill");
+    std::os::unix::fs::symlink(&external, &link_path)?;
+
+    let config = HarnessConfiguration::new(true, [domain::harness::HarnessId::Cursor]);
+    let harness = CreateHarness::new(&home, &library, &config);
+    let engine::mutations::MutationOutcome::Resource { resource_id } = mutate(
+        &harness,
+        engine::mutations::LibraryMutation::CreateResource {
+            input: domain::inputs::CreateResourceInput {
+                name: "linked-skill".into(),
+                description: "Library version".into(),
+                kind: domain::resource::ResourceKind::Skill,
+                content: "# Library\n".into(),
+                tags: Vec::new(),
+                invocation_policy: domain::resource::InvocationPolicy::default(),
+            },
+            project_id: None,
+            idempotency_key: None,
+        },
+    )?
+    else {
+        return Err("create failed".into());
+    };
+    assert!(
+        harness
+            .scheduler()
+            .enqueue_harness_reconciliation_request(HarnessReconciliationRequest::all_active())
+    );
+    harness.runtime.run_until_idle();
+
+    assert!(
+        std::fs::symlink_metadata(&link_path)?
+            .file_type()
+            .is_symlink(),
+        "symlink must never be replaced"
+    );
+    assert_eq!(
+        std::fs::read_to_string(external.join("SKILL.md"))?,
+        external_content,
+        "symlink target must never be modified"
+    );
+    let Ok(CommandResult::Resource { detail, .. }) =
+        harness.runtime.execute(LibraryCommand::ReadResourceReview {
+            generation: harness.coordinator().current_generation()?,
+            resource_id,
+        })
+    else {
+        return Err("detail read failed".into());
+    };
+    assert!(
+        detail.taken_copies.iter().any(|copy| matches!(
+            copy.reason,
+            engine::read_models::TakenCopyReason::CouldntUpdate(_)
+        )),
+        "symlink must surface as CouldntUpdate: {:?}",
+        detail.taken_copies
+    );
+    assert!(detail.recent_saved_copies.is_empty());
+    Ok(())
+}
+
+/// Never-overwrite guard: a git-committed Project file is never overwritten by automatic sync
+/// even when the Library moves to a different version via an agent edit.
+#[test]
+fn git_committed_project_file_is_left_alone_by_automatic_sync()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fixture = committed_trust_fixture()?;
+    trust(&fixture)?;
+    let committed = fixture.project.join(".claude/skills/deploy/SKILL.md");
+    let before = std::fs::read_to_string(&committed)?;
+    let resource_id = storage::library_store::LibraryStore::open(&fixture.library)?
+        .authoritative_snapshot()?
+        .resources[0]
+        .id
+        .clone();
+
+    // Agent edit creates a new head that is NOT approved for writing over committed files.
+    let detail = match fixture
+        .harness
+        .runtime
+        .execute(LibraryCommand::ReadResource {
+            generation: fixture.harness.coordinator().current_generation()?,
+            resource_id: resource_id.clone(),
+        }) {
+        Ok(CommandResult::Resource { detail, .. }) => *detail,
+        other => return Err(format!("unexpected read: {other:?}").into()),
+    };
+    let generation = fixture.harness.coordinator().current_generation()?;
+    fixture
+        .harness
+        .coordinator()
+        .execute_as(
+            LibraryCommand::Mutate {
+                generation,
+                mutation: engine::mutations::LibraryMutation::UpdateResource {
+                    input: domain::inputs::UpdateResourceInput {
+                        id: resource_id.clone(),
+                        name: detail.resource.name.clone(),
+                        description: detail.resource.description.clone(),
+                        content: "# Agent rewrite\n".into(),
+                        tags: detail.resource.tags.clone(),
+                        invocation_policy: detail.resource.invocation_policy,
+                    },
+                    precondition: detail.precondition(),
+                },
+            },
+            engine::operation::Actor::parse("agent:codex")?,
+        )
+        .map_err(|error| error.to_string())?;
+    assert!(
+        fixture
+            .harness
+            .scheduler()
+            .enqueue_harness_reconciliation_request(HarnessReconciliationRequest::all_active())
+    );
+    fixture.harness.runtime.run_until_idle();
+
+    assert_eq!(
+        std::fs::read_to_string(&committed)?,
+        before,
+        "git-committed Project file must never be overwritten"
+    );
+    assert_eq!(git_changes(&fixture.project)?, "");
+    let mut store = storage::library_store::LibraryStore::open(&fixture.library)?;
+    assert_eq!(
+        store
+            .resource_revision_history(resource_id.as_str(), 10)?
+            .into_iter()
+            .filter(domain::revision::ResourceRevision::is_saved_copy)
+            .count(),
+        0
+    );
+    Ok(())
+}
+
+/// Never-overwrite guard: when another Library Resource holds the same Target path (`NameInUse`),
+/// automatic sync leaves it untouched and surfaces `TakenCopyReason::NameInUse`.
+#[test]
+fn name_in_use_target_is_left_alone_by_automatic_sync() -> Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    let home = root.path().canonicalize()?.join("home");
+    let library = root.path().join("library");
+    std::fs::create_dir_all(&library)?;
+    std::fs::create_dir_all(home.join(".claude"))?;
+    let config = HarnessConfiguration::new(true, [domain::harness::HarnessId::ClaudeCode]);
+    let harness = CreateHarness::new(&home, &library, &config);
+
+    let engine::mutations::MutationOutcome::Resource {
+        resource_id: skill_id,
+    } = mutate(
+        &harness,
+        engine::mutations::LibraryMutation::CreateResource {
+            input: domain::inputs::CreateResourceInput {
+                name: "fix-lint".into(),
+                description: "Fix lint skill".into(),
+                kind: domain::resource::ResourceKind::Skill,
+                content: "# Skill fix-lint\n".into(),
+                tags: Vec::new(),
+                invocation_policy: domain::resource::InvocationPolicy::default(),
+            },
+            project_id: None,
+            idempotency_key: None,
+        },
+    )?
+    else {
+        return Err("skill create failed".into());
+    };
+    harness.runtime.run_until_idle();
+    let plugin_file = home.join(".claude/skills/kitling/skills/fix-lint/SKILL.md");
+    let skill_bytes = std::fs::read_to_string(&plugin_file)?;
+    assert!(skill_bytes.contains("# Skill fix-lint"));
+
+    let engine::mutations::MutationOutcome::Resource {
+        resource_id: command_id,
+    } = mutate(
+        &harness,
+        engine::mutations::LibraryMutation::CreateResource {
+            input: domain::inputs::CreateResourceInput {
+                name: "fix-lint".into(),
+                description: "Fix lint command".into(),
+                kind: domain::resource::ResourceKind::Command,
+                content: "# Command fix-lint\n".into(),
+                tags: Vec::new(),
+                invocation_policy: domain::resource::InvocationPolicy::default(),
+            },
+            project_id: None,
+            idempotency_key: None,
+        },
+    )?
+    else {
+        return Err("command create failed".into());
+    };
+    assert!(
+        harness
+            .scheduler()
+            .enqueue_harness_reconciliation_request(HarnessReconciliationRequest::all_active())
+    );
+    harness.runtime.run_until_idle();
+
+    assert_eq!(
+        std::fs::read_to_string(&plugin_file)?,
+        skill_bytes,
+        "another Resource's copy must never be overwritten"
+    );
+    let Ok(CommandResult::Resource { detail, .. }) =
+        harness.runtime.execute(LibraryCommand::ReadResourceReview {
+            generation: harness.coordinator().current_generation()?,
+            resource_id: command_id,
+        })
+    else {
+        return Err("detail read failed".into());
+    };
+    assert!(
+        detail.taken_copies.iter().any(|copy| matches!(
+            &copy.reason,
+            engine::read_models::TakenCopyReason::NameInUse(other) if other.resource_id == skill_id
+        )),
+        "NameInUse must surface: {:?}",
+        detail.taken_copies
+    );
+    assert!(detail.recent_saved_copies.is_empty());
+    Ok(())
+}
+
+/// Never-overwrite guard: a Target in `delivery_exclusions` is never backed up or overwritten by
+/// automatic reconciliation even when its files differ from Kitling's head.
+#[test]
+fn excluded_target_is_left_alone_by_automatic_sync() -> Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    let home = root.path().canonicalize()?.join("home");
+    let library = root.path().join("library");
+    std::fs::create_dir_all(&library)?;
+    std::fs::create_dir_all(home.join(".cursor/skills"))?;
+    let config = HarnessConfiguration::new(true, [domain::harness::HarnessId::Cursor]);
+    let harness = CreateHarness::new(&home, &library, &config);
+
+    let engine::mutations::MutationOutcome::Resource { resource_id } = mutate(
+        &harness,
+        engine::mutations::LibraryMutation::CreateResource {
+            input: domain::inputs::CreateResourceInput {
+                name: "review".into(),
+                description: "Review code".into(),
+                kind: domain::resource::ResourceKind::Skill,
+                content: "# Library\n".into(),
+                tags: Vec::new(),
+                invocation_policy: domain::resource::InvocationPolicy::default(),
+            },
+            project_id: None,
+            idempotency_key: None,
+        },
+    )?
+    else {
+        return Err("create failed".into());
+    };
+    harness.runtime.run_until_idle();
+    let Ok(CommandResult::Resource { detail, .. }) =
+        harness.runtime.execute(LibraryCommand::ReadResource {
+            generation: harness.coordinator().current_generation()?,
+            resource_id: resource_id.clone(),
+        })
+    else {
+        return Err("read failed".into());
+    };
+    let cursor_target = detail
+        .targets
+        .iter()
+        .find(|target| {
+            target.harness == domain::harness::HarnessId::Cursor
+                && target.scope == domain::resource::Scope::User
+        })
+        .ok_or("no Cursor target")?
+        .id
+        .to_string();
+    mutate(
+        &harness,
+        engine::mutations::LibraryMutation::ExcludeTarget {
+            resource_id: resource_id.clone(),
+            target_id: cursor_target,
+        },
+    )?;
+    let copy_file = home.join(".cursor/skills/review/SKILL.md");
+    std::fs::write(&copy_file, "# User kept copy\n")?;
+    assert!(
+        harness
+            .scheduler()
+            .enqueue_harness_reconciliation_request(HarnessReconciliationRequest::all_active())
+    );
+    harness.runtime.run_until_idle();
+
+    assert_eq!(
+        std::fs::read_to_string(&copy_file)?,
+        "# User kept copy\n",
+        "excluded target must stay untouched"
+    );
+    let mut store = storage::library_store::LibraryStore::open(&library)?;
+    assert_eq!(
+        store
+            .resource_revision_history(resource_id.as_str(), 10)?
+            .into_iter()
+            .filter(domain::revision::ResourceRevision::is_saved_copy)
+            .count(),
+        0
+    );
+    Ok(())
+}
+
+/// D8: An unadopted user global instruction file (`~/.claude/CLAUDE.md`) is backed up into
+/// Version history and replaced automatically on reconciliation, whereas a global instruction
+/// file held by another Library Instruction is left alone for manual Replace/Keep.
+#[test]
+fn taken_user_instruction_file_is_saved_and_replaced_while_other_instruction_stays_alone()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    let home = root.path().canonicalize()?.join("home");
+    let library = root.path().join("library");
+    std::fs::create_dir_all(&library)?;
+    std::fs::create_dir_all(home.join(".claude"))?;
+    let claude_md = home.join(".claude/CLAUDE.md");
+    std::fs::write(&claude_md, "# User personal notes\n")?;
+
+    let config = HarnessConfiguration::new(true, [domain::harness::HarnessId::ClaudeCode]);
+    let harness = CreateHarness::new(&home, &library, &config);
+    let engine::mutations::MutationOutcome::Resource {
+        resource_id: first_id,
+    } = mutate(
+        &harness,
+        engine::mutations::LibraryMutation::CreateResource {
+            input: domain::inputs::CreateResourceInput {
+                name: "Conventions".into(),
+                description: "Team conventions".into(),
+                kind: domain::resource::ResourceKind::Instruction,
+                content: "# Team conventions\n".into(),
+                tags: Vec::new(),
+                invocation_policy: domain::resource::InvocationPolicy::default(),
+            },
+            project_id: None,
+            idempotency_key: None,
+        },
+    )?
+    else {
+        return Err("first instruction create failed".into());
+    };
+    harness.runtime.run_until_idle();
+
+    // User's own unadopted CLAUDE.md was backed up and replaced automatically.
+    assert!(
+        std::fs::read_to_string(&claude_md)?.contains("# Team conventions"),
+        "user CLAUDE.md replaced automatically"
+    );
+    let store = storage::library_store::LibraryStore::open(&library)?;
+    assert!(store.revision_holds_file(
+        &first_id,
+        &harnesses::fingerprint::sha256(b"# User personal notes\n"),
+    )?);
+    drop(store);
+
+    // Now create a second Instruction: CLAUDE.md is held by the first Instruction, so D8 leaves
+    // it alone and keeps it in `taken_instruction_files`.
+    let engine::mutations::MutationOutcome::Resource {
+        resource_id: second_id,
+    } = mutate(
+        &harness,
+        engine::mutations::LibraryMutation::CreateResource {
+            input: domain::inputs::CreateResourceInput {
+                name: "Other Conventions".into(),
+                description: "Second instruction".into(),
+                kind: domain::resource::ResourceKind::Instruction,
+                content: "# Second instruction\n".into(),
+                tags: Vec::new(),
+                invocation_policy: domain::resource::InvocationPolicy::default(),
+            },
+            project_id: None,
+            idempotency_key: None,
+        },
+    )?
+    else {
+        return Err("second instruction create failed".into());
+    };
+    assert!(
+        harness
+            .scheduler()
+            .enqueue_harness_reconciliation_request(HarnessReconciliationRequest::all_active())
+    );
+    harness.runtime.run_until_idle();
+
+    assert!(
+        std::fs::read_to_string(&claude_md)?.contains("# Team conventions"),
+        "first Instruction's file must not be overwritten automatically by a second Instruction (D8)"
+    );
+    let Ok(CommandResult::Resource { detail, .. }) =
+        harness.runtime.execute(LibraryCommand::ReadResourceReview {
+            generation: harness.coordinator().current_generation()?,
+            resource_id: second_id,
+        })
+    else {
+        return Err("second instruction detail failed".into());
+    };
+    assert_eq!(
+        detail.taken_instruction_files.len(),
+        1,
+        "D8 keeps manual Replace/Keep line: {:?}",
+        detail.taken_instruction_files
+    );
+    assert!(detail.recent_saved_copies.is_empty());
     Ok(())
 }

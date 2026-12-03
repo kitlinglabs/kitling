@@ -259,6 +259,7 @@ enum ReconcileTargetOutcome {
     Queued,
 }
 
+#[allow(clippy::too_many_lines)]
 fn reconcile_target(
     coordinator: &LibraryCoordinator<SqliteLibraryBackend>,
     detail: &ResourceDetail,
@@ -308,9 +309,13 @@ fn reconcile_target(
             return ReconcileTargetOutcome::Continue;
         }
         Err(error) => {
-            // A Backend failure is this Target's own (a user's copy changed since adoption, a
-            // plan the Harness refused): the Resource detail lists the copy as taken, and the
-            // next pass plans it again.
+            // A tracked copy that changed since adoption (`SourceChanged`) is backed up into
+            // Version history and synced automatically; every other backend planning failure
+            // (symlinks, special files, git-committed files, permission/I/O errors) is left alone
+            // and surfaces as a residual error on the Resource detail.
+            if is_source_changed_error(&error) {
+                return enqueue_sync_copy(detail, target, request, scheduler);
+            }
             if matches!(error, CoordinatorError::Backend { .. }) {
                 tracing::debug!(
                     resource_id = %detail.resource.id,
@@ -326,19 +331,51 @@ fn reconcile_target(
             return ReconcileTargetOutcome::Continue;
         }
     };
-    if let Some(path) = plan.instruction_file_taken(&detail.resource) {
-        log_instruction_file_taken(path, &detail.resource.id, &target.id);
-        scheduler.tally_reconciled_target(ReconciledTarget::LeftAlone);
-        return ReconcileTargetOutcome::Continue;
-    }
-    if plan.replaces_unverified_files() {
+    if plan.sync_blocked_by_guard {
         tracing::debug!(
             resource_id = %detail.resource.id,
             target_id = %target.id,
-            "automatic Harness delivery left files Kitling holds no receipt for alone"
+            "automatic Harness delivery left this Target alone because the fight guard tripped"
         );
         scheduler.tally_reconciled_target(ReconciledTarget::LeftAlone);
         return ReconcileTargetOutcome::Continue;
+    }
+    if detail.resource.kind != domain::resource::ResourceKind::Instruction
+        && detail
+            .own_copy_targets
+            .iter()
+            .any(|own| own.as_str() == target.id.as_str())
+    {
+        if plan.held_by_other_resource {
+            tracing::debug!(
+                resource_id = %detail.resource.id,
+                target_id = %target.id,
+                "automatic Harness delivery left a beside-plugin copy alone because another Resource holds the plugin path"
+            );
+            scheduler.tally_reconciled_target(ReconciledTarget::LeftAlone);
+            return ReconcileTargetOutcome::Continue;
+        }
+        return enqueue_sync_copy(detail, target, request, scheduler);
+    }
+    if let Some(path) = plan.instruction_file_taken(&detail.resource) {
+        if plan.held_by_other_resource {
+            log_instruction_file_taken(path, &detail.resource.id, &target.id);
+            scheduler.tally_reconciled_target(ReconciledTarget::LeftAlone);
+            return ReconcileTargetOutcome::Continue;
+        }
+        return enqueue_sync_copy(detail, target, request, scheduler);
+    }
+    if plan.replaces_unverified_files() {
+        if plan.held_by_other_resource {
+            tracing::debug!(
+                resource_id = %detail.resource.id,
+                target_id = %target.id,
+                "automatic Harness delivery left a path held by another Resource alone"
+            );
+            scheduler.tally_reconciled_target(ReconciledTarget::LeftAlone);
+            return ReconcileTargetOutcome::Continue;
+        }
+        return enqueue_sync_copy(detail, target, request, scheduler);
     }
     if !plan.needs_automatic_delivery(&detail.resource)
         || !active_harnesses.contains(&plan.plan.harness)
@@ -348,6 +385,54 @@ fn reconcile_target(
     if scheduler.enqueue_automatic_harness_mutation(
         engine::mutations::LibraryMutation::Install {
             plan: Box::new(plan.into_plan()),
+        },
+        request.clone(),
+        target.id.to_string(),
+    ) {
+        ReconcileTargetOutcome::Queued
+    } else {
+        tracing::warn!(
+            resource_id = %detail.resource.id,
+            target_id = %target.id,
+            "automatic Harness delivery queue is full"
+        );
+        ReconcileTargetOutcome::Stop
+    }
+}
+
+/// Whether `error` is a planning rejection because a tracked copy changed since adoption
+/// (`HarnessError::SourceChanged`), which automatic sync backs up and overwrites.
+fn is_source_changed_error(
+    error: &CoordinatorError<library_backend::SqliteLibraryBackendError>,
+) -> bool {
+    let CoordinatorError::Backend {
+        source:
+            library_backend::SqliteLibraryBackendError::Target(
+                engine::target_application::TargetApplicationError::HarnessAdapter(adapter),
+            ),
+        ..
+    } = error
+    else {
+        return false;
+    };
+    matches!(
+        adapter.downcast_ref::<harnesses::error::HarnessError>(),
+        Some(harnesses::error::HarnessError::SourceChanged(_))
+    )
+}
+
+/// Enqueues an automatic backup-and-sync (`TakeOverCopies`) for `target`, saving the differing
+/// copy into Version history before writing Kitling's version over it.
+fn enqueue_sync_copy(
+    detail: &ResourceDetail,
+    target: &HarnessTarget,
+    request: &HarnessReconciliationRequest,
+    scheduler: &LibraryScheduler,
+) -> ReconcileTargetOutcome {
+    if scheduler.enqueue_automatic_harness_mutation(
+        engine::mutations::LibraryMutation::TakeOverCopies {
+            resource_id: detail.resource.id.clone(),
+            target_ids: vec![target.id.to_string()],
         },
         request.clone(),
         target.id.to_string(),
@@ -563,8 +648,10 @@ pub(crate) fn automatic_reconciliation_targets(
     requested_targets(detail, request, active_harnesses)
         .filter(|target| engine::target_application::automatic_target_is_eligible(detail, target))
         .filter(|target| !served_through_a_reader(detail, target, active_harnesses))
-        // A copy the user changed in the harness waits for them: automatic delivery never
-        // writes over it, and the Resource reads "Changed in AI harness" until they decide.
+        // Delivered copies whose receipt is `Modified` are owned by the observation pass
+        // (`adopt_edited_copies`), which enforces the settling quiet period, clean adoption,
+        // automatic backup-and-sync, and residual `UntrustedProject`/`Unreadable`/fight-guard
+        // holds. Skipping them here ensures a plain `Install` never bypasses backup or those holds.
         .filter(|target| {
             !detail.installation_receipts.iter().any(|receipt| {
                 receipt.target_id == target.id

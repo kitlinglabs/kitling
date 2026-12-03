@@ -1103,8 +1103,13 @@ pub(crate) struct ObservedSourceCopy {
     /// version, which observation adopts as the new head when it can
     /// (`SqliteLibraryBackend::adopt_edited_copies`). A copy read for the first time, one that
     /// already differed (joined by name with other bytes, or edited from an older version),
-    /// and one reappearing after it went missing are only recorded.
+    /// and one reappearing after it went missing are not fast-forward edits.
     pub(crate) edited: bool,
+    /// Whether the copy already had a recorded `observed_digest` (not a first-read migration or
+    /// reappearance from `Missing`) and now holds bytes different from the Resource's head.
+    /// Observation backs such edits up as saved copies and syncs Kitling's head over them when
+    /// they do not fast-forward.
+    pub(crate) changed_from_recorded: bool,
 }
 
 /// Finds the tracked sources whose copy this refresh read with other bytes than recorded,
@@ -1142,6 +1147,9 @@ fn observed_source_copies(
                     edited: source.status != SourceStatus::Missing
                         && source.observed_digest.as_deref()
                             == Some(resource.bundle_digest.as_str()),
+                    changed_from_recorded: source.status != SourceStatus::Missing
+                        && source.observed_digest.is_some()
+                        && item.fingerprint != resource.bundle_digest,
                 });
             }
         }

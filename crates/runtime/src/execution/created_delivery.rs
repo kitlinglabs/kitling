@@ -167,6 +167,7 @@ fn deliver_linked_pair(
     }
 }
 
+#[allow(clippy::too_many_lines)]
 fn deliver_created_target(
     coordinator: &LibraryCoordinator<SqliteLibraryBackend>,
     resource_id: &ResourceId,
@@ -219,16 +220,47 @@ fn deliver_created_target(
             return;
         }
     };
-    if plan.replaces_unverified_files() {
-        // A new Resource has no authority to replace files that Kitling did not install.
-        if let Some(path) = plan.instruction_file_taken(&current_detail.resource) {
-            super::harness_reconciliation::log_instruction_file_taken(
-                path,
-                resource_id,
-                &target.id,
-            );
+    if plan.replaces_unverified_files()
+        || plan
+            .instruction_file_taken(&current_detail.resource)
+            .is_some()
+    {
+        if plan.held_by_other_resource || plan.sync_blocked_by_guard {
+            if let Some(path) = plan.instruction_file_taken(&current_detail.resource) {
+                super::harness_reconciliation::log_instruction_file_taken(
+                    path,
+                    resource_id,
+                    &target.id,
+                );
+            }
+            outcome.collisions.push(target.harness);
+            return;
         }
-        outcome.collisions.push(target.harness);
+        // Unmanaged files (or the user's own global instruction file) with no other Resource
+        // holding them: back up into the new Resource's Version history, then install.
+        match execute_library_mutation(
+            coordinator,
+            LibraryMutation::TakeOverCopies {
+                resource_id: resource_id.clone(),
+                target_ids: vec![target.id.to_string()],
+            },
+        ) {
+            LibraryMutationUpdate::Completed {
+                read_model: installed_model,
+                ..
+            } => {
+                *read_model = std::sync::Arc::unwrap_or_clone(installed_model);
+                outcome.delivered.push(target.harness);
+            }
+            LibraryMutationUpdate::Error(error) => {
+                outcome.failed.push(target.harness);
+                tracing::warn!(
+                    target_id = %target.id,
+                    error = %error,
+                    "created Resource backup-and-sync failed"
+                );
+            }
+        }
         return;
     }
     if !plan.needs_automatic_delivery(&current_detail.resource)
