@@ -42,17 +42,6 @@ struct FileBytes {
 /// Files by their path in the Library (or, for a copy, the path the Library would keep).
 type Files = BTreeMap<String, FileBytes>;
 
-/// One edited copy's edit, as the Library would keep it.
-#[derive(Clone, Debug)]
-pub(super) struct CopyEdit {
-    /// The edit against the version the copy was delivered from: what the copy changed, with
-    /// what it can't hold kept. Use the copy's version records these.
-    pub(super) edit: CopyFiles,
-    /// What the head becomes with the edit taken in: `edit` with the changes the head made
-    /// since that version.
-    pub(super) merged: CopyFiles,
-}
-
 /// What became of the edits to one Resource's copies.
 #[derive(Debug, Default)]
 pub(super) struct EditReview {
@@ -124,15 +113,15 @@ impl SqliteLibraryBackend {
         };
         if edits
             .iter()
-            .all(|(_, other)| other.merged.kept_digest == edit.merged.kept_digest)
+            .all(|(_, other)| other.kept_digest == edit.kept_digest)
         {
-            review.adopt = Some(((*first).clone(), edit.merged.clone()));
+            review.adopt = Some(((*first).clone(), (*edit).clone()));
             return review;
         }
         for (receipt, edit) in &edits {
             let mut others = edits
                 .iter()
-                .filter(|(_, other)| other.merged.kept_digest != edit.merged.kept_digest)
+                .filter(|(_, other)| other.kept_digest != edit.kept_digest)
                 .map(|(other, _)| other.harness)
                 .collect::<Vec<HarnessId>>();
             others.dedup();
@@ -155,10 +144,29 @@ impl SqliteLibraryBackend {
         let target = targets
             .iter()
             .find(|target| target.id == receipt.target_id)?;
-        let copy = read_copy(Path::new(&receipt.artifact_root), resource).ok()?;
-        self.edit_against_delivery(resource, receipt, target, &copy)
-            .ok()
-            .map(|edit| edit.edit)
+        let path = Path::new(&receipt.artifact_root);
+        let single_file = path.is_file();
+        let copy = read_copy(path, resource).ok()?;
+        let (_, _, edit) =
+            self.edit_from_delivery(resource, receipt, target, &copy, single_file)?;
+        Some(copy_files(&edit))
+    }
+
+    /// The Library-form edit for a delivered copy whose raw files were already read from disk and
+    /// verified against a plan's fingerprint, or `None` when it cannot be read against its
+    /// delivered version.
+    pub(super) fn copy_edit_from_raw(
+        &self,
+        resource: &Resource,
+        receipt: &InstallationReceipt,
+        target: &HarnessTarget,
+        raw_files: &[DiscoveryFile],
+        single_file: bool,
+    ) -> Option<CopyFiles> {
+        let copy = copy_files_from_discovery(raw_files, single_file, resource).ok()?;
+        let (_, _, edit) =
+            self.edit_from_delivery(resource, receipt, target, &copy, single_file)?;
+        Some(copy_files(&edit))
     }
 
     fn review_copy(
@@ -167,7 +175,7 @@ impl SqliteLibraryBackend {
         receipt: &InstallationReceipt,
         context: &ReviewContext<'_>,
         agent_writes: bool,
-    ) -> Result<CopyEdit, TakenCopyReason> {
+    ) -> Result<CopyFiles, TakenCopyReason> {
         let target = context
             .targets
             .iter()
@@ -204,9 +212,10 @@ impl SqliteLibraryBackend {
         if receipt.linked_alias.is_some() || context.own_copy {
             return Err(TakenCopyReason::OwnEdits);
         }
-        let copy = read_copy(Path::new(&receipt.artifact_root), resource)
-            .map_err(TakenCopyReason::Unreadable)?;
-        self.edit_against_delivery(resource, receipt, target, &copy)
+        let path = Path::new(&receipt.artifact_root);
+        let single_file = path.is_file();
+        let copy = read_copy(path, resource).map_err(TakenCopyReason::Unreadable)?;
+        self.edit_against_delivery(resource, receipt, target, &copy, single_file)
     }
 
     /// `copy`'s edit against the version `receipt` delivered at `target`, merged with what the
@@ -217,7 +226,33 @@ impl SqliteLibraryBackend {
         receipt: &InstallationReceipt,
         target: &HarnessTarget,
         copy: &Files,
-    ) -> Result<CopyEdit, TakenCopyReason> {
+        single_file: bool,
+    ) -> Result<CopyFiles, TakenCopyReason> {
+        let (base, head, edit) = self
+            .edit_from_delivery(resource, receipt, target, copy, single_file)
+            .ok_or(TakenCopyReason::OwnEdits)?;
+        let merged = if base == head {
+            edit
+        } else {
+            merge_with_head(&base, &head, &edit).map_err(|files| {
+                TakenCopyReason::ChangedOnBothSides {
+                    files,
+                    update: self.update_source(resource),
+                }
+            })?
+        };
+        Ok(copy_files(&merged))
+    }
+
+    /// `(base, head, edit)` for `copy` against the version `receipt` delivered at `target`.
+    fn edit_from_delivery(
+        &self,
+        resource: &Resource,
+        receipt: &InstallationReceipt,
+        target: &HarnessTarget,
+        copy: &Files,
+        single_file: bool,
+    ) -> Option<(Files, Files, Files)> {
         let head = storage::load_resource_files(&self.data_root, resource)
             .map(|bundle| {
                 bundle
@@ -235,28 +270,13 @@ impl SqliteLibraryBackend {
                     })
                     .collect::<Files>()
             })
-            .map_err(|_| TakenCopyReason::OwnEdits)?;
+            .ok()?;
         let (base, rendered) = self
             .delivered_head(resource, receipt, target, &head)
-            .or_else(|| self.delivered_version(resource, receipt, target))
-            .ok_or(TakenCopyReason::OwnEdits)?;
-        let copy = copy_in_library_paths(copy, &rendered, resource, receipt);
-        let edit = edit_of(&base, &rendered, &copy, &resource.entrypoint_path)
-            .ok_or(TakenCopyReason::OwnEdits)?;
-        let merged = if base == head {
-            edit.clone()
-        } else {
-            merge_with_head(&base, &head, &edit).map_err(|files| {
-                TakenCopyReason::ChangedOnBothSides {
-                    files,
-                    update: self.update_source(resource),
-                }
-            })?
-        };
-        Ok(CopyEdit {
-            edit: copy_files(&edit),
-            merged: copy_files(&merged),
-        })
+            .or_else(|| self.delivered_version(resource, receipt, target))?;
+        let copy = copy_in_library_paths(copy, &rendered, resource, single_file);
+        let edit = edit_of(&base, &rendered, &copy, &resource.entrypoint_path)?;
+        Some((base, head, edit))
     }
 
     /// The head as Library files and as delivery rendered it at `target`, when `receipt`
@@ -469,7 +489,14 @@ impl Rendered {
 fn read_copy(path: &Path, resource: &Resource) -> Result<Files, String> {
     let files =
         harnesses::folder_import::read_copy(path).map_err(|_| "it can't be read".to_owned())?;
-    let single_file = path.is_file();
+    copy_files_from_discovery(&files, path.is_file(), resource)
+}
+
+fn copy_files_from_discovery(
+    files: &[DiscoveryFile],
+    single_file: bool,
+    resource: &Resource,
+) -> Result<Files, String> {
     let mut copy = Files::new();
     for file in files {
         let relative = if single_file {
@@ -494,9 +521,9 @@ fn read_copy(path: &Path, resource: &Resource) -> Result<Files, String> {
         copy.insert(
             relative,
             FileBytes {
-                content: file.content,
+                content: file.content.clone(),
                 executable: file.manifest.executable,
-                media_type: file.manifest.media_type,
+                media_type: file.manifest.media_type.clone(),
             },
         );
     }
@@ -563,9 +590,8 @@ fn copy_in_library_paths(
     copy: &Files,
     rendered: &Rendered,
     resource: &Resource,
-    receipt: &InstallationReceipt,
+    single_file: bool,
 ) -> Files {
-    let single_file = Path::new(&receipt.artifact_root).is_file();
     copy.iter()
         .map(|(path, file)| {
             let library_path = if single_file {

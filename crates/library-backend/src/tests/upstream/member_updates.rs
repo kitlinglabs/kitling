@@ -223,6 +223,221 @@ fn going_back_pauses_that_skill_until_updates_resume() -> Result<(), Box<dyn Err
     Ok(())
 }
 
+fn clocked_fixture()
+-> Result<(Fixture, std::sync::Arc<std::sync::atomic::AtomicU64>), Box<dyn Error>> {
+    use crate::edit_flow::EditFlow;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::Duration;
+
+    let library = tempdir()?;
+    let home = tempdir()?;
+    fs::create_dir_all(home.path().join(".cursor"))?;
+    ResourceAuthoring::default()
+        .create_resource(library.path(), skill_input("Own skill", "# Own skill\n"))?;
+    let environment = HarnessEnvironment::for_home(home.path());
+    let clock = Arc::new(AtomicU64::new(0));
+    let clock_reader = Arc::clone(&clock);
+    let backend = SqliteLibraryBackend::new(library.path(), environment.clone()).with_edit_flow(
+        EditFlow::default()
+            .with_clock(move || Duration::from_secs(clock_reader.load(Ordering::SeqCst))),
+    );
+    let coordinator = LibraryCoordinator::new(
+        LibraryId::from_u128(1),
+        backend,
+        CoordinatorConfig::default(),
+    );
+    Ok((
+        Fixture {
+            library,
+            home,
+            coordinator,
+            environment,
+        },
+        clock,
+    ))
+}
+
+fn deliver_to_cursor(
+    fixture: &Fixture,
+    resource_id: &ResourceId,
+) -> Result<(HarnessTarget, std::path::PathBuf), Box<dyn Error>> {
+    let mut snapshot = load_test_snapshot(fixture.library.path())?;
+    apply_harness_inventory(&mut snapshot, &fixture.environment);
+    let cursor = snapshot
+        .targets
+        .iter()
+        .find(|target| target.harness == HarnessId::Cursor && target.scope == Scope::User)
+        .cloned()
+        .ok_or("Cursor user target missing")?;
+    let CommandResult::TargetInstallPlan { plan, .. } =
+        fixture
+            .coordinator
+            .execute(LibraryCommand::PrepareInstallPlan {
+                generation: fixture.coordinator.current_generation()?,
+                resource_id: resource_id.clone(),
+                target_id: cursor.id.to_string(),
+                expected_target_root: cursor
+                    .install_root(ResourceKind::Skill)
+                    .to_string_lossy()
+                    .into_owned(),
+                precondition: current_precondition(&fixture.coordinator, resource_id)?,
+                targets: None,
+            })?
+    else {
+        return Err("install plan missing".into());
+    };
+    mutate(
+        fixture,
+        LibraryMutation::Install {
+            plan: Box::new(plan.into_plan()),
+        },
+    )?;
+    let receipt = load_test_snapshot(fixture.library.path())?
+        .installation_receipts
+        .into_iter()
+        .find(|receipt| receipt.resource_id == *resource_id && receipt.target_id == cursor.id)
+        .ok_or("Cursor installation receipt missing")?;
+    Ok((
+        cursor,
+        std::path::PathBuf::from(&receipt.artifact_root).join("SKILL.md"),
+    ))
+}
+
+fn assert_saved_cursor_copy(
+    library: &Path,
+    notes: &ResourceId,
+    head_before: &domain::lineage::ResourceHead,
+    published_before: usize,
+) -> Result<(), Box<dyn Error>> {
+    let mut store = LibraryStore::open(library)?;
+    assert_eq!(store.resource_head(notes)?, Some(head_before.clone()));
+    assert_eq!(
+        store.resource_revisions(notes.as_str(), 10)?.len(),
+        published_before
+    );
+    let history = store.resource_revision_history(notes.as_str(), 10)?;
+    let saved = history
+        .iter()
+        .filter(|revision| revision.is_saved_copy())
+        .collect::<Vec<_>>();
+    assert_eq!(saved.len(), 1, "one saved copy row: {history:?}");
+    assert_eq!(
+        saved[0].parents.as_slice(),
+        std::slice::from_ref(&head_before.revision_id)
+    );
+    assert!(
+        matches!(
+            saved[0].origin(),
+            Some(RevisionOrigin::SavedFromHarness {
+                harness: HarnessId::Cursor,
+                ..
+            })
+        ),
+        "{:?}",
+        saved[0].origin()
+    );
+    assert!(
+        history
+            .iter()
+            .all(|revision| !matches!(revision.origin(), Some(RevisionOrigin::Restored { .. })))
+    );
+    let saved_files = store.revision_files(notes, saved[0].revision_id())?;
+    assert!(
+        matches!(
+            &saved_files.files[0].content,
+            engine::read_models::RevisionFileContent::Text(text)
+                if text.ends_with("# Notes cursor edit\n")
+        ),
+        "saved copy holds the local edit: {:?}",
+        saved_files.files[0].content
+    );
+    Ok(())
+}
+
+/// Using Kitling's version on an edited harness copy of an upstream-tracked skill backs it up as
+/// a saved copy without running Restore, so the head never moves and upstream updates stay
+/// `Following` (never paused with `PauseReason::WentBack`).
+#[test]
+fn taking_over_a_harness_copy_does_not_pause_upstream_updates() -> Result<(), Box<dyn Error>> {
+    use crate::edit_flow::EDIT_QUIET_PERIOD;
+    use std::sync::atomic::Ordering;
+
+    let (fixture, clock) = clocked_fixture()?;
+    let (source_id, _) = install(&fixture, &two_skills('a', NOTES, REVIEW)?, &[])?;
+    let notes = member_named(&fixture, &source_id, "release-notes")?;
+    let (cursor, cursor_copy) = deliver_to_cursor(&fixture, &notes)?;
+
+    // Upstream updates to v2, and Cursor's copy is edited locally -> conflict on both sides.
+    apply_update(
+        &fixture,
+        &source_id,
+        &two_skills('b', &notes_at("2"), REVIEW)?,
+    )?;
+    assert_eq!(
+        updates_of(&fixture, &source_id, &notes)?,
+        FollowState::Following
+    );
+    fs::write(&cursor_copy, notes_at("cursor edit"))?;
+    for advance in [0, EDIT_QUIET_PERIOD.as_secs()] {
+        clock.fetch_add(advance, Ordering::SeqCst);
+        fixture
+            .coordinator
+            .execute(LibraryCommand::ObserveSources {
+                generation: fixture.coordinator.current_generation()?,
+                request: SourceRefreshRequest::full_scan(),
+            })?;
+    }
+
+    let mut store = LibraryStore::open(fixture.library.path())?;
+    let head_before = store
+        .resource_head(&notes)?
+        .ok_or("head missing before take over")?;
+    let published_before = store.resource_revisions(notes.as_str(), 10)?.len();
+    drop(store);
+
+    mutate(
+        &fixture,
+        LibraryMutation::TakeOverCopies {
+            resource_id: notes.clone(),
+            target_ids: vec![cursor.id.to_string()],
+        },
+    )?;
+
+    assert_eq!(
+        updates_of(&fixture, &source_id, &notes)?,
+        FollowState::Following,
+        "taking over a harness copy must not set PauseReason::WentBack"
+    );
+    assert!(
+        fs::read_to_string(&cursor_copy)?.ends_with("# Notes 2\n"),
+        "{}",
+        fs::read_to_string(&cursor_copy)?
+    );
+    assert_saved_cursor_copy(
+        fixture.library.path(),
+        &notes,
+        &head_before,
+        published_before,
+    )?;
+
+    // The next upstream update still applies automatically.
+    apply_update(
+        &fixture,
+        &source_id,
+        &two_skills('c', &notes_at("3"), REVIEW)?,
+    )?;
+    assert!(
+        content(&fixture, &notes)?.ends_with("# Notes 3\n"),
+        "following skill still receives the next upstream update"
+    );
+    assert_eq!(
+        updates_of(&fixture, &source_id, &notes)?,
+        FollowState::Following
+    );
+    Ok(())
+}
+
 /// An update never overwrites a skill the user edited, and nothing waits for an answer: the
 /// rest of the source updates, the edited skill keeps the user's copy with the update
 /// available, and using it later takes the update and keeps the edit in its history.

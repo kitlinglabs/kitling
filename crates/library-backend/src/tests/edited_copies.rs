@@ -30,6 +30,7 @@ const USER_SKILL: &str =
 struct Delivered {
     library: tempfile::TempDir,
     home: tempfile::TempDir,
+    backend: SqliteLibraryBackend,
     coordinator: LibraryCoordinator<SqliteLibraryBackend>,
     /// Seconds on the edit flow's clock.
     clock: Arc<AtomicU64>,
@@ -85,14 +86,16 @@ impl Delivered {
         create(library.path())?;
         let clock = Arc::new(AtomicU64::new(0));
         let agent_writes = Arc::new(AtomicBool::new(true));
+        let backend = backend(library.path(), home.path(), &clock, &agent_writes);
         let coordinator = LibraryCoordinator::new(
             LibraryId::from_u128(1),
-            backend(library.path(), home.path(), &clock, &agent_writes),
+            backend.clone(),
             CoordinatorConfig::default(),
         );
         let fixture = Self {
             library,
             home,
+            backend,
             coordinator,
             clock,
             agent_writes,
@@ -121,14 +124,16 @@ impl Delivered {
         fs::write(copy.join("SKILL.md"), content)?;
         let clock = Arc::new(AtomicU64::new(0));
         let agent_writes = Arc::new(AtomicBool::new(true));
+        let backend = backend(library.path(), home.path(), &clock, &agent_writes);
         let coordinator = LibraryCoordinator::new(
             LibraryId::from_u128(1),
-            backend(library.path(), home.path(), &clock, &agent_writes),
+            backend.clone(),
             CoordinatorConfig::default(),
         );
         let fixture = Self {
             library,
             home,
+            backend,
             coordinator,
             clock,
             agent_writes,
@@ -820,18 +825,47 @@ fn copies_edited_differently_ask_and_keeping_one_writes_it_over_the_other()
     let claude = fixture
         .receipt(HarnessId::ClaudeCode)?
         .ok_or("no receipt")?;
+    let resource_id = fixture.resource()?.id.clone();
     fixture.mutate(LibraryMutation::UseCopyVersion {
-        resource_id: fixture.resource()?.id.clone(),
+        resource_id: resource_id.clone(),
         target_ids: vec![claude.target_id.to_string()],
     })?;
     assert_eq!(fixture.library_text()?, EDITED_SKILL);
     assert_eq!(fixture.copy_text(HarnessId::Cursor)?, EDITED_SKILL);
+    let mut store = LibraryStore::open(fixture.library.path())?;
+    let history = store.resource_revision_history(resource_id.as_str(), 10)?;
+    let saved = history
+        .iter()
+        .filter(|revision| revision.is_saved_copy())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        saved.len(),
+        1,
+        "Cursor's edit is kept as one saved copy: {history:?}"
+    );
     assert!(
-        LibraryStore::open(fixture.library.path())?.revision_holds_file(
-            &fixture.resource()?.id,
+        matches!(
+            saved[0].origin(),
+            Some(RevisionOrigin::SavedFromHarness {
+                harness: HarnessId::Cursor,
+                ..
+            })
+        ),
+        "{:?}",
+        saved[0].origin()
+    );
+    assert!(
+        history
+            .iter()
+            .all(|revision| !matches!(revision.origin(), Some(RevisionOrigin::Restored { .. }))),
+        "no Restored row: {history:?}"
+    );
+    assert!(
+        store.revision_holds_file(
+            &resource_id,
             &harnesses::fingerprint::sha256(USER_SKILL.as_bytes()),
         )?,
-        "Cursor's edit is kept as a version"
+        "Cursor's edit is kept as a saved copy"
     );
     assert_eq!(
         fixture.detail()?.taken_copies,
@@ -1083,24 +1117,62 @@ fn using_the_copys_version_makes_it_the_head() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// Use Kitling's version: the copy is kept as a version, the head stays, and the head is
-/// written over the copy, whose receipt then reads in sync.
+/// Use Kitling's version: the copy is saved as a saved copy without moving the head or adding
+/// a `Restored` row, and the head is written over the copy, whose receipt then reads in sync.
 #[test]
 fn using_kitlings_version_keeps_the_edited_copy_and_writes_over_it() -> Result<(), Box<dyn Error>> {
     let fixture = Delivered::both_edited()?;
     let resource_id = fixture.resource()?.id.clone();
+    let mut store = LibraryStore::open(fixture.library.path())?;
+    let head_before = store
+        .resource_head(&resource_id)?
+        .ok_or("head missing before take over")?;
+    let published_before = store.resource_revisions(resource_id.as_str(), 10)?.len();
+    drop(store);
+
     fixture.mutate(LibraryMutation::TakeOverCopies {
         resource_id: resource_id.clone(),
         target_ids: fixture.detail()?.taken_copies[0].target_ids.clone(),
     })?;
 
     assert_eq!(fixture.library_text()?, EDITED_SKILL, "the head stays");
+    let mut store = LibraryStore::open(fixture.library.path())?;
+    assert_eq!(
+        store.resource_head(&resource_id)?,
+        Some(head_before.clone()),
+        "head revision does not move"
+    );
+    assert_eq!(
+        store.resource_revisions(resource_id.as_str(), 10)?.len(),
+        published_before,
+        "no extra published or Restored revision"
+    );
+    let history = store.resource_revision_history(resource_id.as_str(), 10)?;
+    let saved = history
+        .iter()
+        .filter(|revision| revision.is_saved_copy())
+        .collect::<Vec<_>>();
+    assert_eq!(saved.len(), 1, "one saved copy row: {history:?}");
+    assert_eq!(saved[0].parents.as_slice(), &[head_before.revision_id]);
+    assert_eq!(
+        saved[0].origin(),
+        Some(&RevisionOrigin::SavedFromHarness {
+            harness: HarnessId::Cursor,
+            path: "~/.cursor/skills/code-review".to_owned(),
+        })
+    );
     assert!(
-        LibraryStore::open(fixture.library.path())?.revision_holds_file(
+        history
+            .iter()
+            .all(|revision| !matches!(revision.origin(), Some(RevisionOrigin::Restored { .. }))),
+        "no Restored row: {history:?}"
+    );
+    assert!(
+        store.revision_holds_file(
             &resource_id,
             &harnesses::fingerprint::sha256(USER_SKILL.as_bytes()),
         )?,
-        "the copy is kept as a version"
+        "the copy is kept as a saved copy"
     );
     assert_eq!(fixture.copy_text(HarnessId::Cursor)?, EDITED_SKILL);
     assert_eq!(
@@ -1112,6 +1184,248 @@ fn using_kitlings_version_keeps_the_edited_copy_and_writes_over_it() -> Result<(
     assert_eq!(
         fixture.detail()?.taken_copies,
         [] as [engine::read_models::TakenCopy; 0]
+    );
+    Ok(())
+}
+
+/// Race safety (plan → read): if the harness copy changes between planning and reading, take-over
+/// stops on the fingerprint mismatch without saving a mismatched revision or overwriting the
+/// newer bytes; a subsequent retry saves the newer bytes and installs the head.
+#[test]
+fn taking_over_a_copy_changed_between_plan_and_read_overwrites_nothing()
+-> Result<(), Box<dyn Error>> {
+    const NEWER_COPY: &str =
+        "---\nname: code-review\ndescription: Library review\n---\n\n# Edited during plan\n";
+    let fixture = Delivered::both_edited()?;
+    let resource_id = fixture.resource()?.id.clone();
+    let target_ids = fixture.detail()?.taken_copies[0].target_ids.clone();
+    let cursor_skill = fixture.cursor_copy().join("SKILL.md");
+    let head_before = LibraryStore::open(fixture.library.path())?
+        .resource_head(&resource_id)?
+        .ok_or("head missing")?;
+
+    let write_path = cursor_skill.clone();
+    fixture
+        .backend
+        .on_copy_sync(CopySyncHookPoint::AfterPlan, move || {
+            let _ = fs::write(&write_path, NEWER_COPY);
+        });
+    let raced = fixture.coordinator.execute(LibraryCommand::Mutate {
+        generation: fixture.coordinator.current_generation()?,
+        mutation: LibraryMutation::TakeOverCopies {
+            resource_id: resource_id.clone(),
+            target_ids: target_ids.clone(),
+        },
+    });
+    assert!(
+        raced.is_err(),
+        "fingerprint mismatch must stop take over: {raced:?}"
+    );
+    assert_eq!(
+        fs::read_to_string(&cursor_skill)?,
+        NEWER_COPY,
+        "unsaved bytes are never overwritten"
+    );
+    let mut store = LibraryStore::open(fixture.library.path())?;
+    assert_eq!(store.resource_head(&resource_id)?, Some(head_before));
+    assert_eq!(
+        store
+            .resource_revision_history(resource_id.as_str(), 10)?
+            .into_iter()
+            .filter(domain::revision::ResourceRevision::is_saved_copy)
+            .count(),
+        0,
+        "nothing saved when fingerprint mismatched"
+    );
+    drop(store);
+
+    // Retry saves NEWER_COPY and installs Kitling's head.
+    fixture.mutate(LibraryMutation::TakeOverCopies {
+        resource_id: resource_id.clone(),
+        target_ids,
+    })?;
+    assert_eq!(fixture.copy_text(HarnessId::Cursor)?, EDITED_SKILL);
+    let mut store = LibraryStore::open(fixture.library.path())?;
+    assert!(store.revision_holds_file(
+        &resource_id,
+        &harnesses::fingerprint::sha256(NEWER_COPY.as_bytes()),
+    )?);
+    assert_eq!(
+        store
+            .resource_revision_history(resource_id.as_str(), 10)?
+            .into_iter()
+            .filter(domain::revision::ResourceRevision::is_saved_copy)
+            .count(),
+        1
+    );
+    Ok(())
+}
+
+/// Race safety (read/save → install): if the harness copy changes after its bytes are read and
+/// backed up but before `Install` writes, `Install` re-validates the plan's fingerprint and
+/// refuses without overwriting the unsaved bytes; retrying saves the newer bytes too and installs.
+#[test]
+fn taking_over_a_copy_changed_between_read_and_install_overwrites_nothing()
+-> Result<(), Box<dyn Error>> {
+    const NEWER_COPY: &str =
+        "---\nname: code-review\ndescription: Library review\n---\n\n# Edited after backup\n";
+    let fixture = Delivered::both_edited()?;
+    let resource_id = fixture.resource()?.id.clone();
+    let target_ids = fixture.detail()?.taken_copies[0].target_ids.clone();
+    let cursor_skill = fixture.cursor_copy().join("SKILL.md");
+    let head_before = LibraryStore::open(fixture.library.path())?
+        .resource_head(&resource_id)?
+        .ok_or("head missing")?;
+
+    let write_path = cursor_skill.clone();
+    fixture
+        .backend
+        .on_copy_sync(CopySyncHookPoint::AfterSave, move || {
+            let _ = fs::write(&write_path, NEWER_COPY);
+        });
+    let raced = fixture.coordinator.execute(LibraryCommand::Mutate {
+        generation: fixture.coordinator.current_generation()?,
+        mutation: LibraryMutation::TakeOverCopies {
+            resource_id: resource_id.clone(),
+            target_ids: target_ids.clone(),
+        },
+    });
+    assert!(
+        raced.is_err(),
+        "Install must reject TargetChanged when disk changed after backup: {raced:?}"
+    );
+    assert_eq!(
+        fs::read_to_string(&cursor_skill)?,
+        NEWER_COPY,
+        "newer unsaved bytes are never overwritten"
+    );
+    let store = LibraryStore::open(fixture.library.path())?;
+    assert_eq!(
+        store.resource_head(&resource_id)?,
+        Some(head_before.clone())
+    );
+    assert!(
+        store.revision_holds_file(
+            &resource_id,
+            &harnesses::fingerprint::sha256(USER_SKILL.as_bytes()),
+        )?,
+        "original bytes were safely backed up"
+    );
+    drop(store);
+
+    // Next pass backs up NEWER_COPY too and installs Kitling's head.
+    fixture.mutate(LibraryMutation::TakeOverCopies {
+        resource_id: resource_id.clone(),
+        target_ids,
+    })?;
+    assert_eq!(fixture.copy_text(HarnessId::Cursor)?, EDITED_SKILL);
+    let mut store = LibraryStore::open(fixture.library.path())?;
+    assert_eq!(store.resource_head(&resource_id)?, Some(head_before));
+    assert!(store.revision_holds_file(
+        &resource_id,
+        &harnesses::fingerprint::sha256(NEWER_COPY.as_bytes()),
+    )?);
+    assert_eq!(
+        store
+            .resource_revision_history(resource_id.as_str(), 10)?
+            .into_iter()
+            .filter(domain::revision::ResourceRevision::is_saved_copy)
+            .count(),
+        2,
+        "both distinct copies are kept in Version history"
+    );
+    Ok(())
+}
+
+/// Crash safety: if the saved copy commits and `Install` is interrupted before writing, the head
+/// never moved and a retry installs Kitling's version without duplicating the saved copy.
+#[test]
+fn interrupted_take_over_after_backup_retries_without_duplicating_saved_copy()
+-> Result<(), Box<dyn Error>> {
+    let fixture = Delivered::both_edited()?;
+    let resource_id = fixture.resource()?.id.clone();
+    let target_ids = fixture.detail()?.taken_copies[0].target_ids.clone();
+    let mut store = LibraryStore::open(fixture.library.path())?;
+    let head_before = store
+        .resource_head(&resource_id)?
+        .ok_or("head missing before take over")?;
+    let published_before = store.resource_revisions(resource_id.as_str(), 10)?.len();
+    drop(store);
+
+    fixture.backend.inject_failure(FailurePoint::Applying);
+    let interrupted = fixture.coordinator.execute(LibraryCommand::Mutate {
+        generation: fixture.coordinator.current_generation()?,
+        mutation: LibraryMutation::TakeOverCopies {
+            resource_id: resource_id.clone(),
+            target_ids: target_ids.clone(),
+        },
+    });
+    assert!(
+        interrupted.is_err(),
+        "injected failure interrupts install: {interrupted:?}"
+    );
+    assert_eq!(
+        fixture.library_text()?,
+        EDITED_SKILL,
+        "head never moved to the harness copy"
+    );
+    assert_eq!(
+        fixture.copy_text(HarnessId::Cursor)?,
+        USER_SKILL,
+        "harness copy was untouched by interrupted install"
+    );
+    let mut store = LibraryStore::open(fixture.library.path())?;
+    assert_eq!(
+        store.resource_head(&resource_id)?,
+        Some(head_before.clone())
+    );
+    assert_eq!(
+        store
+            .resource_revision_history(resource_id.as_str(), 10)?
+            .into_iter()
+            .filter(domain::revision::ResourceRevision::is_saved_copy)
+            .count(),
+        1,
+        "backup committed before interruption"
+    );
+    drop(store);
+
+    // Retry: deduplicates the already-saved copy and finishes the install.
+    fixture.mutate(LibraryMutation::TakeOverCopies {
+        resource_id: resource_id.clone(),
+        target_ids,
+    })?;
+    assert_eq!(fixture.copy_text(HarnessId::Cursor)?, EDITED_SKILL);
+    assert_eq!(
+        fixture
+            .receipt(HarnessId::Cursor)?
+            .map(|receipt| receipt.status),
+        Some(InstallationStatus::InSync)
+    );
+    assert_eq!(
+        fixture.detail()?.taken_copies,
+        [] as [engine::read_models::TakenCopy; 0]
+    );
+    let mut store = LibraryStore::open(fixture.library.path())?;
+    assert_eq!(store.resource_head(&resource_id)?, Some(head_before));
+    assert_eq!(
+        store.resource_revisions(resource_id.as_str(), 10)?.len(),
+        published_before,
+        "no Restored row"
+    );
+    let history = store.resource_revision_history(resource_id.as_str(), 10)?;
+    assert_eq!(
+        history
+            .iter()
+            .filter(|revision| revision.is_saved_copy())
+            .count(),
+        1,
+        "retry did not duplicate the saved copy: {history:?}"
+    );
+    assert!(
+        history
+            .iter()
+            .all(|revision| !matches!(revision.origin(), Some(RevisionOrigin::Restored { .. })))
     );
     Ok(())
 }

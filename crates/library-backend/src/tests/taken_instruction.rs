@@ -4,6 +4,7 @@
 //! recoverable.
 
 use super::*;
+use domain::revision::RevisionOrigin;
 
 const USER_NOTES: &str = "# Global notes\n";
 const CONVENTIONS: &str = "# Project Conventions\n";
@@ -11,6 +12,7 @@ const CONVENTIONS: &str = "# Project Conventions\n";
 struct Taken {
     library: tempfile::TempDir,
     home: tempfile::TempDir,
+    backend: SqliteLibraryBackend,
     coordinator: LibraryCoordinator<SqliteLibraryBackend>,
     conventions: domain::resource::Resource,
     codex: HarnessTarget,
@@ -79,13 +81,14 @@ fn taken_fixture(adopt_user_file: bool) -> Result<Taken, Box<dyn Error>> {
     let claude = target(HarnessId::ClaudeCode)?;
     LibraryStore::open(library.path())?
         .publish_authoritative_snapshot(&snapshot, "taken-instruction-test")?;
+    let backend = SqliteLibraryBackend::with_harness_configuration(
+        library.path(),
+        environment.clone(),
+        configuration,
+    );
     let coordinator = LibraryCoordinator::new(
         LibraryId::from_u128(1),
-        SqliteLibraryBackend::with_harness_configuration(
-            library.path(),
-            environment.clone(),
-            configuration,
-        ),
+        backend.clone(),
         CoordinatorConfig::default(),
     );
     if adopt_user_file {
@@ -113,6 +116,7 @@ fn taken_fixture(adopt_user_file: bool) -> Result<Taken, Box<dyn Error>> {
     Ok(Taken {
         library,
         home,
+        backend,
         coordinator,
         conventions,
         codex,
@@ -185,10 +189,14 @@ fn keep_excludes_the_taken_target() -> Result<(), Box<dyn Error>> {
 }
 
 /// Replace writes this Instruction to the taken file; the user's notes stay in the Library, in
-/// the capsule of the source they were adopted from, and the detail no longer names the Target.
+/// the capsule of the source they were adopted from, the head does not move, and the detail no
+/// longer names the Target.
 #[test]
 fn replace_writes_the_instruction_and_keeps_the_previous_content() -> Result<(), Box<dyn Error>> {
     let taken = taken_fixture(true)?;
+    let head_before = LibraryStore::open(taken.library.path())?
+        .resource_head(&taken.conventions.id)?
+        .ok_or("head missing before replace")?;
     let result = taken.mutate(LibraryMutation::ReplaceInstructionFile {
         resource_id: taken.conventions.id.clone(),
         target_id: taken.claude.id.to_string(),
@@ -220,6 +228,18 @@ fn replace_writes_the_instruction_and_keeps_the_previous_content() -> Result<(),
             .iter()
             .any(|receipt| receipt.target_id == taken.claude.id)
     );
+    let mut store = LibraryStore::open(taken.library.path())?;
+    assert_eq!(
+        store.resource_head(&taken.conventions.id)?,
+        Some(head_before),
+        "head revision does not move"
+    );
+    let history = store.resource_revision_history(taken.conventions.id.as_str(), 10)?;
+    assert!(
+        history
+            .iter()
+            .all(|revision| !matches!(revision.origin(), Some(RevisionOrigin::Restored { .. })))
+    );
     let snapshot = load_test_snapshot(taken.library.path())?;
     let notes = snapshot
         .resources
@@ -234,18 +254,180 @@ fn replace_writes_the_instruction_and_keeps_the_previous_content() -> Result<(),
     Ok(())
 }
 
-/// A taken file the Library has not kept (not adopted, not another Instruction's copy) is not
-/// replaced: its content would be lost.
+/// A taken file the Library has not kept yet is saved as a saved copy of this Instruction before
+/// Replace overwrites it: Replace succeeds, the head stays unchanged with no `Restored` row, and
+/// the user's original notes are recoverable in Version history.
 #[test]
-fn replace_refuses_a_file_the_library_has_not_kept() -> Result<(), Box<dyn Error>> {
+fn replace_backs_up_an_unadopted_file_as_a_saved_copy_and_replaces_it() -> Result<(), Box<dyn Error>>
+{
     let taken = taken_fixture(false)?;
     assert_eq!(taken.detail()?.taken_instruction_files.len(), 1);
+    let mut store = LibraryStore::open(taken.library.path())?;
+    let head_before = store
+        .resource_head(&taken.conventions.id)?
+        .ok_or("head missing before replace")?;
+    let published_before = store
+        .resource_revisions(taken.conventions.id.as_str(), 10)?
+        .len();
+    drop(store);
+
+    let result = taken.mutate(LibraryMutation::ReplaceInstructionFile {
+        resource_id: taken.conventions.id.clone(),
+        target_id: taken.claude.id.to_string(),
+    })??;
+    assert!(
+        matches!(
+            result,
+            CommandResult::Mutation {
+                outcome: MutationOutcome::Installed { .. },
+                ..
+            }
+        ),
+        "{result:?}"
+    );
+    assert_eq!(
+        fs::read_to_string(taken.claude_md())?,
+        fs::read_to_string(taken.home.path().join(".codex/AGENTS.md"))?,
+        "Claude Code reads the same Instruction Codex does"
+    );
+    assert!(fs::read_to_string(taken.claude_md())?.starts_with(CONVENTIONS.trim_end()));
+    assert_eq!(
+        taken.detail()?.taken_instruction_files,
+        [] as [engine::read_models::TakenInstructionFile; 0]
+    );
+    let mut store = LibraryStore::open(taken.library.path())?;
+    assert_eq!(
+        store.resource_head(&taken.conventions.id)?,
+        Some(head_before.clone()),
+        "head revision does not move"
+    );
+    assert_eq!(
+        store
+            .resource_revisions(taken.conventions.id.as_str(), 10)?
+            .len(),
+        published_before,
+        "no Restored or extra published row"
+    );
+    let history = store.resource_revision_history(taken.conventions.id.as_str(), 10)?;
+    let saved = history
+        .iter()
+        .filter(|revision| revision.is_saved_copy())
+        .collect::<Vec<_>>();
+    assert_eq!(saved.len(), 1, "one saved copy row: {history:?}");
+    assert_eq!(saved[0].parents.as_slice(), &[head_before.revision_id]);
+    assert!(
+        matches!(
+            saved[0].origin(),
+            Some(RevisionOrigin::SavedFromHarness {
+                harness: HarnessId::ClaudeCode,
+                ..
+            })
+        ),
+        "{:?}",
+        saved[0].origin()
+    );
+    assert!(
+        history
+            .iter()
+            .all(|revision| !matches!(revision.origin(), Some(RevisionOrigin::Restored { .. })))
+    );
+    assert!(
+        store.revision_holds_file(
+            &taken.conventions.id,
+            &harnesses::fingerprint::sha256(USER_NOTES.as_bytes()),
+        )?,
+        "the user's notes are recoverable in this Instruction's revisions"
+    );
+    Ok(())
+}
+
+/// An unreadable taken instruction file (not UTF-8, so it cannot be saved into Version history)
+/// is still refused without overwriting it.
+#[test]
+fn replace_refuses_an_unreadable_file_without_overwriting() -> Result<(), Box<dyn Error>> {
+    let taken = taken_fixture(false)?;
+    let raw_bytes = [0xff_u8, 0xfe, 0x00, 0x01];
+    fs::write(taken.claude_md(), raw_bytes)?;
     let refused = taken.mutate(LibraryMutation::ReplaceInstructionFile {
         resource_id: taken.conventions.id.clone(),
         target_id: taken.claude.id.to_string(),
     })?;
     assert!(refused.is_err(), "{refused:?}");
-    assert_eq!(fs::read_to_string(taken.claude_md())?, USER_NOTES);
+    assert_eq!(fs::read(taken.claude_md())?, raw_bytes);
+    let mut store = LibraryStore::open(taken.library.path())?;
+    let saved = store
+        .resource_revision_history(taken.conventions.id.as_str(), 10)?
+        .into_iter()
+        .filter(domain::revision::ResourceRevision::is_saved_copy)
+        .count();
+    assert_eq!(saved, 0);
+    Ok(())
+}
+
+/// If an unadopted instruction file changes between backup and install, Replace stops without
+/// overwriting the newer bytes; if an interrupted Replace is retried after backup, it installs
+/// without duplicating the saved copy.
+#[test]
+fn replace_after_backup_is_race_and_crash_safe() -> Result<(), Box<dyn Error>> {
+    // Race: file changes after backup is saved, before Install runs.
+    let taken = taken_fixture(false)?;
+    let claude_md = taken.claude_md();
+    let newer = "# Edited mid-replace\n";
+    taken
+        .backend
+        .on_copy_sync(CopySyncHookPoint::AfterSave, move || {
+            let _ = fs::write(&claude_md, newer);
+        });
+    let raced = taken.mutate(LibraryMutation::ReplaceInstructionFile {
+        resource_id: taken.conventions.id.clone(),
+        target_id: taken.claude.id.to_string(),
+    })?;
+    assert!(raced.is_err(), "install must refuse changed file");
+    assert_eq!(
+        fs::read_to_string(taken.claude_md())?,
+        newer,
+        "unsaved bytes are never overwritten"
+    );
+
+    // Crash: backup commits, Install is interrupted before writing; retry succeeds with 1 saved copy.
+    let taken = taken_fixture(false)?;
+    let head_before = LibraryStore::open(taken.library.path())?
+        .resource_head(&taken.conventions.id)?
+        .ok_or("head missing")?;
+    taken.backend.inject_failure(FailurePoint::Applying);
+    let interrupted = taken.mutate(LibraryMutation::ReplaceInstructionFile {
+        resource_id: taken.conventions.id.clone(),
+        target_id: taken.claude.id.to_string(),
+    })?;
+    assert!(interrupted.is_err(), "injected failure interrupts install");
+    assert_eq!(
+        fs::read_to_string(taken.claude_md())?,
+        USER_NOTES,
+        "file untouched on interrupted install"
+    );
+    // Replace plan itself now accepts this Instruction's own recoverable revision.
+    assert!(
+        taken
+            .backend
+            .replace_instruction_plan(&taken.conventions.id, taken.claude.id.as_str())
+            .is_ok()
+    );
+    taken.mutate(LibraryMutation::ReplaceInstructionFile {
+        resource_id: taken.conventions.id.clone(),
+        target_id: taken.claude.id.to_string(),
+    })??;
+    assert!(fs::read_to_string(taken.claude_md())?.starts_with(CONVENTIONS.trim_end()));
+    let mut store = LibraryStore::open(taken.library.path())?;
+    assert_eq!(
+        store.resource_head(&taken.conventions.id)?,
+        Some(head_before)
+    );
+    let saved = store
+        .resource_revision_history(taken.conventions.id.as_str(), 10)?
+        .into_iter()
+        .filter(domain::revision::ResourceRevision::is_saved_copy)
+        .count();
+    assert_eq!(saved, 1, "retry does not duplicate the saved copy");
     Ok(())
 }
 

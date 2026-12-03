@@ -129,6 +129,29 @@ enum FailurePoint {
     ReceiptRecorded,
 }
 
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum CopySyncHookPoint {
+    AfterPlan,
+    AfterSave,
+}
+
+#[cfg(test)]
+type CopySyncAction = Box<dyn FnOnce() + Send>;
+
+#[cfg(test)]
+#[derive(Clone, Default)]
+struct CopySyncHook {
+    slot: Arc<Mutex<Option<(CopySyncHookPoint, CopySyncAction)>>>,
+}
+
+#[cfg(test)]
+impl std::fmt::Debug for CopySyncHook {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("CopySyncHook(..)")
+    }
+}
+
 /// The `SQLite` backend over the authoritative library store.
 #[derive(Clone, Debug)]
 pub struct SqliteLibraryBackend {
@@ -155,6 +178,8 @@ pub struct SqliteLibraryBackend {
     token_footprints_initialized: bool,
     #[cfg(test)]
     failure_point: Arc<Mutex<Option<FailurePoint>>>,
+    #[cfg(test)]
+    copy_sync_hook: CopySyncHook,
 }
 
 impl SqliteLibraryBackend {
@@ -320,6 +345,8 @@ impl SqliteLibraryBackend {
             token_footprints_initialized: false,
             #[cfg(test)]
             failure_point: Arc::new(Mutex::new(None)),
+            #[cfg(test)]
+            copy_sync_hook: CopySyncHook::default(),
         }
     }
 
@@ -482,6 +509,23 @@ impl SqliteLibraryBackend {
             )));
         }
         Ok(())
+    }
+    #[cfg(test)]
+    fn on_copy_sync(&self, point: CopySyncHookPoint, action: impl FnOnce() + Send + 'static) {
+        if let Ok(mut slot) = self.copy_sync_hook.slot.lock() {
+            *slot = Some((point, Box::new(action)));
+        }
+    }
+
+    #[cfg(test)]
+    fn run_copy_sync_hook(&self, point: CopySyncHookPoint) {
+        let action = self.copy_sync_hook.slot.lock().ok().and_then(|mut slot| {
+            let matches = slot.as_ref().is_some_and(|(armed, _)| *armed == point);
+            matches.then(|| slot.take().map(|(_, action)| action))?
+        });
+        if let Some(action) = action {
+            action();
+        }
     }
 }
 
