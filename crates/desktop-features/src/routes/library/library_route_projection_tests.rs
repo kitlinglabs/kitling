@@ -99,7 +99,6 @@ fn indexed_route_projection_uses_the_page(cx: &mut gpui::TestAppContext) {
             off: false,
             origin_summary: None,
             edited_in: None,
-            waiting_edit: None,
         });
         assert_eq!(
             route.accept_library_page(std::sync::Arc::new(page)),

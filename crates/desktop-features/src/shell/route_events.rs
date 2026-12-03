@@ -152,7 +152,6 @@ impl KitlingDesktop {
             | ResourceCollectionEvent::DismissAutoSyncNotice
             | ResourceCollectionEvent::OpenSelected
             | ResourceCollectionEvent::RemoveHarnessFilter
-            | ResourceCollectionEvent::AttentionFilter(_)
             | ResourceCollectionEvent::OffFilter(_)
             | ResourceCollectionEvent::ClearFilters
             | ResourceCollectionEvent::PageRequested

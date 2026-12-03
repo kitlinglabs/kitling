@@ -646,10 +646,6 @@ impl ResourceRoute {
                 self.set_harness_filter(None, cx);
                 self.focus_collection(window, cx);
             }
-            ResourceCollectionEvent::AttentionFilter(needs_attention) => {
-                self.set_needs_attention(*needs_attention, cx);
-                self.focus_collection(window, cx);
-            }
             ResourceCollectionEvent::OffFilter(only_off) => {
                 self.set_only_off(*only_off, cx);
                 self.focus_collection(window, cx);
@@ -894,17 +890,6 @@ impl ResourceRoute {
         self.reset_query(cx);
     }
 
-    /// Lists only the Resources needing attention, or lifts that filter; the page starts over.
-    pub(crate) fn set_needs_attention(&mut self, value: bool, cx: &mut Context<Self>) {
-        if self.library_route.read(cx).model().needs_attention == value {
-            return;
-        }
-        LibraryRoute::mutate(&self.library_route, cx, |route| {
-            route.set_needs_attention(value);
-        });
-        self.reset_query(cx);
-    }
-
     /// Lists only the Resources that are off, or lifts that filter; the page starts over.
     pub(crate) fn set_only_off(&mut self, value: bool, cx: &mut Context<Self>) {
         if self.library_route.read(cx).model().only_off == value {
@@ -916,33 +901,15 @@ impl ResourceRoute {
         self.reset_query(cx);
     }
 
-    /// Lists exactly the Resources needing attention: the kind and harness filters and the
-    /// search are cleared, so none of them hides one, and the details close.
-    pub(crate) fn show_needing_attention(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.reset_filters(true, window, cx);
-    }
-
-    /// Clears the kind, harness, attention, Off, and search filters and hides the details; the
-    /// page starts over when a filter was set.
+    /// Clears the kind, harness, Off, and search filters and hides the details; the page starts
+    /// over when a filter was set.
     pub(crate) fn clear_filters(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.reset_filters(false, window, cx);
-    }
-
-    /// Clears the kind, harness, and Off filters and the search, sets the attention filter to
-    /// `needs_attention` and hides the details; the page starts over when anything changed.
-    fn reset_filters(
-        &mut self,
-        needs_attention: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
         let (unchanged, search) = {
             let model = self.library_route.read(cx).model();
             (
                 model.kind_filter == KindFilter::All
                     && model.harness_filter.is_none()
-                    && !model.only_off
-                    && model.needs_attention == needs_attention,
+                    && !model.only_off,
                 model.search.clone(),
             )
         };
@@ -951,7 +918,6 @@ impl ResourceRoute {
             LibraryRoute::mutate(&self.library_route, cx, |route| {
                 route.set_kind_filter(KindFilter::All);
                 route.set_harness_filter(None);
-                route.set_needs_attention(needs_attention);
                 route.set_only_off(false);
             });
         }

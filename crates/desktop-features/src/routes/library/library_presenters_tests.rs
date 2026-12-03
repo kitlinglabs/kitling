@@ -156,7 +156,6 @@ fn row_labels_carry_the_badge_and_one_line_description() {
         off: false,
         origin_summary: None,
         edited_in: None,
-        waiting_edit: None,
     };
     let request = ResourcePageRequest::new(0, 10, "", None);
     let mut page = ResourcePage::empty(LibraryId::from_u128(1), Generation::default(), &request);
@@ -214,7 +213,6 @@ fn an_off_row_leads_its_description_with_off() {
         off: true,
         origin_summary: None,
         edited_in: None,
-        waiting_edit: None,
     };
     let request = ResourcePageRequest::new(0, 10, "", None);
     let mut page = ResourcePage::empty(LibraryId::from_u128(1), Generation::default(), &request);
@@ -237,18 +235,17 @@ fn an_off_row_leads_its_description_with_off() {
     );
 }
 
-/// An edit taken in from a harness reads as a plain fact before the description; one that
-/// waits for the user says "Needs you" and is flagged to be drawn in the warning colour. Both
-/// are in the accessible name in words.
+/// An edit taken in from a harness reads as a plain fact before the description and is included
+/// in the accessible name in words.
 #[test]
-fn an_edited_row_says_where_it_was_edited_and_a_waiting_one_needs_you() {
+fn an_edited_row_says_where_it_was_edited() {
     use engine::{
         ids::{Generation, LibraryId},
         queries::ResourcePageRequest,
         read_models::{EditedIn, ResourceListEntry, ResourcePage},
     };
     const NOW: i64 = 1_000_000_000;
-    let row = |id: &str, edited_in, waiting_edit| ResourceListEntry {
+    let row = |id: &str, edited_in| ResourceListEntry {
         id: desktop_app::test_id(id.to_owned()),
         slug: desktop_app::test_id(id.to_owned()),
         name: id.to_owned(),
@@ -266,7 +263,6 @@ fn an_edited_row_says_where_it_was_edited_and_a_waiting_one_needs_you() {
         off: false,
         origin_summary: None,
         edited_in,
-        waiting_edit,
     };
     let request = ResourcePageRequest::new(0, 10, "", None);
     let mut page = ResourcePage::empty(LibraryId::from_u128(1), Generation::default(), &request);
@@ -277,7 +273,6 @@ fn an_edited_row_says_where_it_was_edited_and_a_waiting_one_needs_you() {
                 harness: HarnessId::ClaudeCode,
                 at_ms: NOW - 10_000,
             }),
-            None,
         ),
         row(
             "later",
@@ -285,23 +280,17 @@ fn an_edited_row_says_where_it_was_edited_and_a_waiting_one_needs_you() {
                 harness: HarnessId::Codex,
                 at_ms: NOW - 3 * 60 * 60_000,
             }),
-            None,
         ),
-        row("waiting", None, Some(HarnessId::Cursor)),
-        row("plain", None, None),
+        row("plain", None),
     ];
 
     let labels = super::resource_row_labels(&page, None, NOW);
-    let [edited, later, waiting, plain] = &*labels else {
+    let [edited, later, plain] = &*labels else {
         panic!("one label set per entry");
     };
-    let Some(edited_lead) = edited.edit_lead.as_ref() else {
-        panic!("an edited row has a lead");
-    };
-    assert_eq!(edited_lead.text, "Edited in Claude Code · just now");
-    assert!(
-        !edited_lead.needs_you,
-        "no warning colour for an edit taken in"
+    assert_eq!(
+        edited.edit_lead.as_deref(),
+        Some("Edited in Claude Code · just now")
     );
     assert_eq!(edited.description, "Reviews code.");
     assert_eq!(
@@ -313,17 +302,8 @@ fn an_edited_row_says_where_it_was_edited_and_a_waiting_one_needs_you() {
         "edited, Skill in the Library, Edited in Claude Code, just now"
     );
     assert_eq!(
-        later.edit_lead.as_ref().map(|lead| lead.text.as_ref()),
+        later.edit_lead.as_deref(),
         Some("Edited in Codex · 3 hours ago")
-    );
-    let Some(waiting_lead) = waiting.edit_lead.as_ref() else {
-        panic!("a waiting row has a lead");
-    };
-    assert_eq!(waiting_lead.text, "Needs you · Cursor's copy was changed");
-    assert!(waiting_lead.needs_you);
-    assert_eq!(
-        waiting.accessible_label,
-        "waiting, Skill in the Library, Needs you, Cursor's copy was changed"
     );
     assert_eq!(plain.edit_lead, None);
 }
@@ -353,7 +333,6 @@ fn rows_sharing_a_name_say_where_each_came_from() {
         off: false,
         origin_summary: origin.map(str::to_owned),
         edited_in: None,
-        waiting_edit: None,
     };
     let request = ResourcePageRequest::new(0, 10, "", None);
     let mut page = ResourcePage::empty(LibraryId::from_u128(1), Generation::default(), &request);
@@ -404,7 +383,6 @@ fn rows_whose_every_copy_is_gone_are_installed_nowhere_in_the_library_lens() {
         off: false,
         origin_summary: None,
         edited_in: None,
-        waiting_edit: None,
     };
     let library = ResourceScope::User;
     assert!(super::resource_row_not_installed_anywhere(
@@ -450,7 +428,6 @@ fn a_plugin_only_resource_is_not_installed_nowhere() {
         off: false,
         origin_summary: None,
         edited_in: None,
-        waiting_edit: None,
     };
     assert!(!super::resource_row_not_installed_anywhere(
         &row,

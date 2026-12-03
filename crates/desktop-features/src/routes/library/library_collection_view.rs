@@ -160,8 +160,6 @@ pub(crate) enum ResourceCollectionEvent {
         reset_kind: bool,
     },
     RemoveHarnessFilter,
-    /// Lists only the Resources needing attention, or every Resource again.
-    AttentionFilter(bool),
     /// Lists only the Resources that are off, or every Resource again.
     OffFilter(bool),
     FilterOperator {
@@ -351,7 +349,7 @@ impl NoResultsCriteria {
 }
 
 /// Whether the Library holds nothing at all: no search, kind filter or other filter (`narrowed`:
-/// a harness or the attention filter) narrows an empty page.
+/// a harness, Off, or tag filter) narrows an empty page.
 fn library_is_genuinely_empty(
     view: &ResourceListView,
     narrowed: bool,
@@ -1299,7 +1297,6 @@ impl ResourceCollectionView {
         let route = self.library_route.read(cx);
         let collection_view = presentation.collection_view(route.model().preferred_collection_view);
         let harness = route.model().harness_filter;
-        let needs_attention = route.model().needs_attention;
         let only_off = route.model().only_off;
         // Filters › Tag narrows the page; a tag's page is the page itself.
         let tag_chip = route.model().tag_filter.is_some() && !route.model().tag_page;
@@ -1307,14 +1304,12 @@ impl ResourceCollectionView {
         // kind filter as an empty Library gives the wrong guidance and hides the recovery action.
         let library_is_empty = library_is_genuinely_empty(
             view,
-            harness.is_some() || needs_attention || only_off || route.model().tag_filter.is_some(),
+            harness.is_some() || only_off || route.model().tag_filter.is_some(),
             route.model().kind_filter,
             route.model().search.read(cx).value().as_ref(),
         );
-        let other_filters = route.model().kind_filter != KindFilter::All
-            || harness.is_some()
-            || needs_attention
-            || tag_chip;
+        let other_filters =
+            route.model().kind_filter != KindFilter::All || harness.is_some() || tag_chip;
         let no_results_criteria = NoResultsCriteria::new(
             route.model().search.read(cx).value().as_ref(),
             other_filters || only_off,

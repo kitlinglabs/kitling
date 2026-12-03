@@ -509,7 +509,6 @@ fn an_edit_to_kitlings_copy_becomes_a_version_after_a_quiet_period_and_reaches_e
         page.entries[0].edited_in.map(|edited| edited.harness),
         Some(HarnessId::ClaudeCode)
     );
-    assert_eq!(page.entries[0].waiting_edit, None);
 
     assert!(fixture.deliver()? > 0);
     for harness in [HarnessId::Codex, HarnessId::Cursor, HarnessId::ClaudeCode] {

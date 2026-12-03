@@ -15,10 +15,9 @@ use crate::{
     actions::CheckForUpdates, actions::CloseResourceDetails, actions::NavigateBack,
     actions::NavigateForward, actions::NewPrompt, actions::ReportProblem, actions::ReturnToLibrary,
     actions::RevealDiscover, actions::ShowAbout, actions::ShowContexts, actions::ShowDiscover,
-    actions::ShowEvals, actions::ShowPrompts, actions::ShowResources,
-    actions::ShowResourcesNeedingAttention, actions::ShowSettings, actions::ShowSetup,
-    actions::ShowUpdatedSource, actions::ShowUsage, actions::ShowVersionHistory,
-    actions::SkipSetup,
+    actions::ShowEvals, actions::ShowPrompts, actions::ShowResources, actions::ShowSettings,
+    actions::ShowSetup, actions::ShowUpdatedSource, actions::ShowUsage,
+    actions::ShowVersionHistory, actions::SkipSetup,
 };
 use desktop_app::navigation::Route;
 use desktop_app::setup::{SetupSession, SetupState};
@@ -422,25 +421,6 @@ impl KitlingDesktop {
         let previous = self.navigation_location(cx);
         self.set_route(Route::Resources, window, cx);
         self.show_whole_library(cx);
-        self.focus_library_collection(window, cx);
-        self.record_navigation(previous, cx);
-    }
-
-    /// Open on the attention notification: Resources, listing only what needs attention.
-    pub(crate) fn show_resources_needing_attention(
-        &mut self,
-        _: &ShowResourcesNeedingAttention,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.settle_instruction_editor(HeldNavigation::Route(Route::Resources), window, cx) {
-            return;
-        }
-        let previous = self.navigation_location(cx);
-        self.set_route(Route::Resources, window, cx);
-        self.show_whole_library(cx);
-        self.resource_route
-            .update(cx, |route, cx| route.show_needing_attention(window, cx));
         self.focus_library_collection(window, cx);
         self.record_navigation(previous, cx);
     }

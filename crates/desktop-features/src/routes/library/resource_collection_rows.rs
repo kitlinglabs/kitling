@@ -7,8 +7,8 @@ use crate::features::{
     resource_components::kind_tile as resource_kind_tile, resource_components::resource_kind_icon,
 };
 use crate::routes::library::library_presenters::{
-    EditLead, ResourceRowLabels, resource_grid_row_count, resource_sort_shows_usage,
-    resource_usage_caption, resource_usage_level, row_description, rows_show_kind_icon,
+    ResourceRowLabels, resource_grid_row_count, resource_sort_shows_usage, resource_usage_caption,
+    resource_usage_level, row_description, rows_show_kind_icon,
 };
 use crate::routes::library::library_projection::ResourceListView;
 use crate::routes::library::library_route::LibraryCollectionView;
@@ -38,7 +38,7 @@ use gpui::{
 };
 use gpui_base::TestSupportExt as _;
 use gpui_component::{
-    ActiveTheme as _, Icon, IconName, StyledExt as _,
+    ActiveTheme as _, Icon, StyledExt as _,
     checkbox::Checkbox,
     h_flex,
     menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem},
@@ -358,34 +358,22 @@ impl ResourceCollectionView {
     /// A row's lead for an edit made in a harness folder, with a separator before the
     /// description when one follows.
     fn render_edit_lead(
-        lead: &EditLead,
+        lead: &SharedString,
         has_description: bool,
         labels: &ResourceRowLabels,
         cx: &App,
     ) -> gpui::AnyElement {
         let text: SharedString = if has_description {
-            format!("{} ·", lead.text).into()
+            format!("{lead} ·").into()
         } else {
-            lead.text.clone()
+            lead.clone()
         };
         h_flex()
             .id(resource_item_id("resource-row-edit", labels))
             .flex_shrink_0()
             .gap_1()
             .text_xs()
-            .when(lead.needs_you, |this| {
-                this.child(
-                    Icon::new(IconName::TriangleAlert)
-                        .size_3()
-                        .flex_none()
-                        .text_color(cx.theme().warning),
-                )
-                .font_medium()
-                .text_color(cx.theme().warning)
-            })
-            .when(!lead.needs_you, |this| {
-                this.text_color(cx.theme().foreground)
-            })
+            .text_color(cx.theme().foreground)
             .child(text)
             .into_any_element()
     }
@@ -472,8 +460,7 @@ impl ResourceCollectionView {
                 })
                 .child(description_text)
         });
-        // An edit made in a harness folder leads the line, in its own colour: the foreground for
-        // an edit taken in, the warning colour beside a warning icon for one that needs the user.
+        // An edit made in a harness folder leads the line in the foreground colour.
         let description = match &labels.edit_lead {
             Some(lead) => Some(
                 h_flex()
@@ -668,7 +655,7 @@ impl ResourceCollectionView {
                         |lead| {
                             row_description(
                                 &Self::description_line(labels, plugin.as_deref()),
-                                &lead.text,
+                                lead,
                             )
                             .into()
                         },

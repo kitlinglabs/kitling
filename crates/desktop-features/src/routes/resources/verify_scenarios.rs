@@ -205,10 +205,6 @@ fn help() -> Result<Vec<Scenario>, InvalidScenarioId> {
     ])
 }
 
-/// Code Review's row while an edit made in a harness folder waits for the person.
-const CODE_REVIEW_NEEDS_YOU: &str =
-    "Code Review, Skill in the Library, Needs you, Cursor's copy was changed";
-
 /// A frame seeded with an edit to a copy Kitling delivered (L6), Code Review's details open.
 fn harness_edit(
     state: &str,
@@ -224,8 +220,9 @@ fn harness_edit(
 }
 
 /// Edited in a harness (L6): an edit taken in reads as a plain fact on its row; residual
-/// unreadable edits read "Needs you" on the row with "Not synced: …" and Show in Finder; synced
-/// copies leave a quiet note under Versions and arm the one-time Library sync notice (D1/D11).
+/// unreadable edits show "Not synced: …" with Show in Finder on Resource details without a
+/// "Needs you" row lead; synced copies leave a quiet note under Versions and arm the one-time
+/// Library sync notice (D1/D11).
 fn harness_edits() -> Result<Vec<Scenario>, InvalidScenarioId> {
     use crate::routes::resources::resource_presenters::{KEEP_THEIRS, SHOW_COPY_IN_FINDER};
     use crate::verify::scenario::HarnessEditSeed;
@@ -243,7 +240,7 @@ fn harness_edits() -> Result<Vec<Scenario>, InvalidScenarioId> {
         harness_edit(
             "edit-unreadable",
             HarnessEditSeed::Unreadable,
-            CODE_REVIEW_NEEDS_YOU,
+            "Code Review, Skill in the Library",
         )?
         .expect(Expectation::Present(
             Query::role(RoleName::Native(gpui::Role::Group))
@@ -460,18 +457,9 @@ fn off_line(text: &str) -> Query {
 /// Code Review's More actions → Turn off in a frame seeded with `seed`, once it took.
 fn turned_off(state: &str, seed: Seed) -> Result<Scenario, InvalidScenarioId> {
     use crate::routes::resources::resource_presenters::TURN_OFF;
-    // An edited copy's row leads with the residual notice it waits on.
-    let code_review = if matches!(
-        seed,
-        Seed::HarnessEdit(crate::verify::scenario::HarnessEditSeed::Unreadable)
-    ) {
-        CODE_REVIEW_NEEDS_YOU
-    } else {
-        "Code Review, Skill in the Library"
-    };
     Ok(Scenario::new(ScenarioRoute::Resources, state, seed)?
         .act(Act::WaitMs(3_000))
-        .act(Act::Click(row(code_review)))
+        .act(Act::Click(row("Code Review, Skill in the Library")))
         .act(Act::Click(button("More actions")))
         .act(Act::Click(Query::role(RoleName::Menuitem).named(TURN_OFF)))
         .act(Act::WaitMs(1_500)))
@@ -1340,6 +1328,9 @@ fn browsing() -> Result<Vec<Scenario>, InvalidScenarioId> {
             ))
             .expect(Expectation::Present(
                 Query::role(RoleName::Menuitem).named("Harness"),
+            ))
+            .expect(Expectation::Absent(
+                Query::role(RoleName::Menuitem).named("Needs attention"),
             )),
     ])
 }

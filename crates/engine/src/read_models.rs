@@ -413,9 +413,6 @@ pub struct ResourceListEntry {
     /// The current version is an edit made to Kitling's copy in a harness, taken in on its own:
     /// the row says "Edited in Claude Code · just now". `None` for any other current version.
     pub edited_in: Option<EditedIn>,
-    /// A harness whose copy of Kitling's was changed and waits for the user (its receipt is
-    /// `Modified`): the row says "Needs you". `None` when no copy waits.
-    pub waiting_edit: Option<HarnessId>,
 }
 
 /// Where and when the current version was edited outside Kitling.
@@ -471,8 +468,6 @@ pub struct ResourcePage {
     pub sort: ResourceSort,
     /// Request instruction visibility echoed for UI reconciliation.
     pub instruction_filter: ResourceInstructionFilter,
-    /// Request attention filter echoed for UI reconciliation.
-    pub needs_attention: bool,
     /// Request Off filter echoed for UI reconciliation.
     pub only_off: bool,
     /// Request Tag filter echoed for UI reconciliation.
@@ -508,7 +503,6 @@ impl ResourcePage {
             && self.activity_window == request.activity_window
             && self.sort == request.sort
             && self.instruction_filter == request.instruction_filter
-            && self.needs_attention == request.needs_attention
             && self.only_off == request.only_off
             && self.tag == request.tag
     }
@@ -816,7 +810,6 @@ impl From<&Resource> for ResourceListEntry {
                 .map(|folder| folder.display().to_string())
                 .filter(|folder| !folder.is_empty()),
             edited_in: None,
-            waiting_edit: None,
         }
     }
 }
@@ -841,7 +834,6 @@ impl ResourcePage {
             activity_window: request.activity_window,
             sort: request.sort,
             instruction_filter: request.instruction_filter,
-            needs_attention: request.needs_attention,
             only_off: request.only_off,
             tag: request.tag.clone(),
             offset: request.offset,

@@ -20,7 +20,7 @@ use harnesses::{discovery::discover_native_resources, inventory::HarnessEnvironm
 use library_backend::SqliteLibraryBackend;
 use storage::{
     authoring::ResourceAuthoring,
-    library_store::{AwaitedDelivery, LibraryStore, ResourceActivityEvent, ResourceTokenFootprint},
+    library_store::{LibraryStore, ResourceActivityEvent, ResourceTokenFootprint},
 };
 use tempfile::TempDir;
 
@@ -117,10 +117,7 @@ fn benchmark_empty_page(
         benchmark.iter(|| {
             let page = fixture
                 .store
-                .indexed_resource_page(
-                    &ResourcePageRequest::new(0, resource_count, "", None),
-                    &AwaitedDelivery::Nothing,
-                )
+                .indexed_resource_page(&ResourcePageRequest::new(0, resource_count, "", None))
                 .unwrap_or_else(|error| panic!("resource page: {error}"));
             assert_eq!(page.total_count, resource_count);
             assert_ne!(
@@ -203,7 +200,6 @@ fn benchmark_page_with_insights(
                     &ResourcePageRequest::new(0, resource_count, "", None)
                         .with_activity_window(ActivityWindow::Lifetime)
                         .with_sort(ResourceSort::CurrentFootprintDescending),
-                    &AwaitedDelivery::Nothing,
                 )
                 .unwrap_or_else(|error| panic!("resource page with insights: {error}"));
             assert_eq!(page.total_count, resource_count);
@@ -302,7 +298,6 @@ fn benchmark_activity_scaling(c: &mut Criterion, event_count: usize) {
                     &ResourcePageRequest::new(0, 10, "", None)
                         .with_activity_window(ActivityWindow::Lifetime)
                         .with_sort(ResourceSort::LastObservedNewest),
-                    &AwaitedDelivery::Nothing,
                 )
                 .unwrap_or_else(|error| panic!("resource activity page: {error}"));
             assert_eq!(page.total_count, 10);
@@ -427,10 +422,7 @@ fn resource_search_index(c: &mut Criterion) {
         benchmark.iter(|| {
             let page = fixture
                 .store
-                .indexed_resource_page(
-                    &ResourcePageRequest::new(0, 25, "resource 04", None),
-                    &AwaitedDelivery::Nothing,
-                )
+                .indexed_resource_page(&ResourcePageRequest::new(0, 25, "resource 04", None))
                 .unwrap_or_else(|error| panic!("search page: {error}"));
             assert!(page.total_count > 0);
             black_box(page);

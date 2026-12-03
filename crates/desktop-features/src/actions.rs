@@ -4,7 +4,6 @@ gpui::actions!(
     kitling,
     [
         ShowResources,
-        ShowResourcesNeedingAttention,
         ShowPrompts,
         ShowContexts,
         ShowDiscover,

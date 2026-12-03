@@ -467,7 +467,7 @@ mod tests {
     use std::{cell::RefCell, rc::Rc};
 
     /// A status that left a copy out of attention while its delivery was queued is read again
-    /// once that delivery has ended, with the Needs attention list: a copy the delivery could
+    /// once that delivery has ended, with the Resource list: a copy the delivery could
     /// not update must reach the menu bar and the list, though no install published a status.
     #[test]
     fn a_status_that_waited_on_delivery_is_read_again_once_the_delivery_ends() {
@@ -475,8 +475,8 @@ mod tests {
         let (registry, _receiver) = subscribed_delivery_registry();
         let state = Rc::new(RefCell::new(registry));
         let scheduler = state.borrow().libraries[&library].scheduler.clone();
-        let needs_attention = ResourcePageRequest::new(0, 25, "", None).with_needs_attention(true);
-        let list = LibraryQueryStore::resource_key(&needs_attention);
+        let resource_page = ResourcePageRequest::new(0, 25, "", None);
+        let list = LibraryQueryStore::resource_key(&resource_page);
         {
             let mut registry = state.borrow_mut();
             let queries = &mut registry
@@ -495,7 +495,7 @@ mod tests {
                     ResourcePage::empty(
                         library.clone(),
                         engine::ids::Generation::default(),
-                        &needs_attention,
+                        &resource_page,
                     )
                 )))
             ));
@@ -537,7 +537,7 @@ mod tests {
         let _ = publisher.publish(ExecutionOutcome::Reconciliation(
             ReconciliationOutcome::Step { next: None },
         ));
-        assert!(list_is_stale(), "Needs attention is read again");
+        assert!(list_is_stale(), "the Resource list is read again");
         assert!(
             matches!(
                 scheduler.take_next_scheduled(LibraryExecutionClass::Maintenance),

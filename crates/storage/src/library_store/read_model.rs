@@ -199,9 +199,7 @@ impl LibraryStore {
         .collect()
     }
 
-    /// Executes the indexed collection request used by the engine Interface. The Needs attention
-    /// filter leaves out a Resource whose only records needing attention are `Outdated` copies
-    /// `awaited` covers, as [`Self::read_model`] counts them.
+    /// Executes the indexed collection request used by the engine Interface.
     ///
     /// Activity-aware sorts aggregate and order the complete filtered collection before
     /// pagination; name sorting pages matching IDs first so enrichment is bounded to the page.
@@ -212,8 +210,7 @@ impl LibraryStore {
     pub fn indexed_resource_page(
         &mut self,
         request: &ResourcePageRequest,
-        awaited: &AwaitedDelivery,
     ) -> Result<LibraryResourcePage, LibraryError> {
-        resource_index::read(self, request, awaited)
+        resource_index::read(self, request)
     }
 }

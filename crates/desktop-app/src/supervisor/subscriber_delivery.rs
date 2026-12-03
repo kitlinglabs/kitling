@@ -217,7 +217,7 @@ pub(super) fn invalidate_and_deliver(
 /// one published left `Outdated` copies out of attention because that delivery was about to
 /// update them. A copy it could not update (the install failed, its harness is held, the copy was
 /// left alone) needs attention now: the fresh status tells the menu bar, and the Resource lists
-/// (the Needs attention filter among them) are read again. While automatic work is paused
+/// are read again. While automatic work is paused
 /// nothing is awaited either, so pausing it ends the wait the same way.
 pub(super) fn recount_attention_after_delivery(state: &mut LibraryRegistry, library: &LibraryId) {
     let Some(registration) = state.libraries.get(library) else {

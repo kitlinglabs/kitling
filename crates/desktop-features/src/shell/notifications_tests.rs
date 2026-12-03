@@ -175,56 +175,6 @@ fn shell_on_settings_of<'a>(
     (view, cx)
 }
 
-/// Gives `resource_id` a copy Kitling delivered to Claude Code that was changed there, so it
-/// needs attention.
-fn change_a_delivered_copy(
-    library: &TempLibrary,
-    resource_id: &domain::identifiers::ResourceId,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let mut store = storage::library_store::LibraryStore::open(library.path())?;
-    let mut snapshot = store.authoritative_snapshot()?;
-    let resource = snapshot
-        .resources
-        .iter()
-        .find(|resource| &resource.id == resource_id)
-        .ok_or("the Resource is in the Library")?
-        .clone();
-    let target = domain::installation::HarnessTarget {
-        id: domain::identifiers::TargetId::try_new("claude-code:user:user")?,
-        harness: domain::harness::HarnessId::ClaudeCode,
-        scope: domain::resource::Scope::User,
-        label: "Claude Code · User".into(),
-        root_path: "/nonexistent/kitling-unit-test-home/.claude".into(),
-        install_roots: domain::installation::ResourceInstallRoots::default(),
-        project_id: None,
-        available: true,
-    };
-    let path = format!("{}/skills/{}", target.root_path, resource.slug);
-    snapshot
-        .installation_receipts
-        .push(domain::installation::InstallationReceipt {
-            id: domain::identifiers::InstallationId::try_new("changed-copy")?,
-            resource_id: resource.id.clone(),
-            target_id: target.id.clone(),
-            harness: target.harness,
-            scope: target.scope,
-            target_label: target.label.clone(),
-            absolute_path: path.clone(),
-            artifact_root: path,
-            digest: resource.bundle_digest.to_string(),
-            files: Vec::new(),
-            installed_at: "2026-11-27T00:00:00Z".into(),
-            status: domain::installation::InstallationStatus::Modified,
-            shared_skill_harnesses: Vec::new(),
-            linked_alias: None,
-        });
-    if !snapshot.targets.iter().any(|known| known.id == target.id) {
-        snapshot.targets.push(target);
-    }
-    store.publish_authoritative_snapshot(&snapshot, "test-changed-copy")?;
-    Ok(())
-}
-
 /// The toast's Open reaches the shell's own handler (no global listener stands in for it) and
 /// shows Resources. The toast is announced as an alert.
 #[gpui::test]
@@ -249,58 +199,6 @@ fn an_undeliverable_status_notification_shows_a_toast_whose_open_shows_resources
     click(cx, &open);
     assert_eq!(view.read_with(cx, KitlingDesktop::route), Route::Resources);
     assert_eq!(toast_count(cx), 0, "Open closes the toast");
-}
-
-/// Open on the attention toast lists exactly the Resources needing attention, with the filter's
-/// chip showing, whatever filter was set before.
-#[gpui::test]
-fn open_on_the_attention_toast_lists_only_what_needs_attention(cx: &mut TestAppContext) {
-    let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
-    let pdf = library
-        .create_skill("pdf", "# pdf")
-        .unwrap_or_else(|error| panic!("{error}"));
-    library
-        .create_skill("keep", "# keep")
-        .unwrap_or_else(|error| panic!("{error}"));
-    change_a_delivered_copy(&library, &pdf).unwrap_or_else(|error| panic!("{error}"));
-    let (view, cx) = shell_on_settings_of(cx, &library);
-    let library_route = view.read_with(cx, |view, _| view.library_route.clone());
-    library_route.update(cx, |route, _| {
-        route.set_kind_filter(crate::routes::library::library_projection::KindFilter::Agent);
-    });
-    let notification = attention_notification();
-    let open = notification.actions[0].id.to_string();
-    cx.update(|_, cx| super::show(notification, cx));
-    settle_library(cx);
-
-    click(cx, &open);
-    settle_library(cx);
-    assert_eq!(view.read_with(cx, KitlingDesktop::route), Route::Resources);
-    let (needs_attention, kind, names) = library_route.read_with(cx, |route, _| {
-        let model = route.model();
-        (
-            model.needs_attention,
-            model.kind_filter,
-            model.library_resource_page.as_ref().map_or_default(|page| {
-                page.entries
-                    .iter()
-                    .map(|entry| entry.name.clone())
-                    .collect::<Vec<_>>()
-            }),
-        )
-    });
-    assert!(needs_attention);
-    assert_eq!(
-        kind,
-        crate::routes::library::library_projection::KindFilter::All,
-        "Open clears the filters that could hide an item"
-    );
-    assert_eq!(names, ["pdf"]);
-    assert_eq!(
-        label_of(cx, "remove-attention-filter").as_deref(),
-        Some("Remove Needs attention filter"),
-        "the filter shows as a chip that removes it"
-    );
 }
 
 /// A status notification raised while Setup shows waits, as the window's other notices do,

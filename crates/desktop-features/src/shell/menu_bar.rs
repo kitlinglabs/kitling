@@ -594,10 +594,8 @@ pub(crate) fn route_notification_response(response: &SystemNotificationResponse,
             Some(source_id) => Box::new(crate::actions::ShowUpdatedSource(source_id)),
             None => Box::new(ShowResources),
         }
-    } else if response.tag == "kitling-attention" {
-        // Open on the attention notification lists what needs a fix.
-        Box::new(crate::actions::ShowResourcesNeedingAttention)
-    } else if response.tag == "kitling-host-error"
+    } else if response.tag == "kitling-attention"
+        || response.tag == "kitling-host-error"
         || response.tag == LIBRARY_UNAVAILABLE_TAG
         || response.action_id.as_deref() == Some(OPEN_ACTION)
     {

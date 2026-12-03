@@ -174,7 +174,6 @@ fn resource_mutation_populates_current_footprint_without_activity_samples()
             activity_window: ActivityWindow::Lifetime,
             sort: ResourceSort::CurrentFootprintDescending,
             instruction_filter: engine::queries::ResourceInstructionFilter::All,
-            needs_attention: false,
             only_off: false,
             tag: None,
         },
@@ -236,7 +235,6 @@ fn activity_observation_backfills_a_missing_current_footprint() -> Result<(), Bo
         activity_window: ActivityWindow::Lifetime,
         sort: ResourceSort::Name,
         instruction_filter: engine::queries::ResourceInstructionFilter::All,
-        needs_attention: false,
         only_off: false,
         tag: None,
     };
@@ -659,7 +657,7 @@ fn context_impact_sort_orders_by_real_committed_totals() -> Result<(), Box<dyn E
     let mut store = LibraryStore::open(root.path())?;
     let mut request = ResourcePageRequest::new(0, 10, "", None);
     request.sort = ResourceSort::ContextImpactDescending;
-    let page = store.indexed_resource_page(&request, &AwaitedDelivery::Nothing)?;
+    let page = store.indexed_resource_page(&request)?;
     let names = page
         .entries
         .iter()
