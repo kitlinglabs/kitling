@@ -490,3 +490,107 @@ fn deleting_a_resource_cascades_its_saved_copies_and_files() -> TestResult {
     assert!(!saved_files.exists());
     Ok(())
 }
+
+#[test]
+fn recent_saved_copies_lists_current_head_backups_and_clears_when_head_moves() -> TestResult {
+    let root = tempdir()?;
+    let service = ticking(&["resource-1", "tx-1", "tx-2", "tx-3", "tx-4"], &TIMES);
+    let created = service.create_resource(root.path(), skill_input("Review", "# Review v1\n"))?;
+    let id = resource_id(&created)?;
+    let v1 = head_revision_id(root.path(), &created.id)?;
+
+    let cursor = cursor_source("/Users/ada/.cursor/skills/review");
+    let pi = source_ref(
+        "source-pi",
+        HarnessId::Pi,
+        "/Users/ada/.pi/agent/skills/review",
+    );
+    let SavedCopyOutcome::Saved(first_cursor) = service.save_copy_revision(
+        root.path(),
+        &id,
+        &v1,
+        (&cursor, HarnessId::Cursor),
+        skill_file("# Cursor edit A\n"),
+    )?
+    else {
+        return Err("expected first cursor saved copy".into());
+    };
+    let SavedCopyOutcome::Saved(pi_saved) = service.save_copy_revision(
+        root.path(),
+        &id,
+        &v1,
+        (&pi, HarnessId::Pi),
+        skill_file("# Pi edit\n"),
+    )?
+    else {
+        return Err("expected pi saved copy".into());
+    };
+    let SavedCopyOutcome::Saved(latest_cursor) = service.save_copy_revision(
+        root.path(),
+        &id,
+        &v1,
+        (&cursor, HarnessId::Cursor),
+        skill_file("# Cursor edit B\n"),
+    )?
+    else {
+        return Err("expected second cursor saved copy".into());
+    };
+    assert_ne!(first_cursor.revision_id(), latest_cursor.revision_id());
+
+    let store = LibraryStore::open(root.path())?;
+    let recent = store.recent_saved_copies(&id, &v1)?;
+    assert_eq!(
+        recent,
+        vec![
+            engine::read_models::SavedCopyNote {
+                harness: HarnessId::Cursor,
+                revision_id: latest_cursor.revision_id().clone(),
+            },
+            engine::read_models::SavedCopyNote {
+                harness: HarnessId::Pi,
+                revision_id: pi_saved.revision_id().clone(),
+            },
+        ],
+        "newest saved copy per harness on current head"
+    );
+
+    // Moving the head to v2 clears recent_saved_copies automatically.
+    let updated = service.update_resource(
+        root.path(),
+        update_input(&created, "# Review v2\n"),
+        &authored(&created),
+    )?;
+    let v2 = head_revision_id(root.path(), &updated.id)?;
+    assert_ne!(v1, v2);
+    assert_eq!(
+        store.recent_saved_copies(&id, &v2)?,
+        Vec::<engine::read_models::SavedCopyNote>::new()
+    );
+    Ok(())
+}
+
+#[test]
+fn auto_sync_notice_counts_new_backups_and_stops_after_dismiss() -> TestResult {
+    let root = tempdir()?;
+    let service = ticking(&["resource-1"], &TIMES);
+    service.create_resource(root.path(), skill_input("Review", "# Review\n"))?;
+
+    let awaited = crate::library_store::AwaitedDelivery::default();
+    let mut store = LibraryStore::open(root.path())?;
+    assert_eq!(store.pending_auto_sync_notice_count()?, 0);
+    assert_eq!(store.read_model(&awaited)?.auto_sync_notice_count, 0);
+
+    store.record_auto_sync_notice_copy()?;
+    store.record_auto_sync_notice_copy()?;
+    assert_eq!(store.pending_auto_sync_notice_count()?, 2);
+    assert_eq!(store.read_model(&awaited)?.auto_sync_notice_count, 2);
+
+    store.dismiss_auto_sync_notice()?;
+    assert_eq!(store.pending_auto_sync_notice_count()?, 0);
+    assert_eq!(store.read_model(&awaited)?.auto_sync_notice_count, 0);
+
+    // Further automatic syncs after dismiss do not re-arm the one-time notice.
+    store.record_auto_sync_notice_copy()?;
+    assert_eq!(store.pending_auto_sync_notice_count()?, 0);
+    Ok(())
+}

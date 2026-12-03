@@ -108,6 +108,7 @@ pub(crate) fn compact_read_model(
         running_operations: indexed_model.running_operations,
         tags: indexed_model.tags,
         untagged_count: indexed_model.untagged_count,
+        auto_sync_notice_count: indexed_model.auto_sync_notice_count,
     }
 }
 

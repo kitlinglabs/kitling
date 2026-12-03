@@ -62,5 +62,6 @@ pub fn test_resource_detail(id: &str, revision: &str, content: &str) -> Resource
         taken_instruction_files: Vec::new(),
         instruction_overrides: Vec::new(),
         taken_copies: Vec::new(),
+        recent_saved_copies: Vec::new(),
     }
 }

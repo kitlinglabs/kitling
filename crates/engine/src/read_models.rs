@@ -232,6 +232,10 @@ pub struct LibraryStatusReadModel {
     pub tags: Vec<TagSummary>,
     /// How many Resources carry no tag (Filters › Tag › Untagged).
     pub untagged_count: usize,
+    /// Pending count for the one-time automatic-sync notice (D1): how many differing harness
+    /// copies Kitling backed up into Version history and synced before the notice was dismissed
+    /// (`0` when nothing is pending or once dismissed).
+    pub auto_sync_notice_count: u64,
 }
 
 /// One tag, as its page and the lists of tags show it (docs/library-control-plan.md, Phase 3).
@@ -576,15 +580,24 @@ pub struct ResourceDetail {
     /// `AGENTS.override.md`, `docs/harness-copies-plan.md` section 1). Decided only by the app's
     /// detail read, which inspects the files on disk; empty otherwise.
     pub instruction_overrides: Vec<InstructionOverride>,
-    /// The user's own copies of this Resource (any kind but an Instruction) where automatic
-    /// delivery would write, so it leaves them alone (docs/ownership-model-plan.md): beside
-    /// Kitling's plugin, edited since adoption, a delivered copy edited in its harness in a way
-    /// Kitling did not adopt on its own (its receipt is `Modified`), or one Kitling could not
-    /// update. The user chooses Use the copy's version (`LibraryMutation::UseCopyVersion`), Use
-    /// Kitling's version (`LibraryMutation::TakeOverCopies`) or Keep theirs
-    /// (`LibraryMutation::ExcludeTarget`). Decided only by the app's detail read, which inspects
-    /// the files on disk; empty otherwise.
+    /// Residual copies of this Resource that automatic sync left alone (error, another Resource's
+    /// name, unreadable frontmatter, or untrusted Project). Decided only by the app's detail
+    /// read, which inspects the files on disk; empty otherwise.
     pub taken_copies: Vec<TakenCopy>,
+    /// Harness copies saved into Version history against the Resource's current head before
+    /// syncing Kitling's version over them (one entry per harness, newest first); clears
+    /// automatically when the head moves.
+    pub recent_saved_copies: Vec<SavedCopyNote>,
+}
+
+/// A harness copy Kitling backed up into Version history against the Resource's current head
+/// before syncing Kitling's version over it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SavedCopyNote {
+    /// Harness whose copy was saved.
+    pub harness: HarnessId,
+    /// Saved-copy revision in Version history.
+    pub revision_id: RevisionId,
 }
 
 /// A Target whose Harness reads `file_name` instead of the instruction file this Instruction is
@@ -878,6 +891,7 @@ impl LibraryStatusReadModel {
             running_operations: Vec::new(),
             tags: Vec::new(),
             untagged_count: 0,
+            auto_sync_notice_count: 0,
         }
     }
 }

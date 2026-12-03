@@ -1472,3 +1472,46 @@ fn turned_off_an_installed_plugin_stays_out() -> TestResult {
     );
     Ok(())
 }
+
+/// Never-overwrite guard: a Target provided by an enabled harness plugin is never backed up or
+/// overwritten by automatic sync even if a copy exists at Kitling's plugin path or is edited.
+#[test]
+fn plugin_provided_target_is_left_alone_by_automatic_sync() -> TestResult {
+    let fixture = PluginFixture::new()?;
+    fixture.install_plugin(SKILL)?;
+    fixture.enable_plugin(true)?;
+    fixture.observe();
+    let resource_id = fixture.import(SKILL)?;
+    fixture.observe();
+
+    // Write a differing file at Kitling's plugin path for Claude Code and reconcile.
+    let kitling_copy = fixture
+        .home
+        .join(".claude/skills/kitling/skills/release-notes/SKILL.md");
+    PluginFixture::write(&kitling_copy, EDITED_SKILL)?;
+    assert!(
+        fixture
+            .harness
+            .scheduler()
+            .enqueue_harness_reconciliation_request(HarnessReconciliationRequest::all_active())
+    );
+    fixture.harness.runtime.run_until_idle();
+
+    assert_eq!(
+        std::fs::read_to_string(&kitling_copy)?,
+        EDITED_SKILL,
+        "plugin-provided Target must never be overwritten"
+    );
+    let mut store =
+        storage::library_store::LibraryStore::open(fixture.root.path().join("library"))?;
+    assert_eq!(
+        store
+            .resource_revision_history(resource_id.as_str(), 10)?
+            .into_iter()
+            .filter(domain::revision::ResourceRevision::is_saved_copy)
+            .count(),
+        0,
+        "plugin-provided Target creates no saved copy"
+    );
+    Ok(())
+}

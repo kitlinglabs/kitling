@@ -373,9 +373,8 @@ fn registered(id: &str) -> Scenario {
 }
 
 /// Agent writes off is seeded in the frame's home, where the frame's Library reads it, and
-/// never in the process's support folder (the real user's under `cargo test`): the edit asks
-/// whatever the real setting is, and the next frame, from the pristine home, takes edits in
-/// as agent writes on would.
+/// never in the process's support folder (the real user's under `cargo test`), and the next
+/// frame starts from the pristine home with default agent writes on.
 #[gpui::test]
 fn agent_writes_off_stays_in_its_frames_home(cx: &TestAppContext) {
     let bench = bench(cx);
@@ -384,14 +383,27 @@ fn agent_writes_off_stays_in_its_frames_home(cx: &TestAppContext) {
         !crate::verify_app::process_preferences_in(home),
         "the test's support folder is the process's"
     );
+    let agent_writes_off = Scenario::new(
+        ScenarioRoute::Resources,
+        "agent-writes-off-isolation",
+        Seed::HarnessEdit(desktop_features::verify::scenario::HarnessEditSeed::AgentWritesOff),
+    )
+    .unwrap_or_else(|error| panic!("{error}"))
+    .act(Act::WaitMs(500));
+    assert_passes(&agent_writes_off, &bench.pristine, cx);
+    assert_eq!(
+        runtime::preferences::load_agent_write_policy_in(home),
+        runtime::preferences::AgentWritePolicy::Off,
+        "the frame's home kept the seeded Off policy"
+    );
     assert_passes(
-        &registered("resources/edit-agent-writes-off"),
+        &registered("resources/edited-in-harness"),
         &bench.pristine,
         cx,
     );
-    assert_passes(
-        &registered("resources/edit-conflict-two-harnesses"),
-        &bench.pristine,
-        cx,
+    assert_eq!(
+        runtime::preferences::load_agent_write_policy_in(home),
+        runtime::preferences::AgentWritePolicy::On,
+        "the next frame started from the pristine home with agent writes on"
     );
 }

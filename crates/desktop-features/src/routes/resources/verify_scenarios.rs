@@ -223,16 +223,14 @@ fn harness_edit(
     )
 }
 
-/// The details' question about an edited copy, by its line.
-fn edit_question(text: &str) -> Query {
-    Query::role(RoleName::Native(gpui::Role::Group)).named(text)
-}
-
-/// Edited in a harness (L6): an edit taken in reads as a plain fact on its row; each case Kitling
-/// asks about reads "Needs you" on the row, and its details say why with the case's buttons.
+/// Edited in a harness (L6): an edit taken in reads as a plain fact on its row; residual
+/// unreadable edits read "Needs you" on the row. The removed ask-UI scenarios
+/// (`edit-conflict-two-harnesses`, `edit-conflict-update`, `edit-agent-writes-off`) are replaced
+/// by automatic backup-and-sync in Phase 4; Phase 5 adds scenarios for the synced state and
+/// saved-copy note.
 fn harness_edits() -> Result<Vec<Scenario>, InvalidScenarioId> {
     use crate::routes::resources::resource_presenters::{
-        KEEP_THEIRS, KEEP_THIS_EDIT, SHOW_COPY_IN_FINDER, USE_KITLINGS_VERSION, USE_UPDATE,
+        KEEP_THEIRS, SHOW_COPY_IN_FINDER, USE_KITLINGS_VERSION,
     };
     use crate::verify::scenario::HarnessEditSeed;
     Ok(vec![
@@ -245,41 +243,8 @@ fn harness_edits() -> Result<Vec<Scenario>, InvalidScenarioId> {
         )?
         .expect(Expectation::Absent(button(USE_KITLINGS_VERSION)))
         .expect(Expectation::Absent(button(KEEP_THEIRS))),
-        // Cursor's and Pi's copies changed differently: one question, keep either edit or
-        // Kitling's version.
-        harness_edit(
-            "edit-conflict-two-harnesses",
-            HarnessEditSeed::EditedDifferently,
-            CODE_REVIEW_NEEDS_YOU,
-        )?
-        .expect(Expectation::Present(edit_question(
-            "Cursor's and Pi's copies were changed differently.",
-        )))
-        .expect(Expectation::Present(button("Keep Cursor's")))
-        .expect(Expectation::Present(button("Keep Pi's")))
-        .expect(Expectation::Count {
-            query: button(USE_KITLINGS_VERSION),
-            count: 1,
-        })
-        .expect(Expectation::Present(button(SHOW_COPY_IN_FINDER)))
-        .expect(Expectation::Absent(button(KEEP_THEIRS))),
-        // Cursor's copy and an update both changed SKILL.md: keep the edit or use the update.
-        Scenario::new(
-            ScenarioRoute::Resources,
-            "edit-conflict-update",
-            Seed::HarnessEdit(HarnessEditSeed::UpdateChangedSameFile),
-        )?
-        .act(Act::WaitMs(3_000))
-        .act(Act::Type {
-            target: search_box(),
-            text: SEEDED_RELEASE_NOTES.to_owned(),
-        })
-        .act(Act::Click(Query::role(RoleName::Listitem)))
-        .act(Act::WaitMs(500))
-        .expect(Expectation::Present(button("Keep Cursor's")))
-        .expect(Expectation::Present(button(USE_UPDATE)))
-        .expect(Expectation::Present(button(SHOW_COPY_IN_FINDER))),
-        // Cursor's copy no longer reads: Show in Finder to fix it, or Kitling's version.
+        // Cursor's copy no longer reads: Show in Finder to fix it (Phase 5 removes Kitling's
+        // version button and rewords this scenario).
         harness_edit(
             "edit-unreadable",
             HarnessEditSeed::Unreadable,
@@ -288,18 +253,6 @@ fn harness_edits() -> Result<Vec<Scenario>, InvalidScenarioId> {
         .expect(Expectation::Present(button(SHOW_COPY_IN_FINDER)))
         .expect(Expectation::Present(button(USE_KITLINGS_VERSION)))
         .expect(Expectation::Absent(button("Keep Cursor's"))),
-        // Agent writes are off, so Kitling asks before taking the edit in.
-        harness_edit(
-            "edit-agent-writes-off",
-            HarnessEditSeed::AgentWritesOff,
-            CODE_REVIEW_NEEDS_YOU,
-        )?
-        .expect(Expectation::Present(edit_question(
-            "Cursor's copy was changed. Agents can't change your Library, so Kitling asks first.",
-        )))
-        .expect(Expectation::Present(button(KEEP_THIS_EDIT)))
-        .expect(Expectation::Present(button(USE_KITLINGS_VERSION)))
-        .expect(Expectation::Present(button(SHOW_COPY_IN_FINDER))),
     ])
 }
 
@@ -1472,46 +1425,6 @@ fn details_and_views() -> Result<Vec<Scenario>, InvalidScenarioId> {
             }))
             .expect(Expectation::Focused(button("Cancel")))
             .expect(Expectation::Present(button("Delete skill"))),
-        // Cursor's and Pi's own edited copies of Code Review stay theirs: the details list each
-        // with Use <its harness>'s version, Use Kitling's version, and Keep theirs, and offer
-        // taking both over at once.
-        Scenario::new(
-            ScenarioRoute::Resources,
-            "detail-taken-copies",
-            Seed::TakenCopies,
-        )?
-        .act(Act::WaitMs(3_000))
-        .act(Act::Click(row("Code Review, Skill in the Library")))
-        .act(Act::WaitMs(500))
-        .expect(Expectation::Present(button("Use Cursor's version")))
-        .expect(Expectation::Present(button("Use Pi's version")))
-        .expect(Expectation::Count {
-            query: button(crate::routes::resources::resource_presenters::USE_KITLINGS_VERSION),
-            count: 2,
-        })
-        .expect(Expectation::Present(button("Take over these copies (2)"))),
-        // Cursor's delivered copy of Code Review, edited after the Library moved on, changed
-        // the same file as Kitling's newer version: the details ask, with Keep Cursor's and Use
-        // Kitling's version, and nothing offers Review.
-        Scenario::new(
-            ScenarioRoute::Resources,
-            "detail-edited-copy",
-            Seed::EditedCopy,
-        )?
-        .act(Act::WaitMs(3_000))
-        .act(Act::Click(row(CODE_REVIEW_NEEDS_YOU)))
-        .act(Act::WaitMs(500))
-        .expect(Expectation::Present(edit_question(
-            "Cursor's copy and Kitling's newer version both changed SKILL.md.",
-        )))
-        .expect(Expectation::Present(button("Keep Cursor's")))
-        .expect(Expectation::Present(button(
-            crate::routes::resources::resource_presenters::USE_KITLINGS_VERSION,
-        )))
-        .expect(Expectation::Absent(button(
-            crate::routes::resources::resource_presenters::KEEP_THEIRS,
-        )))
-        .expect(Expectation::Absent(Query::name("Review"))),
         // A Skill `fix-lint` holds the folder in Kitling's plugin where Claude Code would read
         // the Fix Lint Command: the Command's details name the Skill there, with Open and Keep
         // theirs, and never Use Kitling's version.

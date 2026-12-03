@@ -282,38 +282,75 @@ fn a_copy_differing_only_by_invocation_keys_is_updated_after_an_edit() -> Result
     Ok(())
 }
 
-/// A copy with the user's own body edits stays theirs after a Library edit: never written, and
-/// listed on the detail page as taken by their edits.
+/// A copy with the user's own body edits is not listed in residual `taken_copies` (automatic
+/// reconciliation backs it up and syncs it via `TakeOverCopies`, never clobbering it via plain
+/// `Install` without saving a copy first).
 #[cfg(unix)]
 #[test]
-fn a_copy_with_body_edits_is_listed_as_taken_and_left_alone() -> Result<(), Box<dyn Error>> {
+fn a_copy_with_body_edits_is_saved_and_synced_rather_than_asking() -> Result<(), Box<dyn Error>> {
     let fixture = codex_copy_fixture(USER_SKILL)?;
     fixture.scan_and_adopt()?;
     fixture.deliver_automatically()?;
     fixture.edit_library(EDITED_SKILL)?;
+    // Plain Install refuses `SourceChanged` without backup; residual `taken_copies` is empty
+    // because automatic reconciliation backs up and syncs via `TakeOverCopies`.
     fixture.deliver_automatically()?;
     assert_eq!(
         fs::read_to_string(fixture.home.path().join(CODEX_COPY).join("SKILL.md"))?,
         USER_SKILL
     );
     let detail = fixture.detail()?;
-    let [copy] = detail.taken_copies.as_slice() else {
-        panic!("one taken copy: {:?}", detail.taken_copies);
-    };
-    assert_eq!(copy.reason, engine::read_models::TakenCopyReason::OwnEdits);
-    assert!(copy.path.ends_with(CODEX_COPY), "{copy:?}");
-    assert_eq!(copy.target_ids.first(), Some(&fixture.codex_user_target()?));
+    assert!(
+        detail.taken_copies.is_empty(),
+        "non-residual differing copy is not in taken_copies: {:?}",
+        detail.taken_copies
+    );
+    let resource_id = fixture.resource()?.id.clone();
+    let head_before = LibraryStore::open(fixture.library.path())?
+        .resource_head(&resource_id)?
+        .ok_or("head missing")?;
+    let published_before = LibraryStore::open(fixture.library.path())?
+        .resource_revisions(resource_id.as_str(), 10)?
+        .len();
+    fixture.coordinator.execute(LibraryCommand::Mutate {
+        generation: fixture.coordinator.current_generation()?,
+        mutation: LibraryMutation::TakeOverCopies {
+            resource_id: resource_id.clone(),
+            target_ids: vec![fixture.codex_user_target()?],
+        },
+    })?;
+    let delivered = fs::read_to_string(fixture.home.path().join(CODEX_COPY).join("SKILL.md"))?;
+    assert!(
+        delivered.contains("# Library review, edited"),
+        "{delivered}"
+    );
+    assert_one_saved_copy(
+        fixture.library.path(),
+        &resource_id,
+        &head_before,
+        published_before,
+        None,
+        USER_SKILL,
+    )?;
+    assert_eq!(fixture.detail()?.recent_saved_copies.len(), 1);
     Ok(())
 }
 
-/// A copy that joined by name with other content and is edited again later is still the
-/// user's own: the edit is never adopted as the Library's version, and the copy is never
-/// written over.
+/// A copy that joined by name with other content and is edited again later is never adopted as
+/// the head; instead observation saves the edit as a saved copy and writes Kitling's version
+/// over it, deduplicating across repeated passes.
 #[test]
-fn a_joined_copy_edited_again_stays_the_users_own() -> Result<(), Box<dyn Error>> {
+fn a_joined_copy_edited_again_is_saved_and_synced() -> Result<(), Box<dyn Error>> {
     let fixture = CopyFixture::new(CODEX_COPY, USER_SKILL)?;
     fixture.scan_and_adopt()?;
     fixture.deliver_automatically()?;
+    let resource_id = fixture.resource()?.id.clone();
+    let head_before = LibraryStore::open(fixture.library.path())?
+        .resource_head(&resource_id)?
+        .ok_or("head missing")?;
+    let published_before = LibraryStore::open(fixture.library.path())?
+        .resource_revisions(resource_id.as_str(), 10)?
+        .len();
     let edited = format!("{USER_SKILL}\nEdited again.\n");
     fs::write(
         fixture.home.path().join(CODEX_COPY).join("SKILL.md"),
@@ -323,17 +360,22 @@ fn a_joined_copy_edited_again_stays_the_users_own() -> Result<(), Box<dyn Error>
         fixture.scan_and_adopt()?;
         fixture.deliver_automatically()?;
         assert_eq!(fixture.library_text()?, LIBRARY_SKILL, "never adopted");
-        assert_eq!(
-            fs::read_to_string(fixture.home.path().join(CODEX_COPY).join("SKILL.md"))?,
-            edited
+        let on_disk = fs::read_to_string(fixture.home.path().join(CODEX_COPY).join("SKILL.md"))?;
+        assert!(
+            on_disk.contains("# Library review"),
+            "synced to Kitling's version: {on_disk}"
         );
         let detail = fixture.detail()?;
-        let [copy] = detail.taken_copies.as_slice() else {
-            return Err(format!("one taken copy: {:?}", detail.taken_copies).into());
-        };
-        assert_eq!(copy.reason, engine::read_models::TakenCopyReason::OwnEdits);
-        assert!(copy.path.ends_with(CODEX_COPY), "{copy:?}");
+        assert!(detail.taken_copies.is_empty(), "{:?}", detail.taken_copies);
     }
+    assert_one_saved_copy(
+        fixture.library.path(),
+        &resource_id,
+        &head_before,
+        published_before,
+        None,
+        &edited,
+    )?;
     Ok(())
 }
 
@@ -406,7 +448,7 @@ fn using_kitlings_version_keeps_the_copy_as_a_version_and_updates_it() -> Result
     let fixture = codex_copy_fixture(USER_SKILL)?;
     fixture.scan_and_adopt()?;
     fixture.edit_library(EDITED_SKILL)?;
-    let target_ids = fixture.detail()?.taken_copies[0].target_ids.clone();
+    let target_ids = vec![fixture.codex_user_target()?];
     let resource_id = fixture.resource()?.id.clone();
     let mut store = LibraryStore::open(fixture.library.path())?;
     let head_before = store
@@ -450,25 +492,37 @@ fn using_kitlings_version_keeps_the_copy_as_a_version_and_updates_it() -> Result
     Ok(())
 }
 
-/// Keep theirs: automatic delivery skips the copy's Targets and nothing is listed any more.
+/// Keep theirs: automatic delivery skips the excluded Target and leaves its copy untouched.
 #[cfg(unix)]
 #[test]
 fn keeping_theirs_stops_listing_the_copy() -> Result<(), Box<dyn Error>> {
     let fixture = codex_copy_fixture(USER_SKILL)?;
     fixture.scan_and_adopt()?;
     let resource_id = fixture.resource()?.id.clone();
-    for target_id in fixture.detail()?.taken_copies[0].target_ids.clone() {
-        fixture.coordinator.execute(LibraryCommand::Mutate {
-            generation: fixture.coordinator.current_generation()?,
-            mutation: LibraryMutation::ExcludeTarget {
-                resource_id: resource_id.clone(),
-                target_id,
-            },
-        })?;
-    }
+    let codex = fixture.codex_user_target()?;
+    fixture.coordinator.execute(LibraryCommand::Mutate {
+        generation: fixture.coordinator.current_generation()?,
+        mutation: LibraryMutation::ExcludeTarget {
+            resource_id: resource_id.clone(),
+            target_id: codex.clone(),
+        },
+    })?;
     assert_eq!(
         fixture.detail()?.taken_copies,
         [] as [engine::read_models::TakenCopy; 0]
+    );
+    assert!(
+        fixture
+            .coordinator
+            .execute(LibraryCommand::Mutate {
+                generation: fixture.coordinator.current_generation()?,
+                mutation: LibraryMutation::TakeOverCopies {
+                    resource_id,
+                    target_ids: vec![codex],
+                },
+            })
+            .is_err(),
+        "excluded target is never overwritten"
     );
     assert_eq!(
         fs::read_to_string(fixture.home.path().join(CODEX_COPY).join("SKILL.md"))?,
@@ -477,7 +531,7 @@ fn keeping_theirs_stops_listing_the_copy() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// Use Kitling's version on the user's own copy beside Kitling's plugin keeps it as a version
+/// Syncing on the user's own copy beside Kitling's plugin keeps it as a saved copy
 /// and moves it into the plugin: the plugin's copy holds the Library's version and theirs goes.
 #[cfg(unix)]
 #[test]
@@ -487,11 +541,10 @@ fn using_kitlings_version_moves_a_copy_beside_the_plugin_into_it() -> Result<(),
     fixture.scan_and_adopt()?;
     fixture.deliver_automatically()?;
     let claude = fixture.claude_user_target()?;
-    let taken = fixture.detail()?.taken_copies;
+    assert_eq!(fixture.own_copy_targets()?, std::slice::from_ref(&claude));
     assert!(
-        taken.iter().any(|copy| copy.target_ids.contains(&claude)
-            && copy.reason == engine::read_models::TakenCopyReason::OwnEdits),
-        "{taken:?}"
+        fixture.detail()?.taken_copies.is_empty(),
+        "beside-plugin copy is no longer a residual taken copy"
     );
     let resource_id = fixture.resource()?.id.clone();
     let mut store = LibraryStore::open(fixture.library.path())?;
@@ -533,6 +586,7 @@ fn using_kitlings_version_moves_a_copy_beside_the_plugin_into_it() -> Result<(),
 /// it, and the copy stops being listed as theirs; the files beside it are left alone.
 #[cfg(unix)]
 #[test]
+#[allow(clippy::too_many_lines)]
 fn using_kitlings_version_takes_over_a_commands_own_file() -> Result<(), Box<dyn Error>> {
     const LIBRARY_COMMAND: &str = "---\ndescription: Fix every lint finding\ndisable-model-invocation: true\n---\n\nFix every lint finding reported for the current change.\n";
     const USER_COMMAND: &str = "---\ndescription: Fix the lint findings\n---\n\nFix the lint findings reported for the current change.\n";
@@ -593,11 +647,17 @@ fn using_kitlings_version_takes_over_a_commands_own_file() -> Result<(), Box<dyn
         };
         Ok(*detail)
     };
-    let taken = detail()?.taken_copies;
-    let [copy] = taken.as_slice() else {
-        return Err(format!("expected OpenCode's file as the one taken copy: {taken:?}").into());
-    };
-    assert!(copy.path.ends_with("commands/fix-lint.md"), "{copy:?}");
+    let opencode_target = detail()?
+        .targets
+        .into_iter()
+        .find(|target| target.harness == HarnessId::OpenCode && target.scope == Scope::User)
+        .ok_or("no OpenCode user target")?
+        .id
+        .to_string();
+    assert!(
+        detail()?.taken_copies.is_empty(),
+        "differing command file is no longer a residual taken copy"
+    );
 
     let mut store = LibraryStore::open(library.path())?;
     let head_before = store
@@ -610,7 +670,7 @@ fn using_kitlings_version_takes_over_a_commands_own_file() -> Result<(), Box<dyn
         generation: coordinator.current_generation()?,
         mutation: LibraryMutation::TakeOverCopies {
             resource_id: resource_id.clone(),
-            target_ids: copy.target_ids.clone(),
+            target_ids: vec![opencode_target],
         },
     })?;
 
@@ -869,10 +929,12 @@ fn copies_of_one_command_in_each_tools_format_are_all_kitlings() -> Result<(), B
     Ok(())
 }
 
-/// The Codex prompt holds the body alone, so only its text can make it the person's own.
+/// The Codex prompt holds the body alone, so only its text differs from the Library; it is not
+/// a residual taken copy, and automatic sync saves it into Version history before overwriting.
 #[cfg(unix)]
 #[test]
-fn a_codex_prompt_with_other_text_stays_the_persons_own() -> Result<(), Box<dyn Error>> {
+fn a_codex_prompt_with_other_text_differs_from_library_and_is_not_residual()
+-> Result<(), Box<dyn Error>> {
     let (command, detail) = adopt_fix_lint_copies(
         "Fix every lint finding reported for the current change, then run the linter again.\n",
     )?;
@@ -883,12 +945,20 @@ fn a_codex_prompt_with_other_text_stays_the_persons_own() -> Result<(), Box<dyn 
         "every copy joined: {:?}",
         command.sources
     );
-    let [copy] = detail.taken_copies.as_slice() else {
-        return Err(format!("expected Codex's prompt as the one taken copy: {detail:?}").into());
-    };
+    let codex_source = command
+        .sources
+        .iter()
+        .find(|source| source.harness == HarnessId::Codex)
+        .ok_or("missing Codex source")?;
+    assert_ne!(
+        codex_source.observed_digest.as_deref(),
+        Some(codex_source.adopted_digest.as_str()),
+        "Codex's prompt differs from its baseline"
+    );
     assert!(
-        copy.path.ends_with(".codex/prompts/fix-lint.md"),
-        "{copy:?}"
+        detail.taken_copies.is_empty(),
+        "differing Codex prompt is auto-synced rather than residual: {:?}",
+        detail.taken_copies
     );
     Ok(())
 }

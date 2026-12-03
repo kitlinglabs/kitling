@@ -560,6 +560,8 @@ pub struct LibraryReadModel {
     pub tags: Vec<engine::read_models::TagSummary>,
     /// How many listed Resources carry no tag.
     pub untagged_count: usize,
+    /// Pending count for the one-time automatic-sync notice (D1).
+    pub auto_sync_notice_count: u64,
 }
 
 /// `SQLite` metadata/index state for one local library.

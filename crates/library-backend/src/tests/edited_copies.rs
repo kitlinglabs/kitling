@@ -365,42 +365,26 @@ impl Delivered {
     }
 
     /// The Library edited first, then Cursor's copy edited with the user's own text before
-    /// delivery reached it; observed after the quiet period, so the copy waits for the user.
-    fn both_edited() -> Result<Self, Box<dyn Error>> {
+    /// delivery reached it; marks Cursor's receipt `Modified` without running the automatic-sync
+    /// observation pass, for testing explicit `TakeOverCopies` / `UseCopyVersion` / `ExcludeTarget`
+    /// and race/crash hooks directly.
+    fn both_edited_waiting() -> Result<Self, Box<dyn Error>> {
         let fixture = Self::new()?;
         fixture.edit_library(EDITED_SKILL)?;
         fs::write(fixture.cursor_copy().join("SKILL.md"), USER_SKILL)?;
-        fixture.observe_after_quiet()?;
+        let mut snapshot = load_test_snapshot(fixture.library.path())?;
+        for receipt in &mut snapshot.installation_receipts {
+            if receipt.harness == HarnessId::Cursor && receipt.scope == Scope::User {
+                receipt.status = InstallationStatus::Modified;
+            }
+        }
+        LibraryStore::open(fixture.library.path())?
+            .publish_authoritative_snapshot(&snapshot, "seed-modified-for-test")?;
         assert_eq!(
             fixture.status(HarnessId::Cursor)?,
             Some(InstallationStatus::Modified)
         );
         Ok(fixture)
-    }
-
-    /// Asserts the edited Cursor copy is listed as the user's own with `reason`, and nothing
-    /// was adopted.
-    fn assert_waits_for_the_user(
-        &self,
-        library_text: &str,
-        reason: &TakenCopyReason,
-    ) -> Result<(), Box<dyn Error>> {
-        assert_eq!(self.library_text()?, library_text, "nothing was adopted");
-        assert_eq!(
-            self.status(HarnessId::Cursor)?,
-            Some(InstallationStatus::Modified)
-        );
-        let detail = self.detail()?;
-        let [copy] = detail.taken_copies.as_slice() else {
-            return Err(format!("one taken copy: {:?}", detail.taken_copies).into());
-        };
-        assert_eq!(copy.reason, *reason);
-        assert!(
-            same_path(Path::new(&copy.path), &self.cursor_copy()),
-            "{copy:?}"
-        );
-        assert_eq!(copy.target_ids, [self.cursor_target()?]);
-        Ok(())
     }
 
     /// The person's copy at `copy` (relative to the home).
@@ -701,46 +685,76 @@ fn an_edit_to_a_copy_that_holds_less_keeps_what_it_cannot_hold() -> Result<(), B
     Ok(())
 }
 
-/// The Library moved on before the copy was edited, and both changed SKILL.md: the copy asks,
-/// naming the file, and nothing is taken in or written over.
+/// The Library moved on before the copy was edited, and both changed SKILL.md: after the quiet
+/// period, Cursor's edit is saved in Version history without moving the head, Kitling's newer
+/// version overwrites Cursor's copy, and `recent_saved_copies` records Cursor.
 #[test]
-fn an_edit_and_a_newer_version_changing_one_file_ask() -> Result<(), Box<dyn Error>> {
-    let fixture = Delivered::both_edited()?;
-    fixture.assert_waits_for_the_user(
-        EDITED_SKILL,
-        &TakenCopyReason::ChangedOnBothSides {
-            files: vec!["SKILL.md".to_owned()],
-            update: None,
-        },
-    )?;
-    let CommandResult::Page { page, .. } =
-        fixture
-            .coordinator
-            .execute(LibraryCommand::ReadResourcePage {
-                generation: fixture.coordinator.current_generation()?,
-                request: ResourcePageRequest::new(0, 10, "", None).with_needs_attention(true),
-            })?
-    else {
-        return Err("resource page did not complete".into());
-    };
-    assert_eq!(page.entries.len(), 1, "Needs attention lists it");
-    assert_eq!(page.entries[0].waiting_edit, Some(HarnessId::Cursor));
-    fixture.deliver()?;
+fn an_edit_and_a_newer_version_changing_one_file_is_saved_and_overwritten()
+-> Result<(), Box<dyn Error>> {
+    let fixture = Delivered::new()?;
+    fixture.edit_library(EDITED_SKILL)?;
+    let resource_id = fixture.resource()?.id.clone();
+    let head_before = LibraryStore::open(fixture.library.path())?
+        .resource_head(&resource_id)?
+        .ok_or("head missing")?;
+    let published_before = LibraryStore::open(fixture.library.path())?
+        .resource_revisions(resource_id.as_str(), 10)?
+        .len();
+    fs::write(fixture.cursor_copy().join("SKILL.md"), USER_SKILL)?;
+    let status = fixture.observe_after_quiet()?;
+
+    assert_eq!(fixture.library_text()?, EDITED_SKILL, "head stays");
     assert_eq!(
         fixture.copy_text(HarnessId::Cursor)?,
-        USER_SKILL,
-        "never written over"
+        EDITED_SKILL,
+        "Cursor overwritten with head"
     );
+    assert_eq!(
+        fixture.status(HarnessId::Cursor)?,
+        Some(InstallationStatus::InSync)
+    );
+    assert_eq!(status.auto_sync_notice_count, 1);
+
+    let mut store = LibraryStore::open(fixture.library.path())?;
+    assert_eq!(
+        store.resource_head(&resource_id)?,
+        Some(head_before.clone())
+    );
+    assert_eq!(
+        store.resource_revisions(resource_id.as_str(), 10)?.len(),
+        published_before
+    );
+    let history = store.resource_revision_history(resource_id.as_str(), 10)?;
+    let saved = history
+        .iter()
+        .filter(|revision| revision.is_saved_copy())
+        .collect::<Vec<_>>();
+    assert_eq!(saved.len(), 1, "one saved copy: {history:?}");
+    assert_eq!(saved[0].parents.as_slice(), &[head_before.revision_id]);
+    assert!(store.revision_holds_file(
+        &resource_id,
+        &harnesses::fingerprint::sha256(USER_SKILL.as_bytes()),
+    )?);
+
+    let detail = fixture.detail()?;
+    assert!(detail.taken_copies.is_empty(), "{:?}", detail.taken_copies);
+    assert_eq!(detail.recent_saved_copies.len(), 1);
+    assert_eq!(detail.recent_saved_copies[0].harness, HarnessId::Cursor);
+    assert_eq!(
+        detail.recent_saved_copies[0].revision_id,
+        *saved[0].revision_id()
+    );
+    fixture.deliver()?;
     assert_eq!(fixture.copy_text(HarnessId::Codex)?, EDITED_SKILL);
     Ok(())
 }
 
 /// A Skill only the person runs: Cursor's copy holds its invocation key, so it is never the
 /// Library's file byte for byte. An edit to that older copy, while the Library has a newer
-/// version changing SKILL.md, is still read against the version delivered there and asks as
-/// both changed, not as the person's own copy.
+/// version changing SKILL.md, is saved in Library form as a saved copy and overwritten with the
+/// newer head's render.
 #[test]
-fn an_edit_to_an_older_render_with_invocation_keys_asks_as_both_changed()
+fn an_edit_to_an_older_render_with_invocation_keys_is_saved_and_overwritten()
 -> Result<(), Box<dyn Error>> {
     let fixture = Delivered::with_resource(|library| {
         ResourceAuthoring::default().create_resource(
@@ -755,18 +769,42 @@ fn an_edit_to_an_older_render_with_invocation_keys_asks_as_both_changed()
     let delivered = fixture.copy_text(HarnessId::Cursor)?;
     assert_ne!(delivered, LIBRARY_SKILL, "Cursor's render adds its key");
     fixture.edit_library(EDITED_SKILL)?;
+    let resource_id = fixture.resource()?.id.clone();
+    let head_before = LibraryStore::open(fixture.library.path())?
+        .resource_head(&resource_id)?
+        .ok_or("head missing")?;
     fs::write(
         fixture.cursor_copy().join("SKILL.md"),
         delivered.replace("# Library review", "# My own review"),
     )?;
     fixture.observe_after_quiet()?;
-    fixture.assert_waits_for_the_user(
-        EDITED_SKILL,
-        &TakenCopyReason::ChangedOnBothSides {
-            files: vec!["SKILL.md".to_owned()],
-            update: None,
-        },
-    )
+
+    assert_eq!(fixture.library_text()?, EDITED_SKILL, "head stays");
+    assert!(
+        fixture
+            .copy_text(HarnessId::Cursor)?
+            .contains("# Library review, edited"),
+        "Cursor overwritten with newer head render"
+    );
+    let mut store = LibraryStore::open(fixture.library.path())?;
+    assert_eq!(store.resource_head(&resource_id)?, Some(head_before));
+    assert_eq!(
+        store
+            .resource_revision_history(resource_id.as_str(), 10)?
+            .into_iter()
+            .filter(domain::revision::ResourceRevision::is_saved_copy)
+            .count(),
+        1
+    );
+    assert!(
+        store.revision_holds_file(
+            &resource_id,
+            &harnesses::fingerprint::sha256(USER_SKILL.as_bytes()),
+        )?,
+        "saved in Library form (without harness invocation key)"
+    );
+    assert!(fixture.detail()?.taken_copies.is_empty());
+    Ok(())
 }
 
 /// The Library changed SKILL.md and the copy added a file: the two merge file by file, and
@@ -798,94 +836,95 @@ fn an_edit_and_a_newer_version_changing_different_files_merge() -> Result<(), Bo
     Ok(())
 }
 
-/// Two harnesses' copies edited differently ask, each naming the other; keeping Claude Code's
-/// makes it the head and writes it over Cursor's, whose edit is kept as a version.
+/// Two harnesses' copies edited differently (D3): after the quiet period, neither is adopted;
+/// both edits are saved as separate saved copies in Version history, both harnesses are
+/// overwritten with the head, and `recent_saved_copies` names both harnesses.
 #[test]
-fn copies_edited_differently_ask_and_keeping_one_writes_it_over_the_other()
--> Result<(), Box<dyn Error>> {
+fn copies_edited_differently_are_both_saved_and_overwritten() -> Result<(), Box<dyn Error>> {
     let fixture = Delivered::new()?;
+    let resource_id = fixture.resource()?.id.clone();
+    let head_before = LibraryStore::open(fixture.library.path())?
+        .resource_head(&resource_id)?
+        .ok_or("head missing")?;
+    let published_before = LibraryStore::open(fixture.library.path())?
+        .resource_revisions(resource_id.as_str(), 10)?
+        .len();
     fixture.edit_copy(HarnessId::ClaudeCode, EDITED_SKILL)?;
     fixture.edit_copy(HarnessId::Cursor, USER_SKILL)?;
-    fixture.observe_after_quiet()?;
+    let status = fixture.observe_after_quiet()?;
 
-    assert_eq!(fixture.library_text()?, LIBRARY_SKILL, "nothing taken in");
+    assert_eq!(fixture.library_text()?, LIBRARY_SKILL, "head unchanged");
+    assert_eq!(fixture.copy_text(HarnessId::ClaudeCode)?, LIBRARY_SKILL);
+    assert_eq!(fixture.copy_text(HarnessId::Cursor)?, LIBRARY_SKILL);
     assert_eq!(
-        fixture.question(HarnessId::ClaudeCode)?,
-        TakenCopyReason::EditedDifferently {
-            others: vec![HarnessId::Cursor]
-        }
+        fixture.status(HarnessId::ClaudeCode)?,
+        Some(InstallationStatus::InSync)
     );
     assert_eq!(
-        fixture.question(HarnessId::Cursor)?,
-        TakenCopyReason::EditedDifferently {
-            others: vec![HarnessId::ClaudeCode]
-        }
+        fixture.status(HarnessId::Cursor)?,
+        Some(InstallationStatus::InSync)
     );
+    assert_eq!(status.attention_count, 0);
+    assert_eq!(status.auto_sync_notice_count, 2);
 
-    let claude = fixture
-        .receipt(HarnessId::ClaudeCode)?
-        .ok_or("no receipt")?;
-    let resource_id = fixture.resource()?.id.clone();
-    fixture.mutate(LibraryMutation::UseCopyVersion {
-        resource_id: resource_id.clone(),
-        target_ids: vec![claude.target_id.to_string()],
-    })?;
-    assert_eq!(fixture.library_text()?, EDITED_SKILL);
-    assert_eq!(fixture.copy_text(HarnessId::Cursor)?, EDITED_SKILL);
     let mut store = LibraryStore::open(fixture.library.path())?;
+    assert_eq!(store.resource_head(&resource_id)?, Some(head_before));
+    assert_eq!(
+        store.resource_revisions(resource_id.as_str(), 10)?.len(),
+        published_before
+    );
     let history = store.resource_revision_history(resource_id.as_str(), 10)?;
     let saved = history
         .iter()
         .filter(|revision| revision.is_saved_copy())
         .collect::<Vec<_>>();
-    assert_eq!(
-        saved.len(),
-        1,
-        "Cursor's edit is kept as one saved copy: {history:?}"
-    );
-    assert!(
-        matches!(
-            saved[0].origin(),
-            Some(RevisionOrigin::SavedFromHarness {
-                harness: HarnessId::Cursor,
-                ..
-            })
-        ),
-        "{:?}",
-        saved[0].origin()
-    );
+    assert_eq!(saved.len(), 2, "two saved copies: {history:?}");
+    let harnesses = saved
+        .iter()
+        .filter_map(|revision| match revision.origin() {
+            Some(RevisionOrigin::SavedFromHarness { harness, .. }) => Some(*harness),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert!(harnesses.contains(&HarnessId::ClaudeCode), "{harnesses:?}");
+    assert!(harnesses.contains(&HarnessId::Cursor), "{harnesses:?}");
+    assert!(store.revision_holds_file(
+        &resource_id,
+        &harnesses::fingerprint::sha256(EDITED_SKILL.as_bytes()),
+    )?);
+    assert!(store.revision_holds_file(
+        &resource_id,
+        &harnesses::fingerprint::sha256(USER_SKILL.as_bytes()),
+    )?);
     assert!(
         history
             .iter()
             .all(|revision| !matches!(revision.origin(), Some(RevisionOrigin::Restored { .. }))),
         "no Restored row: {history:?}"
     );
-    assert!(
-        store.revision_holds_file(
-            &resource_id,
-            &harnesses::fingerprint::sha256(USER_SKILL.as_bytes()),
-        )?,
-        "Cursor's edit is kept as a saved copy"
-    );
-    assert_eq!(
-        fixture.detail()?.taken_copies,
-        [] as [engine::read_models::TakenCopy; 0]
-    );
+    let detail = fixture.detail()?;
+    assert!(detail.taken_copies.is_empty(), "{:?}", detail.taken_copies);
+    assert_eq!(detail.recent_saved_copies.len(), 2);
     Ok(())
 }
 
 const BROKEN_SKILL: &str = "---\nname: code-review\ndescription: [Library review\n";
 
-/// A copy edited so it can't be read (its frontmatter never closes) asks; Use Kitling's
-/// version moves it to the Trash and puts the Library's version back.
+/// A copy edited so it can't be read (its frontmatter never closes, D7) is left untouched as
+/// `Modified`, creates no saved copy, is never moved to the Trash, and surfaces as `Unreadable`.
 #[test]
-fn an_unreadable_copy_asks_and_kitlings_version_moves_it_to_the_trash() -> Result<(), Box<dyn Error>>
-{
+fn an_unreadable_copy_is_left_alone_without_backup_or_trash() -> Result<(), Box<dyn Error>> {
     let fixture = Delivered::new()?;
+    let resource_id = fixture.resource()?.id.clone();
     fixture.edit_copy(HarnessId::ClaudeCode, BROKEN_SKILL)?;
     fixture.observe_after_quiet()?;
 
     assert_eq!(fixture.library_text()?, LIBRARY_SKILL);
+    assert_eq!(fixture.copy_text(HarnessId::ClaudeCode)?, BROKEN_SKILL);
+    assert_eq!(
+        fixture.status(HarnessId::ClaudeCode)?,
+        Some(InstallationStatus::Modified)
+    );
     assert_eq!(
         fixture.question(HarnessId::ClaudeCode)?,
         TakenCopyReason::Unreadable("its frontmatter isn't valid".to_owned())
@@ -893,17 +932,30 @@ fn an_unreadable_copy_asks_and_kitlings_version_moves_it_to_the_trash() -> Resul
     let claude = fixture
         .receipt(HarnessId::ClaudeCode)?
         .ok_or("no receipt")?;
-    fixture.mutate(LibraryMutation::TakeOverCopies {
-        resource_id: fixture.resource()?.id.clone(),
-        target_ids: vec![claude.target_id.to_string()],
-    })?;
-    assert_eq!(fixture.copy_text(HarnessId::ClaudeCode)?, LIBRARY_SKILL);
-    let trashed = fixture.home.path().join("Trash/code-review/SKILL.md");
-    assert_eq!(fs::read_to_string(trashed)?, BROKEN_SKILL);
-    assert_eq!(fixture.version_count()?, 1, "nothing to keep as a version");
+    assert!(
+        fixture
+            .coordinator
+            .execute(LibraryCommand::Mutate {
+                generation: fixture.coordinator.current_generation()?,
+                mutation: LibraryMutation::TakeOverCopies {
+                    resource_id: resource_id.clone(),
+                    target_ids: vec![claude.target_id.to_string()],
+                },
+            })
+            .is_err(),
+        "unreadable copy is never overwritten or trashed"
+    );
+    assert_eq!(fixture.copy_text(HarnessId::ClaudeCode)?, BROKEN_SKILL);
+    assert!(!fixture.home.path().join("Trash/code-review").exists());
+    let mut store = LibraryStore::open(fixture.library.path())?;
     assert_eq!(
-        fixture.detail()?.taken_copies,
-        [] as [engine::read_models::TakenCopy; 0]
+        store
+            .resource_revision_history(resource_id.as_str(), 10)?
+            .into_iter()
+            .filter(domain::revision::ResourceRevision::is_saved_copy)
+            .count(),
+        0,
+        "no saved copy created for unreadable frontmatter"
     );
     Ok(())
 }
@@ -924,49 +976,82 @@ fn fixing_an_unreadable_copy_takes_it_in() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// Kitling can't tell a person's edit from an agent's: with agent writes off an edit asks, and
-/// turning them on takes it in.
+/// With agent writes off (D2), an edit in a harness folder is saved as a saved copy after the
+/// quiet period and reverted to Kitling's head; the head never moves.
 #[test]
-fn with_agent_writes_off_an_edit_asks() -> Result<(), Box<dyn Error>> {
+fn with_agent_writes_off_an_edit_is_saved_and_reverted() -> Result<(), Box<dyn Error>> {
     let fixture = Delivered::new()?;
+    let resource_id = fixture.resource()?.id.clone();
+    let head_before = LibraryStore::open(fixture.library.path())?
+        .resource_head(&resource_id)?
+        .ok_or("head missing")?;
     fixture.agent_writes.store(false, Ordering::SeqCst);
     fixture.edit_copy(HarnessId::ClaudeCode, EDITED_SKILL)?;
     let status = fixture.observe_after_quiet()?;
 
-    assert_eq!(fixture.library_text()?, LIBRARY_SKILL);
-    assert_eq!(status.attention_count, 1);
+    assert_eq!(fixture.library_text()?, LIBRARY_SKILL, "head unchanged");
     assert_eq!(
-        fixture.question(HarnessId::ClaudeCode)?,
-        TakenCopyReason::AgentWritesOff
+        fixture.copy_text(HarnessId::ClaudeCode)?,
+        LIBRARY_SKILL,
+        "reverted to Kitling's version"
     );
-    fixture.agent_writes.store(true, Ordering::SeqCst);
-    fixture.observe()?;
-    assert_eq!(fixture.library_text()?, EDITED_SKILL);
     assert_eq!(
-        fixture.detail()?.taken_copies,
-        [] as [engine::read_models::TakenCopy; 0]
+        fixture.status(HarnessId::ClaudeCode)?,
+        Some(InstallationStatus::InSync)
     );
+    assert_eq!(status.attention_count, 0);
+    assert_eq!(status.auto_sync_notice_count, 1);
+
+    let mut store = LibraryStore::open(fixture.library.path())?;
+    assert_eq!(store.resource_head(&resource_id)?, Some(head_before));
+    assert_eq!(
+        store
+            .resource_revision_history(resource_id.as_str(), 10)?
+            .into_iter()
+            .filter(domain::revision::ResourceRevision::is_saved_copy)
+            .count(),
+        1
+    );
+    assert!(store.revision_holds_file(
+        &resource_id,
+        &harnesses::fingerprint::sha256(EDITED_SKILL.as_bytes()),
+    )?);
+    let detail = fixture.detail()?;
+    assert!(detail.taken_copies.is_empty(), "{:?}", detail.taken_copies);
+    assert_eq!(detail.recent_saved_copies.len(), 1);
+    assert_eq!(detail.recent_saved_copies[0].harness, HarnessId::ClaudeCode);
     Ok(())
 }
 
-/// Keep this edit with agent writes off takes the copy in as the version.
+/// A saved copy backed up while agent writes were off can be restored in one click via
+/// `RestoreRevision`, clearing `recent_saved_copies` once the head moves.
 #[test]
-fn keeping_an_edit_takes_it_in_with_agent_writes_off() -> Result<(), Box<dyn Error>> {
+fn restoring_a_saved_copy_created_with_agent_writes_off_makes_it_the_head()
+-> Result<(), Box<dyn Error>> {
     let fixture = Delivered::new()?;
+    let resource_id = fixture.resource()?.id.clone();
     fixture.agent_writes.store(false, Ordering::SeqCst);
     fixture.edit_copy(HarnessId::ClaudeCode, EDITED_SKILL)?;
     fixture.observe_after_quiet()?;
-    let claude = fixture
-        .receipt(HarnessId::ClaudeCode)?
-        .ok_or("no receipt")?;
-    fixture.mutate(LibraryMutation::UseCopyVersion {
-        resource_id: fixture.resource()?.id.clone(),
-        target_ids: vec![claude.target_id.to_string()],
+    let detail = fixture.detail()?;
+    let [note] = detail.recent_saved_copies.as_slice() else {
+        return Err(format!(
+            "expected one saved copy note: {:?}",
+            detail.recent_saved_copies
+        )
+        .into());
+    };
+    fixture.mutate(LibraryMutation::RestoreRevision {
+        resource_id,
+        revision_id: note.revision_id.clone(),
+        expected_head_revision_id: detail.head_revision_id,
     })?;
     assert_eq!(fixture.library_text()?, EDITED_SKILL);
-    assert_eq!(
-        fixture.detail()?.taken_copies,
-        [] as [engine::read_models::TakenCopy; 0]
+    let after = fixture.detail()?;
+    assert!(after.taken_copies.is_empty());
+    assert!(
+        after.recent_saved_copies.is_empty(),
+        "recent_saved_copies clears when the head moves"
     );
     Ok(())
 }
@@ -974,6 +1059,7 @@ fn keeping_an_edit_takes_it_in_with_agent_writes_off() -> Result<(), Box<dyn Err
 /// Kitling's copy in a Project this Mac doesn't trust: an edit there asks, naming the Project,
 /// and trusting the Project takes it in.
 #[test]
+#[allow(clippy::too_many_lines)]
 fn an_edit_in_an_untrusted_project_asks_until_it_is_trusted() -> Result<(), Box<dyn Error>> {
     let fixture = Delivered::new()?;
     let project_root = fixture.home.path().join("comfy-app");
@@ -1036,7 +1122,24 @@ fn an_edit_in_an_untrusted_project_asks_until_it_is_trusted() -> Result<(), Box<
     fixture.observe_after_quiet()?;
 
     assert_eq!(fixture.library_text()?, LIBRARY_SKILL);
+    assert_eq!(
+        fs::read_to_string(Path::new(&project_copy.artifact_root).join("SKILL.md"))?,
+        EDITED_SKILL,
+        "untrusted project copy is left untouched (D6)"
+    );
+    let mut store = LibraryStore::open(fixture.library.path())?;
+    assert_eq!(
+        store
+            .resource_revision_history(resource.id.as_str(), 10)?
+            .into_iter()
+            .filter(domain::revision::ResourceRevision::is_saved_copy)
+            .count(),
+        0,
+        "untrusted project bytes never enter Version history (D6)"
+    );
+    drop(store);
     let detail = fixture.detail()?;
+    assert!(detail.recent_saved_copies.is_empty());
     let copy = detail
         .taken_copies
         .iter()
@@ -1077,11 +1180,11 @@ fn an_edit_in_an_untrusted_project_asks_until_it_is_trusted() -> Result<(), Box<
 /// the copy's receipt reads in sync, and once delivered nothing needs attention.
 #[test]
 fn using_the_copys_version_makes_it_the_head() -> Result<(), Box<dyn Error>> {
-    let fixture = Delivered::both_edited()?;
+    let fixture = Delivered::both_edited_waiting()?;
     let resource_id = fixture.resource()?.id.clone();
     fixture.mutate(LibraryMutation::UseCopyVersion {
         resource_id: resource_id.clone(),
-        target_ids: fixture.detail()?.taken_copies[0].target_ids.clone(),
+        target_ids: vec![fixture.cursor_target()?],
     })?;
 
     assert_eq!(fixture.library_text()?, USER_SKILL);
@@ -1121,7 +1224,7 @@ fn using_the_copys_version_makes_it_the_head() -> Result<(), Box<dyn Error>> {
 /// a `Restored` row, and the head is written over the copy, whose receipt then reads in sync.
 #[test]
 fn using_kitlings_version_keeps_the_edited_copy_and_writes_over_it() -> Result<(), Box<dyn Error>> {
-    let fixture = Delivered::both_edited()?;
+    let fixture = Delivered::both_edited_waiting()?;
     let resource_id = fixture.resource()?.id.clone();
     let mut store = LibraryStore::open(fixture.library.path())?;
     let head_before = store
@@ -1132,7 +1235,7 @@ fn using_kitlings_version_keeps_the_edited_copy_and_writes_over_it() -> Result<(
 
     fixture.mutate(LibraryMutation::TakeOverCopies {
         resource_id: resource_id.clone(),
-        target_ids: fixture.detail()?.taken_copies[0].target_ids.clone(),
+        target_ids: vec![fixture.cursor_target()?],
     })?;
 
     assert_eq!(fixture.library_text()?, EDITED_SKILL, "the head stays");
@@ -1196,9 +1299,9 @@ fn taking_over_a_copy_changed_between_plan_and_read_overwrites_nothing()
 -> Result<(), Box<dyn Error>> {
     const NEWER_COPY: &str =
         "---\nname: code-review\ndescription: Library review\n---\n\n# Edited during plan\n";
-    let fixture = Delivered::both_edited()?;
+    let fixture = Delivered::both_edited_waiting()?;
     let resource_id = fixture.resource()?.id.clone();
-    let target_ids = fixture.detail()?.taken_copies[0].target_ids.clone();
+    let target_ids = vec![fixture.cursor_target()?];
     let cursor_skill = fixture.cursor_copy().join("SKILL.md");
     let head_before = LibraryStore::open(fixture.library.path())?
         .resource_head(&resource_id)?
@@ -1269,9 +1372,9 @@ fn taking_over_a_copy_changed_between_read_and_install_overwrites_nothing()
 -> Result<(), Box<dyn Error>> {
     const NEWER_COPY: &str =
         "---\nname: code-review\ndescription: Library review\n---\n\n# Edited after backup\n";
-    let fixture = Delivered::both_edited()?;
+    let fixture = Delivered::both_edited_waiting()?;
     let resource_id = fixture.resource()?.id.clone();
-    let target_ids = fixture.detail()?.taken_copies[0].target_ids.clone();
+    let target_ids = vec![fixture.cursor_target()?];
     let cursor_skill = fixture.cursor_copy().join("SKILL.md");
     let head_before = LibraryStore::open(fixture.library.path())?
         .resource_head(&resource_id)?
@@ -1342,9 +1445,9 @@ fn taking_over_a_copy_changed_between_read_and_install_overwrites_nothing()
 #[test]
 fn interrupted_take_over_after_backup_retries_without_duplicating_saved_copy()
 -> Result<(), Box<dyn Error>> {
-    let fixture = Delivered::both_edited()?;
+    let fixture = Delivered::both_edited_waiting()?;
     let resource_id = fixture.resource()?.id.clone();
-    let target_ids = fixture.detail()?.taken_copies[0].target_ids.clone();
+    let target_ids = vec![fixture.cursor_target()?];
     let mut store = LibraryStore::open(fixture.library.path())?;
     let head_before = store
         .resource_head(&resource_id)?
@@ -1434,7 +1537,7 @@ fn interrupted_take_over_after_backup_retries_without_duplicating_saved_copy()
 /// automatic delivery never writes there again.
 #[test]
 fn keeping_theirs_forgets_the_edited_copys_receipt() -> Result<(), Box<dyn Error>> {
-    let fixture = Delivered::both_edited()?;
+    let fixture = Delivered::both_edited_waiting()?;
     let resource_id = fixture.resource()?.id.clone();
     fixture.mutate(LibraryMutation::ExcludeTarget {
         resource_id,
@@ -1610,13 +1713,16 @@ fn a_source_from_before_observed_bytes_is_recorded_before_an_edit_is_adopted()
 }
 
 /// An edit adding an executable script to a tracked copy raises a permission question, so it
-/// is never adopted on its own: the copy stays the person's own, never written over.
+/// is never adopted as the head; instead it is saved as a saved copy in Version history and
+/// overwritten with the head.
 #[cfg(unix)]
 #[test]
-fn an_edit_adding_a_script_to_a_tracked_copy_is_not_adopted() -> Result<(), Box<dyn Error>> {
+fn an_edit_adding_a_script_to_a_tracked_copy_is_saved_and_overwritten() -> Result<(), Box<dyn Error>>
+{
     use std::os::unix::fs::PermissionsExt as _;
 
     let fixture = Delivered::adopted(AGENTS_COPY, LIBRARY_SKILL)?;
+    let resource_id = fixture.resource()?.id.clone();
     let script = fixture.home_copy(AGENTS_COPY).join("scripts/review.sh");
     fs::create_dir_all(script.parent().ok_or("no scripts folder")?)?;
     fs::write(&script, "#!/bin/sh\necho review\n")?;
@@ -1625,25 +1731,34 @@ fn an_edit_adding_a_script_to_a_tracked_copy_is_not_adopted() -> Result<(), Box<
 
     assert_eq!(fixture.library_text()?, LIBRARY_SKILL, "nothing adopted");
     assert_eq!(fixture.resource()?.files.len(), 1);
-    fixture.deliver()?;
-    assert!(script.is_file(), "never written over");
-    let detail = fixture.detail()?;
-    let [copy] = detail.taken_copies.as_slice() else {
-        return Err(format!("one taken copy: {:?}", detail.taken_copies).into());
-    };
-    assert_eq!(copy.reason, TakenCopyReason::OwnEdits);
+    assert!(!script.exists(), "tracked copy overwritten with head");
+    let mut store = LibraryStore::open(fixture.library.path())?;
+    let saved = store
+        .resource_revision_history(resource_id.as_str(), 10)?
+        .into_iter()
+        .filter(domain::revision::ResourceRevision::is_saved_copy)
+        .collect::<Vec<_>>();
+    assert_eq!(saved.len(), 1, "script-bearing edit kept as saved copy");
     assert!(
-        same_path(Path::new(&copy.path), &fixture.home_copy(AGENTS_COPY)),
-        "{copy:?}"
+        saved[0]
+            .files
+            .iter()
+            .any(|file| file.relative_path == "scripts/review.sh"),
+        "{:?}",
+        saved[0].files
     );
+    assert!(fixture.detail()?.taken_copies.is_empty());
     Ok(())
 }
 
-/// A tracked copy and a delivered copy edited differently in one pass: both sides claim the
-/// next version, so neither is adopted and both are the person's own.
+/// A tracked copy and a delivered copy edited differently in one pass: neither becomes the head,
+/// both edits are saved as saved copies in Version history, and both copies are overwritten with
+/// Kitling's head.
 #[test]
-fn a_tracked_and_a_delivered_copy_edited_differently_adopt_neither() -> Result<(), Box<dyn Error>> {
+fn a_tracked_and_a_delivered_copy_edited_differently_are_both_saved_and_overwritten()
+-> Result<(), Box<dyn Error>> {
     let fixture = Delivered::adopted(AGENTS_COPY, LIBRARY_SKILL)?;
+    let resource_id = fixture.resource()?.id.clone();
     let claude = fixture
         .receipt(HarnessId::ClaudeCode)?
         .ok_or("no Claude Code receipt")?;
@@ -1657,19 +1772,119 @@ fn a_tracked_and_a_delivered_copy_edited_differently_adopt_neither() -> Result<(
     )?;
     fixture.observe_after_quiet()?;
 
-    assert_eq!(fixture.library_text()?, LIBRARY_SKILL, "nothing adopted");
+    assert_eq!(fixture.library_text()?, LIBRARY_SKILL, "head unchanged");
     assert_eq!(
         fixture
             .receipt(HarnessId::ClaudeCode)?
             .map(|receipt| receipt.status),
-        Some(InstallationStatus::Modified)
+        Some(InstallationStatus::InSync)
     );
-    fixture.deliver()?;
-    assert_eq!(fixture.copy_text(HarnessId::ClaudeCode)?, USER_SKILL);
+    assert_eq!(fixture.copy_text(HarnessId::ClaudeCode)?, LIBRARY_SKILL);
     assert_eq!(
         fs::read_to_string(fixture.home_copy(AGENTS_COPY).join("SKILL.md"))?,
-        EDITED_SKILL
+        LIBRARY_SKILL
     );
-    assert_eq!(fixture.detail()?.taken_copies.len(), 2);
+    let mut store = LibraryStore::open(fixture.library.path())?;
+    let saved = store
+        .resource_revision_history(resource_id.as_str(), 10)?
+        .into_iter()
+        .filter(domain::revision::ResourceRevision::is_saved_copy)
+        .collect::<Vec<_>>();
+    assert_eq!(saved.len(), 2, "both differing copies saved: {saved:?}");
+    assert!(store.revision_holds_file(
+        &resource_id,
+        &harnesses::fingerprint::sha256(USER_SKILL.as_bytes()),
+    )?);
+    assert!(store.revision_holds_file(
+        &resource_id,
+        &harnesses::fingerprint::sha256(EDITED_SKILL.as_bytes()),
+    )?);
+    assert!(fixture.detail()?.taken_copies.is_empty());
+    Ok(())
+}
+
+/// Fight guard: allows at most 3 automatic overwrites per `(Resource, Target)` per hour; the 4th
+/// leaves the Target alone with `CouldntUpdate("<Harness> keeps changing its copy")`, and once
+/// the hour window passes, automatic sync resumes.
+#[test]
+fn fight_guard_stops_automatic_overwrites_after_three_per_hour() -> Result<(), Box<dyn Error>> {
+    let fixture = Delivered::new()?;
+    fixture.agent_writes.store(false, Ordering::SeqCst);
+
+    for round in 1..=crate::sync_guard::MAX_AUTOMATIC_OVERWRITES_PER_HOUR {
+        let edit = format!(
+            "---\nname: code-review\ndescription: Library review\n---\n\n# External edit {round}\n"
+        );
+        fixture.edit_copy(HarnessId::Cursor, &edit)?;
+        fixture.observe_after_quiet()?;
+        assert_eq!(
+            fixture.copy_text(HarnessId::Cursor)?,
+            LIBRARY_SKILL,
+            "overwrite {round} succeeds"
+        );
+        assert!(fixture.detail()?.taken_copies.is_empty());
+    }
+
+    // 4th rewrite within the same hour trips the fight guard: left alone with residual reason.
+    let fourth = "---\nname: code-review\ndescription: Library review\n---\n\n# External edit 4\n";
+    fixture.edit_copy(HarnessId::Cursor, fourth)?;
+    fixture.observe_after_quiet()?;
+    assert_eq!(
+        fixture.copy_text(HarnessId::Cursor)?,
+        fourth,
+        "4th overwrite is blocked by the fight guard"
+    );
+    assert_eq!(
+        fixture.status(HarnessId::Cursor)?,
+        Some(InstallationStatus::Modified)
+    );
+    assert_eq!(
+        fixture.question(HarnessId::Cursor)?,
+        TakenCopyReason::CouldntUpdate("Cursor keeps changing its copy".to_owned())
+    );
+
+    // Once the 1-hour sliding window passes, automatic sync resumes.
+    fixture.wait(crate::sync_guard::SYNC_GUARD_WINDOW.as_secs());
+    fixture.observe()?;
+    assert_eq!(
+        fixture.copy_text(HarnessId::Cursor)?,
+        LIBRARY_SKILL,
+        "sync resumes after the hour window expires"
+    );
+    assert!(fixture.detail()?.taken_copies.is_empty());
+    Ok(())
+}
+
+/// Deduplication across passes: if a harness writes the same differing bytes again on a later
+/// pass, automatic sync reverts the copy without creating a duplicate saved-copy revision or
+/// double-counting the D1 sync notice.
+#[test]
+fn repeated_sync_of_same_differing_bytes_does_not_duplicate_saved_copy()
+-> Result<(), Box<dyn Error>> {
+    let fixture = Delivered::new()?;
+    let resource_id = fixture.resource()?.id.clone();
+    fixture.agent_writes.store(false, Ordering::SeqCst);
+
+    for _ in 0..2 {
+        fixture.edit_copy(HarnessId::Cursor, EDITED_SKILL)?;
+        let status = fixture.observe_after_quiet()?;
+        assert_eq!(fixture.copy_text(HarnessId::Cursor)?, LIBRARY_SKILL);
+        assert_eq!(
+            status.auto_sync_notice_count, 1,
+            "deduplicated retry does not inflate D1 notice count"
+        );
+    }
+
+    let mut store = LibraryStore::open(fixture.library.path())?;
+    let saved = store
+        .resource_revision_history(resource_id.as_str(), 10)?
+        .into_iter()
+        .filter(domain::revision::ResourceRevision::is_saved_copy)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        saved.len(),
+        1,
+        "identical differing bytes produce only one saved copy across passes: {saved:?}"
+    );
     Ok(())
 }

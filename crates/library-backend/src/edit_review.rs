@@ -206,15 +206,18 @@ impl SqliteLibraryBackend {
                 project,
             });
         }
+        let path = Path::new(&receipt.artifact_root);
+        let single_file = path.is_file();
+        // Check readability (D7) before `!agent_writes` and linked-alias/own-copy checks so an
+        // unreadable copy with invalid frontmatter is never auto-synced and always surfaces as
+        // `Unreadable`, while untrusted projects above are rejected before any bytes are read (D6).
+        let copy = read_copy(path, resource).map_err(TakenCopyReason::Unreadable)?;
         if !agent_writes {
             return Err(TakenCopyReason::AgentWritesOff);
         }
         if receipt.linked_alias.is_some() || context.own_copy {
             return Err(TakenCopyReason::OwnEdits);
         }
-        let path = Path::new(&receipt.artifact_root);
-        let single_file = path.is_file();
-        let copy = read_copy(path, resource).map_err(TakenCopyReason::Unreadable)?;
         self.edit_against_delivery(resource, receipt, target, &copy, single_file)
     }
 
@@ -490,6 +493,16 @@ fn read_copy(path: &Path, resource: &Resource) -> Result<Files, String> {
     let files =
         harnesses::folder_import::read_copy(path).map_err(|_| "it can't be read".to_owned())?;
     copy_files_from_discovery(&files, path.is_file(), resource)
+}
+
+/// Validates that raw copy files already read from disk are readable (valid UTF-8 and valid
+/// Markdown frontmatter) before automatic sync saves and overwrites them (D7).
+pub(super) fn check_copy_readable(
+    files: &[DiscoveryFile],
+    single_file: bool,
+    resource: &Resource,
+) -> Result<(), String> {
+    copy_files_from_discovery(files, single_file, resource).map(|_| ())
 }
 
 fn copy_files_from_discovery(

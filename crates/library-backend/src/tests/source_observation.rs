@@ -52,7 +52,17 @@ fn missing_sources_on_one_resource_share_one_authoritative_publication()
     let backend =
         SqliteLibraryBackend::new(library.path(), HarnessEnvironment::for_home(home.path()));
 
-    assert!(backend.persist_source_statuses(&missing_sources, &[], &[], &[], &[], &[], 42)?);
+    assert!(backend.persist_source_statuses(
+        &missing_sources,
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+        42
+    )?);
 
     let mut store = LibraryStore::open(library.path())?;
     assert_eq!(
@@ -72,7 +82,17 @@ fn missing_sources_on_one_resource_share_one_authoritative_publication()
             .iter()
             .all(|source| source.status == SourceStatus::Missing)
     );
-    assert!(!backend.persist_source_statuses(&missing_sources, &[], &[], &[], &[], &[], 43)?);
+    assert!(!backend.persist_source_statuses(
+        &missing_sources,
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+        43
+    )?);
     assert_eq!(
         LibraryStore::open(library.path())?
             .authoritative_operation_id()?

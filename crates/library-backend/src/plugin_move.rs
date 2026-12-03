@@ -285,6 +285,9 @@ impl SqliteLibraryBackend {
                                 &self.harness_environment,
                                 Path::new(&source.logical_path),
                             )
+                            && !self.harness_environment.is_harness_managed_source(source)
+                            && !std::fs::symlink_metadata(&source.logical_path)
+                                .is_ok_and(|metadata| metadata.file_type().is_symlink())
                     })
                     .map(move |source| (target, source))
             })

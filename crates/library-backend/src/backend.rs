@@ -263,6 +263,7 @@ impl LibraryBackend for SqliteLibraryBackend {
             awaiting_approval,
             declined_permissions,
             upstream_plugin,
+            recent_saved_copies,
         ) = self.with_projection_index_store(|store| {
             let resource = store.resource(resource_id.as_str())?.ok_or_else(|| {
                 LibraryError::NotFound(format!("resource {} was not found", resource_id.as_str()))
@@ -285,6 +286,7 @@ impl LibraryBackend for SqliteLibraryBackend {
             let awaiting_approval = awaiting_approval_count(store, &resource)?;
             let declined_permissions = declined_permissions(store, &resource)?;
             let upstream_plugin = upstream_plugin(store, &resource, &plugins)?;
+            let recent_saved_copies = store.recent_saved_copies(resource_id, &head_revision_id)?;
             Ok((
                 resource,
                 head_revision_id,
@@ -297,6 +299,7 @@ impl LibraryBackend for SqliteLibraryBackend {
                 awaiting_approval,
                 declined_permissions,
                 upstream_plugin,
+                recent_saved_copies,
             ))
         })?;
         if operation.is_cancelled() {
@@ -353,6 +356,7 @@ impl LibraryBackend for SqliteLibraryBackend {
             taken_instruction_files: Vec::new(),
             instruction_overrides: Vec::new(),
             taken_copies: Vec::new(),
+            recent_saved_copies,
         };
         // Like the copy review above, only the app's detail view inspects the copies on disk.
         if review_plugin_copies {
@@ -1038,6 +1042,8 @@ impl LibraryBackend for SqliteLibraryBackend {
             &forgotten,
             &deselected,
             &edits.settling,
+            &edits.synced_receipts,
+            &edits.synced_sources,
             operation.operation_id().get(),
         )?;
         // Resources adopted earlier from Kitling's own delivered copies leave on their own.
@@ -1051,6 +1057,7 @@ impl LibraryBackend for SqliteLibraryBackend {
         let indexed_model = if statuses_persisted
             || echoes_removed
             || edits.adopted
+            || edits.synced
             || !result.missing_sources.is_empty()
         {
             self.indexed_read_model()?
@@ -1501,6 +1508,13 @@ impl LibraryBackend for SqliteLibraryBackend {
                     )?;
                 }
             }
+        }
+        plan.sync_blocked_by_guard =
+            self.sync_guard
+                .is_blocked(&resource.id, &plan.target.id, self.edit_flow.now());
+        if plan.replaces_unverified_files() || plan.instruction_file_taken(&resource).is_some() {
+            plan.held_by_other_resource =
+                self.has_other_holder(&resource.id, &plan.target.id, &plan.plan.changes);
         }
         if operation.is_cancelled() {
             return Ok(OperationResult::Cancelled);
