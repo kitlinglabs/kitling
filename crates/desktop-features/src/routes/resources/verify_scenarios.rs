@@ -1464,6 +1464,42 @@ fn details_and_views() -> Result<Vec<Scenario>, InvalidScenarioId> {
         .act(Act::WaitMs(500))
         // Send shows only beside a Target the Resource is not sent to.
         .expect(Expectation::Present(button("Send"))),
+        // A skill an enabled Claude Code plugin provides: its Source row names the plugin after
+        // the source, with the ⓘ saying why Kitling sends nothing there.
+        Scenario::new(
+            ScenarioRoute::Resources,
+            "plugin-source",
+            Seed::ClaudeCodePlugins,
+        )?
+        .act(Act::WaitMs(3_000))
+        .act(Act::Click(row(
+            "changelog, Skill in the Library, From plugin release-tools",
+        )))
+        .act(Act::WaitMs(500))
+        .expect(Expectation::Present(
+            Query::role(RoleName::Native(gpui::Role::Group)).named("Claude Code plugin"),
+        ))
+        .expect(Expectation::Present(Query {
+            id: Some("resource-source-fact-value".to_owned()),
+            ..Query::default()
+        })),
+        // Installed with its tool permissions declined: the Permissions row says the harness
+        // asks before running it, with a quiet Allow.
+        Scenario::new(
+            ScenarioRoute::Resources,
+            "detail-permissions",
+            Seed::SourceUpdate(crate::verify::scenario::SourceUpdateSeed::Script),
+        )?
+        .act(Act::Type {
+            target: search_box(),
+            text: SEEDED_RELEASE_NOTES.to_owned(),
+        })
+        .act(Act::Click(Query::role(RoleName::Listitem)))
+        .act(Act::WaitMs(500))
+        .expect(Expectation::Present(
+            Query::role(RoleName::Native(gpui::Role::Status)).named("Asks before running"),
+        ))
+        .expect(Expectation::Present(button("Allow its tool permissions"))),
         // Copies an older Kitling made by mistake are offered once, after the Library opens:
         // each listed, with Keep and Remove 2 extra copies.
         Scenario::new(

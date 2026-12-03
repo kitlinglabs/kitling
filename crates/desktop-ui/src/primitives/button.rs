@@ -112,6 +112,23 @@ pub fn quiet_button(id: impl Into<ElementId>, cx: &App) -> Button {
     )
 }
 
+/// A tag on an item, as a soft pill.
+///
+/// The muted fill with no border, full radius, at metadata scale (`text_xs`, 2 px above and
+/// below its words, 8 px beside them). It opens its tag, so it is a button and takes focus, but
+/// it reads as a label on the item, not an action.
+pub fn tag_button(id: impl Into<ElementId>) -> Button {
+    Button::new(id)
+        .secondary()
+        .xsmall()
+        .rounded(px(TAG_HEIGHT / 2.))
+        .h(px(TAG_HEIGHT))
+        .px_2()
+}
+
+/// A tag pill's height: one `text_xs` line and its 2 px padding.
+const TAG_HEIGHT: f32 = 20.;
+
 fn compact(id: impl Into<ElementId>) -> Button {
     Button::new(id)
         .small()

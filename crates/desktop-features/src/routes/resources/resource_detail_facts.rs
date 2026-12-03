@@ -1,7 +1,7 @@
-//! The detail pane's facts: its Source and Versions, then the exceptions the name and body do
-//! not show (where it is missing, decisions waiting, plugin copies). The files behind them are
-//! listed only when More actions → Show files asks for them. The follow banner above the facts
-//! lives here too.
+//! The detail pane's facts: its Source (with the plugins that provide it), Versions, Tags and
+//! Permissions, then the exceptions the name and body do not show (where it is missing,
+//! decisions waiting, the user's own copies). The files behind them are listed only when More
+//! actions → Show files asks for them. The follow banner above the facts lives here too.
 
 use super::{
     Banner, ResourceDetailEvent, ResourceDetailView, VERSION_HISTORY_LABEL, banner_action,
@@ -18,13 +18,13 @@ use crate::routes::library::tag_presenters::{ADD_TAG_LABEL, ADD_TAG_PROMPT, TAGS
 use crate::routes::resources::resource_inspector::ResourceInspectorView;
 use crate::routes::resources::resource_presenters::{
     COPIED, COPY_COMMAND, COPY_EDITED, COPY_REMOVED, CopyAsk, CopyAskAction, DeliveryException,
-    FollowBanner, InstallationFact, KEEP_THEIRS, OPEN_OTHER_RESOURCE, PluginLine, PluginLineState,
-    REMOVE_COPY, REMOVING_COPY, ResourceLocation, SHOW_COPY_IN_FINDER, TURN_ON, TakenFileChoice,
-    USE_KITLINGS_VERSION, USE_UPDATE, delivery_exception_copy, resource_locations,
+    FollowBanner, InstallationFact, KEEP_THEIRS, OPEN_OTHER_RESOURCE, OwnCopies, PluginLine,
+    PluginLineState, REMOVE_COPY, REMOVING_COPY, ResourceLocation, SHOW_COPY_IN_FINDER, TURN_ON,
+    TakenFileChoice, USE_KITLINGS_VERSION, USE_UPDATE, delivery_exception_copy, resource_locations,
     resource_locations_label, unnamed_attention,
 };
 use desktop_ui::primitives::button::{
-    ButtonRole, CONTROL_HEIGHT, button as app_button, icon_button, quiet_button,
+    ButtonRole, CONTROL_HEIGHT, button as app_button, icon_button, quiet_button, tag_button,
 };
 use desktop_ui::primitives::feedback::busy_indicator;
 use desktop_ui::primitives::status::announce;
@@ -34,8 +34,9 @@ use gpui::{
 };
 use gpui_base::TestSupportExt as _;
 use gpui_component::{
-    ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, StyledExt as _, h_flex,
-    input::InputState, popover::Popover, skeleton::Skeleton, tooltip::Tooltip, v_flex,
+    ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, StyledExt as _,
+    collapsible::Collapsible, h_flex, input::InputState, popover::Popover, skeleton::Skeleton,
+    tooltip::Tooltip, v_flex,
 };
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -69,14 +70,14 @@ pub(super) struct FactsStrip {
     pub(super) facts: Arc<[InstallationFact]>,
     /// The source the Resource follows, as one status line.
     pub(super) source_line: Option<SourceLine>,
-    /// It was installed without the tool permissions it asks for.
+    /// It was installed without the tool permissions it asks for: the Permissions row.
     pub(super) declined_permissions: bool,
     /// The Resource is off: its line leads, and the delivery lines below it go, since no
     /// harness gets it.
     pub(super) off_line: Option<OffLine>,
     /// Labels of the Targets deselected at install.
     pub(super) excluded_targets: Arc<[String]>,
-    /// Targets an enabled harness plugin provides (S4b).
+    /// Targets an enabled harness plugin provides (S4b), named in the Source row.
     pub(super) plugin_lines: Vec<PluginLine>,
     /// "Claude Code already has a CLAUDE.md": Targets whose instruction file is taken.
     pub(super) taken_files: Arc<[SharedString]>,
@@ -136,6 +137,13 @@ impl RenderOnce for FactsStrip {
         // the Library at all, the Library's own line says so once, not every Resource.
         let installed_nowhere =
             facts.is_empty() && plugin_lines.is_empty() && !library_says_no_harness;
+        let permissions = on && declined_permissions;
+        // Every label column widens to fit Permissions when it shows, so the values line up.
+        let labels = px(if permissions {
+            WIDE_FACT_LABEL_WIDTH
+        } else {
+            FACT_LABEL_WIDTH
+        });
 
         v_flex()
             .id("resource-facts")
@@ -158,28 +166,55 @@ impl RenderOnce for FactsStrip {
                 this.child(identity_row(attention, installed_nowhere, set_up, cx))
             })
             .when_some(invocation, |this, command| {
-                this.child(invocation_row(command, invocation_copied, &view, cx))
+                this.child(invocation_row(
+                    command,
+                    invocation_copied,
+                    labels,
+                    &view,
+                    cx,
+                ))
             })
-            .when_some(source_line, |this, line| {
+            .map(|this| {
+                // Off, no harness loads it, so no plugin provides it anywhere.
+                let plugins = if on {
+                    plugin_lines
+                        .into_iter()
+                        .enumerate()
+                        .map(|(index, line)| {
+                            plugin_line(index, line, view.clone(), &inspector, cx)
+                                .into_any_element()
+                        })
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                if source_line.is_none() && plugins.is_empty() {
+                    return this;
+                }
                 this.child(fact_row(
                     "resource-source-fact-value",
                     "Source",
-                    source_status_line(line, view.clone(), cx),
+                    labels,
+                    source_value(source_line, plugins, view.clone(), cx),
                 ))
             })
-            .child(versions_row(versions, &view, cx))
-            .child(tags_row(&tags, tag_picker, &view, cx))
+            .child(versions_row(versions, labels, &view, cx))
+            .child(tags_row(&tags, tag_picker, labels, &view, cx))
+            .when(permissions, |this| {
+                this.child(permissions_row(labels, view.clone(), cx))
+            })
             .children(
                 publications
                     .into_iter()
                     .enumerate()
-                    .map(|(index, row)| publication_row(index, row, &view, cx)),
+                    .map(|(index, row)| publication_row(index, row, labels, &view, cx)),
             )
             .when(on, |this| {
-                this.when(declined_permissions, |this| {
-                    this.child(declined_permissions_line(view.clone(), cx))
-                })
-                .children(
+                let own_lines = taken_copies
+                    .own
+                    .as_ref()
+                    .map_or(&[][..], |own| own.lines.as_slice());
+                this.children(
                     excluded_targets
                         .iter()
                         .enumerate()
@@ -191,26 +226,30 @@ impl RenderOnce for FactsStrip {
                         .enumerate()
                         .map(|(index, text)| taken_file_line(index, text.clone(), &view)),
                 )
-                .when_some(taken_copies.take_over_all, |this, label| {
-                    this.child(h_flex().child(take_over_all_button(label, &view)))
+                .when_some(taken_copies.own.clone(), |this, own| {
+                    let open = inspector.read(cx).own_copies_open();
+                    this.child(own_copies_banner(
+                        &own,
+                        &taken_copies.lines,
+                        open,
+                        &view,
+                        &inspector,
+                        cx,
+                    ))
                 })
                 .children(
                     taken_copies
                         .lines
                         .iter()
                         .enumerate()
-                        .map(|(index, line)| taken_copy_line(index, line, &view, cx)),
+                        .filter(|(index, _)| !own_lines.iter().any(|(own, _)| own == index))
+                        .map(|(index, line)| taken_copy_line(index, line, None, &view, cx)),
                 )
                 .children(
                     override_files
                         .iter()
                         .enumerate()
                         .map(|(index, text)| override_file_line(index, text.clone())),
-                )
-                .children(
-                    plugin_lines.into_iter().enumerate().map(|(index, line)| {
-                        plugin_line(index, line, view.clone(), &inspector, cx)
-                    }),
                 )
                 .when_some(exception, |this, exception| {
                     this.child(exception_line(&exception, view, cx))
@@ -277,6 +316,7 @@ pub(super) struct PublicationRow {
 fn publication_row(
     index: usize,
     row: PublicationRow,
+    labels: Pixels,
     view: &WeakEntity<ResourceDetailView>,
     cx: &App,
 ) -> AnyElement {
@@ -349,12 +389,7 @@ fn publication_row(
         .items_start()
         .gap_2()
         .min_w_0()
-        .child(
-            div()
-                .flex_none()
-                .w(px(FACT_LABEL_WIDTH))
-                .child(MARKETPLACE_LABEL),
-        )
+        .child(div().flex_none().w(labels).child(MARKETPLACE_LABEL))
         .child(div().flex_1().min_w_0().child(value))
         .into_any_element()
 }
@@ -362,22 +397,25 @@ fn publication_row(
 /// The Marketplace row's label: short enough for the facts' label column.
 const MARKETPLACE_LABEL: &str = "Shared";
 
-/// The width of a fact's label, so the values line up.
+/// The width of a fact's label, so the values line up; the wider one fits Permissions.
 const FACT_LABEL_WIDTH: f32 = 64.;
+const WIDE_FACT_LABEL_WIDTH: f32 = 76.;
 
-/// One fact: its muted label, then its value. `value_id` names the value's cell. The cell is a
-/// row, so a value such as the Versions text keeps its own width and starts right after the
-/// label; in a plain block it would stretch and centre its words in the space left.
+/// One fact: its muted label in a column `labels` wide, then its value. `value_id` names the
+/// value's cell. The cell is a row, so a value such as the Versions text keeps its own width and
+/// starts right after the label; in a plain block it would stretch and centre its words in the
+/// space left.
 fn fact_row(
     value_id: &'static str,
     label: &'static str,
+    labels: Pixels,
     value: impl IntoElement,
 ) -> impl IntoElement {
     h_flex()
         .items_center()
         .gap_2()
         .min_w_0()
-        .child(div().flex_none().w(px(FACT_LABEL_WIDTH)).child(label))
+        .child(div().flex_none().w(labels).child(label))
         .child(
             h_flex()
                 .id(value_id)
@@ -393,6 +431,7 @@ fn fact_row(
 fn invocation_row(
     command: SharedString,
     copied: bool,
+    labels: Pixels,
     view: &WeakEntity<ResourceDetailView>,
     cx: &App,
 ) -> impl IntoElement {
@@ -414,6 +453,7 @@ fn invocation_row(
     fact_row(
         "resource-invocation-fact-value",
         "Command",
+        labels,
         h_flex()
             .items_center()
             .gap_1()
@@ -434,12 +474,13 @@ fn invocation_row(
     )
 }
 
-/// The Tags row: one small button per tag (opening its tag page), then a quiet way to the shared
+/// The Tags row: one soft pill per tag (opening its tag page), then a quiet way to the shared
 /// tag picker on this Resource: "Add tag…" in muted words while it has no tag, a borderless `+`
 /// after its tags.
 fn tags_row(
     tags: &[String],
     picker: DetailTagPicker,
+    labels: Pixels,
     view: &WeakEntity<ResourceDetailView>,
     cx: &App,
 ) -> impl IntoElement {
@@ -507,15 +548,15 @@ fn tags_row(
     fact_row(
         "resource-tags-fact-value",
         TAGS,
+        labels,
         h_flex()
             .flex_wrap()
             .items_center()
             .gap_1()
             .children(tags.iter().enumerate().map(|(index, tag)| {
-                app_button(("resource-tag", index), ButtonRole::Neutral)
+                tag_button(("resource-tag", index))
                     .label(domain::trust::visible_text(tag))
                     .accessibility_label(open_tag_label(tag))
-                    .xsmall()
                     .on_click(emit_on_click(
                         view.clone(),
                         ResourceDetailEvent::ShowTag(index),
@@ -531,12 +572,14 @@ fn tags_row(
 /// move when the count arrives.
 fn versions_row(
     versions: Option<String>,
+    labels: Pixels,
     view: &WeakEntity<ResourceDetailView>,
     cx: &App,
 ) -> impl IntoElement {
     fact_row(
         "resource-versions-fact-value",
         "Versions",
+        labels,
         versions.map_or_else(
             || versions_placeholder(cx),
             |versions| {
@@ -929,12 +972,61 @@ fn identity_row(
         })
 }
 
+/// The Source row's value: the source line, then each harness plugin that provides the
+/// Resource after a dot ("acme/skills · Claude Code plugin ⓘ"); only the plugins when it
+/// follows no source.
+fn source_value(
+    line: Option<SourceLine>,
+    plugins: Vec<AnyElement>,
+    view: WeakEntity<ResourceDetailView>,
+    cx: &App,
+) -> AnyElement {
+    match line {
+        Some(line) => source_status_line(line, plugins, view, cx).into_any_element(),
+        None => h_flex()
+            .min_w_0()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .children(with_separators(plugins, false))
+            .into_any_element(),
+    }
+}
+
+/// `parts`, each after a dot ("· Claude Code plugin ⓘ"), the first one too when `leading`. The
+/// dot sits as close to the words before it as to its part, as in the source line's own text.
+fn with_separators(parts: Vec<AnyElement>, leading: bool) -> Vec<AnyElement> {
+    parts
+        .into_iter()
+        .enumerate()
+        .map(|(index, part)| {
+            if leading || index > 0 {
+                h_flex()
+                    .min_w_0()
+                    .items_center()
+                    .gap_1()
+                    .ml(px(-SEPARATOR_PULL))
+                    .child(div().flex_none().child("·"))
+                    .child(part)
+                    .into_any_element()
+            } else {
+                part
+            }
+        })
+        .collect()
+}
+
+/// How far a dot pulls back into the 8 px gap before it, leaving the 4 px it keeps after it.
+const SEPARATOR_PULL: f32 = 4.;
+
 /// The source line (S4a): "✓ acme/skills · Up to date", "acme/skills · Update available" with
 /// Update as the page's primary, "⚑ acme/skills · Unavailable · Try again", "⚑ … ·
-/// Folder moved · Change source folder", "… · Offline · Checked 2h ago", or "… · Checking".
+/// Folder moved · Change source folder", "… · Offline · Checked 2h ago", or "… · Checking";
+/// then `plugins`, each after a dot.
 #[allow(clippy::too_many_lines)] // One line and its actions, read top to bottom.
 fn source_status_line(
     line: SourceLine,
+    plugins: Vec<AnyElement>,
     view: WeakEntity<ResourceDetailView>,
     cx: &App,
 ) -> impl IntoElement {
@@ -1053,7 +1145,8 @@ fn source_status_line(
                 see_view,
                 cx,
             ))
-        });
+        })
+        .children(with_separators(plugins, true));
     // It shrinks with its cell, so a long source name truncates rather than overflowing.
     v_flex()
         .min_w_0()
@@ -1085,38 +1178,41 @@ fn source_status_line(
         })
 }
 
-/// "Runs without its tool permissions · Allow": the Resource was installed with its
-/// permissions declined; it works, and the harness asks before each tool. Allow delivers them.
-fn declined_permissions_line(view: WeakEntity<ResourceDetailView>, cx: &App) -> impl IntoElement {
-    h_flex()
-        .id("resource-declined-permissions")
-        .test_support()
-        .role(Role::Status)
-        .aria_label(RUNS_WITHOUT_PERMISSIONS)
-        .items_center()
-        .gap_2()
-        .child(
-            div()
-                .font_medium()
-                .text_color(cx.theme().foreground)
-                .child(RUNS_WITHOUT_PERMISSIONS),
-        )
-        .child(
-            app_button("resource-declined-permissions-allow", ButtonRole::Neutral)
-                .label(ALLOW_PERMISSIONS)
-                .accessibility_label(ALLOW_PERMISSIONS_LABEL)
-                .xsmall()
-                .on_click(move |_, _, cx| {
-                    let _ = view.update(cx, |_, cx| {
-                        cx.emit(ResourceDetailEvent::AllowPermissions);
-                    });
-                }),
-        )
+/// The Permissions row, "Asks before running · Allow": the Resource was installed with its
+/// permissions declined; it works, and the harness asks before each tool. Allow, a quiet
+/// button like the Versions row's, delivers them.
+fn permissions_row(
+    labels: Pixels,
+    view: WeakEntity<ResourceDetailView>,
+    cx: &App,
+) -> impl IntoElement {
+    fact_row(
+        "resource-permissions-fact-value",
+        PERMISSIONS,
+        labels,
+        h_flex()
+            .id("resource-declined-permissions")
+            .test_support()
+            .role(Role::Status)
+            .aria_label(ASKS_BEFORE_RUNNING)
+            .min_w_0()
+            .items_center()
+            .gap_1()
+            .child(div().min_w_0().truncate().child(ASKS_BEFORE_RUNNING))
+            .child(
+                quiet_button("resource-declined-permissions-allow", cx)
+                    .label(ALLOW_PERMISSIONS)
+                    .accessibility_label(ALLOW_PERMISSIONS_LABEL)
+                    .xsmall()
+                    .on_click(emit_on_click(view, ResourceDetailEvent::AllowPermissions)),
+            ),
+    )
 }
 
-/// The declined-permissions line's status, its button, and the button's accessible name.
-pub(crate) const RUNS_WITHOUT_PERMISSIONS: &str = "Runs without its tool permissions";
-pub(crate) const ALLOW_PERMISSIONS: &str = "Allow";
+/// The Permissions row's label, its value, its button, and the button's accessible name.
+const PERMISSIONS: &str = "Permissions";
+pub(crate) const ASKS_BEFORE_RUNNING: &str = "Asks before running";
+const ALLOW_PERMISSIONS: &str = "Allow";
 pub(crate) const ALLOW_PERMISSIONS_LABEL: &str = "Allow its tool permissions";
 
 /// "Not sent to Cursor · Send": a Target deselected at install, and the way back.
@@ -1190,8 +1286,8 @@ fn taken_file_line(
 pub(super) struct TakenCopies {
     /// One line each, in the detail's order, so a line's position names its copy.
     pub(super) lines: Arc<[TakenCopyLine]>,
-    /// "Take over these copies (N)" when there is more than one.
-    pub(super) take_over_all: Option<SharedString>,
+    /// The banner over the user's own copies, and which lines its Details lists.
+    pub(super) own: Option<OwnCopies>,
     /// The Targets the lines name, whose copies the attention count leaves out.
     pub(super) targets: Arc<[String]>,
 }
@@ -1217,10 +1313,12 @@ pub(super) struct TakenCopyLine {
 /// their copy as a version and writes the Library's over it; Keep theirs stops sending the
 /// Resource there. A copy Kitling could not update shows why on hover. Where another
 /// Resource's copy holds the place ("Claude Code: the skill “fix-lint” already uses this
-/// name"), Open shows that Resource instead.
+/// name"), Open shows that Resource instead. `shown` replaces the visible words (not the
+/// accessible name) under the own copies banner, whose summary already says the rest.
 fn taken_copy_line(
     index: usize,
     line: &TakenCopyLine,
+    shown: Option<SharedString>,
     view: &WeakEntity<ResourceDetailView>,
     cx: &App,
 ) -> AnyElement {
@@ -1236,7 +1334,13 @@ fn taken_copy_line(
                 let _ = view.update(cx, |_, cx| cx.emit(event.clone()));
             })
     };
-    let text = div().min_w_0().truncate().child(line.text.clone());
+    // Under the banner the words are a harness's name: a column as wide as the facts' labels
+    // lines the choices up.
+    let text = div()
+        .min_w_0()
+        .when(shown.is_some(), |this| this.min_w(px(FACT_LABEL_WIDTH)))
+        .truncate()
+        .child(shown.unwrap_or_else(|| line.text.clone()));
     h_flex()
         .id(("resource-taken-copy", index))
         .test_support()
@@ -1357,18 +1461,105 @@ fn edit_ask_line(
         .into_any_element()
 }
 
-/// "Take over these copies (N)": Use Kitling's version for every copy listed below it.
-fn take_over_all_button(
-    label: SharedString,
+/// The Details toggle's words; the chevron after them says whether it is open.
+const OWN_COPIES_DETAILS: &str = "Details";
+
+/// The user's own copies in one calm banner: "3 harnesses already have their own copy (Codex,
+/// Cursor, Pi)", then Use Kitling's version and Keep theirs for all of them, and a
+/// closed Details › that lists each copy's own line with its own choices.
+fn own_copies_banner(
+    own: &OwnCopies,
+    lines: &[TakenCopyLine],
+    open: bool,
     view: &WeakEntity<ResourceDetailView>,
-) -> impl IntoElement {
-    let view = view.clone();
-    app_button("resource-take-over-copies", ButtonRole::Neutral)
-        .label(label)
+    inspector: &Entity<ResourceInspectorView>,
+    cx: &App,
+) -> AnyElement {
+    let summary = SharedString::from(own.summary.clone());
+    let bulk = |id: &'static str, label: &'static str, spoken: &str, choice| {
+        app_button(id, ButtonRole::Neutral)
+            .label(label)
+            .accessibility_label(SharedString::from(spoken.to_owned()))
+            .xsmall()
+            .on_click(emit_on_click(
+                view.clone(),
+                ResourceDetailEvent::AllOwnCopies(choice),
+            ))
+    };
+    let toggle = inspector.downgrade();
+    let details = quiet_button("resource-own-copies-details", cx)
+        .label(OWN_COPIES_DETAILS)
+        .child(
+            Icon::new(if open {
+                IconName::ChevronDown
+            } else {
+                IconName::ChevronRight
+            })
+            .xsmall(),
+        )
         .xsmall()
+        .aria_expanded(open)
         .on_click(move |_, _, cx| {
-            let _ = view.update(cx, |_, cx| cx.emit(ResourceDetailEvent::TakeOverAllCopies));
-        })
+            let _ = toggle.update(cx, ResourceInspectorView::toggle_own_copies);
+        });
+    v_flex()
+        .id("resource-own-copies")
+        .test_support()
+        .role(Role::Group)
+        .aria_label(summary.clone())
+        .w_full()
+        .gap_1p5()
+        .px_3()
+        .py_2()
+        .rounded_lg()
+        .bg(cx.theme().secondary)
+        .child(
+            div()
+                .id("resource-own-copies-summary")
+                .test_support()
+                .role(Role::Label)
+                .aria_label(summary.clone())
+                .text_color(cx.theme().foreground)
+                .child(summary),
+        )
+        .child(
+            Collapsible::new()
+                .open(open)
+                .gap(px(6.))
+                .child(
+                    h_flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_2()
+                        .child(bulk(
+                            "resource-own-copies-use",
+                            USE_KITLINGS_VERSION,
+                            &own.use_kitlings_label,
+                            TakenFileChoice::Replace,
+                        ))
+                        .child(bulk(
+                            "resource-own-copies-keep",
+                            KEEP_THEIRS,
+                            &own.keep_theirs_label,
+                            TakenFileChoice::Keep,
+                        ))
+                        .child(details),
+                )
+                .content(v_flex().id("resource-own-copies-lines").gap_1p5().children(
+                    own.lines.iter().filter_map(|(index, shown)| {
+                        lines.get(*index).map(|line| {
+                            taken_copy_line(
+                                *index,
+                                line,
+                                Some(SharedString::from(shown.clone())),
+                                view,
+                                cx,
+                            )
+                        })
+                    }),
+                )),
+        )
+        .into_any_element()
 }
 
 /// "Codex is using AGENTS.override.md instead": the Harness reads its override file, not the
@@ -1384,12 +1575,12 @@ fn override_file_line(index: usize, text: SharedString) -> impl IntoElement {
         .child(text)
 }
 
-/// "Claude Code · Provided by plugin ⓘ · Remove copy" (S4b): the harness loads the Resource
-/// from its own plugin, so Kitling delivers nothing there. The reason is the ⓘ tooltip, which
-/// keyboard users reach by focusing it. What follows replaces itself in place: Remove copy
-/// (asks first), busy while it runs, then "Copy removed", or why nothing was removed with Try
-/// again; an edited copy only says so, and offers no removal: its taken copy line offers the
-/// choices.
+/// "Claude Code plugin ⓘ · Remove copy" in the Source row (S4b): the harness loads the
+/// Resource from its own plugin, so Kitling delivers nothing there. The reason is the ⓘ
+/// tooltip, which keyboard users reach by focusing it. What follows replaces itself in place:
+/// Remove copy (asks first), busy while it runs, then "Copy removed", or why nothing was
+/// removed with Try again; an edited copy only says so, and offers no removal: its taken copy
+/// line offers the choices.
 fn plugin_line(
     index: usize,
     line: PluginLine,
@@ -1448,8 +1639,14 @@ fn plugin_line(
         .aria_label(SharedString::from(text.clone()))
         .items_center()
         .gap_2()
-        .child(div().min_w_0().truncate().child(text))
-        .child(reason_mark)
+        .child(
+            h_flex()
+                .min_w_0()
+                .items_center()
+                .gap_1()
+                .child(div().min_w_0().truncate().child(text))
+                .child(reason_mark),
+        )
         .map(|this| match state {
             PluginLineState::Settled => this,
             PluginLineState::Removable => this.child(remove(REMOVE_COPY)),

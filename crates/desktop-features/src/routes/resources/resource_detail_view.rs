@@ -20,12 +20,12 @@ use crate::routes::resources::resource_inspector::ResourceInspectorView;
 use crate::routes::resources::resource_presenters::{
     InstallationFact, NOT_INSTALLED_ANYWHERE_LABEL, RESOURCE_CONTENT_HORIZONTAL_PADDING_PX,
     TakenFileChoice, current_plugin_name, delivery_exception, display_home, follow_banner,
-    has_duplicate_leading_title, installation_facts, off_fact, override_file_lines, plugin_lines,
-    render_resource_edit_status, resource_detail_not_installed_anywhere,
-    resource_invocation_command, resource_local_path, take_over_all_copies, taken_copy_asks,
-    taken_copy_holders, taken_copy_lines, taken_copy_mutations, taken_copy_project,
-    taken_copy_reasons, taken_copy_targets, taken_copy_use_labels, taken_file_lines,
-    taken_file_mutation,
+    has_duplicate_leading_title, installation_facts, off_fact, override_file_lines, own_copies,
+    own_copies_mutations, plugin_lines, render_resource_edit_status,
+    resource_detail_not_installed_anywhere, resource_invocation_command, resource_local_path,
+    taken_copy_asks, taken_copy_holders, taken_copy_lines, taken_copy_mutations,
+    taken_copy_project, taken_copy_reasons, taken_copy_targets, taken_copy_use_labels,
+    taken_file_lines, taken_file_mutation,
 };
 use crate::routes::resources::selection::Selection;
 use crate::routes::resources::version_history::VersionHistory;
@@ -141,8 +141,9 @@ pub(crate) enum ResourceDetailEvent {
     /// (`Replace`) or Keep theirs (`Keep`), by the line's position among the detail's taken
     /// copies.
     TakenCopy(usize, TakenFileChoice),
-    /// "Take over these copies (N)": Use Kitling's version for every taken copy.
-    TakeOverAllCopies,
+    /// The own copies banner's Use Kitling's version (`Replace`) or Keep theirs (`Keep`), for
+    /// every copy it gathers.
+    AllOwnCopies(TakenFileChoice),
     /// A taken copy another Resource holds: Open shows that Resource, by the line's position
     /// among the detail's taken copies.
     OpenTakenCopyHolder(usize),
@@ -257,8 +258,7 @@ impl DetailDerivations {
                         },
                     )
                     .collect(),
-                take_over_all: take_over_all_copies(detail)
-                    .map(|(label, _)| SharedString::from(label)),
+                own: own_copies(detail),
                 targets: taken_copy_targets(detail).into(),
             },
             override_files: shared(override_file_lines(detail)),
@@ -1302,7 +1302,9 @@ impl super::ResourceRoute {
             ResourceDetailEvent::TakenCopy(index, choice) => {
                 self.choose_for_taken_copy(index, choice, window, cx);
             }
-            ResourceDetailEvent::TakeOverAllCopies => self.take_over_all_copies(window, cx),
+            ResourceDetailEvent::AllOwnCopies(choice) => {
+                self.choose_for_own_copies(choice, window, cx);
+            }
             ResourceDetailEvent::ShowTakenCopy(index) => {
                 if let Some(copy) = self
                     .selected_detail()
@@ -1458,13 +1460,21 @@ impl super::ResourceRoute {
         });
     }
 
-    /// "Take over these copies (N)": Use Kitling's version for every taken copy at once.
-    fn take_over_all_copies(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((_, mutation)) = self.selected_detail().and_then(take_over_all_copies) else {
-            return;
-        };
+    /// The own copies banner's Use Kitling's version or Keep theirs, for every copy it gathers.
+    /// The banner goes once the Library's next detail lists none of them.
+    fn choose_for_own_copies(
+        &self,
+        choice: TakenFileChoice,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mutations = self
+            .selected_detail()
+            .map_or_default(|detail| own_copies_mutations(detail, choice));
         self.library.update(cx, |library, cx| {
-            library.submit_target_choice(mutation, window, cx);
+            for mutation in mutations {
+                library.submit_target_choice(mutation, window, cx);
+            }
         });
     }
 }

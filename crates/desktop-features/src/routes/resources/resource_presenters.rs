@@ -684,11 +684,7 @@ pub(crate) fn taken_copy_lines(detail: &engine::read_models::ResourceDetail) -> 
         .iter()
         .map(|copy| {
             let names = copy_harnesses(detail, copy);
-            let harnesses = match names.as_slice() {
-                [] => "An AI harness".to_owned(),
-                [one] => (*one).to_owned(),
-                [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
-            };
+            let harnesses = harness_list(&names);
             match &copy.reason {
                 engine::read_models::TakenCopyReason::OwnEdits if names.len() > 1 => {
                     format!("{harnesses} have their own copy")
@@ -1014,41 +1010,139 @@ pub(crate) fn taken_copy_mutations(
     }
 }
 
-/// "Take over these copies (N)", shown above the taken copy lines when more than one can be
-/// taken over (another Resource's copy never can, and an edit made in a harness folder asks its
-/// own question), and the one mutation that takes every one of them over.
-pub(crate) fn take_over_all_copies(
-    detail: &engine::read_models::ResourceDetail,
-) -> Option<(String, engine::mutations::LibraryMutation)> {
-    use engine::read_models::TakenCopyReason;
-    let copies = detail
+/// The user's own copies the details gather into one banner: those Kitling leaves alone because
+/// they hold the user's edits or Kitling could not update them. Another Resource's copy and an
+/// edit made in a harness folder ask their own question on their own line.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct OwnCopies {
+    /// "Cursor already has its own copy", or "4 harnesses already have their own copy (Codex,
+    /// Cursor, Pi, Amp)".
+    pub(crate) summary: String,
+    /// Use Kitling's version for every copy, as announced: "Use Kitling's version in Cursor",
+    /// "… in both", "… in all 4".
+    pub(crate) use_kitlings_label: String,
+    /// Keep theirs for every copy, as announced.
+    pub(crate) keep_theirs_label: String,
+    /// The taken copy lines the banner's Details lists, by their position in the detail, each
+    /// with the words it shows there under the summary: "Codex and Cursor", or "Claude Code ·
+    /// couldn't update" (the line's accessible name keeps its whole sentence).
+    pub(crate) lines: Vec<(usize, String)>,
+}
+
+/// "Codex", "Codex and Cursor", "Claude Code, Codex and Cursor"; "An AI harness" for none.
+fn harness_list(names: &[&str]) -> String {
+    match names {
+        [] => "An AI harness".to_owned(),
+        [one] => (*one).to_owned(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+/// Whether the banner gathers `copy`.
+const fn is_own_copy(copy: &engine::read_models::TakenCopy) -> bool {
+    matches!(
+        copy.reason,
+        engine::read_models::TakenCopyReason::OwnEdits
+            | engine::read_models::TakenCopyReason::CouldntUpdate(_)
+    )
+}
+
+/// The banner over the user's own copies, when there is at least one: which harnesses have
+/// them, in the detail's Target order, and its bulk actions' names.
+pub(crate) fn own_copies(detail: &engine::read_models::ResourceDetail) -> Option<OwnCopies> {
+    let lines = detail
         .taken_copies
         .iter()
-        .filter(|copy| {
-            matches!(
-                copy.reason,
-                TakenCopyReason::OwnEdits | TakenCopyReason::CouldntUpdate(_)
-            )
+        .enumerate()
+        .filter(|(_, copy)| is_own_copy(copy))
+        .map(|(index, copy)| {
+            let harnesses = harness_list(&copy_harnesses(detail, copy));
+            let label = match copy.reason {
+                engine::read_models::TakenCopyReason::CouldntUpdate(_) => {
+                    format!("{harnesses} · couldn't update")
+                }
+                _ => harnesses,
+            };
+            (index, label)
         })
         .collect::<Vec<_>>();
-    let count = copies.len();
-    (count > 1).then(|| {
-        (
-            format!("Take over these copies ({count})"),
-            engine::mutations::LibraryMutation::TakeOverCopies {
-                resource_id: detail.resource.id.clone(),
-                target_ids: copies
-                    .iter()
-                    .flat_map(|copy| copy.target_ids.iter().cloned())
-                    .collect(),
+    if lines.is_empty() {
+        return None;
+    }
+    let names = lines
+        .iter()
+        .flat_map(|(index, _)| copy_harnesses(detail, &detail.taken_copies[*index]))
+        .fold(Vec::new(), |mut names, name| {
+            if !names.contains(&name) {
+                names.push(name);
+            }
+            names
+        });
+    let (summary, scope) = match names.as_slice() {
+        [] => (
+            "An AI harness already has its own copy".to_owned(),
+            "there".to_owned(),
+        ),
+        [one] => (
+            format!("{one} already has its own copy"),
+            format!("in {one}"),
+        ),
+        many => (
+            format!(
+                "{} harnesses already have their own copy ({})",
+                many.len(),
+                many.join(", ")
+            ),
+            if many.len() == 2 {
+                "in both".to_owned()
+            } else {
+                format!("in all {}", many.len())
             },
-        )
+        ),
+    };
+    Some(OwnCopies {
+        summary,
+        use_kitlings_label: format!("{USE_KITLINGS_VERSION} {scope}"),
+        keep_theirs_label: format!("{KEEP_THEIRS} {scope}"),
+        lines,
     })
 }
 
-/// What a delivery choice (Use <Harness>'s version, Use Kitling's version, Keep theirs, Take
-/// over these copies, Replace, Send) that changed nothing says: the action, then the Library's
-/// reason.
+/// What the own copies banner's `choice` submits for every copy it gathers: Use Kitling's
+/// version takes them all over in one mutation, and Keep theirs submits each copy's own Keep
+/// theirs. Use their version has no bulk form.
+pub(crate) fn own_copies_mutations(
+    detail: &engine::read_models::ResourceDetail,
+    choice: TakenFileChoice,
+) -> Vec<engine::mutations::LibraryMutation> {
+    let copies = detail
+        .taken_copies
+        .iter()
+        .enumerate()
+        .filter(|(_, copy)| is_own_copy(copy));
+    match choice {
+        TakenFileChoice::UseCopy => Vec::new(),
+        TakenFileChoice::Replace => {
+            let target_ids = copies
+                .flat_map(|(_, copy)| copy.target_ids.iter().cloned())
+                .collect::<Vec<_>>();
+            if target_ids.is_empty() {
+                return Vec::new();
+            }
+            vec![engine::mutations::LibraryMutation::TakeOverCopies {
+                resource_id: detail.resource.id.clone(),
+                target_ids,
+            }]
+        }
+        TakenFileChoice::Keep => copies
+            .flat_map(|(index, _)| taken_copy_mutations(detail, index, TakenFileChoice::Keep))
+            .collect(),
+    }
+}
+
+/// What a delivery choice (Use <Harness>'s version, Use Kitling's version, Keep theirs, either
+/// for every own copy at once, Replace, Send) that changed nothing says: the action, then the
+/// Library's reason.
 pub(crate) fn delivery_choice_failed(
     mutation: &engine::mutations::LibraryMutation,
     reason: &str,
@@ -1149,9 +1243,7 @@ pub(crate) fn turned_off_notice(turn_on: bool, names: &[String]) -> String {
     }
 }
 
-/// The S4b state of a Target an enabled harness plugin provides.
-pub(crate) const PROVIDED_BY_PLUGIN: &str = "Provided by plugin";
-/// The action that removes Kitling's own copy at such a Target.
+/// The action that removes Kitling's own copy at a Target an enabled harness plugin provides.
 pub(crate) const REMOVE_COPY: &str = "Remove copy";
 /// [`REMOVE_COPY`] while it runs.
 pub(crate) const REMOVING_COPY: &str = "Removing";
@@ -1201,8 +1293,8 @@ pub(crate) enum PluginLineState {
     Failed { text: &'static str, retry: bool },
 }
 
-/// One Target an enabled harness plugin provides the Resource to (S4b): "Claude Code ·
-/// Provided by plugin", or "Claude Code · comfy-app · Provided by plugin" for a Project.
+/// One Target an enabled harness plugin provides the Resource to (S4b), as the Source row names
+/// it: "Claude Code plugin", or "Claude Code plugin in comfy-app" for a Project.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct PluginLine {
     pub(crate) target_id: String,
@@ -1228,9 +1320,9 @@ pub(crate) fn plugin_lines(
             let provided = detail.plugin_providing(target.id.as_str())?;
             let harness = runtime::harness_catalog::display_name(target.harness);
             let text = match target.scope {
-                domain::resource::Scope::User => format!("{harness} · {PROVIDED_BY_PLUGIN}"),
+                domain::resource::Scope::User => format!("{harness} plugin"),
                 domain::resource::Scope::Project => format!(
-                    "{harness} · {} · {PROVIDED_BY_PLUGIN}",
+                    "{harness} plugin in {}",
                     domain::trust::visible_text(&target.label)
                 ),
             };
