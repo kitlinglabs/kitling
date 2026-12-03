@@ -49,24 +49,44 @@ use storage::{
     library_store::{LibraryStore, retention::StorageMaintenance},
 };
 
-/// How many permission decisions of `resource` wait for the user: neither approved
-/// nor declined at their current digests. Reads the bundle only when delivery depends on
-/// approvals.
-fn awaiting_approval_count(
+/// How many permission decisions of `resource` wait for the user (neither approved nor declined
+/// at their current digests), and whether any unapproved file has unreadable permissions that
+/// prevent delivery until approved. Reads the bundle only when delivery depends on approvals.
+fn approval_status(
     store: &LibraryStore,
     resource: &domain::resource::Resource,
-) -> Result<usize, LibraryError> {
+) -> Result<(usize, bool), LibraryError> {
     if !harnesses::file_approvals::needs_approvals(resource) {
-        return Ok(0);
+        return Ok((0, false));
     }
     let Some((current, bundle)) = store.resource_with_files(resource.id.as_str())? else {
-        return Ok(0);
+        return Ok((0, false));
     };
-    Ok(store
-        .awaiting_approval(&crate::RULES, &current, &bundle)?
-        .iter()
-        .map(|decision| decision.approvals().len())
-        .sum())
+    let approved = store.file_approvals(resource.id.as_str())?;
+    let declined = store.file_declines(resource.id.as_str())?;
+    let decisions = harnesses::file_approvals::approvable_files(&current, &bundle);
+    let mut awaiting = 0_usize;
+    let mut unreadable = false;
+    for decision in decisions {
+        let kind = domain::trust::ApprovalKind::Permissions;
+        if approved.approves(&decision.path, &decision.digest, kind) {
+            continue;
+        }
+        if matches!(
+            decision.permissions,
+            Some(engine::install_preview::PermissionsAsk::Unreadable)
+        ) {
+            unreadable = true;
+        }
+        if !declined.contains(&domain::trust::FileApproval {
+            path: decision.path.clone(),
+            digest: decision.digest.clone(),
+            kind,
+        }) {
+            awaiting += decision.approvals().len();
+        }
+    }
+    Ok((awaiting, unreadable))
 }
 
 /// The permission approvals of `resource` the person declined at its current digests, in path
@@ -262,6 +282,7 @@ impl LibraryBackend for SqliteLibraryBackend {
             off,
             awaiting_approval,
             declined_permissions,
+            permissions_unreadable,
             upstream_plugin,
             recent_saved_copies,
         ) = self.with_projection_index_store(|store| {
@@ -283,7 +304,7 @@ impl LibraryBackend for SqliteLibraryBackend {
             let withheld_by_project = !store.withholding_projects(&resource)?.is_empty();
             let excluded_target_ids = store.delivery_exclusions(resource_id.as_str())?;
             let off = store.is_off(resource_id.as_str())?;
-            let awaiting_approval = awaiting_approval_count(store, &resource)?;
+            let (awaiting_approval, permissions_unreadable) = approval_status(store, &resource)?;
             let declined_permissions = declined_permissions(store, &resource)?;
             let upstream_plugin = upstream_plugin(store, &resource, &plugins)?;
             let recent_saved_copies = store.recent_saved_copies(resource_id, &head_revision_id)?;
@@ -298,6 +319,7 @@ impl LibraryBackend for SqliteLibraryBackend {
                 off,
                 awaiting_approval,
                 declined_permissions,
+                permissions_unreadable,
                 upstream_plugin,
                 recent_saved_copies,
             ))
@@ -349,6 +371,7 @@ impl LibraryBackend for SqliteLibraryBackend {
             off,
             awaiting_approval,
             declined_permissions,
+            permissions_unreadable,
             plugin_provided: plugin_targets.provided,
             plugin_deferred: plugin_targets.deferred,
             own_copy_targets,

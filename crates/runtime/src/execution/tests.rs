@@ -3227,3 +3227,164 @@ fn taken_user_instruction_file_is_saved_and_replaced_while_other_instruction_sta
     assert!(detail.recent_saved_copies.is_empty());
     Ok(())
 }
+
+/// Installs a Command (`ai-daily`) with unreadable frontmatter permissions arrived declined.
+fn install_unreadable_ai_daily(
+    library: &Path,
+) -> Result<domain::identifiers::ResourceId, Box<dyn std::error::Error>> {
+    use domain::trust::{ApprovalKind, FileApproval};
+    use domain::upstream::{CommitId, UpstreamName, UpstreamPin, UpstreamSourceKind};
+    use storage::authoring::AdoptedResourceFile;
+    use storage::authoring::folder_import::ImportedFolder;
+    use storage::authoring::upstream::{
+        MemberResource, UpstreamInstallInput, UpstreamInstallMember,
+    };
+
+    let content = "---\ndescription: Generate AI daily news\nargument-hint: [day|week|month] [--save [path]]\n---\n\n# AI Daily\n";
+    let files = vec![AdoptedResourceFile {
+        relative_path: "ai-daily.md".to_owned(),
+        content: content.as_bytes().to_vec(),
+        executable: false,
+        media_type: "text/markdown".to_owned(),
+    }];
+    let manifest = vec![domain::resource::ResourceFile {
+        relative_path: "ai-daily.md".to_owned(),
+        digest: domain::digest::sha256_hex(content.as_bytes()),
+        size: content.len() as u64,
+        media_type: "text/markdown".to_owned(),
+        executable: false,
+    }];
+    let digest = domain::identifiers::BundleDigest::of_manifest(&manifest);
+    let declined = vec![FileApproval {
+        path: "ai-daily.md".to_owned(),
+        digest: manifest[0].digest.clone(),
+        kind: ApprovalKind::Permissions,
+    }];
+    storage::authoring::ResourceAuthoring::default().install_from_upstream(
+        library,
+        UpstreamInstallInput {
+            source_id: domain::identifiers::UpstreamSourceId::try_new("source-ai-daily")?,
+            kind: UpstreamSourceKind::KitlingCatalog {
+                entry: UpstreamName::parse("ai-daily")?,
+            },
+            pin: UpstreamPin {
+                commit: CommitId::parse(&"1".repeat(40))?,
+                upstream_digest: digest.clone(),
+            },
+            members: vec![UpstreamInstallMember {
+                upstream_path: None,
+                folder: ImportedFolder {
+                    name: "ai-daily".to_owned(),
+                    description: "Generate AI daily news".to_owned(),
+                    kind: domain::resource::ResourceKind::Command,
+                    invocation_policy: domain::resource::InvocationPolicy::default(),
+                    format: domain::resource::RepresentationFormat::ClaudeCommandMarkdown,
+                    entrypoint_path: "ai-daily.md".to_owned(),
+                    files,
+                    folder_name: "ai-daily".to_owned(),
+                },
+                expected_digest: digest,
+                allowed: Vec::new(),
+                declined,
+                excluded_targets: Vec::new(),
+                becomes: MemberResource::New,
+            }],
+            request_id: None,
+            approved_at_ms: 0,
+            project_id: None,
+        },
+    )?;
+    Ok(storage::library_store::LibraryStore::open(library)?
+        .authoritative_snapshot()?
+        .resources
+        .into_iter()
+        .find(|resource| resource.name == "ai-daily")
+        .ok_or("missing ai-daily")?
+        .id
+        .clone())
+}
+
+/// Unreadable unapproved permissions are an expected user-gated state: reconciliation tallies
+/// every eligible target as `LeftAlone` (never `Failed`) and leaves disk untouched until the user
+/// approves the permissions, after which reconciliation delivers normally.
+#[test]
+fn unreadable_permissions_are_left_alone_during_reconciliation_until_approved()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    let home = root.path().canonicalize()?.join("home");
+    let library = root.path().join("library");
+    std::fs::create_dir_all(&library)?;
+    std::fs::create_dir_all(home.join(".codex"))?;
+    std::fs::create_dir_all(home.join(".cursor"))?;
+    let resource_id = install_unreadable_ai_daily(&library)?;
+
+    let config = HarnessConfiguration::new(
+        true,
+        [
+            domain::harness::HarnessId::Codex,
+            domain::harness::HarnessId::Cursor,
+        ],
+    );
+    let coordinator = test_coordinator(&home, &library, &config);
+    let (scheduler, _, _, _) = crate::scheduling::LibraryScheduler::new();
+    let env = HarnessEnvironment::for_home(&home);
+    let lane_runtime = LaneRuntime {
+        content_backend: Arc::new(Mutex::new(
+            SqliteLibraryBackend::with_harness_configuration(
+                library.clone(),
+                env.clone(),
+                config.clone(),
+            ),
+        )),
+        harness_environment: env,
+        harness_configuration: config.clone(),
+        source_references: Arc::new(crate::sources::SourceReferences::default()),
+        library_root: library.clone(),
+    };
+    let request = HarnessReconciliationRequest::all_active();
+    let outcome = super::harness_reconciliation::execute_harness_reconciliation(
+        &coordinator,
+        &request,
+        &scheduler,
+        &lane_runtime,
+    );
+    assert!(matches!(
+        outcome,
+        ExecutionOutcome::Reconciliation(
+            super::harness_reconciliation::ReconciliationOutcome::Step { next: None }
+        )
+    ));
+    let tally = scheduler
+        .settle_harness_reconciliation(LibraryExecutionClass::Maintenance)
+        .ok_or("expected reconciliation tally")?;
+    assert_eq!(tally.delivered, 0);
+    assert_eq!(tally.left_alone, 2);
+    assert_eq!(tally.failed, 0);
+    assert!(!home.join(".codex/prompts/ai-daily.md").exists());
+    assert!(!home.join(".cursor/commands/ai-daily.md").exists());
+
+    // Approving permissions clears the gate and delivers cleanly to both harnesses.
+    let harness = CreateHarness::new(&home, &library, &config);
+    let Ok(CommandResult::Resource { detail, .. }) =
+        harness.runtime.execute(LibraryCommand::ReadResourceReview {
+            generation: harness.coordinator().current_generation()?,
+            resource_id: resource_id.clone(),
+        })
+    else {
+        return Err("detail read failed".into());
+    };
+    assert!(detail.permissions_unreadable);
+    assert!(detail.taken_copies.is_empty());
+    mutate(
+        &harness,
+        engine::mutations::LibraryMutation::ApproveFiles {
+            resource_id,
+            approvals: detail.declined_permissions,
+            request_id: None,
+        },
+    )?;
+    harness.runtime.run_until_idle();
+    assert!(home.join(".codex/prompts/ai-daily.md").exists());
+    assert!(home.join(".cursor/commands/ai-daily.md").exists());
+    Ok(())
+}

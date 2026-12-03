@@ -1870,3 +1870,206 @@ fn repeated_sync_of_same_differing_bytes_does_not_duplicate_saved_copy()
     );
     Ok(())
 }
+
+/// Seeds a Skill and Command both named `fix-lint`, delivers the Skill to Claude Code, and adds
+/// a colliding `Modified` receipt for the Command at the exact same `artifact_root`.
+fn seed_shared_fix_lint_receipts(
+    library: &Path,
+    coordinator: &LibraryCoordinator<SqliteLibraryBackend>,
+) -> Result<
+    (
+        ResourceId,
+        ResourceId,
+        domain::identifiers::TargetId,
+        PathBuf,
+    ),
+    Box<dyn Error>,
+> {
+    let snapshot = LibraryStore::open(library)?.authoritative_snapshot()?;
+    let skill = snapshot
+        .resources
+        .iter()
+        .find(|resource| resource.kind == ResourceKind::Skill && resource.name == "fix-lint")
+        .ok_or("missing fix-lint skill")?
+        .clone();
+    let command = snapshot
+        .resources
+        .iter()
+        .find(|resource| resource.kind == ResourceKind::Command && resource.name == "fix-lint")
+        .ok_or("missing fix-lint command")?
+        .clone();
+
+    let CommandResult::Resource { detail, .. } =
+        coordinator.execute(LibraryCommand::ReadResource {
+            generation: coordinator.current_generation()?,
+            resource_id: skill.id.clone(),
+        })?
+    else {
+        return Err("expected skill detail".into());
+    };
+    let claude = detail
+        .targets
+        .iter()
+        .find(|target| target.harness == HarnessId::ClaudeCode && target.scope == Scope::User)
+        .ok_or("missing Claude Code target")?
+        .clone();
+    let CommandResult::TargetInstallPlan { plan, .. } =
+        coordinator.execute(LibraryCommand::PrepareInstallPlan {
+            generation: coordinator.current_generation()?,
+            resource_id: skill.id.clone(),
+            target_id: claude.id.to_string(),
+            expected_target_root: claude
+                .install_root(ResourceKind::Skill)
+                .to_string_lossy()
+                .into_owned(),
+            precondition: detail.precondition(),
+            targets: None,
+        })?
+    else {
+        return Err("expected install plan".into());
+    };
+    coordinator.execute(LibraryCommand::Mutate {
+        generation: coordinator.current_generation()?,
+        mutation: LibraryMutation::Install {
+            plan: Box::new(plan.into_plan()),
+        },
+    })?;
+
+    let mut store = LibraryStore::open(library)?;
+    let mut auth = store.authoritative_metadata_snapshot()?;
+    let skill_receipt = auth
+        .installation_receipts
+        .iter()
+        .find(|receipt| receipt.resource_id == skill.id && receipt.target_id == claude.id)
+        .ok_or("missing skill receipt")?
+        .clone();
+    let mut command_receipt = skill_receipt.clone();
+    command_receipt.id = domain::identifiers::InstallationId::try_new("inst-fix-lint-command")?;
+    command_receipt.resource_id = command.id.clone();
+    command_receipt.digest = command.bundle_digest.as_str().to_owned();
+    for file in &mut command_receipt.files {
+        file.digest = "0".repeat(64);
+    }
+    command_receipt.status = InstallationStatus::Modified;
+    auth.installation_receipts.push(command_receipt);
+    store.publish_authoritative_snapshot(&auth, "seed-shared-artifact-root")?;
+
+    Ok((
+        skill.id.clone(),
+        command.id.clone(),
+        claude.id,
+        PathBuf::from(&skill_receipt.artifact_root).join("SKILL.md"),
+    ))
+}
+
+/// Regression test for shared `artifact_root` auto-sync ping-pong: when a Command and a Skill
+/// share the exact same Claude Code plugin folder (`~/.claude/skills/kitling/skills/fix-lint`)
+/// and one holds a `Modified` receipt there while the other holds an `InSync` receipt,
+/// observation classifies the hold as `TakenCopyReason::NameInUse` rather than `AutoSync` —
+/// stopping overwrite ping-pong and surfacing `Open` / `Keep theirs`.
+#[test]
+fn shared_artifact_root_with_another_resource_surfaces_name_in_use_instead_of_ping_ponging()
+-> Result<(), Box<dyn Error>> {
+    let library = tempdir()?;
+    let home = tempdir()?;
+    fs::create_dir_all(home.path().join(".claude/skills"))?;
+
+    ResourceAuthoring::default().create_resource(
+        library.path(),
+        CreateResourceInput {
+            name: "fix-lint".to_owned(),
+            description: "Fix lint skill".to_owned(),
+            kind: ResourceKind::Skill,
+            content: "# Skill fix-lint\n".to_owned(),
+            tags: Vec::new(),
+            invocation_policy: domain::resource::InvocationPolicy::default(),
+        },
+    )?;
+    ResourceAuthoring::default().create_resource(
+        library.path(),
+        CreateResourceInput {
+            name: "fix-lint".to_owned(),
+            description: "Fix lint command".to_owned(),
+            kind: ResourceKind::Command,
+            content: "# Command fix-lint\n".to_owned(),
+            tags: Vec::new(),
+            invocation_policy: domain::resource::InvocationPolicy::default(),
+        },
+    )?;
+
+    let clock = Arc::new(AtomicU64::new(0));
+    let agent_writes = Arc::new(AtomicBool::new(true));
+    let backend = backend(library.path(), home.path(), &clock, &agent_writes);
+    let coordinator = LibraryCoordinator::new(
+        LibraryId::from_u128(1),
+        backend,
+        CoordinatorConfig::default(),
+    );
+
+    let observe = |clock_step: u64| -> Result<(), Box<dyn Error>> {
+        clock.fetch_add(clock_step, Ordering::SeqCst);
+        let generation = coordinator.current_generation()?;
+        coordinator.execute(LibraryCommand::ObserveSources {
+            generation,
+            request: SourceRefreshRequest::full_scan(),
+        })?;
+        Ok(())
+    };
+    observe(0)?;
+
+    let (skill_id, command_id, claude_id, skill_file) =
+        seed_shared_fix_lint_receipts(library.path(), &coordinator)?;
+    let original_bytes = fs::read_to_string(&skill_file)?;
+    assert!(original_bytes.contains("# Skill fix-lint"));
+
+    // Run several observation passes past the quiet period (with agent writes on and off):
+    // neither Resource overwrites the other, and no saved copies are created.
+    for writes in [true, false, true] {
+        agent_writes.store(writes, Ordering::SeqCst);
+        observe(0)?;
+        observe(EDIT_QUIET_PERIOD.as_secs() + 1)?;
+        assert_eq!(
+            fs::read_to_string(&skill_file)?,
+            original_bytes,
+            "shared artifact_root must never ping-pong or overwrite the other Resource"
+        );
+    }
+
+    // Command's detail classifies the colliding receipt as `NameInUse` naming the Skill.
+    let CommandResult::Resource {
+        detail: command_detail,
+        ..
+    } = coordinator.execute(LibraryCommand::ReadResourceReview {
+        generation: coordinator.current_generation()?,
+        resource_id: command_id.clone(),
+    })?
+    else {
+        return Err("expected command review detail".into());
+    };
+    assert!(
+        command_detail.taken_copies.iter().any(|copy| matches!(
+            &copy.reason,
+            TakenCopyReason::NameInUse(other)
+                if other.resource_id == skill_id && other.kind == ResourceKind::Skill
+        )),
+        "expected NameInUse naming fix-lint skill, got: {:?}",
+        command_detail.taken_copies
+    );
+    assert!(command_detail.recent_saved_copies.is_empty());
+
+    // Direct `SyncCopies` on the colliding target is refused rather than overwriting.
+    let sync_result = coordinator.execute(LibraryCommand::Mutate {
+        generation: coordinator.current_generation()?,
+        mutation: LibraryMutation::SyncCopies {
+            resource_id: command_id,
+            target_ids: vec![claude_id.to_string()],
+        },
+    });
+    assert!(
+        sync_result
+            .err()
+            .is_some_and(|error| error.to_string().contains("already uses this name")),
+        "SyncCopies must refuse shared artifact_root"
+    );
+    Ok(())
+}

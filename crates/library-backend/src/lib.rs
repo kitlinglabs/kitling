@@ -572,6 +572,29 @@ pub enum SqliteLibraryBackendError {
     StaleResource(domain::errors::ConflictError),
 }
 
+impl SqliteLibraryBackendError {
+    /// Whether this failure is [`harnesses::error::HarnessError::PermissionsUnreadable`] — either
+    /// directly or wrapped inside a `TargetApplicationError::Bundle` / `HarnessAdapter` chain.
+    #[must_use]
+    pub fn is_permissions_unreadable(&self) -> bool {
+        match self {
+            Self::Harness(harnesses::error::HarnessError::PermissionsUnreadable(_)) => true,
+            Self::Target(engine::target_application::TargetApplicationError::Bundle(source)) => {
+                source
+                    .downcast_ref::<Self>()
+                    .is_some_and(Self::is_permissions_unreadable)
+            }
+            Self::Target(engine::target_application::TargetApplicationError::HarnessAdapter(
+                source,
+            )) => matches!(
+                source.downcast_ref::<harnesses::error::HarnessError>(),
+                Some(harnesses::error::HarnessError::PermissionsUnreadable(_))
+            ),
+            _ => false,
+        }
+    }
+}
+
 impl fmt::Display for SqliteLibraryBackendError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

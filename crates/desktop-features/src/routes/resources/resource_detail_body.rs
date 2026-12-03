@@ -9,9 +9,10 @@ use super::facts::{
 use super::{ResourceDetailEvent, ResourceDetailView, emit_on_click};
 use crate::routes::resources::resource_inspector::{ResourceContentKind, ResourceInspectorView};
 use crate::routes::resources::resource_presenters::{
-    DeliveryException, FollowBanner, InstallationFact, RESOURCE_CONTENT_HORIZONTAL_PADDING_PX,
-    RESOURCE_CONTENT_PARAGRAPH_GAP_REM, RESOURCE_CONTENT_VERTICAL_PADDING_PX,
-    RESOURCE_DETAIL_READER_MAX_WIDTH, resource_markdown, resource_text_style,
+    DeliveryException, FollowBanner, InstallationFact, PermissionsFact,
+    RESOURCE_CONTENT_HORIZONTAL_PADDING_PX, RESOURCE_CONTENT_PARAGRAPH_GAP_REM,
+    RESOURCE_CONTENT_VERTICAL_PADDING_PX, RESOURCE_DETAIL_READER_MAX_WIDTH, resource_markdown,
+    resource_text_style,
 };
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
 use desktop_ui::primitives::document_accessibility::document_accessibility;
@@ -58,7 +59,9 @@ pub(super) struct DetailSummary {
     /// The source the Resource follows, as one status line (S4a).
     pub(super) source_line: Option<crate::routes::library::source_presenters::SourceLine>,
     /// It was installed without the tool permissions it asks for, so Allow is offered.
-    pub(super) declined_permissions: bool,
+    pub(super) permissions: Option<PermissionsFact>,
+    /// Unapproved permissions cannot be read or left out, so nothing is sent until approved.
+    pub(super) permissions_unreadable: bool,
     /// The Resource is off: the facts lead with the Off line and its Turn on.
     pub(super) off_line: Option<super::facts::OffLine>,
     /// Labels of the Targets deselected at install, in the detail's order.
@@ -100,7 +103,8 @@ impl DetailSummary {
                     publications: self.publications,
                     facts: self.facts,
                     source_line: self.source_line,
-                    declined_permissions: self.declined_permissions,
+                    permissions: self.permissions,
+                    permissions_unreadable: self.permissions_unreadable,
                     off_line: self.off_line,
                     excluded_targets: self.excluded_targets,
                     plugin_lines: self.plugin_lines,

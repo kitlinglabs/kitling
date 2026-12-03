@@ -360,3 +360,63 @@ fn the_detail_lists_declined_permissions_until_they_are_allowed() -> Result<(), 
     assert_eq!(edited.awaiting_approval, 1);
     Ok(())
 }
+
+/// Unreadable declined permissions surface via `permissions_unreadable` on the detail rather than
+/// emitting per-harness `TakenCopyReason::CouldntUpdate` rows; approving them clears the state
+/// and delivers normally.
+#[test]
+fn unreadable_declined_permissions_surface_cleanly_without_per_harness_errors()
+-> Result<(), Box<dyn Error>> {
+    let fixture = fixture()?;
+    let folder = write_folder(
+        &fixture,
+        "---\ndescription: Generate AI daily news report\nargument-hint: [day|week|month] [--save [path]]\n---\n# AI Daily\n",
+    )?;
+    let preview = preview(&fixture, &folder)?;
+    let resource_id = imported_id(import_as(
+        &fixture,
+        &folder,
+        answers(&preview, &[]),
+        Actor::app(),
+    )?)?;
+
+    // Use `ReadResourceReview` (the app detail read that populates `taken_copies`).
+    let CommandResult::Resource {
+        detail: review_detail,
+        ..
+    } = fixture
+        .coordinator
+        .execute(LibraryCommand::ReadResourceReview {
+            generation: fixture.coordinator.current_generation()?,
+            resource_id: resource_id.clone(),
+        })?
+    else {
+        return Err("expected detail".into());
+    };
+    assert!(
+        review_detail.permissions_unreadable,
+        "unapproved unreadable permissions must flag permissions_unreadable"
+    );
+    assert_eq!(review_detail.declined_permissions.len(), 1);
+    assert_eq!(review_detail.awaiting_approval, 0);
+    assert!(
+        review_detail.taken_copies.is_empty(),
+        "must not emit per-harness CouldntUpdate rows for unreadable permissions: {:?}",
+        review_detail.taken_copies
+    );
+
+    // Approving the declined permission clears `permissions_unreadable` and allows delivery.
+    approve(
+        &fixture,
+        &resource_id,
+        review_detail.declined_permissions,
+        None,
+    )?;
+    let after = detail(&fixture, &resource_id)?;
+    assert!(!after.permissions_unreadable);
+    assert!(after.declined_permissions.is_empty());
+    deliver(&fixture, &resource_id)?;
+    let delivered = delivered_dir(&fixture, &resource_id)?;
+    assert!(fs::read_to_string(delivered.join("SKILL.md"))?.contains("# AI Daily"));
+    Ok(())
+}

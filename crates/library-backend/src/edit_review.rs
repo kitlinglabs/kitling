@@ -46,7 +46,8 @@ type Files = BTreeMap<String, FileBytes>;
 pub(super) enum EditHold {
     /// Backed up into Version history and synced to Kitling's head automatically.
     AutoSync,
-    /// Left untouched because the copy cannot be read or lives in an untrusted Project.
+    /// Left untouched because the copy cannot be read, another Resource holds the same path, or
+    /// it lives in an untrusted Project.
     Residual(TakenCopyReason),
 }
 
@@ -71,7 +72,7 @@ impl EditReview {
     }
 
     /// The residual reason for `receipt` when automatic sync leaves it untouched
-    /// (`UntrustedProject` or `Unreadable`).
+    /// (`UntrustedProject`, `NameInUse`, or `Unreadable`).
     pub(super) fn residual_reason(
         &self,
         receipt: &InstallationReceipt,
@@ -198,6 +199,9 @@ impl SqliteLibraryBackend {
                 project_id: project_id.to_owned(),
                 project,
             }));
+        }
+        if let Some((_, other)) = self.other_holder_for_receipt(&resource.id, receipt) {
+            return Err(EditHold::Residual(TakenCopyReason::NameInUse(other)));
         }
         let path = Path::new(&receipt.artifact_root);
         let single_file = path.is_file();

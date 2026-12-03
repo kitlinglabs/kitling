@@ -554,6 +554,9 @@ pub struct ResourceDetail {
     /// order: what Allow on its page approves (`LibraryMutation::ApproveFiles` accepts a
     /// declined file). Empty when nothing is declined.
     pub declined_permissions: Vec<domain::trust::FileApproval>,
+    /// Whether at least one unapproved file has permissions that cannot be read or left out, so
+    /// the Resource is not delivered to any harness until approved.
+    pub permissions_unreadable: bool,
     /// Targets whose harness loads this Resource from an enabled plugin (sources plan, Phase
     /// 8), decided from the plugin records last observed; automatic delivery skips them.
     pub plugin_provided: Vec<PluginProvidedTarget>,
