@@ -542,8 +542,13 @@ impl LibrarySessionController {
         );
     }
 
+    /// Dismisses the one-time automatic-sync notice (D1) so it never shows again.
+    pub(crate) fn dismiss_auto_sync_notice(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.submit_target_choice(LibraryMutation::DismissAutoSyncNotice, window, cx);
+    }
+
     /// Submits the user's delivery choice for one Target of one Resource (Send, a taken
-    /// instruction file's Replace or Keep, a taken copy's Use Kitling's version or Keep theirs).
+    /// instruction file's Replace or Keep, or a residual `NameInUse` copy's Keep theirs).
     /// The detail shows the outcome when it is read again; a choice that changed nothing says
     /// why in the problem toast, with Report problem.
     pub(crate) fn submit_target_choice(

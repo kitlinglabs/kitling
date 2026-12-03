@@ -670,7 +670,7 @@ fn a_refused_delivery_choice_shows_an_error_notification(cx: &mut gpui::TestAppC
     view.update_in(cx, |view, window, cx| {
         view.library.update(cx, |library, cx| {
             library.submit_target_choice(
-                engine::mutations::LibraryMutation::TakeOverCopies {
+                engine::mutations::LibraryMutation::SyncCopies {
                     resource_id: desktop_app::test_id("resource-1"),
                     target_ids: vec!["codex:user:user".into()],
                 },

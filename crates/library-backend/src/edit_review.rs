@@ -15,11 +15,10 @@
 use super::{SqliteLibraryBackend, taken_instruction::CopyFiles};
 use domain::{
     discovery::DiscoveryFile,
-    harness::HarnessId,
     installation::{HarnessTarget, InstallationReceipt},
     library::Project,
     resource::{Resource, ResourceFile},
-    revision::{ResourceRevision, RevisionOrigin},
+    revision::ResourceRevision,
     three_way::{FileAspect, ThreeWayClassification, ThreeWayFiles, plan_three_way},
 };
 use engine::canonical_bundle::{CanonicalBundle, CanonicalBundleFile};
@@ -42,23 +41,45 @@ struct FileBytes {
 /// Files by their path in the Library (or, for a copy, the path the Library would keep).
 type Files = BTreeMap<String, FileBytes>;
 
+/// Why a reviewed edit to a delivered copy was not adopted into the Resource's head.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) enum EditHold {
+    /// Backed up into Version history and synced to Kitling's head automatically.
+    AutoSync,
+    /// Left untouched because the copy cannot be read or lives in an untrusted Project.
+    Residual(TakenCopyReason),
+}
+
 /// What became of the edits to one Resource's copies.
 #[derive(Debug, Default)]
 pub(super) struct EditReview {
     /// The edit to take in as the new head, and the copy it came from, when every copy that
     /// can be taken in holds the same one.
     pub(super) adopt: Option<(InstallationReceipt, CopyFiles)>,
-    /// The copies whose edit asks, with the question.
-    pub(super) asks: Vec<(InstallationReceipt, TakenCopyReason)>,
+    /// The copies whose edit did not adopt into the head, with whether they auto-sync or stay
+    /// untouched as a residual reason.
+    pub(super) holds: Vec<(InstallationReceipt, EditHold)>,
 }
 
 impl EditReview {
-    /// The question the copy `receipt` names asks, if it asks one.
-    pub(super) fn question(&self, receipt: &InstallationReceipt) -> Option<&TakenCopyReason> {
-        self.asks
+    /// Why `receipt` did not adopt into the head, if it was held.
+    pub(super) fn hold(&self, receipt: &InstallationReceipt) -> Option<&EditHold> {
+        self.holds
             .iter()
-            .find(|(asked, _)| asked.id == receipt.id)
+            .find(|(held, _)| held.id == receipt.id)
             .map(|(_, reason)| reason)
+    }
+
+    /// The residual reason for `receipt` when automatic sync leaves it untouched
+    /// (`UntrustedProject` or `Unreadable`).
+    pub(super) fn residual_reason(
+        &self,
+        receipt: &InstallationReceipt,
+    ) -> Option<&TakenCopyReason> {
+        match self.hold(receipt)? {
+            EditHold::Residual(reason) => Some(reason),
+            EditHold::AutoSync => None,
+        }
     }
 }
 
@@ -100,7 +121,7 @@ impl SqliteLibraryBackend {
             .filter_map(|(receipt, review)| Some((*receipt, review.as_ref().ok()?)))
             .collect::<Vec<_>>();
         let mut review = EditReview {
-            asks: reviewed
+            holds: reviewed
                 .iter()
                 .filter_map(|(receipt, review)| {
                     Some(((*receipt).clone(), review.as_ref().err()?.clone()))
@@ -118,38 +139,10 @@ impl SqliteLibraryBackend {
             review.adopt = Some(((*first).clone(), (*edit).clone()));
             return review;
         }
-        for (receipt, edit) in &edits {
-            let mut others = edits
-                .iter()
-                .filter(|(_, other)| other.kept_digest != edit.kept_digest)
-                .map(|(other, _)| other.harness)
-                .collect::<Vec<HarnessId>>();
-            others.dedup();
-            review.asks.push((
-                (*receipt).clone(),
-                TakenCopyReason::EditedDifferently { others },
-            ));
+        for (receipt, _) in &edits {
+            review.holds.push(((*receipt).clone(), EditHold::AutoSync));
         }
         review
-    }
-
-    /// The edit Use the copy's version records for the copy `receipt` names: its edit against
-    /// the version it was delivered from, or `None` when it can't be read that way.
-    pub(super) fn copy_edit(
-        &self,
-        resource: &Resource,
-        receipt: &InstallationReceipt,
-        targets: &[HarnessTarget],
-    ) -> Option<CopyFiles> {
-        let target = targets
-            .iter()
-            .find(|target| target.id == receipt.target_id)?;
-        let path = Path::new(&receipt.artifact_root);
-        let single_file = path.is_file();
-        let copy = read_copy(path, resource).ok()?;
-        let (_, _, edit) =
-            self.edit_from_delivery(resource, receipt, target, &copy, single_file)?;
-        Some(copy_files(&edit))
     }
 
     /// The Library-form edit for a delivered copy whose raw files were already read from disk and
@@ -175,12 +168,12 @@ impl SqliteLibraryBackend {
         receipt: &InstallationReceipt,
         context: &ReviewContext<'_>,
         agent_writes: bool,
-    ) -> Result<CopyFiles, TakenCopyReason> {
+    ) -> Result<CopyFiles, EditHold> {
         let target = context
             .targets
             .iter()
             .find(|target| target.id == receipt.target_id)
-            .ok_or(TakenCopyReason::OwnEdits)?;
+            .ok_or(EditHold::AutoSync)?;
         // A copy at a Target a harness plugin provides is the user's to keep: Kitling never
         // takes it in.
         if context
@@ -188,7 +181,7 @@ impl SqliteLibraryBackend {
             .iter()
             .any(|provided| provided.target_id == receipt.target_id)
         {
-            return Err(TakenCopyReason::OwnEdits);
+            return Err(EditHold::AutoSync);
         }
         let untrusted = target
             .project_id
@@ -201,22 +194,23 @@ impl SqliteLibraryBackend {
                 .iter()
                 .find(|project| project.id == project_id)
                 .map_or_else(|| project_id.to_owned(), |project| project.name.clone());
-            return Err(TakenCopyReason::UntrustedProject {
+            return Err(EditHold::Residual(TakenCopyReason::UntrustedProject {
                 project_id: project_id.to_owned(),
                 project,
-            });
+            }));
         }
         let path = Path::new(&receipt.artifact_root);
         let single_file = path.is_file();
         // Check readability (D7) before `!agent_writes` and linked-alias/own-copy checks so an
         // unreadable copy with invalid frontmatter is never auto-synced and always surfaces as
         // `Unreadable`, while untrusted projects above are rejected before any bytes are read (D6).
-        let copy = read_copy(path, resource).map_err(TakenCopyReason::Unreadable)?;
+        let copy = read_copy(path, resource)
+            .map_err(|why| EditHold::Residual(TakenCopyReason::Unreadable(why)))?;
         if !agent_writes {
-            return Err(TakenCopyReason::AgentWritesOff);
+            return Err(EditHold::AutoSync);
         }
         if receipt.linked_alias.is_some() || context.own_copy {
-            return Err(TakenCopyReason::OwnEdits);
+            return Err(EditHold::AutoSync);
         }
         self.edit_against_delivery(resource, receipt, target, &copy, single_file)
     }
@@ -230,19 +224,14 @@ impl SqliteLibraryBackend {
         target: &HarnessTarget,
         copy: &Files,
         single_file: bool,
-    ) -> Result<CopyFiles, TakenCopyReason> {
+    ) -> Result<CopyFiles, EditHold> {
         let (base, head, edit) = self
             .edit_from_delivery(resource, receipt, target, copy, single_file)
-            .ok_or(TakenCopyReason::OwnEdits)?;
+            .ok_or(EditHold::AutoSync)?;
         let merged = if base == head {
             edit
         } else {
-            merge_with_head(&base, &head, &edit).map_err(|files| {
-                TakenCopyReason::ChangedOnBothSides {
-                    files,
-                    update: self.update_source(resource),
-                }
-            })?
+            merge_with_head(&base, &head, &edit).map_err(|_| EditHold::AutoSync)?
         };
         Ok(copy_files(&merged))
     }
@@ -406,20 +395,6 @@ impl SqliteLibraryBackend {
                 .filter(|rendered| rendered.recorded_by(receipt))
                 .map(|rendered| (files, rendered))
         })
-    }
-
-    /// The upstream source the head was received from, when it is an update.
-    fn update_source(&self, resource: &Resource) -> Option<String> {
-        let head = self
-            .with_index_store(|store| store.resource_head(&resource.id))
-            .ok()??;
-        match self
-            .with_index_store(|store| store.revision_origin(&head.revision_id))
-            .ok()??
-        {
-            RevisionOrigin::ReceivedFromUpstream { source, .. } => Some(source),
-            _ => None,
-        }
     }
 }
 

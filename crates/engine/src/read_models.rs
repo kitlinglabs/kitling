@@ -629,36 +629,21 @@ pub struct TakenCopy {
     pub reason: TakenCopyReason,
 }
 
-/// Why a copy is the user's own rather than Kitling's to update.
+/// Why automatic sync left a copy alone (residual reasons only).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum TakenCopyReason {
-    /// The copy holds edits of the user's (or content Kitling never wrote there).
-    OwnEdits,
-    /// Kitling tried to update the copy and could not; the reason as planning reported it.
+    /// Kitling tried to update the copy and could not (planning error or fight guard).
     CouldntUpdate(String),
     /// Another Resource of the same name already holds the folder or file this one would be
     /// delivered to (Claude Code reads Commands and Skills from one plugin folder per name).
     /// Kitling never writes one Resource's version over another's copy.
     NameInUse(OtherResource),
-    /// Kitling's copy was edited here, and these other harnesses' copies were edited
-    /// differently: the user keeps one of them, or Kitling's version.
-    EditedDifferently { others: Vec<HarnessId> },
-    /// Kitling's copy was edited here after the Library's version changed `files` too: the
-    /// user keeps the copy or the newer version. `update` names the source when the newer
-    /// version is an update from it.
-    ChangedOnBothSides {
-        files: Vec<String>,
-        update: Option<String>,
-    },
     /// Kitling's copy was edited here and can't be read; why, in plain words ("its frontmatter
-    /// isn't valid"). Fixing it in place takes it in.
+    /// isn't valid"). Fixing it in place lets Kitling take it in.
     Unreadable(String),
     /// Kitling's copy was edited in a Project this Mac doesn't trust: trusting the Project
-    /// takes it in.
+    /// lets Kitling sync it.
     UntrustedProject { project_id: String, project: String },
-    /// Kitling's copy was edited while agents may not change the Library (Settings › Agent
-    /// access), so the user decides: Kitling can't tell a person's edit from an agent's.
-    AgentWritesOff,
 }
 
 /// Another Resource in the Library, as a taken copy names it.

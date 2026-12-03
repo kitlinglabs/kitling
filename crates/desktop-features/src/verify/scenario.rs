@@ -171,16 +171,6 @@ pub enum Seed {
     /// The fixture Library on a Mac with Claude Code and Codex installed and both chosen, so the
     /// Library is delivered to both: each skill is in two folders.
     ClaudeCodeAndCodex,
-    /// The fixture Library on a Mac with Cursor and Pi installed and both chosen, where each
-    /// already held its own copy of Code Review with the person's edits (`~/.cursor/skills` and
-    /// `~/.pi/agent/skills`), adopted into the Library: Kitling leaves both alone, and Code
-    /// Review's details list them.
-    TakenCopies,
-    /// The fixture Library on a Mac with Cursor installed and chosen, where Kitling delivered
-    /// Code Review to Cursor, the Library then moved on to a newer version, and the person
-    /// edited Cursor's copy before it was updated: both changed SKILL.md, so the edit waits on
-    /// Code Review's details with Keep Cursor's and Use Kitling's version.
-    EditedCopy,
     /// The fixture Library on a Mac with Claude Code installed and chosen, and a Skill also
     /// named Fix Lint, delivered into Kitling's plugin for Claude Code, where Claude Code would
     /// read the fixture's Fix Lint Command too (`skills/kitling/skills/fix-lint`): the Command's
@@ -287,15 +277,12 @@ pub enum HarnessEditSeed {
     /// Cursor's copy of Code Review was edited and taken in: the current version is "Edited
     /// in Cursor".
     TakenIn,
-    /// Cursor's and Pi's copies of Code Review were each changed, differently.
-    EditedDifferently,
-    /// Cursor's copy of Release notes was edited, then an update from its source changed the
-    /// same file.
-    UpdateChangedSameFile,
     /// Cursor's copy of Code Review was changed into a file whose frontmatter isn't valid.
     Unreadable,
-    /// Cursor's copy of Code Review was changed while agent writes are off.
-    AgentWritesOff,
+    /// Cursor's and Pi's copies of Code Review were changed while agent writes are off, then
+    /// automatically backed up into Version history and synced to Kitling's version (arming the
+    /// one-time D1 sync notice with 2 copies).
+    Synced,
 }
 
 impl HarnessEditSeed {
@@ -303,11 +290,11 @@ impl HarnessEditSeed {
     #[must_use]
     pub const fn harnesses(self) -> &'static [domain::harness::HarnessId] {
         match self {
-            Self::EditedDifferently => &[
+            Self::Synced => &[
                 domain::harness::HarnessId::Cursor,
                 domain::harness::HarnessId::Pi,
             ],
-            _ => &[domain::harness::HarnessId::Cursor],
+            Self::TakenIn | Self::Unreadable => &[domain::harness::HarnessId::Cursor],
         }
     }
 }

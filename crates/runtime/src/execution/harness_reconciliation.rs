@@ -421,7 +421,7 @@ fn is_source_changed_error(
     )
 }
 
-/// Enqueues an automatic backup-and-sync (`TakeOverCopies`) for `target`, saving the differing
+/// Enqueues an automatic backup-and-sync (`SyncCopies`) for `target`, saving the differing
 /// copy into Version history before writing Kitling's version over it.
 fn enqueue_sync_copy(
     detail: &ResourceDetail,
@@ -430,7 +430,7 @@ fn enqueue_sync_copy(
     scheduler: &LibraryScheduler,
 ) -> ReconcileTargetOutcome {
     if scheduler.enqueue_automatic_harness_mutation(
-        engine::mutations::LibraryMutation::TakeOverCopies {
+        engine::mutations::LibraryMutation::SyncCopies {
             resource_id: detail.resource.id.clone(),
             target_ids: vec![target.id.to_string()],
         },

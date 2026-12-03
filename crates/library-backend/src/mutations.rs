@@ -48,8 +48,8 @@ pub(crate) const fn mutation_name(mutation: &LibraryMutation) -> &'static str {
         LibraryMutation::IncludeTarget { .. } => "include_target",
         LibraryMutation::ExcludeTarget { .. } => "exclude_target",
         LibraryMutation::ReplaceInstructionFile { .. } => "replace_instruction_file",
-        LibraryMutation::TakeOverCopies { .. } => "take_over_copies",
-        LibraryMutation::UseCopyVersion { .. } => "use_copy_version",
+        LibraryMutation::SyncCopies { .. } => "sync_copies",
+        LibraryMutation::DismissAutoSyncNotice => "dismiss_auto_sync_notice",
         LibraryMutation::InstallFromUpstream { .. } => "install_from_upstream",
         LibraryMutation::ResolveUpstream { .. } => "resolve_upstream",
         LibraryMutation::AddUpstreamMembers { .. } => "add_upstream_members",
@@ -274,18 +274,16 @@ pub(crate) fn mutation_ledger_details(
                 "a replaced instruction file is recorded as its install".into(),
             )));
         }
-        // Use Kitling's version is recorded as the version, restore, and installs it applies.
-        LibraryMutation::TakeOverCopies { .. } => {
+        // SyncCopies is recorded as the saved copy and installs it applies.
+        LibraryMutation::SyncCopies { .. } => {
             return Err(SqliteLibraryBackendError::Index(LibraryError::Invalid(
-                "a taken-over copy is recorded as its installs".into(),
+                "a synced copy is recorded as its installs".into(),
             )));
         }
-        // Use the copy's version is recorded as the installs it applies.
-        LibraryMutation::UseCopyVersion { .. } => {
-            return Err(SqliteLibraryBackendError::Index(LibraryError::Invalid(
-                "a copy used as the version is recorded as its installs".into(),
-            )));
-        }
+        LibraryMutation::DismissAutoSyncNotice => (
+            operation_kinds::INCLUDE_TARGET,
+            serde_json::json!({"mutation": "dismiss-auto-sync-notice"}),
+        ),
         // Ledger details name the source by its identity (host and owner/repository) and the
         // reviewed commit, never fetched text.
         LibraryMutation::InstallFromUpstream {
@@ -739,15 +737,14 @@ impl SqliteLibraryBackend {
                     "a replaced instruction file is applied as its install".into(),
                 )));
             }
-            LibraryMutation::TakeOverCopies { .. } => {
+            LibraryMutation::SyncCopies { .. } => {
                 return Err(SqliteLibraryBackendError::Index(LibraryError::Invalid(
-                    "a taken-over copy is applied as its installs".into(),
+                    "a synced copy is applied as its installs".into(),
                 )));
             }
-            LibraryMutation::UseCopyVersion { .. } => {
-                return Err(SqliteLibraryBackendError::Index(LibraryError::Invalid(
-                    "a copy used as the version is applied as its installs".into(),
-                )));
+            LibraryMutation::DismissAutoSyncNotice => {
+                self.with_index_store(|store| store.dismiss_auto_sync_notice())?;
+                MutationOutcome::Completed
             }
             LibraryMutation::InstallFromUpstream {
                 kind,

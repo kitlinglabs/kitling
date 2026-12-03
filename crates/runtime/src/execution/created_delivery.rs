@@ -240,7 +240,7 @@ fn deliver_created_target(
         // holding them: back up into the new Resource's Version history, then install.
         match execute_library_mutation(
             coordinator,
-            LibraryMutation::TakeOverCopies {
+            LibraryMutation::SyncCopies {
                 resource_id: resource_id.clone(),
                 target_ids: vec![target.id.to_string()],
             },

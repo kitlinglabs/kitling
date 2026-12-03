@@ -427,24 +427,15 @@ pub enum LibraryMutation {
         resource_id: ResourceId,
         target_id: String,
     },
-    /// Use Kitling's version: the user's own copy of this Resource at each of `target_ids`
-    /// (`ResourceDetail::taken_copies`) becomes Kitling's to update and gets the Library's
-    /// version. The copy is saved as a version first unless the Library already holds its
-    /// bytes, and the Library's head stays what it was. Applied as the `Install`s it plans.
-    TakeOverCopies {
+    /// Automatic backup-and-sync: saves the differing copy of this Resource at each of `target_ids`
+    /// into Version history without moving the head (plan-first fingerprint check), then syncs the
+    /// Library's version over it (or moves a beside-plugin copy into the plugin).
+    SyncCopies {
         resource_id: ResourceId,
         target_ids: Vec<String>,
     },
-    /// Use the copy's version ("Use Cursor's version"): the user's own copy of this Resource at
-    /// `target_ids` (`ResourceDetail::taken_copies`) becomes the Resource's new head, adopted
-    /// from that copy; the old head stays in its history. The copy is then Kitling's to update
-    /// again, in sync with the head, and automatic delivery takes the new head to every other
-    /// Target. Refused, before anything is written, when the copy is no longer taken, another
-    /// Resource's copy holds the place, or the copy cannot be read.
-    UseCopyVersion {
-        resource_id: ResourceId,
-        target_ids: Vec<String>,
-    },
+    /// Dismisses the one-time automatic-sync notice (D1) so it never shows again.
+    DismissAutoSyncNotice,
     /// Installs an upstream snapshot as a new source (a trust grant): every member's canonical
     /// bytes, its baseline capsule, the source and member rows, and the allowed approvals in one
     /// authoring transaction, bound to what the user reviewed.
@@ -543,8 +534,8 @@ impl LibraryMutation {
                 | Self::RemoveProject { .. }
                 | Self::ExcludeTarget { .. }
                 | Self::ReplaceInstructionFile { .. }
-                | Self::TakeOverCopies { .. }
-                | Self::UseCopyVersion { .. }
+                | Self::SyncCopies { .. }
+                | Self::DismissAutoSyncNotice
                 | Self::DeclineFiles { .. }
                 | Self::KeepResource { .. }
                 | Self::UnkeepResource { .. }

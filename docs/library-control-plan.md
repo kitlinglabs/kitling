@@ -336,7 +336,18 @@ residual reasons (`CouldntUpdate`, `NameInUse`, `Unreadable`, `UntrustedProject`
 Project copies (never backed up), unreadable copies (Trash path removed), symlinks, committed
 Project files, permission/I/O errors, `NameInUse`, another Instruction's file, plugin-provided
 Targets, and excluded Targets are never overwritten. The 5 obsolete conflict/ask verify scenarios
-and their 20 baselines were deleted; UI deletion and the quiet saved-copy note land in Phase 5.
+and their 20 baselines were deleted.
+
+**Phase 5 (Single source of truth UI & cleanup): complete (2026-12-03).** Deleted the own-copies
+banner, `edit_ask_line`, `UseCopyVersion` / `CopyChoice::CopysVersion`, and dead
+`TakenCopyReason::{OwnEdits, EditedDifferently, ChangedOnBothSides, AgentWritesOff}` variants
+(renaming `TakeOverCopies` → `SyncCopies` and adding `DismissAutoSyncNotice`). Resource details
+now show one calm saved-copy note per harness under `Versions` (`"<Harness>'s copy was saved in
+Version history · View"`, opening Version history directly on that saved revision), reworded
+residual `"Not synced: …"` lines (`Show in Finder` for `Unreadable`, `Review project` for
+`UntrustedProject`, `Open` / `Keep theirs` for `NameInUse`), and the one-time Library sync notice
+with persistent `Dismiss`. Added `resources/detail-saved-copy-note` and `resources/auto-sync-notice`
+scenarios.
 
 **Phase 6 (More AI harnesses, Add a harness): built (2026-11-30).** Built and tested (harness
 side): skills-only built-in specs `gemini.toml` (Gemini CLI),

@@ -45,6 +45,9 @@ pub(super) struct DetailSummary {
     pub(super) invocation: Option<SharedString>,
     /// "3 versions · changed 2m ago", once read.
     pub(super) versions: Option<String>,
+    /// Calm saved-copy notes under Versions, one per harness with a backup parented on head.
+    pub(super) saved_copies:
+        Arc<[crate::routes::resources::resource_presenters::SavedCopyNoteLine]>,
     /// The Resource's tags, as chips that open each tag's page, then Add tag.
     pub(super) tags: Arc<[String]>,
     /// State for the inline tag picker alongside the tag chips.
@@ -91,6 +94,7 @@ impl DetailSummary {
                 FactsStrip {
                     invocation: self.invocation,
                     versions: self.versions,
+                    saved_copies: self.saved_copies,
                     tags: self.tags,
                     tag_picker: self.tag_picker,
                     publications: self.publications,

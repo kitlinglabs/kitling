@@ -707,6 +707,11 @@ impl ResourceRoute {
             ResourceCollectionEvent::RowAction(action) => {
                 self.handle_row_action(action, window, cx);
             }
+            ResourceCollectionEvent::DismissAutoSyncNotice => {
+                self.library.update(cx, |library, cx| {
+                    library.dismiss_auto_sync_notice(window, cx);
+                });
+            }
             ResourceCollectionEvent::Select { .. }
             | ResourceCollectionEvent::Navigate { .. }
             | ResourceCollectionEvent::KindFilter { .. }

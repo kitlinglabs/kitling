@@ -20,7 +20,7 @@ use crate::routes::library::library_route::project_library_route_resources;
 use crate::routes::library::library_route::{LibraryCollectionView, LibraryRoute};
 use crate::routes::library::library_session_controller::LibrarySessionController;
 use crate::routes::library::library_status::{
-    LibraryDataErrorBanner, RefreshFailureCopy, refresh_failure_copy,
+    LibraryDataErrorBanner, RefreshFailureCopy, auto_sync_notice_label, refresh_failure_copy,
 };
 use crate::routes::library::project_page_header::render_project_page_header;
 use crate::routes::library::share_sheet_view::disclosure;
@@ -201,6 +201,8 @@ pub(crate) enum ResourceCollectionEvent {
     RemoveTag,
     /// A row-scoped action from a Resource row or grid card's right-click menu.
     RowAction(ResourceRowAction),
+    /// Dismisses the one-time automatic-sync notice (D1).
+    DismissAutoSyncNotice,
 }
 
 /// How the Library route arranges the collection and the detail pane.
@@ -567,6 +569,40 @@ impl ResourceCollectionView {
                 )
             }
         }
+    }
+
+    /// One-time calm notice under the results header when Kitling automatically backed up and
+    /// synced differing harness copies (D1), with a Dismiss action that silences it permanently.
+    fn render_auto_sync_notice(&self, cx: &Context<Self>) -> Option<gpui::AnyElement> {
+        let count = self
+            .library_route
+            .read(cx)
+            .model()
+            .library_status_read_model
+            .as_deref()?
+            .auto_sync_notice_count;
+        let label = auto_sync_notice_label(count)?;
+        Some(
+            Self::notice_slot("library-auto-sync-notice", cx)
+                .aria_label(SharedString::from(label.clone()))
+                .child(Icon::new(IconName::Info).size_4().flex_none())
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_color(cx.theme().foreground)
+                        .child(label),
+                )
+                .child(
+                    app_button("library-auto-sync-notice-dismiss", ButtonRole::Neutral)
+                        .label("Dismiss")
+                        .xsmall()
+                        .on_click(cx.listener(|_, _, _, cx| {
+                            cx.emit(ResourceCollectionEvent::DismissAutoSyncNotice);
+                        })),
+                )
+                .into_any_element(),
+        )
     }
 
     /// Find (⌘F): opens the filter field when it is an icon and puts focus in it.
@@ -1397,6 +1433,7 @@ impl ResourceCollectionView {
             )
             .when_some(page_header, ParentElement::child)
             .children(self.render_harness_line(cx))
+            .children(self.render_auto_sync_notice(cx))
             .child(
                 div()
                     .id("resource-list")

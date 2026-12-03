@@ -224,14 +224,10 @@ fn harness_edit(
 }
 
 /// Edited in a harness (L6): an edit taken in reads as a plain fact on its row; residual
-/// unreadable edits read "Needs you" on the row. The removed ask-UI scenarios
-/// (`edit-conflict-two-harnesses`, `edit-conflict-update`, `edit-agent-writes-off`) are replaced
-/// by automatic backup-and-sync in Phase 4; Phase 5 adds scenarios for the synced state and
-/// saved-copy note.
+/// unreadable edits read "Needs you" on the row with "Not synced: …" and Show in Finder; synced
+/// copies leave a quiet note under Versions and arm the one-time Library sync notice (D1/D11).
 fn harness_edits() -> Result<Vec<Scenario>, InvalidScenarioId> {
-    use crate::routes::resources::resource_presenters::{
-        KEEP_THEIRS, SHOW_COPY_IN_FINDER, USE_KITLINGS_VERSION,
-    };
+    use crate::routes::resources::resource_presenters::{KEEP_THEIRS, SHOW_COPY_IN_FINDER};
     use crate::verify::scenario::HarnessEditSeed;
     Ok(vec![
         // Cursor's edit became the current version: the row says so, with no warning, and
@@ -241,18 +237,52 @@ fn harness_edits() -> Result<Vec<Scenario>, InvalidScenarioId> {
             HarnessEditSeed::TakenIn,
             "Code Review, Skill in the Library, Edited in Cursor, just now",
         )?
-        .expect(Expectation::Absent(button(USE_KITLINGS_VERSION)))
+        .expect(Expectation::Absent(button("Use Kitling's version")))
         .expect(Expectation::Absent(button(KEEP_THEIRS))),
-        // Cursor's copy no longer reads: Show in Finder to fix it (Phase 5 removes Kitling's
-        // version button and rewords this scenario).
+        // Cursor's copy no longer reads: residual "Not synced: …" with Show in Finder only.
         harness_edit(
             "edit-unreadable",
             HarnessEditSeed::Unreadable,
             CODE_REVIEW_NEEDS_YOU,
         )?
+        .expect(Expectation::Present(
+            Query::role(RoleName::Native(gpui::Role::Group))
+                .named("Not synced: Cursor's copy can't be read (its frontmatter isn't valid)."),
+        ))
         .expect(Expectation::Present(button(SHOW_COPY_IN_FINDER)))
-        .expect(Expectation::Present(button(USE_KITLINGS_VERSION)))
+        .expect(Expectation::Absent(button("Use Kitling's version")))
         .expect(Expectation::Absent(button("Keep Cursor's"))),
+        // A copy backed up before syncing leaves one calm note under Versions with View.
+        Scenario::new(
+            ScenarioRoute::Resources,
+            "detail-saved-copy-note",
+            Seed::SavedCopy,
+        )?
+        .act(Act::Click(row("Code Review, Skill in the Library")))
+        .act(Act::WaitMs(500))
+        .expect(Expectation::Present(
+            Query::role(RoleName::Native(gpui::Role::Status))
+                .named("Cursor's copy was saved in Version history"),
+        ))
+        .expect(Expectation::Present(button("View Cursor's saved copy")))
+        .expect(Expectation::Absent(button("Use Kitling's version")))
+        .expect(Expectation::Absent(button(KEEP_THEIRS))),
+        // One-time D1 Library sync notice when automatic sync backed up differing copies, with
+        // Dismiss to silence it permanently.
+        Scenario::new(
+            ScenarioRoute::Resources,
+            "auto-sync-notice",
+            Seed::HarnessEdit(HarnessEditSeed::Synced),
+        )?
+        .act(Act::WaitMs(500))
+        .expect(Expectation::Present(
+            Query::role(RoleName::Native(gpui::Role::Status))
+                .named("Kitling synced 2 copies; their previous versions are in Version history"),
+        ))
+        .expect(Expectation::Present(Query {
+            id: Some("library-auto-sync-notice-dismiss".to_owned()),
+            ..button("Dismiss")
+        })),
     ])
 }
 
@@ -430,8 +460,11 @@ fn off_line(text: &str) -> Query {
 /// Code Review's More actions → Turn off in a frame seeded with `seed`, once it took.
 fn turned_off(state: &str, seed: Seed) -> Result<Scenario, InvalidScenarioId> {
     use crate::routes::resources::resource_presenters::TURN_OFF;
-    // An edited copy's row leads with the question it waits on.
-    let code_review = if matches!(seed, Seed::EditedCopy) {
+    // An edited copy's row leads with the residual notice it waits on.
+    let code_review = if matches!(
+        seed,
+        Seed::HarnessEdit(crate::verify::scenario::HarnessEditSeed::Unreadable)
+    ) {
         CODE_REVIEW_NEEDS_YOU
     } else {
         "Code Review, Skill in the Library"
@@ -466,7 +499,11 @@ fn turn_off() -> Result<Vec<Scenario>, InvalidScenarioId> {
             .expect(Expectation::Present(button(TURN_ON)))
             .expect(Expectation::Absent(Query::role(RoleName::Menuitem))),
         // Cursor's copy of Code Review was edited there, so Turn off leaves it and says so.
-        turned_off("off-own-copy", Seed::EditedCopy)?.expect(Expectation::Present(off_line(
+        turned_off(
+            "off-own-copy",
+            Seed::HarnessEdit(crate::verify::scenario::HarnessEditSeed::Unreadable),
+        )?
+        .expect(Expectation::Present(off_line(
             "Off · Cursor still has your own copy",
         ))),
         // An Off row keeps its name and says Off before its description; Filters › Off lists
@@ -1438,7 +1475,7 @@ fn details_and_views() -> Result<Vec<Scenario>, InvalidScenarioId> {
         .act(Act::WaitMs(500))
         .expect(Expectation::Present(
             Query::role(RoleName::Native(gpui::Role::Group))
-                .named("Claude Code: the skill “fix-lint” already uses this name"),
+                .named("Not synced: the skill “fix-lint” already uses this name in Claude Code"),
         ))
         .expect(Expectation::Present(button(
             crate::routes::resources::resource_presenters::OPEN_OTHER_RESOURCE,
@@ -1446,9 +1483,7 @@ fn details_and_views() -> Result<Vec<Scenario>, InvalidScenarioId> {
         .expect(Expectation::Present(button(
             crate::routes::resources::resource_presenters::KEEP_THEIRS,
         )))
-        .expect(Expectation::Absent(button(
-            crate::routes::resources::resource_presenters::USE_KITLINGS_VERSION,
-        ))),
+        .expect(Expectation::Absent(button("Use Kitling's version"))),
         // A plugin brought in from Claude Code, then turned off there: its skill stays in the
         // Library and on every other harness, and its details say it is not sent to Claude Code,
         // with Send to send Kitling's copy there after all.

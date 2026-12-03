@@ -416,20 +416,20 @@ impl SqliteLibraryBackend {
     }
 
     /// All differing copies of `detail`'s Resource (including those automatic sync handles) for
-    /// internal settlement via [`Self::take_over_copies`] and [`Self::use_copy_version`].
-    fn settleable_copies(&self, detail: &ResourceDetail) -> Vec<TakenCopy> {
+    /// internal settlement via [`Self::sync_copies`].
+    fn settleable_copies(&self, detail: &ResourceDetail) -> Vec<SyncableCopy> {
         if detail.resource.kind == ResourceKind::Instruction {
             return Vec::new();
         }
         let edits = self.waiting_edits(detail);
-        let mut copies = Vec::<TakenCopy>::new();
+        let mut copies = Vec::<SyncableCopy>::new();
         for target in detail.targets.iter().filter(|target| {
             target.scope == Scope::User || edited_receipt(detail, target.id.as_str()).is_some()
         }) {
             let Some((path, reason)) = self.inspect_copy_for_settle(detail, target, &edits) else {
                 continue;
             };
-            push_grouped_copy(&mut copies, target, path, reason);
+            push_grouped_syncable_copy(&mut copies, target, path, reason);
         }
         copies
     }
@@ -460,11 +460,7 @@ impl SqliteLibraryBackend {
             return None;
         }
         if let Some(receipt) = edited_receipt(detail, target_id) {
-            if let Some(
-                reason
-                @ (TakenCopyReason::UntrustedProject { .. } | TakenCopyReason::Unreadable(_)),
-            ) = edits.question(receipt)
-            {
+            if let Some(reason) = edits.residual_reason(receipt) {
                 return Some((receipt.artifact_root.clone(), reason.clone()));
             }
             if self
@@ -566,14 +562,14 @@ impl SqliteLibraryBackend {
         )
     }
 
-    /// Internal inspection of `target` for [`Self::settle_copies`], returning differing copies
+    /// Internal inspection of `target` for [`Self::sync_copies`], returning differing copies
     /// including beside-plugin, unmanaged, `SourceChanged`, and `Modified` receipts.
     fn inspect_copy_for_settle(
         &self,
         detail: &ResourceDetail,
         target: &HarnessTarget,
         edits: &crate::edit_review::EditReview,
-    ) -> Option<(String, TakenCopyReason)> {
+    ) -> Option<(String, SyncableReason)> {
         let copy_path = || {
             self.copy_source(&detail.resource, target).map_or_else(
                 || {
@@ -597,13 +593,13 @@ impl SqliteLibraryBackend {
             return None;
         }
         if detail.own_copy_targets.iter().any(|own| own == target_id) {
-            return Some((copy_path(), TakenCopyReason::OwnEdits));
+            return Some((copy_path(), SyncableReason::Syncable));
         }
         if let Some(receipt) = edited_receipt(detail, target_id) {
             let reason = edits
-                .question(receipt)
+                .residual_reason(receipt)
                 .cloned()
-                .unwrap_or(TakenCopyReason::OwnEdits);
+                .map_or(SyncableReason::Syncable, SyncableReason::Residual);
             return Some((receipt.artifact_root.clone(), reason));
         }
         if !engine::target_application::automatic_target_is_eligible(detail, target) {
@@ -630,18 +626,23 @@ impl SqliteLibraryBackend {
             Ok(plan) if plan.replaces_unverified_files() => Some(
                 self.other_holder(&detail.resource.id, &target.id, &plan.plan.changes)
                     .map_or_else(
-                        || (copy_path(), TakenCopyReason::OwnEdits),
-                        |(path, other)| (path, TakenCopyReason::NameInUse(other)),
+                        || (copy_path(), SyncableReason::Syncable),
+                        |(path, other)| {
+                            (
+                                path,
+                                SyncableReason::Residual(TakenCopyReason::NameInUse(other)),
+                            )
+                        },
                     ),
             ),
             Ok(_)
             | Err(SqliteLibraryBackendError::Target(TargetApplicationError::Stale { .. })) => None,
             Err(error) if changed_copy(&error).is_some() => {
-                Some((copy_path(), TakenCopyReason::OwnEdits))
+                Some((copy_path(), SyncableReason::Syncable))
             }
             Err(error) => Some((
                 copy_path(),
-                TakenCopyReason::CouldntUpdate(error.to_string()),
+                SyncableReason::Residual(TakenCopyReason::CouldntUpdate(error.to_string())),
             )),
         }
     }
@@ -728,59 +729,16 @@ impl SqliteLibraryBackend {
         })
     }
 
-    /// Use Kitling's version at each of `target_ids`: every taken copy there is kept as a
-    /// version unless the Library already holds its bytes (the head stays the head), becomes
-    /// Kitling's to update (a copy beside Kitling's plugin moves into the plugin), and gets the
-    /// Library's version through the `Install`s planned for its Targets; a delivered copy the
-    /// user edited is written over through its receipt, which is then in sync. Refused, before
-    /// anything is written, when another Resource's copy holds the place.
-    pub(super) fn take_over_copies(
+    /// Backs up each differing copy at `target_ids` into Version history without moving the head
+    /// and syncs Kitling's current version over it (a copy beside Kitling's plugin moves into the
+    /// plugin; a delivered copy whose receipt is `Modified` is overwritten through its receipt).
+    /// Refused, before anything is written, for residual holds (`NameInUse`, `UntrustedProject`,
+    /// `Unreadable`, `CouldntUpdate`) or Targets held back by the fight guard.
+    pub(super) fn sync_copies(
         &mut self,
         library: &LibraryId,
         resource_id: &ResourceId,
         target_ids: &[String],
-        operation: &OperationContext,
-    ) -> Result<OperationResult<MutationExecution>, SqliteLibraryBackendError> {
-        self.settle_copies(
-            library,
-            resource_id,
-            target_ids,
-            CopyChoice::KitlingsVersion,
-            operation,
-        )
-    }
-
-    /// Use the copy's version at `target_ids`: the one taken copy there becomes the head,
-    /// adopted from it (the old head stays in the history), and is Kitling's to update again: a
-    /// tracked copy takes the new head as its baseline (one beside Kitling's plugin moves into
-    /// the plugin), and a delivered copy's receipt is refreshed by installing the new head
-    /// there, so it reads in sync. Automatic delivery takes the new head everywhere else.
-    /// Refused, before anything is written, when the copy is no longer taken, the Targets name
-    /// more than one copy, another Resource's copy holds the place, or the copy cannot be read.
-    pub(super) fn use_copy_version(
-        &mut self,
-        library: &LibraryId,
-        resource_id: &ResourceId,
-        target_ids: &[String],
-        operation: &OperationContext,
-    ) -> Result<OperationResult<MutationExecution>, SqliteLibraryBackendError> {
-        self.settle_copies(
-            library,
-            resource_id,
-            target_ids,
-            CopyChoice::CopysVersion,
-            operation,
-        )
-    }
-
-    /// Settles the differing copies at `target_ids` as `choice` says: see
-    /// [`Self::take_over_copies`] and [`Self::use_copy_version`].
-    fn settle_copies(
-        &mut self,
-        library: &LibraryId,
-        resource_id: &ResourceId,
-        target_ids: &[String],
-        choice: CopyChoice,
         operation: &OperationContext,
     ) -> Result<OperationResult<MutationExecution>, SqliteLibraryBackendError> {
         let OperationResult::Completed(detail) =
@@ -794,9 +752,7 @@ impl SqliteLibraryBackend {
         else {
             return Ok(OperationResult::Cancelled);
         };
-        if detail.resource.kind == ResourceKind::Instruction
-            && choice == CopyChoice::KitlingsVersion
-        {
+        if detail.resource.kind == ResourceKind::Instruction {
             return self.auto_sync_instruction_targets(library, &detail, target_ids, operation);
         }
         let all_copies = self.settleable_copies(&detail);
@@ -805,83 +761,52 @@ impl SqliteLibraryBackend {
             .filter(|copy| copy.target_ids.iter().any(|id| target_ids.contains(id)))
             .collect::<Vec<_>>();
         if copies.is_empty() {
-            return Err(refused("the copy is no longer the user's own"));
+            return Err(refused("the copy is no longer differing"));
         }
-        if let Some(other) = copies.iter().find_map(|copy| match &copy.reason {
-            TakenCopyReason::NameInUse(other) => Some(other),
-            _ => None,
-        }) {
-            return Err(refused(&format!(
-                "the {} “{}” already uses this name there",
-                other.kind.wire_value(),
-                other.name
-            )));
-        }
-        if choice == CopyChoice::KitlingsVersion {
-            self.refuse_non_syncable_copies(&detail, &copies)?;
-        }
-        if choice == CopyChoice::CopysVersion && copies.len() > 1 {
-            return Err(refused("only one copy can become the Library's version"));
-        }
-        // Keeping one of the copies edited differently keeps the others as versions, then
-        // writes the kept one over them.
-        let differing = if choice == CopyChoice::CopysVersion {
-            all_copies
-                .iter()
-                .filter(|other| {
-                    matches!(other.reason, TakenCopyReason::EditedDifferently { .. })
-                        && !copies.iter().any(|copy| copy.path == other.path)
-                })
-                .flat_map(|other| other.target_ids.clone())
-                .collect::<Vec<_>>()
-        } else {
-            Vec::new()
-        };
+        self.refuse_non_syncable_copies(&detail, &copies)?;
         let mut last = None;
         for copy in copies {
-            let settled = match choice {
-                CopyChoice::KitlingsVersion => {
-                    self.take_over_copy(library, &detail, copy, operation)?
-                }
-                CopyChoice::CopysVersion => {
-                    self.adopt_taken_copy(library, &detail, copy, operation)?
-                }
-            };
-            if let Some(result) = settled {
+            if let Some(result) = self.take_over_copy(library, &detail, copy, operation)? {
                 last = Some(result);
             }
-        }
-        if !differing.is_empty() {
-            last = Some(self.take_over_copies(library, resource_id, &differing, operation)?);
         }
         last.ok_or_else(|| refused("the copy already holds Kitling's version"))
     }
 
     /// Refuses automatic sync for any copy that must never be backed up or overwritten:
-    /// untrusted Projects (D6), unreadable frontmatter (D7), planning errors (symlinks, special
-    /// files, committed files, I/O errors), or Targets held back by the fight guard.
+    /// another Resource's name (`NameInUse`), untrusted Projects (D6), unreadable frontmatter
+    /// (D7), planning errors (symlinks, special files, committed files, I/O errors), or Targets
+    /// held back by the fight guard.
     fn refuse_non_syncable_copies(
         &self,
         detail: &ResourceDetail,
-        copies: &[&TakenCopy],
+        copies: &[&SyncableCopy],
     ) -> Result<(), SqliteLibraryBackendError> {
         let now = self.edit_flow.now();
         for copy in copies {
-            match &copy.reason {
-                TakenCopyReason::UntrustedProject { project, .. } => {
-                    return Err(refused(&format!(
-                        "the copy is in {project}, which this Mac doesn't trust"
-                    )));
+            if let SyncableReason::Residual(reason) = &copy.reason {
+                match reason {
+                    TakenCopyReason::NameInUse(other) => {
+                        return Err(refused(&format!(
+                            "the {} “{}” already uses this name there",
+                            other.kind.wire_value(),
+                            other.name
+                        )));
+                    }
+                    TakenCopyReason::UntrustedProject { project, .. } => {
+                        return Err(refused(&format!(
+                            "the copy is in {project}, which this Mac doesn't trust"
+                        )));
+                    }
+                    TakenCopyReason::Unreadable(why) => {
+                        return Err(refused(&format!("the copy can't be read: {why}")));
+                    }
+                    TakenCopyReason::CouldntUpdate(why) => {
+                        return Err(refused(why));
+                    }
                 }
-                TakenCopyReason::Unreadable(why) => {
-                    return Err(refused(&format!("the copy can't be read: {why}")));
-                }
-                TakenCopyReason::CouldntUpdate(why) => {
-                    return Err(refused(why));
-                }
-                _ => {}
             }
-            for target in matching_targets(detail, copy) {
+            for target in matching_syncable_targets(detail, copy) {
                 if self
                     .sync_guard
                     .is_blocked(&detail.resource.id, &target.id, now)
@@ -961,12 +886,12 @@ impl SqliteLibraryBackend {
         &mut self,
         library: &LibraryId,
         detail: &ResourceDetail,
-        copy: &TakenCopy,
+        copy: &SyncableCopy,
         operation: &OperationContext,
     ) -> Result<Option<OperationResult<MutationExecution>>, SqliteLibraryBackendError> {
         let resource_id = &detail.resource.id;
         let sources = matching_sources(&detail.resource, Path::new(&copy.path));
-        let targets = matching_targets(detail, copy);
+        let targets = matching_syncable_targets(detail, copy);
         let edited = matching_edited_receipt(detail, &targets, Path::new(&copy.path));
         if !sources.is_empty() {
             return self.take_over_tracked_copy(
@@ -978,11 +903,6 @@ impl SqliteLibraryBackend {
             );
         }
         if let Some((receipt, target)) = edited {
-            if matches!(copy.reason, TakenCopyReason::Unreadable(_)) {
-                return Err(refused(
-                    "an unreadable copy is left alone until it is fixed",
-                ));
-            }
             return self.take_over_delivered_copy(
                 library,
                 resource_id,
@@ -1048,51 +968,6 @@ impl SqliteLibraryBackend {
             self.take_over_tracked_copy(library, resource_id, sources, targets, operation)?,
             Some(OperationResult::Completed(_))
         ))
-    }
-
-    /// Use the copy's version for one taken copy: records the copy as the new head and installs
-    /// it across its Targets.
-    fn adopt_taken_copy(
-        &mut self,
-        library: &LibraryId,
-        detail: &ResourceDetail,
-        copy: &TakenCopy,
-        operation: &OperationContext,
-    ) -> Result<Option<OperationResult<MutationExecution>>, SqliteLibraryBackendError> {
-        let resource_id = &detail.resource.id;
-        let sources = matching_sources(&detail.resource, Path::new(&copy.path));
-        let targets = matching_targets(detail, copy);
-        let edited = matching_edited_receipt(detail, &targets, Path::new(&copy.path));
-        let mut last = None;
-        if !sources.is_empty() {
-            if let Some(removed) =
-                self.adopt_tracked_copy(library, resource_id, &sources, operation)?
-            {
-                last = Some(removed);
-            }
-        } else if let Some((receipt, target)) = edited {
-            let resource = self.current_resource(resource_id)?;
-            let artifact = Path::new(&receipt.artifact_root);
-            // The edit as the Library keeps it: what the copy can't hold is kept.
-            let files = match self.copy_edit(&resource, receipt, &detail.targets) {
-                Some(files) => files,
-                None => read_copy_files(artifact, &resource)?,
-            };
-            if let Some(installed) =
-                self.adopt_delivered_copy(library, &resource, receipt, target, files, operation)?
-            {
-                last = Some(installed);
-            }
-        } else {
-            return Err(refused("the copy could not be read"));
-        }
-        let copy_kept = !sources.is_empty() || edited.is_some();
-        if let Some(installed) =
-            self.install_targets(library, resource_id, &targets, copy_kept, operation)?
-        {
-            last = Some(installed);
-        }
-        Ok(last)
     }
 
     /// Takes over a delivered copy whose receipt is `Modified`: plans `Install` first, reads the
@@ -1404,39 +1279,6 @@ impl SqliteLibraryBackend {
         Ok(last)
     }
 
-    /// Adopts the copy tracked as `sources` as the new head, then moves a copy beside Kitling's
-    /// plugin into the plugin or updates the tracked sources' baseline.
-    fn adopt_tracked_copy(
-        &mut self,
-        library: &LibraryId,
-        resource_id: &ResourceId,
-        sources: &[NativeSourceRef],
-        operation: &OperationContext,
-    ) -> Result<Option<OperationResult<MutationExecution>>, SqliteLibraryBackendError> {
-        let Some(source) = sources.first() else {
-            return Ok(None);
-        };
-        let resource = self.current_resource(resource_id)?;
-        let files = read_copy_files(Path::new(&source.real_path), &resource)?;
-        let copy_digest = files.copy_digest.clone();
-        self.use_copy_as_head(&resource, files, (source, CopyOrigin::Adopted))?;
-        if let Some(plugin_source) = self.beside_plugin_source(&resource, sources) {
-            let plan = self
-                .native_copy_removal(resource_id, &plugin_source.id)?
-                .ok_or_else(|| refused("the copy changed while it was taken over"))?;
-            return Ok(Some(self.execute_mutation(
-                library,
-                &LibraryMutation::RemoveAvailability {
-                    plan: Box::new(plan),
-                },
-                &operation.ledger_step(),
-            )?));
-        }
-        let bundle_digest = self.current_resource(resource_id)?.bundle_digest.clone();
-        self.record_sources_taken_over(resource_id, bundle_digest.as_str(), sources, &copy_digest)?;
-        Ok(None)
-    }
-
     fn beside_plugin_source<'a>(
         &self,
         resource: &Resource,
@@ -1679,13 +1521,47 @@ fn refused(reason: &str) -> SqliteLibraryBackendError {
     SqliteLibraryBackendError::Index(LibraryError::Conflict(reason.to_owned()))
 }
 
-/// What the user chose for a taken copy.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum CopyChoice {
-    /// Use Kitling's version: the copy is kept as a version, then the head is written over it.
-    KitlingsVersion,
-    /// Use the copy's version: the copy becomes the head.
-    CopysVersion,
+/// Internal representation of a differing copy evaluated for [`SqliteLibraryBackend::sync_copies`].
+struct SyncableCopy {
+    target_ids: Vec<String>,
+    path: String,
+    reason: SyncableReason,
+}
+
+enum SyncableReason {
+    Syncable,
+    Residual(TakenCopyReason),
+}
+
+fn push_grouped_syncable_copy(
+    copies: &mut Vec<SyncableCopy>,
+    target: &HarnessTarget,
+    path: String,
+    reason: SyncableReason,
+) {
+    if let Some(copy) = copies
+        .iter_mut()
+        .find(|copy| same_path(Path::new(&copy.path), Path::new(&path)))
+    {
+        copy.target_ids.push(target.id.to_string());
+    } else {
+        copies.push(SyncableCopy {
+            target_ids: vec![target.id.to_string()],
+            path,
+            reason,
+        });
+    }
+}
+
+fn matching_syncable_targets<'a>(
+    detail: &'a ResourceDetail,
+    copy: &SyncableCopy,
+) -> Vec<&'a HarnessTarget> {
+    detail
+        .targets
+        .iter()
+        .filter(|target| copy.target_ids.iter().any(|id| id == target.id.as_str()))
+        .collect()
 }
 
 /// A copy's files as the Library keeps them: a skill folder, or an agent's or command's one
@@ -1836,14 +1712,6 @@ fn matching_sources(resource: &Resource, copy_path: &Path) -> Vec<NativeSourceRe
                     || same_path(Path::new(&source.real_path), copy_path))
         })
         .cloned()
-        .collect()
-}
-
-fn matching_targets<'a>(detail: &'a ResourceDetail, copy: &TakenCopy) -> Vec<&'a HarnessTarget> {
-    detail
-        .targets
-        .iter()
-        .filter(|target| copy.target_ids.contains(&target.id.to_string()))
         .collect()
 }
 

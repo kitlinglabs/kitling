@@ -550,16 +550,12 @@ pub(crate) fn delivery_exception_copy(
     }
 }
 
-/// What the user chose for a taken instruction file or one of their own copies.
+/// What the user chose for a taken instruction file.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum TakenFileChoice {
-    /// Make the user's own copy the Library's version (Use Cursor's version); the version it
-    /// replaces stays in the history. Offered for a taken copy only, never an instruction file.
-    UseCopy,
-    /// Write Kitling's version there (Replace, Use Kitling's version); what was there stays in
-    /// the Library.
+    /// Write Kitling's version there (Replace); what was there stays in the Library.
     Replace,
-    /// Leave the file as it is and stop sending this Instruction there.
+    /// Leave the file as it is and stop sending this Instruction there (Keep).
     Keep,
 }
 
@@ -620,7 +616,6 @@ pub(crate) fn taken_file_mutation(
     let resource_id = detail.resource.id.clone();
     let target_id = taken.target_id.clone();
     Some(match choice {
-        TakenFileChoice::UseCopy => return None,
         TakenFileChoice::Replace => engine::mutations::LibraryMutation::ReplaceInstructionFile {
             resource_id,
             target_id,
@@ -632,23 +627,46 @@ pub(crate) fn taken_file_mutation(
     })
 }
 
-/// The action that makes the user's own copy the Library's version where several harnesses
-/// read it; where one does, it names that harness ([`use_copy_label`]).
-pub(crate) const USE_THEIR_VERSION: &str = "Use their version";
-/// The action that writes Kitling's version over one of the user's own copies.
-pub(crate) const USE_KITLINGS_VERSION: &str = "Use Kitling's version";
-/// The action that leaves the user's own copy as it is.
+/// The action that leaves another Resource's copy as it is and stops sending this one there.
 pub(crate) const KEEP_THEIRS: &str = "Keep theirs";
 /// The action that opens the other Resource whose copy already uses this one's name.
 pub(crate) const OPEN_OTHER_RESOURCE: &str = "Open";
+/// The action that opens the untrusted Project whose copy was edited, where it is trusted.
+pub(crate) const REVIEW_PROJECT: &str = "Review project";
+/// The action that shows an unreadable copy in Finder.
+pub(crate) const SHOW_COPY_IN_FINDER: &str = "Show in Finder";
+/// The quiet action on a saved-copy note under Versions.
+pub(crate) const VIEW_SAVED_COPY: &str = "View";
 
-/// "Use Cursor's version" for a copy one harness reads, [`USE_THEIR_VERSION`] for one several
-/// harnesses read.
-pub(crate) fn use_copy_label(harnesses: &[&str]) -> String {
-    match harnesses {
-        [one] => format!("Use {one}'s version"),
-        _ => USE_THEIR_VERSION.to_owned(),
-    }
+/// One calm note under Versions for a harness copy Kitling backed up into Version history
+/// before syncing Kitling's current version over it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct SavedCopyNoteLine {
+    /// "<Harness>'s copy was saved in Version history"
+    pub(crate) text: String,
+    /// "View <Harness>'s saved copy"
+    pub(crate) view_label: String,
+    /// Saved-copy revision opened when View is clicked.
+    pub(crate) revision_id: domain::identifiers::RevisionId,
+}
+
+/// The calm saved-copy notes under Versions, one per harness with a backup parented on the
+/// current head.
+pub(crate) fn saved_copy_notes(
+    detail: &engine::read_models::ResourceDetail,
+) -> Vec<SavedCopyNoteLine> {
+    detail
+        .recent_saved_copies
+        .iter()
+        .map(|note| {
+            let harness = runtime::harness_catalog::display_name(note.harness);
+            SavedCopyNoteLine {
+                text: format!("{harness}'s copy was saved in Version history"),
+                view_label: format!("View {harness}'s saved copy"),
+                revision_id: note.revision_id.clone(),
+            }
+        })
+        .collect()
 }
 
 /// The harnesses that read `copy`, each once, in the detail's Target order.
@@ -673,11 +691,21 @@ fn copy_harnesses(
         })
 }
 
-/// "Claude Code has its own copy": one line for each of the user's own copies automatic
-/// delivery leaves alone, naming the harnesses that read it, in the detail's order; "Couldn't
-/// update the copy Codex reads" for one Kitling could not update (why is the line's
-/// description, [`taken_copy_reasons`]); "Claude Code: the skill “fix-lint” already uses this
-/// name" where another Resource's copy holds the place ([`taken_copy_holders`]).
+/// Which residual "Not synced" state a taken copy line represents and which action(s) it offers.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum TakenCopyKind {
+    /// Kitling could not update the copy (fight guard or planning error): reason on hover, no
+    /// action buttons.
+    CouldntUpdate,
+    /// Another Resource already holds the name: offers Open and Keep theirs.
+    NameInUse,
+    /// Copy cannot be read (e.g. invalid frontmatter): offers Show in Finder.
+    Unreadable,
+    /// Copy lives in an untrusted Project: offers Review project.
+    UntrustedProject,
+}
+
+/// Residual "Not synced: …" lines for copies automatic sync left alone, in the detail's order.
 pub(crate) fn taken_copy_lines(detail: &engine::read_models::ResourceDetail) -> Vec<String> {
     detail
         .taken_copies
@@ -686,62 +714,52 @@ pub(crate) fn taken_copy_lines(detail: &engine::read_models::ResourceDetail) -> 
             let names = copy_harnesses(detail, copy);
             let harnesses = harness_list(&names);
             match &copy.reason {
-                engine::read_models::TakenCopyReason::OwnEdits if names.len() > 1 => {
-                    format!("{harnesses} have their own copy")
-                }
-                engine::read_models::TakenCopyReason::OwnEdits => {
-                    format!("{harnesses} has its own copy")
+                engine::read_models::TakenCopyReason::CouldntUpdate(_) if names.len() > 1 => {
+                    format!("Not synced: couldn't update the copy {harnesses} read")
                 }
                 engine::read_models::TakenCopyReason::CouldntUpdate(_) => {
-                    format!("Couldn't update the copy {harnesses} reads")
+                    format!("Not synced: couldn't update {harnesses}'s copy")
                 }
                 engine::read_models::TakenCopyReason::NameInUse(other) => format!(
-                    "{harnesses}: the {} “{}” already uses this name",
+                    "Not synced: the {} “{}” already uses this name in {harnesses}",
                     resource_kind_label(other.kind).to_lowercase(),
                     domain::trust::visible_text(&other.name)
                 ),
-                engine::read_models::TakenCopyReason::EditedDifferently { others } => format!(
-                    "{harnesses}'s and {}'s copies were changed differently.",
-                    others
-                        .iter()
-                        .map(|other| runtime::harness_catalog::display_name(*other))
-                        .collect::<Vec<_>>()
-                        .join("'s and ")
-                ),
-                engine::read_models::TakenCopyReason::ChangedOnBothSides { files, update } => {
-                    format!(
-                        "{harnesses}'s copy and {} both changed {}.",
-                        update.as_deref().map_or_else(
-                            || "Kitling's newer version".to_owned(),
-                            |source| format!(
-                                "an update from {}",
-                                domain::trust::visible_text(source)
-                            )
-                        ),
-                        domain::trust::visible_text(&files.join(", "))
-                    )
-                }
                 engine::read_models::TakenCopyReason::Unreadable(why) => {
-                    format!(
-                        "{harnesses}'s copy was changed and can't be read: {}.",
-                        domain::trust::visible_text(why)
-                    )
+                    let why = domain::trust::visible_text(why);
+                    if why.is_empty() {
+                        format!("Not synced: {harnesses}'s copy can't be read.")
+                    } else {
+                        format!("Not synced: {harnesses}'s copy can't be read ({why}).")
+                    }
                 }
                 engine::read_models::TakenCopyReason::UntrustedProject { project, .. } => {
                     let project = domain::trust::visible_text(project);
-                    format!("{project}'s copy was changed. Trust {project} to take it in.")
+                    format!("Not synced: trust {project} to sync its copy.")
                 }
-                engine::read_models::TakenCopyReason::AgentWritesOff => format!(
-                    "{harnesses}'s copy was changed. Agents can't change your Library, so \
-                     Kitling asks first."
-                ),
             }
         })
         .collect()
 }
 
-/// Why Kitling could not update each taken copy, in [`taken_copy_lines`]'s order; `None` for a
-/// copy that holds the user's own edits or another Resource's copy.
+/// The residual kind of each taken copy line, in [`taken_copy_lines`]'s order.
+pub(crate) fn taken_copy_kinds(detail: &engine::read_models::ResourceDetail) -> Vec<TakenCopyKind> {
+    detail
+        .taken_copies
+        .iter()
+        .map(|copy| match &copy.reason {
+            engine::read_models::TakenCopyReason::CouldntUpdate(_) => TakenCopyKind::CouldntUpdate,
+            engine::read_models::TakenCopyReason::NameInUse(_) => TakenCopyKind::NameInUse,
+            engine::read_models::TakenCopyReason::Unreadable(_) => TakenCopyKind::Unreadable,
+            engine::read_models::TakenCopyReason::UntrustedProject { .. } => {
+                TakenCopyKind::UntrustedProject
+            }
+        })
+        .collect()
+}
+
+/// Why Kitling could not update each taken copy, in [`taken_copy_lines`]'s order; `None` for
+/// other residual reasons.
 pub(crate) fn taken_copy_reasons(
     detail: &engine::read_models::ResourceDetail,
 ) -> Vec<Option<String>> {
@@ -758,7 +776,7 @@ pub(crate) fn taken_copy_reasons(
 }
 
 /// The other Resource whose copy holds each taken copy's place, in [`taken_copy_lines`]'s
-/// order: its line offers Open (that Resource) and Keep theirs, never Use Kitling's version.
+/// order: its line offers Open (that Resource) and Keep theirs.
 pub(crate) fn taken_copy_holders(
     detail: &engine::read_models::ResourceDetail,
 ) -> Vec<Option<domain::identifiers::ResourceId>> {
@@ -770,130 +788,6 @@ fn copy_holder(copy: &engine::read_models::TakenCopy) -> Option<domain::identifi
         engine::read_models::TakenCopyReason::NameInUse(other) => Some(other.resource_id.clone()),
         _ => None,
     }
-}
-
-/// The label of each taken copy's Use <Harness>'s version, in [`taken_copy_lines`]'s order;
-/// `None` where the Library would refuse it ([`copy_can_become_version`]).
-pub(crate) fn taken_copy_use_labels(
-    detail: &engine::read_models::ResourceDetail,
-) -> Vec<Option<String>> {
-    detail
-        .taken_copies
-        .iter()
-        .map(|copy| {
-            copy_can_become_version(detail, copy)
-                .then(|| use_copy_label(&copy_harnesses(detail, copy)))
-        })
-        .collect()
-}
-
-/// The action that takes in an edit agent writes kept from being taken in on its own.
-pub(crate) const KEEP_THIS_EDIT: &str = "Keep this edit";
-/// The action that opens the untrusted Project whose copy was edited, where it is trusted.
-pub(crate) const REVIEW_PROJECT: &str = "Review project";
-/// The icon button that shows an edited copy in Finder (its tooltip and accessible name).
-pub(crate) const SHOW_COPY_IN_FINDER: &str = "Show in Finder";
-
-/// What one of a copy question's buttons does.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum CopyAskAction {
-    /// Make the edit in the copy of this taken copy line (by its position) the Library's
-    /// version: Keep <Harness>'s, Keep this edit.
-    UseCopy(usize),
-    /// Write the Library's version over the edited copy: Use Kitling's version, Use update.
-    Replace,
-    /// Open the Project whose copy was edited, to trust it.
-    ReviewProject,
-}
-
-/// A question an edit made in a harness folder asks (L6 states): its warning line, and the
-/// buttons after Show in Finder.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct CopyAsk {
-    /// Show in Finder on the edited copy, for every case but an untrusted Project's.
-    pub(crate) show_in_finder: bool,
-    pub(crate) actions: Vec<(String, CopyAskAction)>,
-    /// Another line already asks this question (copies edited differently share one card).
-    pub(crate) hidden: bool,
-}
-
-/// The question each taken copy line asks about an edit made in a harness folder, in
-/// [`taken_copy_lines`]'s order; `None` for a line that is not such an edit (it keeps the own
-/// copy choices). Copies edited differently ask once, on the first of them: Keep each
-/// harness's, or Use Kitling's version.
-pub(crate) fn taken_copy_asks(
-    detail: &engine::read_models::ResourceDetail,
-) -> Vec<Option<CopyAsk>> {
-    use engine::read_models::TakenCopyReason;
-    let edited_differently = detail
-        .taken_copies
-        .iter()
-        .enumerate()
-        .filter(|(_, copy)| matches!(copy.reason, TakenCopyReason::EditedDifferently { .. }))
-        .map(|(index, _)| index)
-        .collect::<Vec<_>>();
-    let harness_of =
-        |copy: &engine::read_models::TakenCopy| match copy_harnesses(detail, copy).as_slice() {
-            [one] => (*one).to_owned(),
-            _ => "their".to_owned(),
-        };
-    let keep = |index: usize| {
-        let copy = &detail.taken_copies[index];
-        (
-            format!("Keep {}'s", harness_of(copy)),
-            CopyAskAction::UseCopy(index),
-        )
-    };
-    let kitlings = || (USE_KITLINGS_VERSION.to_owned(), CopyAskAction::Replace);
-    detail
-        .taken_copies
-        .iter()
-        .enumerate()
-        .map(|(index, copy)| match &copy.reason {
-            TakenCopyReason::EditedDifferently { .. } => Some(CopyAsk {
-                show_in_finder: true,
-                actions: edited_differently
-                    .iter()
-                    .map(|other| keep(*other))
-                    .chain(std::iter::once(kitlings()))
-                    .collect(),
-                hidden: edited_differently.first() != Some(&index),
-            }),
-            TakenCopyReason::ChangedOnBothSides { update, .. } => Some(CopyAsk {
-                show_in_finder: true,
-                actions: vec![
-                    keep(index),
-                    if update.is_some() {
-                        (USE_UPDATE.to_owned(), CopyAskAction::Replace)
-                    } else {
-                        kitlings()
-                    },
-                ],
-                hidden: false,
-            }),
-            TakenCopyReason::Unreadable(_) => Some(CopyAsk {
-                show_in_finder: true,
-                actions: vec![kitlings()],
-                hidden: false,
-            }),
-            TakenCopyReason::UntrustedProject { .. } => Some(CopyAsk {
-                show_in_finder: false,
-                actions: vec![(REVIEW_PROJECT.to_owned(), CopyAskAction::ReviewProject)],
-                hidden: false,
-            }),
-            TakenCopyReason::AgentWritesOff => Some(CopyAsk {
-                show_in_finder: true,
-                actions: vec![
-                    (KEEP_THIS_EDIT.to_owned(), CopyAskAction::UseCopy(index)),
-                    kitlings(),
-                ],
-                hidden: false,
-            }),
-            TakenCopyReason::OwnEdits
-            | TakenCopyReason::CouldntUpdate(_)
-            | TakenCopyReason::NameInUse(_) => None,
-        })
-        .collect()
 }
 
 /// The Project whose untrusted copy the `index`th taken copy line names, for Review project.
@@ -918,115 +812,25 @@ pub(crate) fn taken_copy_targets(detail: &engine::read_models::ResourceDetail) -
         .collect()
 }
 
-/// Whether the Library can make `copy` its version: a copy of the user's own edits it can read,
-/// a tracked source's folder or a delivered copy edited in its harness. Never another
-/// Resource's copy, one Kitling could not update, or files it holds nothing about.
-fn copy_can_become_version(
-    detail: &engine::read_models::ResourceDetail,
-    copy: &engine::read_models::TakenCopy,
-) -> bool {
-    if !matches!(
-        copy.reason,
-        engine::read_models::TakenCopyReason::OwnEdits
-            | engine::read_models::TakenCopyReason::EditedDifferently { .. }
-            | engine::read_models::TakenCopyReason::ChangedOnBothSides { .. }
-            | engine::read_models::TakenCopyReason::AgentWritesOff
-    ) {
-        return false;
-    }
-    let tracked = detail.resource.sources.iter().any(|source| {
-        source.status != SourceStatus::Missing
-            && (source.logical_path == copy.path || source.real_path == copy.path)
-    });
-    let edited = detail.installation_receipts.iter().any(|receipt| {
-        receipt.status == InstallationStatus::Modified
-            && receipt.artifact_root == copy.path
-            && copy
-                .target_ids
-                .iter()
-                .any(|target_id| target_id == receipt.target_id.as_str())
-    });
-    tracked || edited
-}
-
-/// What the `index`th taken copy line's `choice` submits, if that line is still there and
-/// offers it: Use <Harness>'s version makes the copy the Library's version, Use Kitling's
-/// version takes the copy over at every Target that reads it (never another Resource's copy),
-/// and Keep theirs stops sending the Resource to each of those Targets.
-pub(crate) fn taken_copy_mutations(
+/// Keep theirs on a `NameInUse` taken copy line: stops sending the Resource to each Target that
+/// reads that copy.
+pub(crate) fn taken_copy_keep_mutations(
     detail: &engine::read_models::ResourceDetail,
     index: usize,
-    choice: TakenFileChoice,
 ) -> Vec<engine::mutations::LibraryMutation> {
     let Some(copy) = detail.taken_copies.get(index) else {
         return Vec::new();
     };
     let resource_id = detail.resource.id.clone();
-    match choice {
-        TakenFileChoice::UseCopy if copy_can_become_version(detail, copy) => {
-            vec![engine::mutations::LibraryMutation::UseCopyVersion {
-                resource_id,
-                target_ids: copy.target_ids.clone(),
-            }]
-        }
-        TakenFileChoice::UseCopy => Vec::new(),
-        TakenFileChoice::Replace if copy_holder(copy).is_some() => Vec::new(),
-        // Copies edited differently are one question: Kitling's version goes over each of them.
-        TakenFileChoice::Replace
-            if matches!(
-                copy.reason,
-                engine::read_models::TakenCopyReason::EditedDifferently { .. }
-            ) =>
-        {
-            vec![engine::mutations::LibraryMutation::TakeOverCopies {
-                resource_id,
-                target_ids: detail
-                    .taken_copies
-                    .iter()
-                    .filter(|copy| {
-                        matches!(
-                            copy.reason,
-                            engine::read_models::TakenCopyReason::EditedDifferently { .. }
-                        )
-                    })
-                    .flat_map(|copy| copy.target_ids.iter().cloned())
-                    .collect(),
-            }]
-        }
-        TakenFileChoice::Replace => vec![engine::mutations::LibraryMutation::TakeOverCopies {
-            resource_id,
-            target_ids: copy.target_ids.clone(),
-        }],
-        TakenFileChoice::Keep => copy
-            .target_ids
-            .iter()
-            .map(
-                |target_id| engine::mutations::LibraryMutation::ExcludeTarget {
-                    resource_id: resource_id.clone(),
-                    target_id: target_id.clone(),
-                },
-            )
-            .collect(),
-    }
-}
-
-/// The user's own copies the details gather into one banner: those Kitling leaves alone because
-/// they hold the user's edits or Kitling could not update them. Another Resource's copy and an
-/// edit made in a harness folder ask their own question on their own line.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct OwnCopies {
-    /// "Cursor already has its own copy", or "4 harnesses already have their own copy (Codex,
-    /// Cursor, Pi, Amp)".
-    pub(crate) summary: String,
-    /// Use Kitling's version for every copy, as announced: "Use Kitling's version in Cursor",
-    /// "… in both", "… in all 4".
-    pub(crate) use_kitlings_label: String,
-    /// Keep theirs for every copy, as announced.
-    pub(crate) keep_theirs_label: String,
-    /// The taken copy lines the banner's Details lists, by their position in the detail, each
-    /// with the words it shows there under the summary: "Codex and Cursor", or "Claude Code ·
-    /// couldn't update" (the line's accessible name keeps its whole sentence).
-    pub(crate) lines: Vec<(usize, String)>,
+    copy.target_ids
+        .iter()
+        .map(
+            |target_id| engine::mutations::LibraryMutation::ExcludeTarget {
+                resource_id: resource_id.clone(),
+                target_id: target_id.clone(),
+            },
+        )
+        .collect()
 }
 
 /// "Codex", "Codex and Cursor", "Claude Code, Codex and Cursor"; "An AI harness" for none.
@@ -1038,119 +842,15 @@ fn harness_list(names: &[&str]) -> String {
     }
 }
 
-/// Whether the banner gathers `copy`.
-const fn is_own_copy(copy: &engine::read_models::TakenCopy) -> bool {
-    matches!(
-        copy.reason,
-        engine::read_models::TakenCopyReason::OwnEdits
-            | engine::read_models::TakenCopyReason::CouldntUpdate(_)
-    )
-}
-
-/// The banner over the user's own copies, when there is at least one: which harnesses have
-/// them, in the detail's Target order, and its bulk actions' names.
-pub(crate) fn own_copies(detail: &engine::read_models::ResourceDetail) -> Option<OwnCopies> {
-    let lines = detail
-        .taken_copies
-        .iter()
-        .enumerate()
-        .filter(|(_, copy)| is_own_copy(copy))
-        .map(|(index, copy)| {
-            let harnesses = harness_list(&copy_harnesses(detail, copy));
-            let label = match copy.reason {
-                engine::read_models::TakenCopyReason::CouldntUpdate(_) => {
-                    format!("{harnesses} · couldn't update")
-                }
-                _ => harnesses,
-            };
-            (index, label)
-        })
-        .collect::<Vec<_>>();
-    if lines.is_empty() {
-        return None;
-    }
-    let names = lines
-        .iter()
-        .flat_map(|(index, _)| copy_harnesses(detail, &detail.taken_copies[*index]))
-        .fold(Vec::new(), |mut names, name| {
-            if !names.contains(&name) {
-                names.push(name);
-            }
-            names
-        });
-    let (summary, scope) = match names.as_slice() {
-        [] => (
-            "An AI harness already has its own copy".to_owned(),
-            "there".to_owned(),
-        ),
-        [one] => (
-            format!("{one} already has its own copy"),
-            format!("in {one}"),
-        ),
-        many => (
-            format!(
-                "{} harnesses already have their own copy ({})",
-                many.len(),
-                many.join(", ")
-            ),
-            if many.len() == 2 {
-                "in both".to_owned()
-            } else {
-                format!("in all {}", many.len())
-            },
-        ),
-    };
-    Some(OwnCopies {
-        summary,
-        use_kitlings_label: format!("{USE_KITLINGS_VERSION} {scope}"),
-        keep_theirs_label: format!("{KEEP_THEIRS} {scope}"),
-        lines,
-    })
-}
-
-/// What the own copies banner's `choice` submits for every copy it gathers: Use Kitling's
-/// version takes them all over in one mutation, and Keep theirs submits each copy's own Keep
-/// theirs. Use their version has no bulk form.
-pub(crate) fn own_copies_mutations(
-    detail: &engine::read_models::ResourceDetail,
-    choice: TakenFileChoice,
-) -> Vec<engine::mutations::LibraryMutation> {
-    let copies = detail
-        .taken_copies
-        .iter()
-        .enumerate()
-        .filter(|(_, copy)| is_own_copy(copy));
-    match choice {
-        TakenFileChoice::UseCopy => Vec::new(),
-        TakenFileChoice::Replace => {
-            let target_ids = copies
-                .flat_map(|(_, copy)| copy.target_ids.iter().cloned())
-                .collect::<Vec<_>>();
-            if target_ids.is_empty() {
-                return Vec::new();
-            }
-            vec![engine::mutations::LibraryMutation::TakeOverCopies {
-                resource_id: detail.resource.id.clone(),
-                target_ids,
-            }]
-        }
-        TakenFileChoice::Keep => copies
-            .flat_map(|(index, _)| taken_copy_mutations(detail, index, TakenFileChoice::Keep))
-            .collect(),
-    }
-}
-
-/// What a delivery choice (Use <Harness>'s version, Use Kitling's version, Keep theirs, either
-/// for every own copy at once, Replace, Send) that changed nothing says: the action, then the
-/// Library's reason.
+/// What a delivery choice (Keep theirs, Replace, Send, Allow) that changed nothing says: the
+/// action, then the Library's reason.
 pub(crate) fn delivery_choice_failed(
     mutation: &engine::mutations::LibraryMutation,
     reason: &str,
 ) -> String {
     use engine::mutations::LibraryMutation;
     let action = match mutation {
-        LibraryMutation::UseCopyVersion { .. } => "Couldn’t use their version",
-        LibraryMutation::TakeOverCopies { .. } => "Couldn’t use Kitling’s version",
+        LibraryMutation::SyncCopies { .. } => "Couldn’t sync the copy",
         LibraryMutation::ExcludeTarget { .. } => "Couldn’t keep their copy",
         LibraryMutation::ReplaceInstructionFile { .. } => "Couldn’t replace the file",
         LibraryMutation::IncludeTarget { .. } => "Couldn’t send it there",

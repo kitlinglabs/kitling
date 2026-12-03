@@ -366,7 +366,7 @@ impl Delivered {
 
     /// The Library edited first, then Cursor's copy edited with the user's own text before
     /// delivery reached it; marks Cursor's receipt `Modified` without running the automatic-sync
-    /// observation pass, for testing explicit `TakeOverCopies` / `UseCopyVersion` / `ExcludeTarget`
+    /// observation pass, for testing explicit `SyncCopies` / `ExcludeTarget`
     /// and race/crash hooks directly.
     fn both_edited_waiting() -> Result<Self, Box<dyn Error>> {
         let fixture = Self::new()?;
@@ -937,7 +937,7 @@ fn an_unreadable_copy_is_left_alone_without_backup_or_trash() -> Result<(), Box<
             .coordinator
             .execute(LibraryCommand::Mutate {
                 generation: fixture.coordinator.current_generation()?,
-                mutation: LibraryMutation::TakeOverCopies {
+                mutation: LibraryMutation::SyncCopies {
                     resource_id: resource_id.clone(),
                     target_ids: vec![claude.target_id.to_string()],
                 },
@@ -1176,51 +1176,33 @@ fn an_edit_in_an_untrusted_project_asks_until_it_is_trusted() -> Result<(), Box<
     Ok(())
 }
 
-/// Use the copy's version: the copy becomes the head, the previous head stays in the history,
-/// the copy's receipt reads in sync, and once delivered nothing needs attention.
+/// Dismissing the one-time automatic-sync notice clears `auto_sync_notice_count` and prevents
+/// later syncs from re-arming it.
 #[test]
-fn using_the_copys_version_makes_it_the_head() -> Result<(), Box<dyn Error>> {
+fn dismissing_the_auto_sync_notice_clears_and_silences_the_counter() -> Result<(), Box<dyn Error>> {
     let fixture = Delivered::both_edited_waiting()?;
     let resource_id = fixture.resource()?.id.clone();
-    fixture.mutate(LibraryMutation::UseCopyVersion {
-        resource_id: resource_id.clone(),
+    fixture.mutate(LibraryMutation::SyncCopies {
+        resource_id,
         target_ids: vec![fixture.cursor_target()?],
     })?;
+    assert_eq!(fixture.observe()?.auto_sync_notice_count, 1);
 
-    assert_eq!(fixture.library_text()?, USER_SKILL);
-    assert!(
-        LibraryStore::open(fixture.library.path())?.revision_holds_file(
-            &resource_id,
-            &harnesses::fingerprint::sha256(EDITED_SKILL.as_bytes()),
-        )?,
-        "the previous head stays in the history"
-    );
-    assert_eq!(
-        revision_origins(fixture.library.path(), resource_id.as_str())?[0],
-        Some(RevisionOrigin::EditedInHarness {
-            harness: HarnessId::Cursor,
-            path: "~/.cursor/skills/code-review".to_owned()
-        })
-    );
-    assert_eq!(
-        fixture
-            .receipt(HarnessId::Cursor)?
-            .map(|receipt| receipt.status),
-        Some(InstallationStatus::InSync)
-    );
-    assert_eq!(fixture.copy_text(HarnessId::Cursor)?, USER_SKILL);
-    assert_eq!(
-        fixture.detail()?.taken_copies,
-        [] as [engine::read_models::TakenCopy; 0]
-    );
+    fixture.mutate(LibraryMutation::DismissAutoSyncNotice)?;
+    assert_eq!(fixture.observe()?.auto_sync_notice_count, 0);
 
-    fixture.deliver()?;
-    assert_eq!(fixture.copy_text(HarnessId::Codex)?, USER_SKILL);
-    assert_eq!(fixture.observe()?.attention_count, 0);
+    // Another differing edit saved later does not re-arm the dismissed one-time notice.
+    fixture.agent_writes.store(false, Ordering::SeqCst);
+    fixture.edit_copy(
+        HarnessId::Cursor,
+        "---\nname: code-review\ndescription: Library review\n---\n\n# Another edit\n",
+    )?;
+    let status = fixture.observe_after_quiet()?;
+    assert_eq!(status.auto_sync_notice_count, 0);
     Ok(())
 }
 
-/// Use Kitling's version: the copy is saved as a saved copy without moving the head or adding
+/// `SyncCopies`: the copy is saved as a saved copy without moving the head or adding
 /// a `Restored` row, and the head is written over the copy, whose receipt then reads in sync.
 #[test]
 fn using_kitlings_version_keeps_the_edited_copy_and_writes_over_it() -> Result<(), Box<dyn Error>> {
@@ -1233,7 +1215,7 @@ fn using_kitlings_version_keeps_the_edited_copy_and_writes_over_it() -> Result<(
     let published_before = store.resource_revisions(resource_id.as_str(), 10)?.len();
     drop(store);
 
-    fixture.mutate(LibraryMutation::TakeOverCopies {
+    fixture.mutate(LibraryMutation::SyncCopies {
         resource_id: resource_id.clone(),
         target_ids: vec![fixture.cursor_target()?],
     })?;
@@ -1315,7 +1297,7 @@ fn taking_over_a_copy_changed_between_plan_and_read_overwrites_nothing()
         });
     let raced = fixture.coordinator.execute(LibraryCommand::Mutate {
         generation: fixture.coordinator.current_generation()?,
-        mutation: LibraryMutation::TakeOverCopies {
+        mutation: LibraryMutation::SyncCopies {
             resource_id: resource_id.clone(),
             target_ids: target_ids.clone(),
         },
@@ -1343,7 +1325,7 @@ fn taking_over_a_copy_changed_between_plan_and_read_overwrites_nothing()
     drop(store);
 
     // Retry saves NEWER_COPY and installs Kitling's head.
-    fixture.mutate(LibraryMutation::TakeOverCopies {
+    fixture.mutate(LibraryMutation::SyncCopies {
         resource_id: resource_id.clone(),
         target_ids,
     })?;
@@ -1388,7 +1370,7 @@ fn taking_over_a_copy_changed_between_read_and_install_overwrites_nothing()
         });
     let raced = fixture.coordinator.execute(LibraryCommand::Mutate {
         generation: fixture.coordinator.current_generation()?,
-        mutation: LibraryMutation::TakeOverCopies {
+        mutation: LibraryMutation::SyncCopies {
             resource_id: resource_id.clone(),
             target_ids: target_ids.clone(),
         },
@@ -1417,7 +1399,7 @@ fn taking_over_a_copy_changed_between_read_and_install_overwrites_nothing()
     drop(store);
 
     // Next pass backs up NEWER_COPY too and installs Kitling's head.
-    fixture.mutate(LibraryMutation::TakeOverCopies {
+    fixture.mutate(LibraryMutation::SyncCopies {
         resource_id: resource_id.clone(),
         target_ids,
     })?;
@@ -1458,7 +1440,7 @@ fn interrupted_take_over_after_backup_retries_without_duplicating_saved_copy()
     fixture.backend.inject_failure(FailurePoint::Applying);
     let interrupted = fixture.coordinator.execute(LibraryCommand::Mutate {
         generation: fixture.coordinator.current_generation()?,
-        mutation: LibraryMutation::TakeOverCopies {
+        mutation: LibraryMutation::SyncCopies {
             resource_id: resource_id.clone(),
             target_ids: target_ids.clone(),
         },
@@ -1494,7 +1476,7 @@ fn interrupted_take_over_after_backup_retries_without_duplicating_saved_copy()
     drop(store);
 
     // Retry: deduplicates the already-saved copy and finishes the install.
-    fixture.mutate(LibraryMutation::TakeOverCopies {
+    fixture.mutate(LibraryMutation::SyncCopies {
         resource_id: resource_id.clone(),
         target_ids,
     })?;

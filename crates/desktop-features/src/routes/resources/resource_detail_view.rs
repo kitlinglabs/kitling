@@ -19,13 +19,12 @@ use crate::routes::paged_query_collection::{LOAD_FAILED_DESCRIPTION, TRY_AGAIN};
 use crate::routes::resources::resource_inspector::ResourceInspectorView;
 use crate::routes::resources::resource_presenters::{
     InstallationFact, NOT_INSTALLED_ANYWHERE_LABEL, RESOURCE_CONTENT_HORIZONTAL_PADDING_PX,
-    TakenFileChoice, current_plugin_name, delivery_exception, display_home, follow_banner,
-    has_duplicate_leading_title, installation_facts, off_fact, override_file_lines, own_copies,
-    own_copies_mutations, plugin_lines, render_resource_edit_status,
-    resource_detail_not_installed_anywhere, resource_invocation_command, resource_local_path,
-    taken_copy_asks, taken_copy_holders, taken_copy_lines, taken_copy_mutations,
-    taken_copy_project, taken_copy_reasons, taken_copy_targets, taken_copy_use_labels,
-    taken_file_lines, taken_file_mutation,
+    SavedCopyNoteLine, TakenFileChoice, current_plugin_name, delivery_exception, display_home,
+    follow_banner, has_duplicate_leading_title, installation_facts, off_fact, override_file_lines,
+    plugin_lines, render_resource_edit_status, resource_detail_not_installed_anywhere,
+    resource_invocation_command, resource_local_path, saved_copy_notes, taken_copy_holders,
+    taken_copy_keep_mutations, taken_copy_kinds, taken_copy_lines, taken_copy_project,
+    taken_copy_reasons, taken_copy_targets, taken_file_lines, taken_file_mutation,
 };
 use crate::routes::resources::selection::Selection;
 use crate::routes::resources::version_history::VersionHistory;
@@ -137,13 +136,10 @@ pub(crate) enum ResourceDetailEvent {
     /// stop sending this Instruction there), by the line's position among the detail's taken
     /// files.
     TakenFile(usize, TakenFileChoice),
-    /// One of the user's own copies: Use <Harness>'s version (`UseCopy`), Use Kitling's version
-    /// (`Replace`) or Keep theirs (`Keep`), by the line's position among the detail's taken
-    /// copies.
-    TakenCopy(usize, TakenFileChoice),
-    /// The own copies banner's Use Kitling's version (`Replace`) or Keep theirs (`Keep`), for
-    /// every copy it gathers.
-    AllOwnCopies(TakenFileChoice),
+    /// A residual `NameInUse` taken copy's Keep theirs: stop sending this Resource to that Target.
+    KeepTakenCopy(usize),
+    /// A saved-copy note's View: open Version history on that saved-copy revision.
+    ViewSavedCopy(domain::identifiers::RevisionId),
     /// A taken copy another Resource holds: Open shows that Resource, by the line's position
     /// among the detail's taken copies.
     OpenTakenCopyHolder(usize),
@@ -223,6 +219,7 @@ struct Derived {
     excluded_targets: Arc<[String]>,
     taken_files: Arc<[SharedString]>,
     taken_copies: facts::TakenCopies,
+    saved_copies: Arc<[SavedCopyNoteLine]>,
     override_files: Arc<[SharedString]>,
 }
 
@@ -245,22 +242,16 @@ impl DetailDerivations {
                 lines: taken_copy_lines(detail)
                     .into_iter()
                     .zip(taken_copy_reasons(detail))
-                    .zip(taken_copy_use_labels(detail))
-                    .zip(taken_copy_holders(detail))
-                    .zip(taken_copy_asks(detail))
-                    .map(
-                        |((((text, reason), use_copy), holder), ask)| facts::TakenCopyLine {
-                            text: text.into(),
-                            reason: reason.map(SharedString::from),
-                            use_copy: use_copy.map(SharedString::from),
-                            held_by_other: holder.is_some(),
-                            ask,
-                        },
-                    )
+                    .zip(taken_copy_kinds(detail))
+                    .map(|((text, reason), kind)| facts::TakenCopyLine {
+                        text: text.into(),
+                        reason: reason.map(SharedString::from),
+                        kind,
+                    })
                     .collect(),
-                own: own_copies(detail),
                 targets: taken_copy_targets(detail).into(),
             },
+            saved_copies: saved_copy_notes(detail).into(),
             override_files: shared(override_file_lines(detail)),
         };
         self.0 = Some((Arc::clone(detail), derived.clone()));
@@ -616,6 +607,7 @@ impl ResourceDetailView {
             check_banner,
             invocation,
             versions: route.versions_fact(),
+            saved_copies: derived.saved_copies,
             tags: resource.tags.clone().into(),
             tag_picker,
             publications: self.publication_rows(&resource.id, cx),
@@ -1299,11 +1291,13 @@ impl super::ResourceRoute {
             ResourceDetailEvent::TakenFile(index, choice) => {
                 self.choose_for_taken_file(index, choice, window, cx);
             }
-            ResourceDetailEvent::TakenCopy(index, choice) => {
-                self.choose_for_taken_copy(index, choice, window, cx);
+            ResourceDetailEvent::KeepTakenCopy(index) => {
+                self.keep_taken_copy(index, window, cx);
             }
-            ResourceDetailEvent::AllOwnCopies(choice) => {
-                self.choose_for_own_copies(choice, window, cx);
+            ResourceDetailEvent::ViewSavedCopy(revision_id) => {
+                cx.emit(super::ResourceRouteEvent::ShowVersionHistory {
+                    select: Some(revision_id),
+                });
             }
             ResourceDetailEvent::ShowTakenCopy(index) => {
                 if let Some(copy) = self
@@ -1441,36 +1435,11 @@ impl super::ResourceRoute {
         });
     }
 
-    /// Submits Use <Harness>'s version, Use Kitling's version, or Keep theirs for the `index`th
-    /// taken copy. The line goes once the Library's next detail no longer lists the copy.
-    fn choose_for_taken_copy(
-        &self,
-        index: usize,
-        choice: TakenFileChoice,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    /// Submits Keep theirs (`ExcludeTarget`) for the `index`th residual `NameInUse` taken copy.
+    fn keep_taken_copy(&self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let mutations = self
             .selected_detail()
-            .map_or_default(|detail| taken_copy_mutations(detail, index, choice));
-        self.library.update(cx, |library, cx| {
-            for mutation in mutations {
-                library.submit_target_choice(mutation, window, cx);
-            }
-        });
-    }
-
-    /// The own copies banner's Use Kitling's version or Keep theirs, for every copy it gathers.
-    /// The banner goes once the Library's next detail lists none of them.
-    fn choose_for_own_copies(
-        &self,
-        choice: TakenFileChoice,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let mutations = self
-            .selected_detail()
-            .map_or_default(|detail| own_copies_mutations(detail, choice));
+            .map_or_default(|detail| taken_copy_keep_mutations(detail, index));
         self.library.update(cx, |library, cx| {
             for mutation in mutations {
                 library.submit_target_choice(mutation, window, cx);

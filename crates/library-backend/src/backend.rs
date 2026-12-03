@@ -1740,21 +1740,16 @@ impl LibraryBackend for SqliteLibraryBackend {
     ) -> Result<OperationResult<MutationExecution>, Self::Error> {
         #[cfg(feature = "test-hooks")]
         super::test_hooks::panic_if_armed();
-        // Replace, Use Kitling's version and Use the copy's version are applied as the
-        // `Install`s they plan (`taken_instruction`).
+        // Replace and SyncCopies are applied as the `Install`s they plan (`taken_instruction`).
         match mutation {
             LibraryMutation::ReplaceInstructionFile {
                 resource_id,
                 target_id,
             } => return self.replace_instruction_file(library, resource_id, target_id, operation),
-            LibraryMutation::TakeOverCopies {
+            LibraryMutation::SyncCopies {
                 resource_id,
                 target_ids,
-            } => return self.take_over_copies(library, resource_id, target_ids, operation),
-            LibraryMutation::UseCopyVersion {
-                resource_id,
-                target_ids,
-            } => return self.use_copy_version(library, resource_id, target_ids, operation),
+            } => return self.sync_copies(library, resource_id, target_ids, operation),
             _ => {}
         }
         self.execute_mutation(library, mutation, operation)

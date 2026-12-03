@@ -105,6 +105,19 @@ pub(crate) fn refresh_failure_copy(
 
 const UNCHANGED: &str = "Your skills there are unchanged.";
 
+/// The one-time Library notice after Kitling automatically synced differing harness copies (D1),
+/// or `None` when none have been synced or the notice has been dismissed.
+#[must_use]
+pub(crate) fn auto_sync_notice_label(count: u64) -> Option<String> {
+    match count {
+        0 => None,
+        1 => Some("Kitling synced 1 copy; its previous version is in Version history".to_owned()),
+        count => Some(format!(
+            "Kitling synced {count} copies; their previous versions are in Version history"
+        )),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -229,5 +242,18 @@ mod tests {
         state.observe(None, true);
         state.retry();
         assert_eq!(state.view(), None);
+    }
+
+    #[test]
+    fn auto_sync_notice_label_agrees_with_count() {
+        assert_eq!(auto_sync_notice_label(0), None);
+        assert_eq!(
+            auto_sync_notice_label(1).as_deref(),
+            Some("Kitling synced 1 copy; its previous version is in Version history")
+        );
+        assert_eq!(
+            auto_sync_notice_label(3).as_deref(),
+            Some("Kitling synced 3 copies; their previous versions are in Version history")
+        );
     }
 }

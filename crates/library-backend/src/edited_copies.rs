@@ -14,7 +14,7 @@
 
 use super::{
     SqliteLibraryBackend, SqliteLibraryBackendError,
-    edit_review::{ReviewContext, is_noise},
+    edit_review::{EditHold, ReviewContext, is_noise},
     source_reconciliation::ObservedSourceCopy,
     taken_instruction::{CopyFiles, read_copy_files, same_path},
 };
@@ -28,7 +28,7 @@ use engine::{
     ids::LibraryId,
     operation::OperationContext,
     ports::{BundleFileRef, DeliveryRules as _},
-    read_models::{SettlingEdits, TakenCopyReason},
+    read_models::SettlingEdits,
 };
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -309,10 +309,10 @@ impl SqliteLibraryBackend {
                             plugin_provided: &plugin_targets.provided,
                         },
                     );
-                    self.sync_review_asks(
+                    self.sync_review_holds(
                         library,
                         resource,
-                        &review.asks,
+                        &review.holds,
                         &snapshot,
                         &excluded,
                         operation,
@@ -348,7 +348,7 @@ impl SqliteLibraryBackend {
                 let taken = receipts
                     .iter()
                     .copied()
-                    .filter(|receipt| review.question(receipt).is_none())
+                    .filter(|receipt| review.hold(receipt).is_none())
                     .collect::<Vec<_>>();
                 match self
                     .adopt_reviewed_edit(
@@ -373,11 +373,11 @@ impl SqliteLibraryBackend {
                     ),
                 }
             }
-            if !is_off && !review.asks.is_empty() {
-                self.sync_review_asks(
+            if !is_off && !review.holds.is_empty() {
+                self.sync_review_holds(
                     library,
                     resource,
-                    &review.asks,
+                    &review.holds,
                     &snapshot,
                     &excluded,
                     operation,
@@ -388,29 +388,22 @@ impl SqliteLibraryBackend {
         pass
     }
 
-    /// Saves and overwrites every auto-syncable ask in `asks` (`EditedDifferently`,
-    /// `ChangedOnBothSides`, `AgentWritesOff`, and `OwnEdits` for linked aliases / own copies).
-    /// Leaves `UntrustedProject` (D6) and `Unreadable` (D7) untouched as `Modified`.
+    /// Saves and overwrites every auto-syncable hold in `holds`. Leaves residual holds
+    /// (`UntrustedProject` D6 and `Unreadable` D7) untouched as `Modified`.
     #[allow(clippy::too_many_arguments)]
-    fn sync_review_asks(
+    fn sync_review_holds(
         &mut self,
         library: &LibraryId,
         resource: &Resource,
-        asks: &[(InstallationReceipt, TakenCopyReason)],
+        holds: &[(InstallationReceipt, EditHold)],
         snapshot: &LibrarySnapshot,
         excluded: &[String],
         operation: &OperationContext,
         pass: &mut EditPass,
     ) {
         let mut grouped: Vec<(&InstallationReceipt, Vec<&InstallationReceipt>)> = Vec::new();
-        for (receipt, reason) in asks {
-            if !matches!(
-                reason,
-                TakenCopyReason::EditedDifferently { .. }
-                    | TakenCopyReason::ChangedOnBothSides { .. }
-                    | TakenCopyReason::AgentWritesOff
-                    | TakenCopyReason::OwnEdits
-            ) {
+        for (receipt, hold) in holds {
+            if !matches!(hold, EditHold::AutoSync) {
                 continue;
             }
             if excluded.iter().any(|id| id == receipt.target_id.as_str()) {
