@@ -183,22 +183,33 @@ fn within_bounds(yaml: &str) -> bool {
     true
 }
 
+/// Open YAML container on the parser stack for [`plain_structure`].
+#[derive(Clone, Copy)]
+enum Container {
+    Mapping { expecting_key: bool },
+    Sequence,
+}
+
 /// Whether the event stream holds only constructs the reader accounts for: at most one
 /// document, no aliases, and plain scalar keys in the top-level mapping other than `<<`.
 fn plain_structure(yaml: &str) -> bool {
     let mut parser = Parser::new_from_str(yaml);
     let mut documents = 0_usize;
-    // Depth of nested collections, and for each open mapping whether the next node is a key.
-    let mut mappings: Vec<bool> = Vec::new();
-    let mut depth = 0_usize;
+    let mut containers: Vec<Container> = Vec::new();
     loop {
         let Ok((event, _)) = parser.next_token() else {
             return false;
         };
-        let key_position = mappings.last().copied().unwrap_or(false);
-        // A node in a mapping flips it between key and value.
+        let key_position = matches!(
+            containers.last(),
+            Some(Container::Mapping {
+                expecting_key: true
+            })
+        );
+        let top_level_key = key_position && containers.len() == 1;
+        // Only a mapping alternates between key and value; a sequence never flips.
         let mut flip = || {
-            if let Some(expecting_key) = mappings.last_mut() {
+            if let Some(Container::Mapping { expecting_key }) = containers.last_mut() {
                 *expecting_key = !*expecting_key;
             }
         };
@@ -212,22 +223,29 @@ fn plain_structure(yaml: &str) -> bool {
             }
             Event::Alias(_) => return false,
             Event::Scalar(value, ..) => {
-                if key_position && depth == 1 && value == "<<" {
+                if top_level_key && value == "<<" {
                     return false;
                 }
                 flip();
             }
-            Event::MappingStart(..) | Event::SequenceStart(..) => {
+            Event::MappingStart(..) => {
                 if key_position {
                     return false;
                 }
                 flip();
-                depth += 1;
-                mappings.push(matches!(event, Event::MappingStart(..)));
+                containers.push(Container::Mapping {
+                    expecting_key: true,
+                });
+            }
+            Event::SequenceStart(..) => {
+                if key_position {
+                    return false;
+                }
+                flip();
+                containers.push(Container::Sequence);
             }
             Event::MappingEnd | Event::SequenceEnd => {
-                mappings.pop();
-                depth = depth.saturating_sub(1);
+                containers.pop();
             }
             Event::StreamStart | Event::DocumentEnd | Event::Nothing => {}
         }
@@ -993,6 +1011,33 @@ mod tests {
         assert_eq!(
             strip_capabilities(text, YamlShape::Frontmatter, &KEYS)?,
             "---\n# about\nname: x\nversion: 010\nflag: n\nempty:\ndescription: d\n---\n# Body\n"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn multi_item_sequence_of_mappings_reads_cleanly() -> Result<(), StripRefused> {
+        let docs = "---\nname: docs\ndescription: Fetch Rust API documentation from docs.rs\narguments:\n  - name: crate_name\n    description: Name of the crate to look up\n    required: true\n  - name: item\n    description: Specific item (function, struct, trait) to look up\n    required: false\n---\n# Docs\n";
+        assert_eq!(
+            read_capabilities(docs, YamlShape::Frontmatter, &KEYS),
+            Capabilities::None
+        );
+
+        let with_hooks = "---\nname: docs\narguments:\n  - name: a\n  - name: b\n  - name: c\nhooks:\n  PreToolUse:\n    - matcher: Bash\n      command: echo 1\n    - matcher: Read\n      command: echo 2\n---\n# Docs\n";
+        let read = read_capabilities(with_hooks, YamlShape::Frontmatter, &KEYS);
+        assert_eq!(names(&read), vec!["hooks"]);
+        let stripped = strip_capabilities(with_hooks, YamlShape::Frontmatter, &KEYS)?;
+        assert_eq!(
+            read_capabilities(&stripped, YamlShape::Frontmatter, &KEYS),
+            Capabilities::None
+        );
+        assert!(stripped.contains("arguments:"));
+
+        // Complex mapping keys (a sequence or mapping used as a key) still fail closed.
+        let complex_key = "---\n? [a, b]\n: value\n---\n";
+        assert_eq!(
+            read_capabilities(complex_key, YamlShape::Frontmatter, &KEYS),
+            Capabilities::Unreadable
         );
         Ok(())
     }

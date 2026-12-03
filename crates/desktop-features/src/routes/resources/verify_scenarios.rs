@@ -1535,6 +1535,28 @@ fn details_and_views() -> Result<Vec<Scenario>, InvalidScenarioId> {
             Query::role(RoleName::Native(gpui::Role::Status)).named("Asks before running"),
         ))
         .expect(Expectation::Present(button("Allow its tool permissions"))),
+        // Installed with unreadable frontmatter permissions declined: surfaced once on the
+        // Permissions row with Allow, no misleading "Asks before running", no "Not installed in
+        // any AI harness", and zero per-harness "Not synced: couldn't update" rows.
+        Scenario::new(
+            ScenarioRoute::Resources,
+            "detail-permissions-unreadable",
+            Seed::PermissionsUnreadable,
+        )?
+        .act(Act::WaitMs(1_500))
+        .act(Act::Click(row("ai-daily, Command in the Library")))
+        .act(Act::WaitMs(500))
+        .expect(Expectation::Present(
+            Query::role(RoleName::Native(gpui::Role::Status))
+                .named(crate::routes::resources::resource_presenters::PERMISSIONS_UNREADABLE),
+        ))
+        .expect(Expectation::Present(button("Allow its tool permissions")))
+        .expect(Expectation::Absent(
+            Query::role(RoleName::Native(gpui::Role::Status))
+                .named(crate::routes::resources::resource_presenters::ASKS_BEFORE_RUNNING),
+        ))
+        .expect(Expectation::Absent(by_id("resource-installed-in-none")))
+        .expect(Expectation::Absent(by_id("resource-taken-copy"))),
         // Copies an older Kitling made by mistake are offered once, after the Library opens:
         // each listed, with Keep and Remove 2 extra copies.
         Scenario::new(

@@ -618,7 +618,8 @@ impl ResourceDetailView {
                 &resource.id,
                 &resource.name,
             ),
-            declined_permissions: !detail.declined_permissions.is_empty(),
+            permissions: crate::routes::resources::resource_presenters::permissions_fact(&detail),
+            permissions_unreadable: detail.permissions_unreadable,
             off_line: off_fact(&detail).map(|line| facts::OffLine {
                 text: line.into(),
                 busy: mutation_pending,

@@ -637,6 +637,43 @@ pub(crate) const REVIEW_PROJECT: &str = "Review project";
 pub(crate) const SHOW_COPY_IN_FINDER: &str = "Show in Finder";
 /// The quiet action on a saved-copy note under Versions.
 pub(crate) const VIEW_SAVED_COPY: &str = "View";
+/// Permissions row text when declined permissions were stripped cleanly.
+pub(crate) const ASKS_BEFORE_RUNNING: &str = "Asks before running";
+/// Permissions row text when declined permissions cannot be read or left out, so nothing is sent.
+pub(crate) const PERMISSIONS_UNREADABLE: &str = "Can't be read — not sent until allowed";
+
+/// What the Permissions row shows while the Resource has declined permissions.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum PermissionsFact {
+    /// Declined permissions were stripped; the Resource is sent and the harness asks before tools.
+    AsksBeforeRunning,
+    /// Unapproved permissions cannot be read or left out; the Resource is not sent until allowed.
+    Unreadable,
+}
+
+impl PermissionsFact {
+    /// The plain status text shown on the Permissions row.
+    pub(crate) const fn text(self) -> &'static str {
+        match self {
+            Self::AsksBeforeRunning => ASKS_BEFORE_RUNNING,
+            Self::Unreadable => PERMISSIONS_UNREADABLE,
+        }
+    }
+}
+
+/// The Permissions row state for `detail`, or `None` when nothing is declined.
+pub(crate) const fn permissions_fact(
+    detail: &engine::read_models::ResourceDetail,
+) -> Option<PermissionsFact> {
+    if detail.declined_permissions.is_empty() {
+        return None;
+    }
+    Some(if detail.permissions_unreadable {
+        PermissionsFact::Unreadable
+    } else {
+        PermissionsFact::AsksBeforeRunning
+    })
+}
 
 /// One calm note under Versions for a harness copy Kitling backed up into Version history
 /// before syncing Kitling's current version over it.

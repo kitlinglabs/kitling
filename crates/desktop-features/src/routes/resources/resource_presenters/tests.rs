@@ -1509,3 +1509,27 @@ fn only_an_opening_title_that_repeats_the_name_is_left_out() {
     );
     assert_eq!(without_repeated_title("# \nBody", ""), "# \nBody");
 }
+
+#[test]
+fn permissions_fact_distinguishes_strippable_and_unreadable_declined_permissions() {
+    let mut detail = taken_copies_detail();
+    assert_eq!(permissions_fact(&detail), None);
+
+    detail.declined_permissions = vec![domain::trust::FileApproval {
+        path: "ai-daily.md".into(),
+        digest: "digest".into(),
+        kind: domain::trust::ApprovalKind::Permissions,
+    }];
+    assert_eq!(
+        permissions_fact(&detail),
+        Some(PermissionsFact::AsksBeforeRunning)
+    );
+    assert_eq!(
+        PermissionsFact::AsksBeforeRunning.text(),
+        ASKS_BEFORE_RUNNING
+    );
+
+    detail.permissions_unreadable = true;
+    assert_eq!(permissions_fact(&detail), Some(PermissionsFact::Unreadable));
+    assert_eq!(PermissionsFact::Unreadable.text(), PERMISSIONS_UNREADABLE);
+}

@@ -18,7 +18,6 @@ github html-comment templates/bug-report.md:3
 github html-comment templates/feature-request.md:3
 github html-comment templates/pr-body-bugfix.md:3
 github html-comment templates/pr-body-feature.md:3
-google-workspace permission SKILL.md unreadable permissions
 google-workspace script scripts/_hermes_home.py
 google-workspace script scripts/google_api.py
 google-workspace executable scripts/gws_bridge.py

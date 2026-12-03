@@ -55,6 +55,7 @@ pub fn test_resource_detail(id: &str, revision: &str, content: &str) -> Resource
         off: false,
         awaiting_approval: 0,
         declined_permissions: Vec::new(),
+        permissions_unreadable: false,
         plugin_provided: Vec::new(),
         plugin_deferred: Vec::new(),
         own_copy_targets: Vec::new(),

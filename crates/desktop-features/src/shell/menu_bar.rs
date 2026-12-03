@@ -737,10 +737,9 @@ fn sparse_notification_payload(
     }
 }
 
-/// The title and body of the attention notification: which Library items need a fix (a
-/// skill's folder gone, a harness copy changed or out of date), named when `named` knows them
-/// ("pdf, xlsx and 3 more need a fix"), else counted, and how many interrupted changes wait for
-/// review.
+/// The title and body of the attention notification: which Library items need a fix (a missing
+/// folder or a harness copy that couldn't be synced), named when `named` knows them ("pdf, xlsx
+/// and 3 more need a fix"), else counted, and how many interrupted changes wait for review.
 fn attention_copy(snapshot: NotificationSnapshot, named: &AttentionNames) -> (String, String) {
     let recoveries = snapshot.recovery_count;
     let items = snapshot.attention_count.saturating_sub(recoveries);
@@ -760,8 +759,7 @@ fn attention_copy(snapshot: NotificationSnapshot, named: &AttentionNames) -> (St
     match (items, recoveries) {
         (items, 0) => (
             items_title(items),
-            "A skill's folder is missing, or a copy in an AI harness changed or is out of date."
-                .to_owned(),
+            "A folder is missing, or a copy in an AI harness couldn't be synced.".to_owned(),
         ),
         (0, recoveries) => (
             recoveries_phrase(recoveries),
@@ -956,8 +954,7 @@ mod tests {
             copy(1, 0),
             (
                 "1 Library item needs a fix".to_owned(),
-                "A skill's folder is missing, or a copy in an AI harness changed or is out of date."
-                    .to_owned()
+                "A folder is missing, or a copy in an AI harness couldn't be synced.".to_owned()
             )
         );
         assert_eq!(copy(3, 0).0, "3 Library items need a fix");

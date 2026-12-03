@@ -18,10 +18,11 @@ use crate::routes::library::tag_presenters::{ADD_TAG_LABEL, ADD_TAG_PROMPT, TAGS
 use crate::routes::resources::resource_inspector::ResourceInspectorView;
 use crate::routes::resources::resource_presenters::{
     COPIED, COPY_COMMAND, COPY_EDITED, COPY_REMOVED, DeliveryException, FollowBanner,
-    InstallationFact, KEEP_THEIRS, OPEN_OTHER_RESOURCE, PluginLine, PluginLineState, REMOVE_COPY,
-    REMOVING_COPY, REVIEW_PROJECT, ResourceLocation, SHOW_COPY_IN_FINDER, SavedCopyNoteLine,
-    TURN_ON, TakenCopyKind, TakenFileChoice, USE_UPDATE, VIEW_SAVED_COPY, delivery_exception_copy,
-    resource_locations, resource_locations_label, unnamed_attention,
+    InstallationFact, KEEP_THEIRS, OPEN_OTHER_RESOURCE, PermissionsFact, PluginLine,
+    PluginLineState, REMOVE_COPY, REMOVING_COPY, REVIEW_PROJECT, ResourceLocation,
+    SHOW_COPY_IN_FINDER, SavedCopyNoteLine, TURN_ON, TakenCopyKind, TakenFileChoice, USE_UPDATE,
+    VIEW_SAVED_COPY, delivery_exception_copy, resource_locations, resource_locations_label,
+    unnamed_attention,
 };
 use desktop_ui::primitives::button::{
     ButtonRole, CONTROL_HEIGHT, button as app_button, icon_button, quiet_button, tag_button,
@@ -72,7 +73,9 @@ pub(super) struct FactsStrip {
     /// The source the Resource follows, as one status line.
     pub(super) source_line: Option<SourceLine>,
     /// It was installed without the tool permissions it asks for: the Permissions row.
-    pub(super) declined_permissions: bool,
+    pub(super) permissions: Option<PermissionsFact>,
+    /// Unapproved permissions cannot be read or left out, so nothing is sent until approved.
+    pub(super) permissions_unreadable: bool,
     /// The Resource is off: its line leads, and the delivery lines below it go, since no
     /// harness gets it.
     pub(super) off_line: Option<OffLine>,
@@ -108,7 +111,8 @@ impl RenderOnce for FactsStrip {
             publications,
             facts,
             source_line,
-            declined_permissions,
+            permissions,
+            permissions_unreadable,
             off_line,
             excluded_targets,
             plugin_lines,
@@ -136,12 +140,16 @@ impl RenderOnce for FactsStrip {
         // copies: the count is for the rest.
         let attention = unnamed_attention(&facts, &taken_copies.targets, exception.as_ref());
         // A harness that loads the Resource from a plugin has it (S4b). While no harness gets
-        // the Library at all, the Library's own line says so once, not every Resource.
-        let installed_nowhere =
-            facts.is_empty() && plugin_lines.is_empty() && !library_says_no_harness;
-        let permissions = on && declined_permissions;
+        // the Library at all, the Library's own line says so once, not every Resource. When
+        // delivery is held by unreadable permissions, the Permissions row or request banner
+        // already explains why it is not sent.
+        let installed_nowhere = facts.is_empty()
+            && plugin_lines.is_empty()
+            && !library_says_no_harness
+            && !permissions_unreadable;
+        let permissions_state = on.then_some(permissions).flatten();
         // Every label column widens to fit Permissions when it shows, so the values line up.
-        let labels = px(if permissions {
+        let labels = px(if permissions_state.is_some() {
             WIDE_FACT_LABEL_WIDTH
         } else {
             FACT_LABEL_WIDTH
@@ -202,8 +210,8 @@ impl RenderOnce for FactsStrip {
             })
             .child(versions_row(versions, &saved_copies, labels, &view, cx))
             .child(tags_row(&tags, tag_picker, labels, &view, cx))
-            .when(permissions, |this| {
-                this.child(permissions_row(labels, view.clone(), cx))
+            .when_some(permissions_state, |this, state| {
+                this.child(permissions_row(state, labels, view.clone(), cx))
             })
             .children(
                 publications
@@ -1210,40 +1218,82 @@ fn source_status_line(
         })
 }
 
-/// The Permissions row, "Asks before running · Allow": the Resource was installed with its
-/// permissions declined; it works, and the harness asks before each tool. Allow, a quiet
-/// button like the Versions row's, delivers them.
+/// The Permissions row:
+/// - `AsksBeforeRunning`: "Asks before running · Allow", quiet button like the Versions row's;
+/// - `Unreadable`: warning icon + "Can't be read — not sent until allowed" + neutral Allow button.
 fn permissions_row(
+    state: PermissionsFact,
     labels: Pixels,
     view: WeakEntity<ResourceDetailView>,
     cx: &App,
 ) -> impl IntoElement {
-    fact_row(
-        "resource-permissions-fact-value",
-        PERMISSIONS,
-        labels,
-        h_flex()
+    let text = state.text();
+    let value = match state {
+        PermissionsFact::AsksBeforeRunning => h_flex()
             .id("resource-declined-permissions")
             .test_support()
             .role(Role::Status)
-            .aria_label(ASKS_BEFORE_RUNNING)
+            .aria_label(text)
             .min_w_0()
             .items_center()
             .gap_1()
-            .child(div().min_w_0().truncate().child(ASKS_BEFORE_RUNNING))
+            .child(div().min_w_0().truncate().child(text))
             .child(
                 quiet_button("resource-declined-permissions-allow", cx)
                     .label(ALLOW_PERMISSIONS)
                     .accessibility_label(ALLOW_PERMISSIONS_LABEL)
                     .xsmall()
                     .on_click(emit_on_click(view, ResourceDetailEvent::AllowPermissions)),
-            ),
+            )
+            .into_any_element(),
+        PermissionsFact::Unreadable => h_flex()
+            .id("resource-declined-permissions")
+            .test_support()
+            .role(Role::Status)
+            .aria_label(text)
+            .min_w_0()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .child(
+                h_flex()
+                    .min_w_0()
+                    .items_start()
+                    .gap_1p5()
+                    .child(
+                        Icon::new(IconName::TriangleAlert)
+                            .size_3()
+                            .flex_none()
+                            .mt(px(3.))
+                            .text_color(cx.theme().warning),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .font_medium()
+                            .text_color(cx.theme().foreground)
+                            .child(text),
+                    ),
+            )
+            .child(
+                app_button("resource-declined-permissions-allow", ButtonRole::Neutral)
+                    .label(ALLOW_PERMISSIONS)
+                    .accessibility_label(ALLOW_PERMISSIONS_LABEL)
+                    .xsmall()
+                    .on_click(emit_on_click(view, ResourceDetailEvent::AllowPermissions)),
+            )
+            .into_any_element(),
+    };
+    fact_row(
+        "resource-permissions-fact-value",
+        PERMISSIONS,
+        labels,
+        value,
     )
 }
 
-/// The Permissions row's label, its value, its button, and the button's accessible name.
+/// The Permissions row's label, its button, and the button's accessible name.
 const PERMISSIONS: &str = "Permissions";
-pub(crate) const ASKS_BEFORE_RUNNING: &str = "Asks before running";
 const ALLOW_PERMISSIONS: &str = "Allow";
 pub(crate) const ALLOW_PERMISSIONS_LABEL: &str = "Allow its tool permissions";
 

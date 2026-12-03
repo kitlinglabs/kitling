@@ -497,6 +497,9 @@ impl SqliteLibraryBackend {
                 TakenCopyReason::CouldntUpdate(SyncGuard::blocked_reason(target.harness)),
             ));
         }
+        if detail.permissions_unreadable {
+            return None;
+        }
         match self.plain_install_plan(
             &detail.resource.id,
             detail.resource.kind,
@@ -519,6 +522,7 @@ impl SqliteLibraryBackend {
                 }),
             Ok(_)
             | Err(SqliteLibraryBackendError::Target(TargetApplicationError::Stale { .. })) => None,
+            Err(error) if error.is_permissions_unreadable() => None,
             Err(error) if changed_copy(&error).is_some() => guard_blocked().then(|| {
                 (
                     copy_path(),
@@ -616,6 +620,9 @@ impl SqliteLibraryBackend {
                     )
             })
         };
+        if detail.permissions_unreadable {
+            return None;
+        }
         match self.plain_install_plan(
             &detail.resource.id,
             detail.resource.kind,
@@ -637,6 +644,7 @@ impl SqliteLibraryBackend {
             ),
             Ok(_)
             | Err(SqliteLibraryBackendError::Target(TargetApplicationError::Stale { .. })) => None,
+            Err(error) if error.is_permissions_unreadable() => None,
             Err(error) if changed_copy(&error).is_some() => {
                 Some((copy_path(), SyncableReason::Syncable))
             }
@@ -667,15 +675,46 @@ impl SqliteLibraryBackend {
         target_id: &TargetId,
         changes: &[domain::installation::FileChange],
     ) -> Option<(String, OtherResource)> {
+        let paths = changes
+            .iter()
+            .map(|change| Path::new(change.path.as_str()))
+            .collect::<Vec<_>>();
+        self.other_holder_for_paths(resource_id, target_id, &paths)
+    }
+
+    /// Another Resource whose copy at `receipt.target_id` holds `receipt`'s `artifact_root` or
+    /// any of its delivered files: two Resources that point at the same path must never overwrite
+    /// each other during automatic sync.
+    pub(super) fn other_holder_for_receipt(
+        &self,
+        resource_id: &ResourceId,
+        receipt: &InstallationReceipt,
+    ) -> Option<(String, OtherResource)> {
+        let mut paths = Vec::with_capacity(receipt.files.len() + 1);
+        paths.push(Path::new(receipt.artifact_root.as_str()));
+        paths.extend(
+            receipt
+                .files
+                .iter()
+                .map(|file| Path::new(file.absolute_path.as_str())),
+        );
+        self.other_holder_for_paths(resource_id, &receipt.target_id, &paths)
+    }
+
+    fn other_holder_for_paths(
+        &self,
+        resource_id: &ResourceId,
+        target_id: &TargetId,
+        paths: &[&Path],
+    ) -> Option<(String, OtherResource)> {
         let snapshot = self
             .with_authoritative_index_store(|store| {
                 storage::library_store::LibraryStore::authoritative_snapshot(store)
             })
             .ok()?;
         let holds = |root: &Path| {
-            changes.iter().any(|change| {
-                let path = Path::new(&change.path);
-                path.starts_with(root) || same_path(path, root)
+            paths.iter().any(|path| {
+                path.starts_with(root) || root.starts_with(path) || same_path(path, root)
             })
         };
         let delivered = snapshot.installation_receipts.iter().find_map(|receipt| {
@@ -930,6 +969,9 @@ impl SqliteLibraryBackend {
         if self
             .sync_guard
             .is_blocked(resource_id, &target.id, self.edit_flow.now())
+            || self
+                .other_holder_for_receipt(resource_id, receipt)
+                .is_some()
         {
             return Ok(false);
         }
@@ -995,6 +1037,16 @@ impl SqliteLibraryBackend {
         )?;
         #[cfg(test)]
         self.run_copy_sync_hook(CopySyncHookPoint::AfterPlan);
+        if let Some((_, other)) = self
+            .other_holder_for_receipt(resource_id, receipt)
+            .or_else(|| self.other_holder(resource_id, &target.id, &plan.plan.changes))
+        {
+            return Err(refused(&format!(
+                "the {} “{}” already uses this name there",
+                other.kind.wire_value(),
+                other.name
+            )));
+        }
         let artifact = Path::new(&receipt.artifact_root);
         let artifact_root = plan_artifact_root(&plan, artifact);
         let raw = read_raw_copy(artifact)?;

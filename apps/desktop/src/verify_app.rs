@@ -225,7 +225,13 @@ impl VerifyApp for KitlingVerify {
             },
             cx,
         )?;
-        seed_other_harnesses(frame.scenario.seed == Seed::EveryHarness, cx)?;
+        seed_other_harnesses(
+            matches!(
+                frame.scenario.seed,
+                Seed::EveryHarness | Seed::PermissionsUnreadable
+            ),
+            cx,
+        )?;
         if let Seed::HarnessEdit(seed) = frame.scenario.seed {
             harness_edit::seed(seed, frame.data_dir, &home)?;
         }
@@ -237,6 +243,9 @@ impl VerifyApp for KitlingVerify {
         }
         if frame.scenario.seed == Seed::NameInUse {
             seed_name_in_use(frame.data_dir, &home)?;
+        }
+        if frame.scenario.seed == Seed::PermissionsUnreadable {
+            seed_permissions_unreadable(frame.data_dir)?;
         }
         seed_agent_history(frame.scenario.seed == Seed::SuggestedProjects, cx)?;
         if frame.scenario.seed == Seed::ClaudeCodeSkills {
@@ -510,6 +519,14 @@ fn choose_seeded_harnesses(seed: &Seed, cx: &mut App) {
         // Chosen, so the copies Kitling delivered there are its to review.
         Seed::HarnessEdit(seed) => seed.harnesses(),
         Seed::ClaudeCodeAndCodex => &[HarnessId::ClaudeCode, HarnessId::Codex],
+        // The four harnesses with distinct user command roots, so unreadable permissions hit all
+        // four targets at once.
+        Seed::PermissionsUnreadable => &[
+            HarnessId::Codex,
+            HarnessId::Cursor,
+            HarnessId::OpenCode,
+            HarnessId::Pi,
+        ],
         // The six Kitling knows in full; the skills-only ones wait for Turn on.
         Seed::EveryHarness => &HarnessId::BUILT_IN[..6],
         // Codex chosen, so a check reads its folder, and Kitling writes the folder the
@@ -550,6 +567,7 @@ fn plan(
         | Seed::BrokenLinks
         | Seed::NumberedCopies
         | Seed::NameInUse
+        | Seed::PermissionsUnreadable
         | Seed::EveryHarness
         | Seed::ClaudeCodePlugins
         | Seed::ClaudeCodePluginTurnedOff
@@ -2520,6 +2538,71 @@ fn seed_name_in_use(library: &Path, home: &Path) -> Result<(), HookError> {
             plan: Box::new(plan.into_plan()),
         },
     })?;
+    Ok(())
+}
+
+/// Adds a Command `ai-daily` whose frontmatter has invalid strict YAML (`argument-hint:
+/// [day|week|month] [--save [path]]`) and whose permissions arrived declined
+/// ([`Seed::PermissionsUnreadable`]).
+fn seed_permissions_unreadable(library: &Path) -> Result<(), HookError> {
+    use domain::trust::{ApprovalKind, FileApproval};
+    use domain::upstream::{CommitId, UpstreamName, UpstreamPin, UpstreamSourceKind};
+    use storage::authoring::AdoptedResourceFile;
+    use storage::authoring::folder_import::ImportedFolder;
+    use storage::authoring::upstream::{
+        MemberResource, UpstreamInstallInput, UpstreamInstallMember,
+    };
+
+    let content = "---\ndescription: Generate AI daily/weekly news report from Reddit communities\n\
+                   argument-hint: [day|week|month] [--save [path]]\n---\n\n# AI Daily\n\n\
+                   Summarize the latest AI news threads from the requested timeframe.\n";
+    let files = vec![AdoptedResourceFile {
+        relative_path: "ai-daily.md".to_owned(),
+        content: content.as_bytes().to_vec(),
+        executable: false,
+        media_type: "text/markdown".to_owned(),
+    }];
+    let digest = bundle_digest(&files);
+    let declined = vec![FileApproval {
+        path: "ai-daily.md".to_owned(),
+        digest: domain::digest::sha256_hex(content.as_bytes()),
+        kind: ApprovalKind::Permissions,
+    }];
+    storage::authoring::ResourceAuthoring::default().install_from_upstream(
+        library,
+        UpstreamInstallInput {
+            source_id: domain::identifiers::UpstreamSourceId::try_new("source-ai-daily")?,
+            kind: UpstreamSourceKind::KitlingCatalog {
+                entry: UpstreamName::parse("ai-daily")?,
+            },
+            pin: UpstreamPin {
+                commit: CommitId::parse(&"1".repeat(40))?,
+                upstream_digest: digest.clone(),
+            },
+            members: vec![UpstreamInstallMember {
+                upstream_path: None,
+                folder: ImportedFolder {
+                    name: "ai-daily".to_owned(),
+                    description: "Generate AI daily/weekly news report from Reddit communities"
+                        .to_owned(),
+                    kind: domain::resource::ResourceKind::Command,
+                    invocation_policy: domain::resource::InvocationPolicy::default(),
+                    format: domain::resource::RepresentationFormat::ClaudeCommandMarkdown,
+                    entrypoint_path: "ai-daily.md".to_owned(),
+                    files,
+                    folder_name: "ai-daily".to_owned(),
+                },
+                expected_digest: digest,
+                allowed: Vec::new(),
+                declined,
+                excluded_targets: Vec::new(),
+                becomes: MemberResource::New,
+            }],
+            request_id: None,
+            approved_at_ms: 0,
+            project_id: None,
+        },
+    )?;
     Ok(())
 }
 

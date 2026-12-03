@@ -278,6 +278,15 @@ fn reconcile_target(
     if !active_harnesses.contains(&target.harness) {
         return ReconcileTargetOutcome::Continue;
     }
+    if detail.permissions_unreadable {
+        tracing::debug!(
+            resource_id = %detail.resource.id,
+            target_id = %target.id,
+            "automatic Harness delivery left this Target alone until unreadable permissions are allowed"
+        );
+        scheduler.tally_reconciled_target(ReconciledTarget::LeftAlone);
+        return ReconcileTargetOutcome::Continue;
+    }
     let generation = match coordinator.current_generation() {
         Ok(generation) => generation,
         Err(error) => {
@@ -310,11 +319,22 @@ fn reconcile_target(
         }
         Err(error) => {
             // A tracked copy that changed since adoption (`SourceChanged`) is backed up into
-            // Version history and synced automatically; every other backend planning failure
+            // Version history and synced automatically; unreadable unapproved permissions are an
+            // expected user-gated state left alone; every other backend planning failure
             // (symlinks, special files, git-committed files, permission/I/O errors) is left alone
             // and surfaces as a residual error on the Resource detail.
             if is_source_changed_error(&error) {
                 return enqueue_sync_copy(detail, target, request, scheduler);
+            }
+            if is_permissions_unreadable_error(&error) {
+                tracing::debug!(
+                    resource_id = %detail.resource.id,
+                    target_id = %target.id,
+                    error = %error,
+                    "automatic Harness planning left this Target alone until unreadable permissions are allowed"
+                );
+                scheduler.tally_reconciled_target(ReconciledTarget::LeftAlone);
+                return ReconcileTargetOutcome::Continue;
             }
             if matches!(error, CoordinatorError::Backend { .. }) {
                 tracing::debug!(
@@ -418,6 +438,17 @@ fn is_source_changed_error(
     matches!(
         adapter.downcast_ref::<harnesses::error::HarnessError>(),
         Some(harnesses::error::HarnessError::SourceChanged(_))
+    )
+}
+
+/// Whether `error` is [`harnesses::error::HarnessError::PermissionsUnreadable`], an expected
+/// user-gated state where the Resource is held back until the user approves its permissions.
+fn is_permissions_unreadable_error(
+    error: &CoordinatorError<library_backend::SqliteLibraryBackendError>,
+) -> bool {
+    matches!(
+        error,
+        CoordinatorError::Backend { source, .. } if source.is_permissions_unreadable()
     )
 }
 
