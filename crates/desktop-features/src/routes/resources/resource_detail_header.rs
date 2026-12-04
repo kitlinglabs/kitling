@@ -2,17 +2,13 @@
 //! refresh and edit status, the actions menu, and the back or close control.
 
 use super::body::reader_column;
-use super::{ResourceDetailEvent, ResourceDetailView, VERSION_HISTORY_LABEL, emit_on_click};
+use super::{ResourceDetailEvent, ResourceDetailView, emit_on_click};
 use crate::actions::SaveResource;
 use crate::features::resource_components::kind_tile as resource_kind_tile;
-use crate::routes::library::publications::PublicationAction;
-use crate::routes::library::source_presenters::STOP_UPDATES;
-use crate::routes::library::source_presenters::{
-    CHANGE_SOURCE_FOLDER, CHECK_FOR_UPDATES, SHOW_SOURCE,
-};
+use crate::routes::library::source_presenters::SHOW_SOURCE;
 use crate::routes::paged_query_collection::{REFRESH_FAILED, TRY_AGAIN};
 use crate::routes::resources::resource_presenters::{
-    OPEN_IN_EDITOR, RESOURCE_CONTENT_HORIZONTAL_PADDING_PX, SHOW_IN_FINDER, turn_off_label,
+    OPEN_IN_EDITOR, RESOURCE_CONTENT_HORIZONTAL_PADDING_PX, SHOW_IN_FINDER, TURN_OFF,
 };
 use desktop_ui::primitives::button::{
     ButtonRole, binding_keystroke, button as app_button, icon_button, toolbar_button,
@@ -38,15 +34,19 @@ use gpui_component::{
 /// The status beside a detail that is being read again.
 const UPDATING: &str = "Updating";
 
-use crate::routes::library::share_sheet::{SHARE, update_in};
+use crate::routes::library::share_sheet::SHARE;
 /// More actions → the Skill's eval sheet on the Evals page, as its toolbar there names it.
 pub(super) const ADD_EVAL: &str = "Add eval";
 pub(super) const EDIT_EVAL: &str = "Edit eval";
 
-/// What the actions menu offers for the shown Resource.
+/// What the actions menu offers for the shown Resource: its own actions, then those of the
+/// source it follows. Version history sits on the Versions row; a marketplace's Update it there
+/// on its own row.
 #[derive(Clone)]
 #[allow(clippy::struct_excessive_bools)] // Menu visibility flags projected once per render.
 pub(super) struct DetailActions {
+    /// The Resource's kind, which Delete names ("Delete skill…").
+    pub(super) kind: ResourceKind,
     /// Whether automatic invocation is allowed; `None` leaves the item out, because an
     /// Instruction has no invocation policy.
     pub(super) model_invocation: Option<bool>,
@@ -57,25 +57,50 @@ pub(super) struct DetailActions {
     /// Whether the Resource has a local file or bundle directory on disk for Show in Finder /
     /// Open in Editor.
     pub(super) has_local_files: bool,
-    /// The Resource follows a source, so Stop updates is offered (design S4).
-    pub(super) stop_updates: bool,
-    /// The source the Resource follows, if any, for its More actions items.
-    pub(super) source: Option<FollowedSource>,
     /// A Skill, which Share exports or adds to a marketplace.
     pub(super) shareable: bool,
-    /// The marketplaces holding an older version of the Skill, by their position among its
-    /// publications and their name: Update in <name>.
-    pub(super) update_in: Vec<(usize, String)>,
     /// A Skill, offered Edit eval when it has one (`true`) and Add eval when not; `None`
     /// leaves the item out.
     pub(super) eval: Option<bool>,
-    /// Whether the Resource is off, for Turn off or Turn on above Delete; `None` leaves the
-    /// item out, because an Instruction is never off.
-    pub(super) off: Option<bool>,
+    /// Whether Turn off is offered: the Resource is on and not an Instruction (which is never
+    /// off). An Off Resource's Off line offers Turn on, so the menu does not repeat it.
+    pub(super) turn_off: bool,
+    /// The source the Resource follows, whose actions follow the Resource's own; `None` when it
+    /// follows none.
+    pub(super) source: Option<SourceActions>,
 }
 
-/// What kind of source a Resource follows: either offers Check for updates; only a git source
-/// offers Change source folder and Show source.
+/// More actions → "Delete skill…": it names what it deletes, and its sheet follows.
+pub(super) fn delete_resource_label(kind: ResourceKind) -> String {
+    format!(
+        "Delete {}…",
+        crate::routes::library::install_questions_presenters::kind_words(kind).0
+    )
+}
+
+/// The followed source's part of More actions.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct SourceActions {
+    pub(super) followed: FollowedSource,
+    /// The list name of the source Settings › Sources lists for this Resource ("rust-skills"),
+    /// for Show all from it; `None` for a Kitling pick.
+    pub(super) listed_source: Option<String>,
+}
+
+/// More actions → "Stop updates to this skill": the scope is this Resource, not its source.
+pub(super) fn stop_updates_label(kind: ResourceKind) -> String {
+    format!(
+        "Stop updates to this {}",
+        crate::routes::library::install_questions_presenters::kind_words(kind).0
+    )
+}
+
+/// More actions → "Show all from rust-skills": the Library filtered to the source's members.
+pub(super) fn show_all_from_label(name: &str) -> String {
+    format!("Show all from {}", domain::trust::visible_text(name))
+}
+
+/// What kind of source a Resource follows: only a git source offers Show source.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum FollowedSource {
     Git,
@@ -456,16 +481,15 @@ fn actions_menu(
     cx: &App,
 ) -> AnyElement {
     let DetailActions {
+        kind,
         model_invocation,
         mutation_pending,
         files_shown,
         has_local_files,
-        stop_updates,
-        source,
         shareable,
-        update_in: behind,
         eval,
-        off,
+        turn_off,
+        source,
     } = actions;
     let view = view.clone();
     let menu_focus = focus.clone();
@@ -509,56 +533,8 @@ fn actions_menu(
             } else {
                 menu
             };
-            // Every Resource has a version, so Version history is always offered; the Versions
-            // fact opens it too.
-            let history_view = view.clone();
-            let menu = menu
-                .item(
-                    PopupMenuItem::new(VERSION_HISTORY_LABEL).on_click(move |_, _, cx| {
-                        let _ = history_view
-                            .update(cx, |_, cx| cx.emit(ResourceDetailEvent::ShowVersionHistory));
-                    }),
-                )
-                .item(PopupMenuItem::separator());
-            let menu = if let Some(followed) = source {
-                let check_view = view.clone();
-                let folder_view = view.clone();
-                let menu = menu.item(PopupMenuItem::new(CHECK_FOR_UPDATES).on_click(
-                    move |_, _, cx| {
-                        let _ = check_view
-                            .update(cx, |_, cx| cx.emit(ResourceDetailEvent::CheckForUpdates));
-                    },
-                ));
-                if followed == FollowedSource::Git {
-                    let show_view = view.clone();
-                    menu.item(
-                        PopupMenuItem::new(CHANGE_SOURCE_FOLDER).on_click(move |_, _, cx| {
-                            let _ = folder_view.update(cx, |_, cx| {
-                                cx.emit(ResourceDetailEvent::ChangeSourceFolder);
-                            });
-                        }),
-                    )
-                    .item(PopupMenuItem::new(SHOW_SOURCE).on_click(move |_, _, cx| {
-                        let _ =
-                            show_view.update(cx, |_, cx| cx.emit(ResourceDetailEvent::ShowSource));
-                    }))
-                } else {
-                    menu
-                }
-            } else {
-                menu
-            };
-            let menu = if stop_updates {
-                let stop_view = view.clone();
-                menu.item(
-                    PopupMenuItem::new(STOP_UPDATES)
-                        .disabled(mutation_pending)
-                        .on_click(move |_, _, cx| {
-                            let _ = stop_view
-                                .update(cx, |_, cx| cx.emit(ResourceDetailEvent::StopUpdates));
-                        }),
-                )
-                .item(PopupMenuItem::separator())
+            let menu = if files_shown.is_some() || has_local_files {
+                menu.item(PopupMenuItem::separator())
             } else {
                 menu
             };
@@ -593,56 +569,71 @@ fn actions_menu(
             let menu = if shareable {
                 let share_view = view.clone();
                 let share_focus = menu_focus.clone();
-                let menu = menu.item(PopupMenuItem::new(SHARE).on_click(move |_, window, cx| {
+                menu.item(PopupMenuItem::new(SHARE).on_click(move |_, window, cx| {
                     // The sheet returns focus here when it closes.
                     share_focus.focus(window, cx);
                     let _ = share_view.update(cx, |_, cx| cx.emit(ResourceDetailEvent::Share));
-                }));
-                behind
-                    .iter()
-                    .fold(menu, |menu, (index, name)| {
-                        let index = *index;
-                        let update_view = view.clone();
-                        menu.item(
-                            PopupMenuItem::new(update_in(name)).on_click(move |_, _, cx| {
-                                let _ = update_view.update(cx, |_, cx| {
-                                    cx.emit(ResourceDetailEvent::Publication(
-                                        index,
-                                        PublicationAction::UpdateItThere,
-                                    ));
-                                });
-                            }),
-                        )
-                    })
-                    .item(PopupMenuItem::separator())
-            } else if eval.is_some() {
+                }))
+            } else {
+                menu
+            };
+            let menu = if shareable || eval.is_some() {
                 menu.item(PopupMenuItem::separator())
             } else {
                 menu
             };
+            let menu = if let Some(source) = &source {
+                let event_item = |label: SharedString, event: ResourceDetailEvent, disabled| {
+                    let view = view.clone();
+                    PopupMenuItem::new(label)
+                        .disabled(disabled)
+                        .on_click(move |_, _, cx| {
+                            let _ = view.update(cx, |_, cx| cx.emit(event.clone()));
+                        })
+                };
+                let menu = match &source.listed_source {
+                    Some(name) => menu.item(event_item(
+                        show_all_from_label(name).into(),
+                        ResourceDetailEvent::ShowSourceMembers,
+                        false,
+                    )),
+                    None => menu,
+                };
+                let menu = if source.followed == FollowedSource::Git {
+                    menu.item(event_item(
+                        SHOW_SOURCE.into(),
+                        ResourceDetailEvent::ShowSource,
+                        false,
+                    ))
+                } else {
+                    menu
+                };
+                menu.item(event_item(
+                    stop_updates_label(kind).into(),
+                    ResourceDetailEvent::StopUpdates,
+                    mutation_pending,
+                ))
+                .item(PopupMenuItem::separator())
+            } else {
+                menu
+            };
             // Turn off sits just above Delete: the gentler choice beside the final one.
-            let menu = if let Some(off) = off {
+            let menu = if turn_off {
                 let switch_view = view.clone();
                 menu.item(
-                    PopupMenuItem::new(turn_off_label(off))
+                    PopupMenuItem::new(TURN_OFF)
                         .disabled(mutation_pending)
                         .on_click(move |_, _, cx| {
-                            let _ = switch_view.update(cx, |_, cx| {
-                                cx.emit(if off {
-                                    ResourceDetailEvent::TurnOn
-                                } else {
-                                    ResourceDetailEvent::TurnOff
-                                });
-                            });
+                            let _ = switch_view
+                                .update(cx, |_, cx| cx.emit(ResourceDetailEvent::TurnOff));
                         }),
                 )
-                .item(PopupMenuItem::separator())
             } else {
                 menu
             };
             let delete_view = view.clone();
             menu.item(
-                PopupMenuItem::new("Delete")
+                PopupMenuItem::new(delete_resource_label(kind))
                     .disabled(mutation_pending)
                     .on_click(move |_, _, cx| {
                         let _ =

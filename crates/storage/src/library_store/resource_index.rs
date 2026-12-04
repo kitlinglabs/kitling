@@ -79,6 +79,7 @@ struct FilterKey {
     exclude_global_instructions: bool,
     only_off: bool,
     tag: Option<ResourceTagFilter>,
+    source: Option<String>,
     project_id: Option<String>,
     project_lens: ProjectLens,
 }
@@ -117,6 +118,8 @@ struct ResourcePageQuery<'a> {
     activity_cutoff: Option<i64>,
     /// The tag the Tag filter binds, when it names one (not Untagged).
     tag_value: Option<String>,
+    /// The source the Source filter binds, after the tag.
+    source_value: Option<String>,
 }
 
 impl<'a> ResourcePageQuery<'a> {
@@ -137,6 +140,7 @@ impl<'a> ResourcePageQuery<'a> {
                 Some(ResourceTagFilter::Tag(tag)) => Some(tag.clone()),
                 Some(ResourceTagFilter::Untagged) | None => None,
             },
+            source_value: request.source.as_ref().map(ToString::to_string),
         }
     }
 
@@ -150,6 +154,7 @@ impl<'a> ResourcePageQuery<'a> {
             exclude_global_instructions: self.exclude_global_instructions,
             only_off: self.request.only_off,
             tag: self.request.tag.clone(),
+            source: self.source_value.clone(),
             project_id: self.project_id.map(str::to_owned),
             project_lens: self.project_lens,
         }
@@ -159,6 +164,25 @@ impl<'a> ResourcePageQuery<'a> {
     /// when the filter names a tag.
     fn tag_parameter(&self, bound: usize) -> Option<String> {
         self.tag_value.as_ref().map(|_| format!("?{}", bound + 1))
+    }
+
+    /// The parameter binding the Source filter's source in a query that binds `bound` others
+    /// before the Tag filter's, when the filter names a source: it follows the tag.
+    fn source_parameter(&self, bound: usize) -> Option<String> {
+        let after = bound + usize::from(self.tag_value.is_some());
+        self.source_value
+            .as_ref()
+            .map(|_| format!("?{}", after + 1))
+    }
+
+    /// Binds the Tag and Source filters' values after `values`, in their parameters' order.
+    fn push_filter_values<'v>(&'v self, values: &mut Vec<&'v dyn ToSql>) {
+        if self.tag_value.is_some() {
+            values.push(&self.tag_value);
+        }
+        if self.source_value.is_some() {
+            values.push(&self.source_value);
+        }
     }
 
     /// The Tag filter for a query whose tag parameter is `parameter`.
@@ -299,6 +323,7 @@ impl<'a> ResourcePageQuery<'a> {
                 global_instruction_sql: GLOBAL_INSTRUCTION_SQL_RESOURCES,
                 only_off: false,
                 tag: None,
+                source: None,
             })
         );
         let harnesses = serde_json::to_string(
@@ -336,6 +361,7 @@ impl<'a> ResourcePageQuery<'a> {
 
     fn total_count(&self, store: &LibraryStore) -> Result<i64, LibraryError> {
         let tag_parameter = self.tag_parameter(6);
+        let source_parameter = self.source_parameter(6);
         let sql = format!(
             "SELECT COUNT(*) FROM resources AS resource WHERE {}",
             resource_filters(ResourceFilterSql {
@@ -352,6 +378,7 @@ impl<'a> ResourcePageQuery<'a> {
                 global_instruction_sql: GLOBAL_INSTRUCTION_SQL_RESOURCES,
                 only_off: self.request.only_off,
                 tag: self.tag_filter(tag_parameter.as_deref()),
+                source: source_parameter.as_deref(),
             })
         );
         let mut statement = store
@@ -367,9 +394,7 @@ impl<'a> ResourcePageQuery<'a> {
             &self.exclude_global_instructions,
             &self.project_id,
         ];
-        if tag_parameter.is_some() {
-            values.push(&self.tag_value);
-        }
+        self.push_filter_values(&mut values);
         statement
             .query_row(values.as_slice(), |row| row.get::<_, i64>(0))
             .map_err(|source| sqlite_error("count indexed resource page", source))
@@ -377,6 +402,7 @@ impl<'a> ResourcePageQuery<'a> {
 
     fn kind_counts(&self, store: &LibraryStore) -> Result<[usize; 4], LibraryError> {
         let tag_parameter = self.tag_parameter(4);
+        let source_parameter = self.source_parameter(4);
         let sql = format!(
             "SELECT resource.kind, COUNT(*) FROM resources AS resource WHERE {} GROUP BY resource.kind",
             resource_filters(ResourceFilterSql {
@@ -393,6 +419,7 @@ impl<'a> ResourcePageQuery<'a> {
                 global_instruction_sql: GLOBAL_INSTRUCTION_SQL_RESOURCES,
                 only_off: self.request.only_off,
                 tag: self.tag_filter(tag_parameter.as_deref()),
+                source: source_parameter.as_deref(),
             })
         );
         let mut statement = store
@@ -405,9 +432,7 @@ impl<'a> ResourcePageQuery<'a> {
             &self.exclude_global_instructions,
             &self.project_id,
         ];
-        if tag_parameter.is_some() {
-            values.push(&self.tag_value);
-        }
+        self.push_filter_values(&mut values);
         let counts = statement
             .query_map(values.as_slice(), |row| {
                 Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
@@ -461,9 +486,7 @@ impl<'a> ResourcePageQuery<'a> {
             values.push(&search_text);
         }
         debug_assert_eq!(values.len(), self.entries_parameter_count());
-        if self.tag_value.is_some() {
-            values.push(&self.tag_value);
-        }
+        self.push_filter_values(&mut values);
         let rows = statement
             .query_map(values.as_slice(), |row| {
                 resource_list_entry_from_row(row, self.request.activity_window)
@@ -487,6 +510,7 @@ impl<'a> ResourcePageQuery<'a> {
 
     fn entries_sql(&self) -> String {
         let tag_parameter = self.tag_parameter(self.entries_parameter_count());
+        let source_parameter = self.source_parameter(self.entries_parameter_count());
         let filter = resource_filters(ResourceFilterSql {
             resource_alias: "resource",
             kind_all_parameter: "?4 = 1",
@@ -501,6 +525,7 @@ impl<'a> ResourcePageQuery<'a> {
             global_instruction_sql: GLOBAL_INSTRUCTION_SQL_RESOURCES,
             only_off: self.request.only_off,
             tag: self.tag_filter(tag_parameter.as_deref()),
+            source: source_parameter.as_deref(),
         });
         let (filtered, selected, order_by) = self.page_ctes(&filter);
         let selected_join = if self.request.sort == ResourceSort::Name {
@@ -657,6 +682,8 @@ struct ResourceFilterSql<'a> {
     only_off: bool,
     /// Only one tag's Resources, or the untagged ones.
     tag: Option<TagFilterSql<'a>>,
+    /// The parameter binding the one upstream source whose members alone match.
+    source: Option<&'a str>,
 }
 
 /// The Tag filter as SQL: the parameter binding the tag, or Untagged.
@@ -681,6 +708,7 @@ fn resource_filters(filter: ResourceFilterSql<'_>) -> String {
         global_instruction_sql,
         only_off,
         tag,
+        source,
     } = filter;
     let global_instruction_sql =
         global_instruction_sql.replace("resources.", &format!("{resource_alias}."));
@@ -699,6 +727,15 @@ fn resource_filters(filter: ResourceFilterSql<'_>) -> String {
         }
         None => "1 = 1".to_owned(),
     };
+    let source_filter = source.map_or_else(
+        || "1 = 1".to_owned(),
+        |parameter| {
+            format!(
+                "{resource_alias}.id IN (SELECT resource_id FROM upstream_members
+                                         WHERE source_id = {parameter})"
+            )
+        },
+    );
     let kind_comparison = if kind_operator == engine::queries::ResourceFilterOperator::Is {
         "="
     } else {
@@ -728,6 +765,7 @@ fn resource_filters(filter: ResourceFilterSql<'_>) -> String {
          AND {project_scope_filter}
          AND {off_filter}
          AND {tag_filter}
+         AND {source_filter}
          AND ({exclude_global_parameter} = 0
               OR {resource_alias}.kind != 'instruction'
               OR NOT {global_instruction_sql})",

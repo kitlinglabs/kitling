@@ -16,8 +16,10 @@ use crate::routes::library::source_folder::{SourceFolderSheet, SourceTarget};
 use crate::routes::library::source_folder_view::{SourceFolderFooter, SourceFolderView};
 use crate::routes::library::source_presenters::{CHANGE_SOURCE_FOLDER, STOP_UPDATES, list_name};
 use crate::routes::library::sources_state::{SourceActionFailure, SourcesState};
+use crate::routes::resources::resource_route::delete::SourceMemberTarget;
 use crate::routes::settings::sources_settings::{
-    REMOVE, STOP_MEMBER_DETAIL, remove_detail, remove_title, stop_member_title,
+    REMOVE, RemovableMember, STOP_MEMBER_DETAIL, delete_members_label, keep_members_label,
+    remove_detail, remove_members_detail, remove_title, stop_member_title,
 };
 use desktop_app::supervisor::ApplicationSupervisor;
 use desktop_app::supervisor::sources::{FetchAuthority, FetchControls, GitService, SourceAccess};
@@ -232,32 +234,76 @@ impl LibrarySessionController {
         .detach();
     }
 
-    /// Remove (Settings → Sources, S8b): asks first, naming what the source brings, then
-    /// removes the whole source in one step. Every member stops updating and its baseline
-    /// goes; the Resources stay.
+    /// Remove (Settings → Sources, S8b, or a member's More actions): asks first, naming each
+    /// member the source brought, with two outcomes. Keep them, stop updates removes the source
+    /// alone (its Resources stay, without updates). Delete N everywhere hands the members to
+    /// `delete`, which opens the Delete sheet on them; the source goes with its last member.
+    /// A source with no member to delete asks the old Remove question.
     pub(crate) fn confirm_remove_source(
         &self,
         source_id: &UpstreamSourceId,
+        delete: impl FnOnce(Vec<SourceMemberTarget>, &mut Window, &mut App) + 'static,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(status) = self.sources.read(cx).status(source_id).cloned() else {
             return;
         };
+        let members = status
+            .members
+            .iter()
+            .filter_map(|member| {
+                Some(SourceMemberTarget {
+                    resource_id: member.resource_id.clone(),
+                    name: member.name.clone(),
+                    kind: member.kind?,
+                })
+            })
+            .collect::<Vec<_>>();
+        let title = remove_title(&list_name(&status.source.kind));
+        let (detail, delete_label) = if members.is_empty() {
+            (
+                remove_detail(status.members.iter().filter_map(|member| member.kind)),
+                None,
+            )
+        } else {
+            let removable = status
+                .members
+                .iter()
+                .filter_map(|member| {
+                    Some(RemovableMember {
+                        name: member.name.clone(),
+                        kind: member.kind?,
+                        edited: member.locally_modified == Some(true),
+                    })
+                })
+                .collect::<Vec<_>>();
+            (
+                remove_members_detail(&removable),
+                Some(delete_members_label(members.len())),
+            )
+        };
+        let keep_label = if members.is_empty() {
+            REMOVE
+        } else {
+            keep_members_label(members.len())
+        };
+        let mut buttons = vec![
+            gpui::PromptButton::cancel("Cancel"),
+            gpui::PromptButton::ok(keep_label),
+        ];
+        if let Some(label) = &delete_label {
+            buttons.push(gpui::PromptButton::new(label.clone()));
+        }
         let confirmation = window.prompt(
             gpui::PromptLevel::Warning,
-            &remove_title(&list_name(&status.source.kind)),
-            Some(&remove_detail(
-                status.members.iter().filter_map(|member| member.kind),
-            )),
-            &[
-                gpui::PromptButton::cancel("Cancel"),
-                gpui::PromptButton::ok(REMOVE),
-            ],
+            &title,
+            Some(&detail),
+            &buttons,
             cx,
         );
-        cx.spawn_in(window, async move |this, cx| {
-            if matches!(confirmation.await, Ok(1)) {
+        cx.spawn_in(window, async move |this, cx| match confirmation.await {
+            Ok(1) => {
                 let _ = this.update(cx, |this, cx| {
                     this.submit_source_change(
                         status.source.id.clone(),
@@ -269,6 +315,11 @@ impl LibrarySessionController {
                     );
                 });
             }
+            // Outside this controller's update: the Delete sheet reads the Library.
+            Ok(2) => {
+                let _ = cx.update(|window, cx| delete(members, window, cx));
+            }
+            _ => {}
         })
         .detach();
     }

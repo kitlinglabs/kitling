@@ -2058,29 +2058,22 @@ fn auto_sync_notice_dismisses_and_clears_counter(cx: &mut gpui::TestAppContext) 
     assert_eq!(remaining, 0, "dismissal is persisted in workspace_meta");
 }
 
-/// A Target a plugin provides reads as installed there (S4b): the Source row names the harness's
-/// plugin once, the reason is its own focusable ⓘ (announced once, not also in the line's
-/// name), and nothing says "Not installed" while the plugin provides it.
+/// A Target a plugin provides reads as installed there (S4b) without a line of its own: the
+/// Source row already says where the Resource is from, and Kitling has no copy to remove.
 #[gpui::test]
-fn a_provided_target_reads_as_installed_with_its_reason_once(cx: &mut gpui::TestAppContext) {
+fn a_provided_target_reads_as_installed_without_a_line(cx: &mut gpui::TestAppContext) {
     let (_, cx) = show_detail_pane(provided_detail(None, false), cx);
-    cx.update(|window, _| {
-        let line = desktop_ui::rendered_node(window, ("resource-plugin-provided", 0_usize));
-        assert_eq!(line.role(), Some(gpui::Role::Group));
-        assert_eq!(line.label(), Some("Claude Code plugin"));
-        assert!(
-            desktop_ui::rendered_node(window, "resource-source-fact-value")
-                .bounds()
-                .contains(&line.bounds().center()),
-            "it sits in the Source row"
-        );
-        let reason =
-            desktop_ui::rendered_node(window, ("resource-plugin-provided-reason", 0_usize));
-        assert_eq!(
-            reason.label(),
-            Some("Loaded from its own plugin, acme-tools.")
-        );
-    });
+    assert!(
+        !cx.update(|window, _| {
+            gpui_base::test_support::find(
+                window,
+                &[],
+                &("resource-plugin-provided", 0_usize).into(),
+            )
+            .is_some()
+        }),
+        "nothing to say beyond where it is from"
+    );
     assert!(
         !is_rendered("resource-installed-in-none", cx),
         "a plugin provides it, so it is installed somewhere"

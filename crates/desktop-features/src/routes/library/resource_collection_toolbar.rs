@@ -14,7 +14,8 @@ use crate::routes::library::library_presenters::{
 use crate::routes::library::library_projection::{KindFilter, ResourceListView};
 use crate::routes::library::library_route::{LibraryCollectionView, LibraryRoute};
 use crate::routes::library::tag_presenters::{
-    REMOVE_TAG_FILTER, TAG, UNTAGGED, sidebar_tag_label, tag_filter_label,
+    REMOVE_SOURCE_FILTER, REMOVE_TAG_FILTER, TAG, UNTAGGED, sidebar_tag_label, source_filter_label,
+    tag_filter_label,
 };
 use crate::routes::resources::resource_presenters::OFF;
 use crate::routes::resources::selection::ManySelection;
@@ -473,6 +474,39 @@ impl ResourceCollectionView {
             .into_any_element()
     }
 
+    /// The Source filter's chip, "Source is rust-skills", and a remove button.
+    fn render_source_filter(name: &str, cx: &Context<Self>) -> gpui::AnyElement {
+        let emit = CollectionEmitter::new(cx);
+        let label = source_filter_label(name);
+        h_flex()
+            .id("resource-source-filter-chip")
+            .test_support()
+            .role(Role::Group)
+            .aria_label(format!("{label} filter"))
+            .flex_shrink_0()
+            .items_center()
+            .gap_2()
+            .pl_2()
+            .rounded(px(6.))
+            .bg(cx.theme().muted.opacity(0.55))
+            .text_sm()
+            .child(Icon::new(IconName::Globe).small())
+            .child(label)
+            .child(
+                icon_button(
+                    "remove-source-filter",
+                    REMOVE_SOURCE_FILTER,
+                    IconName::Close,
+                    cx,
+                )
+                .text_color(cx.theme().muted_foreground)
+                .on_click(move |_, _, cx| {
+                    emit.emit(ResourceCollectionEvent::RemoveSourceFilter, cx);
+                }),
+            )
+            .into_any_element()
+    }
+
     /// The Off filter's chip: its name and a remove button.
     fn render_off_filter(cx: &Context<Self>) -> gpui::AnyElement {
         Self::render_flag_filter(
@@ -883,6 +917,10 @@ impl ResourceCollectionView {
         let tag_filter = (!model.tag_page)
             .then(|| model.tag_filter.clone())
             .flatten();
+        let source_name = model
+            .source_filter
+            .as_ref()
+            .map(|filter| filter.name.clone());
         h_flex()
             .id("resource-filter-chips")
             .role(Role::Group)
@@ -897,6 +935,9 @@ impl ResourceCollectionView {
             })
             .when_some(tag_filter, |bar, filter| {
                 bar.child(Self::render_tag_filter(&filter, cx))
+            })
+            .when_some(source_name, |bar, name| {
+                bar.child(Self::render_source_filter(&name, cx))
             })
             .when(only_off, |bar| bar.child(Self::render_off_filter(cx)))
             .child(self.render_add_resource_filter(library_is_empty, cx))

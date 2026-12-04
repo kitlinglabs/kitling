@@ -249,7 +249,9 @@ fn ask_to_delete_code_review(scenario: Scenario) -> Scenario {
         .act(Act::Click(
             Query::role(RoleName::Button).named("More actions"),
         ))
-        .act(Act::Click(Query::role(RoleName::Menuitem).named("Delete")))
+        .act(Act::Click(
+            Query::role(RoleName::Menuitem).named("Delete skill…"),
+        ))
 }
 
 /// Asserts that `scenario`'s acts and expectations pass. The frame rules are left to the

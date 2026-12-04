@@ -127,7 +127,7 @@ impl Publisher<'_> {
         let alive = match outcome {
             ReadOutcome::Page(update) => self.with_registry(|state, library| {
                 if let Some(admission) = self.query {
-                    deliver_page(state, library, admission, update);
+                    deliver_page(state, library, admission, *update);
                 }
             }),
             ReadOutcome::Resource(update) => self.with_registry(|state, library| {

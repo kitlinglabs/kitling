@@ -78,6 +78,14 @@ pub enum ResourcePageAcceptance {
     Revalidating,
 }
 
+/// The Source filter: one source's members, named by the source's list name for its chip.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct SourceFilter {
+    pub(crate) source_id: domain::identifiers::UpstreamSourceId,
+    /// The source's list name ("rust-skills", "acme/agent-skills"). Untrusted text.
+    pub(crate) name: String,
+}
+
 pub(crate) struct LibraryViewState {
     pub(crate) projects: Vec<Project>,
     /// Repositories agents ran in recently that are not Projects yet, newest first, for the
@@ -95,6 +103,9 @@ pub(crate) struct LibraryViewState {
     /// The Library shows a tag's page: the tag filter is the page's, headed by the tag, not a
     /// chip.
     pub(crate) tag_page: bool,
+    /// Only one source's members (a source's count in Settings › Sources, or a Resource's
+    /// Source line).
+    pub(crate) source_filter: Option<SourceFilter>,
     pub(crate) search: Entity<InputState>,
     pub(crate) activity_window: ActivityWindow,
     pub(crate) resource_sort: ResourceSort,
@@ -309,6 +320,11 @@ impl LibraryRoute {
         self.model.tag_filter = filter;
     }
 
+    /// Lists only `filter`'s members, or every Resource again.
+    pub(crate) fn set_source_filter(&mut self, filter: Option<SourceFilter>) {
+        self.model.source_filter = filter;
+    }
+
     /// The tag whose page the Library shows, if any.
     pub(crate) fn tag_page(&self) -> Option<&str> {
         match (&self.model.tag_filter, self.model.tag_page) {
@@ -344,7 +360,13 @@ impl LibraryRoute {
             crate::routes::library::library_projection::LIBRARY_RESOURCE_INSTRUCTION_FILTER,
         )
         .with_only_off(self.model.only_off)
-        .with_tag(self.model.tag_filter.clone());
+        .with_tag(self.model.tag_filter.clone())
+        .with_source(
+            self.model
+                .source_filter
+                .as_ref()
+                .map(|filter| filter.source_id.clone()),
+        );
         let request = match &self.model.workspace_selection {
             WorkspaceSelection::GlobalVault => request,
             // A Project's page lists what the repository adds, not the whole Library again.
@@ -382,6 +404,7 @@ impl LibraryRoute {
                 only_off: false,
                 tag_filter: None,
                 tag_page: false,
+                source_filter: None,
                 search,
                 activity_window: ActivityWindow::Days30,
                 resource_sort: DEFAULT_RESOURCE_SORT,

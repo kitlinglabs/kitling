@@ -1,7 +1,7 @@
-//! The detail pane's facts: its Source (with the plugins that provide it), Versions, Tags and
-//! Permissions, then the exceptions the name and body do not show (where it is missing,
-//! decisions waiting, the user's own copies). The files behind them are listed only when More
-//! actions → Show files asks for them. The follow banner above the facts lives here too.
+//! The detail pane's facts: its Source, Versions, Tags and Permissions, then the exceptions the
+//! name and body do not show (where it is missing, a plugin copy to remove, decisions waiting,
+//! the user's own copies). The files behind them are listed only when More actions → Show files
+//! asks for them. The follow banner above the facts lives here too.
 
 use super::{
     Banner, ResourceDetailEvent, ResourceDetailView, VERSION_HISTORY_LABEL, banner_action,
@@ -81,7 +81,8 @@ pub(super) struct FactsStrip {
     pub(super) off_line: Option<OffLine>,
     /// Labels of the Targets deselected at install.
     pub(super) excluded_targets: Arc<[String]>,
-    /// Targets an enabled harness plugin provides (S4b), named in the Source row.
+    /// Targets an enabled harness plugin provides (S4b): a line each only when it has something
+    /// to say beyond "From plugin …" (a copy to remove, or what became of one).
     pub(super) plugin_lines: Vec<PluginLine>,
     /// "Claude Code already has a CLAUDE.md": Targets whose instruction file is taken.
     pub(super) taken_files: Arc<[SharedString]>,
@@ -184,28 +185,12 @@ impl RenderOnce for FactsStrip {
                     cx,
                 ))
             })
-            .map(|this| {
-                // Off, no harness loads it, so no plugin provides it anywhere.
-                let plugins = if on {
-                    plugin_lines
-                        .into_iter()
-                        .enumerate()
-                        .map(|(index, line)| {
-                            plugin_line(index, line, view.clone(), &inspector, cx)
-                                .into_any_element()
-                        })
-                        .collect()
-                } else {
-                    Vec::new()
-                };
-                if source_line.is_none() && plugins.is_empty() {
-                    return this;
-                }
+            .when_some(source_line, |this, line| {
                 this.child(fact_row(
                     "resource-source-fact-value",
                     "Source",
                     labels,
-                    source_value(source_line, plugins, view.clone(), cx),
+                    source_status_line(line, view.clone(), cx),
                 ))
             })
             .child(versions_row(versions, &saved_copies, labels, &view, cx))
@@ -219,8 +204,18 @@ impl RenderOnce for FactsStrip {
                     .enumerate()
                     .map(|(index, row)| publication_row(index, row, labels, &view, cx)),
             )
+            // Off, no harness loads it, so no plugin provides it anywhere.
             .when(on, |this| {
                 this.children(
+                    plugin_lines
+                        .into_iter()
+                        .enumerate()
+                        .filter(|(_, line)| line.state != PluginLineState::Settled)
+                        .map(|(index, line)| {
+                            plugin_line(index, line, view.clone(), &inspector, cx)
+                        }),
+                )
+                .children(
                     excluded_targets
                         .iter()
                         .enumerate()
@@ -639,30 +634,24 @@ fn versions_row(
         .into_any_element()
 }
 
+/// How far a button after a dot pulls back into the gap before it, leaving the 4 px it keeps
+/// after the dot.
+const SEPARATOR_PULL: f32 = 4.;
+
 /// See changes' glyph: a file with + and −.
 const SEE_CHANGES_ICON_PATH: &str = "ui/file-diff.svg";
 
-/// See changes (L5): an icon button whose tooltip is its accessible name, opening Version
-/// history on what the last update changed, or on the waiting update.
-fn see_changes_button(
-    id: &'static str,
-    see: crate::routes::library::source_presenters::SeeChanges,
-    view: WeakEntity<ResourceDetailView>,
-    cx: &App,
-) -> impl IntoElement {
-    use crate::routes::library::source_presenters::{SEE_CHANGES, SeeChanges};
-    let event = match see {
-        SeeChanges::AppliedUpdate => ResourceDetailEvent::SeeAppliedChanges,
-        SeeChanges::WaitingUpdate => ResourceDetailEvent::SeeWaitingUpdate,
-    };
+/// The follow banner's See changes (L5): an icon button whose tooltip is its accessible name,
+/// opening Version history on the waiting update.
+fn see_changes_button(view: WeakEntity<ResourceDetailView>, cx: &App) -> impl IntoElement {
     icon_button(
-        id,
-        SEE_CHANGES,
+        "resource-follow-banner-see-changes",
+        crate::routes::library::source_presenters::SEE_CHANGES,
         Icon::empty().path(SEE_CHANGES_ICON_PATH),
         cx,
     )
     .xsmall()
-    .on_click(emit_on_click(view, event))
+    .on_click(emit_on_click(view, ResourceDetailEvent::SeeWaitingUpdate))
 }
 
 /// Stands in for the Versions button while the count is read: a muted bar in a box as tall as
@@ -734,12 +723,7 @@ pub(super) fn render_follow_banner(
                 .items_center()
                 .gap_2()
                 .when(see_changes, |this| {
-                    this.child(see_changes_button(
-                        "resource-follow-banner-see-changes",
-                        crate::routes::library::source_presenters::SeeChanges::WaitingUpdate,
-                        view.clone(),
-                        cx,
-                    ))
+                    this.child(see_changes_button(view.clone(), cx))
                 })
                 .when(resume, |this| {
                     this.child(
@@ -1012,61 +996,13 @@ fn identity_row(
         })
 }
 
-/// The Source row's value: the source line, then each harness plugin that provides the
-/// Resource after a dot ("acme/skills · Claude Code plugin ⓘ"); only the plugins when it
-/// follows no source.
-fn source_value(
-    line: Option<SourceLine>,
-    plugins: Vec<AnyElement>,
-    view: WeakEntity<ResourceDetailView>,
-    cx: &App,
-) -> AnyElement {
-    match line {
-        Some(line) => source_status_line(line, plugins, view, cx).into_any_element(),
-        None => h_flex()
-            .min_w_0()
-            .flex_wrap()
-            .items_center()
-            .gap_2()
-            .children(with_separators(plugins, false))
-            .into_any_element(),
-    }
-}
-
-/// `parts`, each after a dot ("· Claude Code plugin ⓘ"), the first one too when `leading`. The
-/// dot sits as close to the words before it as to its part, as in the source line's own text.
-fn with_separators(parts: Vec<AnyElement>, leading: bool) -> Vec<AnyElement> {
-    parts
-        .into_iter()
-        .enumerate()
-        .map(|(index, part)| {
-            if leading || index > 0 {
-                h_flex()
-                    .min_w_0()
-                    .items_center()
-                    .gap_1()
-                    .ml(px(-SEPARATOR_PULL))
-                    .child(div().flex_none().child("·"))
-                    .child(part)
-                    .into_any_element()
-            } else {
-                part
-            }
-        })
-        .collect()
-}
-
-/// How far a dot pulls back into the 8 px gap before it, leaving the 4 px it keeps after it.
-const SEPARATOR_PULL: f32 = 4.;
-
-/// The source line (S4a): "✓ acme/skills · Up to date", "acme/skills · Update available" with
-/// Update as the page's primary, "⚑ acme/skills · Unavailable · Try again", "⚑ … ·
-/// Folder moved · Change source folder", "… · Offline · Checked 2h ago", or "… · Checking";
-/// then `plugins`, each after a dot.
+/// The source line (S4a): "✓ acme/skills" with Up to date on the ✓'s tooltip, "acme/skills ·
+/// Update available" with Update as the page's primary, "⚑ acme/skills · Unavailable · Try
+/// again", "⚑ … · Folder moved · Change source folder", "… · Offline · Checked 2h ago", or "… ·
+/// Checking".
 #[allow(clippy::too_many_lines)] // One line and its actions, read top to bottom.
 fn source_status_line(
     line: SourceLine,
-    plugins: Vec<AnyElement>,
     view: WeakEntity<ResourceDetailView>,
     cx: &App,
 ) -> impl IntoElement {
@@ -1077,14 +1013,23 @@ fn source_status_line(
     let status = line.status.clone();
     let failure = line.failure;
     let note = line.note;
-    let see_changes = line.see_changes;
-    let see_view = view.clone();
+    // Up to date is the usual state: a ✓ before the name says it, its tooltip in words.
+    let up_to_date = line.mark == "✓ ";
     // The mark (✓, ⚑, ‖) is decoration: the words already say what it stands for.
     let spoken = line
         .text
         .strip_prefix(line.mark)
         .unwrap_or(&line.text)
         .to_owned();
+    let shown = if up_to_date {
+        spoken
+            .strip_suffix(&format!(" · {status}"))
+            .unwrap_or(&spoken)
+            .to_owned()
+    } else {
+        line.text
+    };
+    let up_to_date_tooltip = SharedString::from(status.clone());
     let row = h_flex()
         .id("resource-source-line")
         .test_support()
@@ -1100,6 +1045,21 @@ fn source_status_line(
                 gpui_component::spinner::Spinner::new().xsmall(),
             ))
         })
+        .when(up_to_date, |this| {
+            this.child(
+                div()
+                    .id("resource-source-up-to-date")
+                    .flex_none()
+                    .tooltip(move |window, cx| {
+                        Tooltip::new(up_to_date_tooltip.clone()).build(window, cx)
+                    })
+                    .child(
+                        Icon::new(IconName::Check)
+                            .xsmall()
+                            .text_color(cx.theme().muted_foreground),
+                    ),
+            )
+        })
         .child(
             div()
                 .min_w_0()
@@ -1107,7 +1067,7 @@ fn source_status_line(
                 .when(line.flagged, |this| {
                     this.font_medium().text_color(cx.theme().warning)
                 })
-                .child(line.text),
+                .child(shown),
         )
         .when_some(line.action, |this, action| {
             if action == SourceAction::AddNewMembers {
@@ -1177,16 +1137,7 @@ fn source_status_line(
                         let _ = view.update(cx, |_, cx| cx.emit(event));
                     }),
             )
-        })
-        .when_some(see_changes, |this, see| {
-            this.child(see_changes_button(
-                "resource-source-line-see-changes",
-                see,
-                see_view,
-                cx,
-            ))
-        })
-        .children(with_separators(plugins, true));
+        });
     // It shrinks with its cell, so a long source name truncates rather than overflowing.
     v_flex()
         .min_w_0()
@@ -1472,12 +1423,11 @@ fn override_file_line(index: usize, text: SharedString) -> impl IntoElement {
         .child(text)
 }
 
-/// "Claude Code plugin ⓘ · Remove copy" in the Source row (S4b): the harness loads the
-/// Resource from its own plugin, so Kitling delivers nothing there. The reason is the ⓘ
-/// tooltip, which keyboard users reach by focusing it. What follows replaces itself in place:
-/// Remove copy (asks first), busy while it runs, then "Copy removed", or why nothing was
-/// removed with Try again; an edited copy only says so, and offers no removal: its taken copy
-/// line offers the choices.
+/// "Claude Code plugin ⓘ · Remove copy" (S4b): the harness loads the Resource from its own
+/// plugin, and Kitling's copy there can go. The reason is the ⓘ tooltip, which keyboard users
+/// reach by focusing it. What follows replaces itself in place: Remove copy (asks first), busy
+/// while it runs, then "Copy removed", or why nothing was removed with Try again; an edited
+/// copy only says so, and offers no removal: its taken copy line offers the choices.
 fn plugin_line(
     index: usize,
     line: PluginLine,

@@ -20,11 +20,12 @@ use crate::routes::resources::resource_inspector::ResourceInspectorView;
 use crate::routes::resources::resource_presenters::{
     InstallationFact, NOT_INSTALLED_ANYWHERE_LABEL, RESOURCE_CONTENT_HORIZONTAL_PADDING_PX,
     SavedCopyNoteLine, TakenFileChoice, current_plugin_name, delivery_exception, display_home,
-    follow_banner, has_duplicate_leading_title, installation_facts, off_fact, override_file_lines,
-    plugin_lines, render_resource_edit_status, resource_detail_not_installed_anywhere,
-    resource_invocation_command, resource_local_path, saved_copy_notes, taken_copy_holders,
-    taken_copy_keep_mutations, taken_copy_kinds, taken_copy_lines, taken_copy_project,
-    taken_copy_reasons, taken_copy_targets, taken_file_lines, taken_file_mutation,
+    follow_banner, has_duplicate_leading_title, installation_facts, invocation_plugin_name,
+    off_fact, override_file_lines, plugin_lines, render_resource_edit_status,
+    resource_detail_not_installed_anywhere, resource_invocation_command, resource_local_path,
+    saved_copy_notes, taken_copy_holders, taken_copy_keep_mutations, taken_copy_kinds,
+    taken_copy_lines, taken_copy_project, taken_copy_reasons, taken_copy_targets, taken_file_lines,
+    taken_file_mutation,
 };
 use crate::routes::resources::selection::Selection;
 use crate::routes::resources::version_history::VersionHistory;
@@ -74,11 +75,8 @@ pub(crate) enum ResourceDetailEvent {
     /// The delivery exception's View change: the version history on the current version,
     /// which shows what the change did.
     ViewChange,
-    /// See changes on the source line after an update applied: the version history on the
-    /// current version, showing what the update changed.
-    SeeAppliedChanges,
-    /// See changes on a waiting update (the source line's, or the follow banner's): the
-    /// version history with what the update would change.
+    /// The follow banner's See changes: the version history with what the waiting update
+    /// would change.
     SeeWaitingUpdate,
     /// The follow banner's Resume updates: the Resource takes its source's updates again.
     ResumeUpdates,
@@ -94,12 +92,14 @@ pub(crate) enum ResourceDetailEvent {
     StopUpdates,
     /// The source line's Update: apply the offered update.
     UpdateSource,
-    /// More actions → Check for updates, or the source line's Try again.
+    /// The source line's Try again.
     CheckForUpdates,
-    /// More actions → Change source folder, or the source line's action.
+    /// The source line's Change source folder.
     ChangeSourceFolder,
     /// More actions → Show source: the repository's web page.
     ShowSource,
+    /// More actions → Show all from <source>: the Library filtered to its members.
+    ShowSourceMembers,
     /// The source line's Add on its new skills.
     AddNewMembers,
     /// The source line's Skip on its new skills.
@@ -425,14 +425,6 @@ impl ResourceDetailView {
             },
         );
         let inspector = self.inspector.read(cx);
-        let upstream = self
-            .sources
-            .read(cx)
-            .for_resource(&resource.id)
-            .map(|status| match status.source.kind {
-                domain::upstream::UpstreamSourceKind::Git { .. } => FollowedSource::Git,
-                _ => FollowedSource::Pick,
-            });
         DetailHeader {
             view: cx.weak_entity(),
             heading_focus: self.heading_focus.clone(),
@@ -463,25 +455,13 @@ impl ResourceDetailView {
                 EditState::Reading
             },
             actions: DetailActions {
+                kind: resource.kind,
                 model_invocation: (resource.kind != ResourceKind::Instruction)
                     .then_some(model_invocation),
                 mutation_pending,
                 files_shown: None,
                 has_local_files: false,
-                stop_updates: upstream.is_some(),
-                source: upstream,
                 shareable: resource.kind == ResourceKind::Skill,
-                update_in: self
-                    .publications
-                    .read(cx)
-                    .of(&resource.id)
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, status)| {
-                        status.state == engine::publication::PublicationState::Behind
-                    })
-                    .map(|(index, status)| (index, status.publication.marketplace_name()))
-                    .collect(),
                 // The Evals page lists a skill whose files hold `evals/` as having an eval.
                 eval: (resource.kind == ResourceKind::Skill).then(|| {
                     resource
@@ -489,9 +469,33 @@ impl ResourceDetailView {
                         .iter()
                         .any(|file| file.relative_path.starts_with("evals/"))
                 }),
-                off: None,
+                turn_off: false,
+                source: None,
             },
         }
+    }
+
+    /// The followed source's part of More actions: `None` when it follows no source.
+    fn source_actions(
+        &self,
+        resource: &Resource,
+        cx: &Context<Self>,
+    ) -> Option<header::SourceActions> {
+        let status = self.sources.read(cx).for_resource(&resource.id)?;
+        let followed = match status.source.kind {
+            domain::upstream::UpstreamSourceKind::Git { .. } => FollowedSource::Git,
+            _ => FollowedSource::Pick,
+        };
+        // Settings › Sources lists every source but Kitling picks; Show all from names it there.
+        let listed_source = (!matches!(
+            status.source.kind,
+            domain::upstream::UpstreamSourceKind::KitlingCatalog { .. }
+        ))
+        .then(|| crate::routes::library::source_presenters::list_name(&status.source.kind));
+        Some(header::SourceActions {
+            followed,
+            listed_source,
+        })
     }
 
     #[expect(
@@ -538,12 +542,16 @@ impl ResourceDetailView {
         // Show in Finder and Open in Editor appear whenever the Resource has a local file/folder.
         let data_root = route.library.read(cx).data_root();
         header.actions.has_local_files = resource_local_path(&detail, data_root).is_some();
-        // An Instruction is never off, so it has no switch.
-        header.actions.off = (resource.kind != ResourceKind::Instruction).then_some(detail.off);
-        let plugin_name = current_plugin_name(cx);
-        let invocation =
-            resource_invocation_command(&plugin_name, resource.kind, resource.slug.as_str())
-                .map(SharedString::from);
+        // An Instruction is never off, so it has no switch; an Off Resource's Off line offers
+        // Turn on.
+        header.actions.turn_off = resource.kind != ResourceKind::Instruction && !detail.off;
+        header.actions.source = self.source_actions(resource, cx);
+        let invocation = resource_invocation_command(
+            &invocation_plugin_name(&detail, cx),
+            resource.kind,
+            resource.slug.as_str(),
+        )
+        .map(SharedString::from);
         let head_origin = route.head_origin();
         let source_line = self.source_line(resource, head_origin.as_ref(), cx);
         let lines = plugin_lines(&detail, route.plugin_copy_removal());
@@ -711,8 +719,7 @@ impl ResourceDetailView {
     }
 
     /// The source line of `resource`: its source's, or "Updates stopped" for one still as a
-    /// source last delivered it but following none. A line whose current version an update
-    /// applied offers See changes.
+    /// source last delivered it but following none.
     fn source_line(
         &self,
         resource: &Resource,
@@ -722,22 +729,7 @@ impl ResourceDetailView {
         let sources = self.sources.read(cx);
         if let Some(status) = sources.for_resource(&resource.id) {
             let now_ms = chrono::Utc::now().timestamp_millis();
-            let (from_source, first_version) = head_origin.map_or((false, true), |origin| {
-                (
-                    matches!(
-                        origin.0,
-                        domain::revision::RevisionOrigin::ReceivedFromUpstream { .. }
-                    ),
-                    origin.1,
-                )
-            });
-            return Some(
-                crate::routes::library::source_presenters::with_applied_update(
-                    detail_source_line(status, sources, resource, now_ms),
-                    from_source,
-                    first_version,
-                ),
-            );
+            return Some(detail_source_line(status, sources, resource, now_ms));
         }
         match head_origin {
             Some((domain::revision::RevisionOrigin::ReceivedFromUpstream { source, .. }, ..))
@@ -1148,9 +1140,8 @@ impl super::ResourceRoute {
             ResourceDetailEvent::ShowVersionHistory => {
                 cx.emit(super::ResourceRouteEvent::ShowVersionHistory { select: None });
             }
-            // View change and See changes after an update open on the current version: what it
-            // changed from the version before.
-            ResourceDetailEvent::ViewChange | ResourceDetailEvent::SeeAppliedChanges => {
+            // View change opens on the current version: what it changed from the version before.
+            ResourceDetailEvent::ViewChange => {
                 let select = self
                     .selected_detail()
                     .map(|detail| detail.head_revision_id.clone());
@@ -1253,6 +1244,29 @@ impl super::ResourceRoute {
                 if let Some(SourceTarget { source_id, .. }) = self.followed_source(cx) {
                     self.library
                         .update(cx, |library, cx| library.show_source(&source_id, cx));
+                }
+            }
+            ResourceDetailEvent::ShowSourceMembers => {
+                if let Some(SourceTarget { source_id, .. }) = self.followed_source(cx) {
+                    let name = self
+                        .library
+                        .read(cx)
+                        .sources()
+                        .read(cx)
+                        .status(&source_id)
+                        .map_or_else(String::new, |status| {
+                            crate::routes::library::source_presenters::list_name(
+                                &status.source.kind,
+                            )
+                        });
+                    self.set_source_filter(
+                        Some(crate::routes::library::library_route::SourceFilter {
+                            source_id,
+                            name,
+                        }),
+                        cx,
+                    );
+                    self.focus_collection(window, cx);
                 }
             }
             ResourceDetailEvent::OpenMarketplace => {

@@ -472,6 +472,8 @@ pub struct ResourcePage {
     pub only_off: bool,
     /// Request Tag filter echoed for UI reconciliation.
     pub tag: Option<ResourceTagFilter>,
+    /// Request Source filter echoed for UI reconciliation.
+    pub source: Option<domain::identifiers::UpstreamSourceId>,
     /// Offset used to produce this page.
     pub offset: usize,
     /// Limit used to produce this page.
@@ -839,6 +841,7 @@ impl ResourcePage {
             instruction_filter: request.instruction_filter,
             only_off: request.only_off,
             tag: request.tag.clone(),
+            source: request.source.clone(),
             offset: request.offset,
             limit: request.limit,
             total_count: 0,

@@ -681,6 +681,77 @@ fn stale_resource_removal_is_not_bounded_by_sqlite_variable_limits()
     Ok(())
 }
 
+/// The Source filter (Settings › Sources, a Resource's Source line) lists one source's members
+/// alone, and binds after the Tag filter's parameter.
+#[test]
+fn the_source_filter_lists_one_sources_members() -> Result<(), Box<dyn std::error::Error>> {
+    use engine::queries::ResourceTagFilter;
+    let root = tempdir()?;
+    let authoring = ResourceAuthoring::default();
+    let tagged = |name: &str, tags: &[&str]| CreateResourceInput {
+        tags: tags.iter().map(|tag| (*tag).to_owned()).collect(),
+        ..skill_input(name, &format!("# {name}"))
+    };
+    let learner = authoring.create_resource(root.path(), tagged("Rust Learner", &["rust"]))?;
+    let checker = authoring.create_resource(root.path(), tagged("Unsafe Checker", &[]))?;
+    authoring.create_resource(root.path(), tagged("Rust Notes", &["rust"]))?;
+    let mut store = LibraryStore::open(root.path())?;
+    let kind = serde_json::to_string(&domain::upstream::UpstreamSourceKind::Git {
+        url: domain::upstream::SourceUrl::parse("https://github.com/acme/rust-skills")?,
+        path: None,
+        reference: None,
+    })?;
+    store.connection.execute(
+        "INSERT INTO upstream_sources (source_id, kind, kind_json, pin_commit,
+             pin_upstream_digest, added_at_ms) VALUES ('source-1', 'git', ?1, ?2, 'digest', 0)",
+        params![kind, "a".repeat(40)],
+    )?;
+    for member in [&learner.id, &checker.id] {
+        store.connection.execute(
+            "INSERT INTO upstream_members (resource_id, source_id, upstream_path, baseline_digest)
+             VALUES (?1, 'source-1', ?1, 'digest')",
+            params![member.as_str()],
+        )?;
+    }
+
+    let mut names = |request: ResourcePageRequest| -> Result<(usize, Vec<String>), LibraryError> {
+        let page = store.indexed_resource_page(&request)?;
+        Ok((
+            page.total_count,
+            page.entries.into_iter().map(|entry| entry.name).collect(),
+        ))
+    };
+    let source_id = domain::identifiers::UpstreamSourceId::try_new("source-1")?;
+    let source = || ResourcePageRequest::new(0, 25, "", None).with_source(Some(source_id.clone()));
+    assert_eq!(
+        names(source())?,
+        (
+            2,
+            vec!["Rust Learner".to_owned(), "Unsafe Checker".to_owned()]
+        )
+    );
+    assert_eq!(
+        names(source().with_tag(Some(ResourceTagFilter::Tag("rust".into()))))?,
+        (1, vec!["Rust Learner".to_owned()]),
+        "the source binds after the tag"
+    );
+    assert_eq!(
+        names(ResourcePageRequest {
+            query: "unsafe".into(),
+            ..source()
+        })?,
+        (1, vec!["Unsafe Checker".to_owned()])
+    );
+    assert_eq!(
+        names(ResourcePageRequest::new(0, 25, "", None).with_source(Some(
+            domain::identifiers::UpstreamSourceId::try_new("source-gone")?
+        )))?
+        .0,
+        0
+    );
+    Ok(())
+}
+
 /// Tags (docs/library-control-plan.md, Phase 3): each tag counts the Resources carrying it,
 /// lists the Skills, Agents and Commands a tag page's Turn off acts on, and filters the list.
 #[test]

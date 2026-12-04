@@ -357,8 +357,14 @@ fn detail_more_actions_offers_show_in_finder_and_open_in_editor(cx: &mut gpui::T
         labels.iter().any(|label| label == OPEN_IN_EDITOR),
         "More actions missing {OPEN_IN_EDITOR}: {labels:?}"
     );
+    // The Versions row opens Version history, so More actions does not repeat it; Delete
+    // names what it deletes.
     assert!(
-        labels.iter().any(|label| label == "Version history"),
-        "More actions missing Version history: {labels:?}"
+        !labels.iter().any(|label| label == "Version history"),
+        "More actions repeats Version history: {labels:?}"
+    );
+    assert!(
+        labels.iter().any(|label| label == "Delete skill…"),
+        "More actions missing Delete skill…: {labels:?}"
     );
 }

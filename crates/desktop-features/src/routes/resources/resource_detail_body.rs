@@ -66,7 +66,7 @@ pub(super) struct DetailSummary {
     pub(super) off_line: Option<super::facts::OffLine>,
     /// Labels of the Targets deselected at install, in the detail's order.
     pub(super) excluded_targets: Arc<[String]>,
-    /// Targets an enabled harness plugin provides (S4b).
+    /// Targets an enabled harness plugin provides (S4b); those with something to say get a line.
     pub(super) plugin_lines: Vec<crate::routes::resources::resource_presenters::PluginLine>,
     /// Targets whose instruction file is taken, one line each.
     pub(super) taken_files: Arc<[SharedString]>,

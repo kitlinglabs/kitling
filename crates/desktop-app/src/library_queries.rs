@@ -31,6 +31,7 @@ pub struct ResourceCollectionKey {
     pub(crate) instruction_filter: engine::queries::ResourceInstructionFilter,
     pub(crate) only_off: bool,
     pub(crate) tag: Option<engine::queries::ResourceTagFilter>,
+    pub(crate) source: Option<domain::identifiers::UpstreamSourceId>,
 }
 
 impl ResourceCollectionKey {
@@ -48,6 +49,7 @@ impl ResourceCollectionKey {
             instruction_filter: request.instruction_filter,
             only_off: request.only_off,
             tag: request.tag.clone(),
+            source: request.source.clone(),
         }
     }
 
@@ -65,6 +67,7 @@ impl ResourceCollectionKey {
             instruction_filter: page.instruction_filter,
             only_off: page.only_off,
             tag: page.tag.clone(),
+            source: page.source.clone(),
         }
     }
 
@@ -78,7 +81,8 @@ impl ResourceCollectionKey {
             .with_sort(self.sort)
             .with_instruction_filter(self.instruction_filter)
             .with_only_off(self.only_off)
-            .with_tag(self.tag.clone());
+            .with_tag(self.tag.clone())
+            .with_source(self.source.clone());
         if let Some(harness) = self.harness {
             request.for_harness(harness)
         } else {
@@ -568,6 +572,7 @@ impl CollectionPage for ResourcePage {
             instruction_filter: self.instruction_filter,
             only_off: self.only_off,
             tag: self.tag.clone(),
+            source: self.source.clone(),
             offset,
             limit,
             total_count: self.total_count,

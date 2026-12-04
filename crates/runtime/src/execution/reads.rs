@@ -18,8 +18,9 @@ use engine::{
 use library_backend::SqliteLibraryBackend;
 
 pub enum ReadOutcome {
-    /// Publishes through the page query admission.
-    Page(LibraryPageUpdate),
+    /// Publishes through the page query admission. Boxed: a page is much larger than the
+    /// other outcomes.
+    Page(Box<LibraryPageUpdate>),
     /// Publishes through the Resource-detail query admission and the Resource lane.
     Resource(LibraryResourceUpdate),
     /// Answers the request's own one-shot channel.
@@ -100,7 +101,7 @@ fn execute_page(
         Err(error) if superseded(&error) => return ExecutionOutcome::Superseded,
         Err(error) => LibraryPageUpdate::Error { error },
     };
-    ExecutionOutcome::Read(ReadOutcome::Page(update))
+    ExecutionOutcome::Read(ReadOutcome::Page(Box::new(update)))
 }
 
 /// A stale or cancelled page/detail read is replaced by the newer read that superseded it.

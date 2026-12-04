@@ -53,11 +53,6 @@ pub(crate) fn add_to(name: &str) -> String {
     format!("Add to {name}")
 }
 
-/// More actions on a Skill whose publication has an older version: "Update in team-plugins".
-pub(crate) fn update_in(name: &str) -> String {
-    format!("Update in {name}")
-}
-
 /// The collapsed list of what a publish writes: "3 files to add".
 pub(crate) fn files_to_add(count: usize) -> String {
     match count {

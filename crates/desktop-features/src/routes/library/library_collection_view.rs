@@ -183,6 +183,8 @@ pub(crate) enum ResourceCollectionEvent {
     /// Filters › Tag: lists only one tag's Resources or the untagged ones, or every Resource
     /// again (its chip's remove).
     TagFilter(Option<engine::queries::ResourceTagFilter>),
+    /// The Source filter chip's remove: every Resource again.
+    RemoveSourceFilter,
     /// The Tag popover: gives `tag` (as typed) to every selected Resource, or takes it from
     /// them all when `add` is false.
     TagSelected {
@@ -1299,12 +1301,16 @@ impl ResourceCollectionView {
         let harness = route.model().harness_filter;
         let only_off = route.model().only_off;
         // Filters › Tag narrows the page; a tag's page is the page itself.
-        let tag_chip = route.model().tag_filter.is_some() && !route.model().tag_page;
+        let tag_chip = (route.model().tag_filter.is_some() && !route.model().tag_page)
+            || route.model().source_filter.is_some();
         // `total_count` belongs to the active indexed query. Treating a zero-result search or
         // kind filter as an empty Library gives the wrong guidance and hides the recovery action.
         let library_is_empty = library_is_genuinely_empty(
             view,
-            harness.is_some() || only_off || route.model().tag_filter.is_some(),
+            harness.is_some()
+                || only_off
+                || route.model().tag_filter.is_some()
+                || route.model().source_filter.is_some(),
             route.model().kind_filter,
             route.model().search.read(cx).value().as_ref(),
         );

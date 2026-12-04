@@ -40,7 +40,6 @@ pub(crate) fn update_notice(
 pub(crate) const UPDATE: &str = "Update";
 pub(crate) const STOP_UPDATES: &str = "Stop updates";
 pub(crate) const CHANGE_SOURCE_FOLDER: &str = "Change source folder";
-pub(crate) const CHECK_FOR_UPDATES: &str = "Check for updates";
 pub(crate) const CHECK_NOW: &str = "Check now";
 pub(crate) const SHOW_SOURCE: &str = "Show source";
 pub(crate) const PAUSE_UPDATES: &str = "Pause updates";
@@ -141,36 +140,10 @@ pub(crate) struct SourceLine {
     pub(crate) failure: Option<&'static str>,
     /// A plugin member that only partly works on its own ("Partly works · …"), shown under it.
     pub(crate) note: Option<&'static str>,
-    /// See changes beside the line: what the last update changed, or the waiting update.
-    pub(crate) see_changes: Option<SeeChanges>,
 }
 
-/// What See changes (an icon button named by its tooltip) opens in Version history (L5).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum SeeChanges {
-    /// The current version, which an update applied: what it changed.
-    AppliedUpdate,
-    /// The update waiting for the Resource: what it would change before it applies.
-    WaitingUpdate,
-}
-
-/// See changes' tooltip and accessible name.
+/// See changes' tooltip and accessible name (the follow banner's waiting update).
 pub(crate) const SEE_CHANGES: &str = "See changes";
-
-/// See changes on the line of a Resource whose current version came from its source (an
-/// update applied, not the first install), unless the line already offers it for a waiting
-/// update or names the source alone because the banner speaks for a waiting update.
-pub(crate) const fn with_applied_update(
-    mut line: SourceLine,
-    head_from_source: bool,
-    first_version: bool,
-) -> SourceLine {
-    let banner_speaks = line.status.is_empty();
-    if line.see_changes.is_none() && !banner_speaks && head_from_source && !first_version {
-        line.see_changes = Some(SeeChanges::AppliedUpdate);
-    }
-    line
-}
 
 /// The source's name on a status line: owner/repository, "Kitling pick" for a catalog entry,
 /// or "From plugin release-tools" (S4a).
@@ -291,7 +264,6 @@ pub(crate) fn source_line(
         secondary,
         failure: None,
         note: None,
-        see_changes: None,
     }
 }
 
@@ -311,7 +283,6 @@ pub(crate) fn source_name_line(kind: &UpstreamSourceKind) -> SourceLine {
         secondary: None,
         failure: None,
         note: None,
-        see_changes: None,
     }
 }
 
@@ -354,10 +325,6 @@ pub(crate) fn detail_source_line(
         return source_name_line(&status.source.kind);
     }
     let mut line = source_line(&status.source.kind, &condition, now_ms);
-    // With Update automatically off the update waits for Update; See changes shows it first.
-    if condition == SourceCondition::UpdateAvailable {
-        line.see_changes = Some(SeeChanges::WaitingUpdate);
-    }
     let failed = sources.action_failed_for(&status.source.id);
     if line.action == Some(SourceAction::AddNewMembers) {
         line.busy = sources.is_updating(&status.source.id);
@@ -399,7 +366,6 @@ pub(crate) fn stopped_line(source: &str) -> SourceLine {
         secondary: None,
         failure: None,
         note: None,
-        see_changes: None,
     }
 }
 
@@ -431,43 +397,6 @@ mod tests {
             new_members_action_label(SourceAction::SkipNewMembers, &one.status),
             "Skip 1 new skill in acme/team-plugins"
         );
-    }
-
-    /// See changes stands on the line once an update applied (not the first install), and
-    /// keeps pointing at a waiting update; a line the banner speaks for has none.
-    #[test]
-    fn see_changes_follows_an_applied_or_waiting_update() {
-        let pick = UpstreamSourceKind::KitlingCatalog {
-            entry: UpstreamName::parse("notes").unwrap_or_else(|error| panic!("{error}")),
-        };
-        let up_to_date = || source_line(&pick, &SourceCondition::UpToDate, 0);
-        assert_eq!(up_to_date().see_changes, None);
-        assert_eq!(
-            with_applied_update(up_to_date(), true, false).see_changes,
-            Some(SeeChanges::AppliedUpdate)
-        );
-        assert_eq!(
-            with_applied_update(up_to_date(), true, true).see_changes,
-            None,
-            "the first install changed nothing"
-        );
-        assert_eq!(
-            with_applied_update(up_to_date(), false, false).see_changes,
-            None,
-            "an edit is not an update"
-        );
-        let mut waiting = source_line(&pick, &SourceCondition::UpdateAvailable, 0);
-        waiting.see_changes = Some(SeeChanges::WaitingUpdate);
-        assert_eq!(
-            with_applied_update(waiting, true, false).see_changes,
-            Some(SeeChanges::WaitingUpdate)
-        );
-        assert_eq!(
-            with_applied_update(source_name_line(&pick), true, false).see_changes,
-            None,
-            "the banner offers See changes for its update"
-        );
-        assert_eq!(SEE_CHANGES, "See changes");
     }
 
     #[test]

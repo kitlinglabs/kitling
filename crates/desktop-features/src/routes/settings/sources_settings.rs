@@ -20,6 +20,7 @@ use crate::routes::library::add_from_git::ADD_TITLE;
 use crate::routes::library::harness_plugins::HarnessPlugins;
 use crate::routes::library::install_sheet_presenters::RETRY;
 use crate::routes::library::library_projection::kind_index;
+use crate::routes::library::library_route::SourceFilter;
 use crate::routes::library::library_session_controller::LibrarySessionController;
 use crate::routes::library::source_presenters::{
     CHECK_NOW, OPENING_MARKETPLACE, PAUSE_UPDATES, RESUME_UPDATES, SourceAction, SourceLine,
@@ -27,6 +28,7 @@ use crate::routes::library::source_presenters::{
 };
 use crate::routes::library::source_presenters::{CHECKING, COULDNT_CHECK};
 use crate::routes::library::sources_state::{SourceActionFailure, SourcesLoad, SourcesState};
+use crate::routes::resources::resource_route::ResourceRoute;
 use desktop_app::github_session::{GitHubSession, GitHubState};
 use desktop_app::preference_writer::{set_update_automatically, update_automatically};
 use desktop_ui::primitives::button::{ButtonRole, button as app_button, toolbar_button};
@@ -37,7 +39,7 @@ use domain::resource::ResourceKind;
 use domain::trust::visible_text;
 use gpui::{
     Context, Entity, IntoElement, ParentElement as _, Render, Role, SharedString, Styled as _,
-    Subscription, Window, div, prelude::*, px,
+    Subscription, WeakEntity, Window, div, prelude::*, px,
 };
 use gpui_base::TestSupportExt as _;
 use gpui_component::{
@@ -58,8 +60,10 @@ pub(crate) const UPDATE_AUTOMATICALLY_DETAIL: &str =
 pub(crate) const NO_SOURCES: &str = "No sources yet";
 pub(crate) const COULDNT_READ: &str = "Couldn't read sources";
 pub(crate) const LOADING_SOURCES: &str = "Loading sources";
-/// Remove (S8b): the row menu item and the confirmation's button.
+/// Remove (S8b): the confirmation's button, for a source with nothing to delete.
 pub(crate) const REMOVE: &str = "Remove";
+/// The row menu item: it opens a choice, so it ends in an ellipsis.
+pub(crate) const REMOVE_ELLIPSIS: &str = "Remove…";
 /// Stop updates on one member, from its Resource page: the rest of the source keeps updating.
 pub(crate) const STOP_MEMBER_DETAIL: &str = "Only this skill stops updating.";
 /// The list of a brought-in plugin's members the person's own Resources kept out.
@@ -137,6 +141,122 @@ pub(crate) fn stop_member_title(name: &str) -> String {
 /// The Remove confirmation's detail line, naming what the source brings by kind: "Its 2
 /// skills and 1 agent stay, without updates." or "Its skill stays, without updates.".
 pub(crate) fn remove_detail(kinds: impl IntoIterator<Item = ResourceKind>) -> String {
+    let parts = kind_counts(kinds);
+    let total = parts.iter().map(|(count, _)| count).sum::<usize>();
+    let things = match parts.as_slice() {
+        [] => "resources".to_owned(),
+        [(_, only)] => only.clone(),
+        [rest @ .., (_, last)] => format!(
+            "{} and {last}",
+            rest.iter()
+                .map(|(_, part)| part.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    };
+    let verb = if total == 1 { "stays" } else { "stay" };
+    format!("Its {things} {verb}, without updates.")
+}
+
+/// A source row's count of what it brings, "3 skills, 1 command", which opens the Library on
+/// them; `None` for a source with no member left to show.
+pub(crate) fn members_line(kinds: impl IntoIterator<Item = ResourceKind>) -> Option<String> {
+    let parts = kind_counts(kinds);
+    match parts.as_slice() {
+        [] => None,
+        // One member alone still reads as a count on a row: "1 skill".
+        [(_, only)] if parts.iter().map(|(count, _)| count).sum::<usize>() == 1 => {
+            Some(format!("1 {only}"))
+        }
+        _ => Some(
+            parts
+                .into_iter()
+                .map(|(_, part)| part)
+                .collect::<Vec<_>>()
+                .join(", "),
+        ),
+    }
+}
+
+/// The count line's accessible name: "Show rust-skills's 3 skills, 1 command in the Library".
+pub(crate) fn members_line_label(name: &str, line: &str) -> String {
+    format!("Show {line} from {} in the Library", visible_text(name))
+}
+
+/// A member Remove can delete with its source, with whether the person edited it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct RemovableMember {
+    pub(crate) name: String,
+    pub(crate) kind: ResourceKind,
+    pub(crate) edited: bool,
+}
+
+/// How many member names the Remove confirmation lists before "and 3 more".
+const LISTED_MEMBERS: usize = 8;
+
+/// The Remove confirmation's detail when it can delete what the source brought: what it
+/// brought, by name, with any the person edited marked. "It brought 3 skills and 1 command into
+/// your Library and every harness: achievement, coding-guidelines (you edited it), rust-learner
+/// and unsafe-checker."
+pub(crate) fn remove_members_detail(members: &[RemovableMember]) -> String {
+    let parts = kind_counts(members.iter().map(|member| member.kind));
+    let things = match parts.as_slice() {
+        [(1, only)] if members.len() == 1 => format!("1 {only}"),
+        [(_, only)] => only.clone(),
+        [rest @ .., (_, last)] => format!(
+            "{} and {last}",
+            rest.iter()
+                .map(|(_, part)| part.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        [] => "nothing".to_owned(),
+    };
+    let mut names = members
+        .iter()
+        .take(LISTED_MEMBERS)
+        .map(|member| {
+            let name = visible_text(&member.name);
+            if member.edited {
+                format!("{name} (you edited it)")
+            } else {
+                name
+            }
+        })
+        .collect::<Vec<_>>();
+    let more = members.len().saturating_sub(LISTED_MEMBERS);
+    if more > 0 {
+        names.push(format!("{more} more"));
+    }
+    let listed = match names.as_slice() {
+        [] => String::new(),
+        [only] => only.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    };
+    format!("It brought {things} into your Library and every harness: {listed}.")
+}
+
+/// The Remove confirmation's button that keeps what the source brought: today's Remove.
+pub(crate) const fn keep_members_label(count: usize) -> &'static str {
+    if count == 1 {
+        "Keep it, stop updates"
+    } else {
+        "Keep them, stop updates"
+    }
+}
+
+/// The Remove confirmation's button that deletes what the source brought, everywhere.
+pub(crate) fn delete_members_label(count: usize) -> String {
+    if count == 1 {
+        "Delete it everywhere".to_owned()
+    } else {
+        format!("Delete {count} everywhere")
+    }
+}
+
+/// `kinds` counted, in the Library's kind order: (count, "2 skills") or (1, "skill") while it
+/// is the only member.
+fn kind_counts(kinds: impl IntoIterator<Item = ResourceKind>) -> Vec<(usize, String)> {
     let mut counts = [0_usize; 4];
     for kind in kinds {
         counts[kind_index(kind)] += 1;
@@ -148,23 +268,19 @@ pub(crate) fn remove_detail(kinds: impl IntoIterator<Item = ResourceKind>) -> St
         ("command", "commands"),
         ("instruction", "instructions"),
     ];
-    let parts: Vec<String> = counts
+    counts
         .iter()
         .zip(nouns)
         .filter(|(count, _)| **count > 0)
-        .map(|(&count, (one, many))| match (total, count) {
-            (1, _) => one.to_owned(),
-            (_, 1) => format!("1 {one}"),
-            (_, count) => format!("{count} {many}"),
+        .map(|(&count, (one, many))| {
+            let part = match (total, count) {
+                (1, _) => one.to_owned(),
+                (_, 1) => format!("1 {one}"),
+                (_, count) => format!("{count} {many}"),
+            };
+            (count, part)
         })
-        .collect();
-    let things = match parts.as_slice() {
-        [] => "resources".to_owned(),
-        [only] => only.clone(),
-        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
-    };
-    let verb = if total == 1 { "stays" } else { "stay" };
-    format!("Its {things} {verb}, without updates.")
+        .collect()
 }
 
 /// The one fix a row shows inline: Try again for a source the last check could not reach or
@@ -197,7 +313,7 @@ pub(crate) const fn source_menu_items(paused: bool) -> [&'static str; 3] {
         } else {
             PAUSE_UPDATES
         },
-        REMOVE,
+        REMOVE_ELLIPSIS,
     ]
 }
 
@@ -217,8 +333,16 @@ pub(crate) const fn action_failed_line(action: SourceActionFailure) -> &'static 
 }
 
 /// The Sources settings page.
+/// What a Sources row asks of the shell: show a source's members in the Library.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum SourcesEvent {
+    ShowMembers(SourceFilter),
+}
+
 pub(crate) struct SourcesSettingsView {
     library: Entity<LibrarySessionController>,
+    /// The Resources route, whose Delete sheet Remove › Delete N everywhere opens.
+    resource_route: WeakEntity<ResourceRoute>,
     sources: Entity<SourcesState>,
     /// What each plugin Kitling brought in from a harness left out.
     plugins: Entity<HarnessPlugins>,
@@ -230,8 +354,14 @@ pub(crate) struct SourcesSettingsView {
     subscriptions: Vec<Subscription>,
 }
 
+impl gpui::EventEmitter<SourcesEvent> for SourcesSettingsView {}
+
 impl SourcesSettingsView {
-    pub(crate) fn new(library: Entity<LibrarySessionController>, cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(
+        library: Entity<LibrarySessionController>,
+        resource_route: WeakEntity<ResourceRoute>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let sources = library.read(cx).sources().clone();
         let plugins = library.read(cx).harness_plugins().clone();
         let requests = library.read(cx).requests().clone();
@@ -245,6 +375,7 @@ impl SourcesSettingsView {
         ];
         Self {
             library,
+            resource_route,
             sources,
             plugins,
             github,
@@ -314,6 +445,7 @@ impl SourcesSettingsView {
         let [check_now, pause_or_resume, remove_label] = source_menu_items(paused);
         let source_id = status.source.id.clone();
         let library = self.library.clone();
+        let resource_route = self.resource_route.clone();
         toolbar_button(("source-menu", index), cx)
             .icon(IconName::Ellipsis)
             .tooltip("Source actions")
@@ -321,7 +453,7 @@ impl SourcesSettingsView {
             .dropdown_menu(move |menu, _, _| {
                 let check = (library.clone(), source_id.clone());
                 let pause = (library.clone(), source_id.clone());
-                let remove = (library.clone(), source_id.clone());
+                let remove = (library.clone(), source_id.clone(), resource_route.clone());
                 menu.item(PopupMenuItem::new(check_now).on_click(move |_, _, cx| {
                     check.0.update(cx, |library, cx| {
                         library.check_sources(Some(check.1.clone()), cx);
@@ -336,8 +468,18 @@ impl SourcesSettingsView {
                 )
                 .item(
                     PopupMenuItem::new(remove_label).on_click(move |_, window, cx| {
+                        let resource_route = remove.2.clone();
                         remove.0.update(cx, |library, cx| {
-                            library.confirm_remove_source(&remove.1, window, cx);
+                            library.confirm_remove_source(
+                                &remove.1,
+                                move |members, window, cx| {
+                                    let _ = resource_route.update(cx, |route, cx| {
+                                        route.request_source_deletion(members, window, cx);
+                                    });
+                                },
+                                window,
+                                cx,
+                            );
                         });
                     }),
                 )
@@ -493,6 +635,36 @@ impl SourcesSettingsView {
         lines
     }
 
+    /// A row's count of what its source brings, "3 skills, 1 command", which opens the
+    /// Library on them. Nothing for a source with no member left.
+    fn members_link(
+        index: usize,
+        status: &engine::upstream::UpstreamSourceStatus,
+        cx: &Context<Self>,
+    ) -> Option<gpui::AnyElement> {
+        let line = members_line(status.members.iter().filter_map(|member| member.kind))?;
+        let name = list_name(&status.source.kind);
+        let filter = SourceFilter {
+            source_id: status.source.id.clone(),
+            name: name.clone(),
+        };
+        Some(
+            gpui_component::h_flex()
+                .pl(px(ROW_TEXT_INSET))
+                .child(
+                    gpui_component::button::Button::new(("source-row-members", index))
+                        .link()
+                        .xsmall()
+                        .label(line.clone())
+                        .accessibility_label(members_line_label(&name, &line))
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            cx.emit(SourcesEvent::ShowMembers(filter.clone()));
+                        })),
+                )
+                .into_any_element(),
+        )
+    }
+
     fn rows(&self, cx: &Context<Self>) -> Vec<gpui::AnyElement> {
         let sources = self.sources.read(cx);
         let now = chrono::Utc::now().timestamp_millis();
@@ -523,6 +695,7 @@ impl SourcesSettingsView {
                 });
                 let failed = sources.action_failed_for(&status.source.id);
                 let plugin_lines = self.plugin_lines(index, status, cx);
+                let members_link = Self::members_link(index, status, cx);
                 v_flex()
                     .id(("source-row-group", index))
                     .tooltip(move |window, cx| Tooltip::new(identity.clone()).build(window, cx))
@@ -556,6 +729,7 @@ impl SourcesSettingsView {
                             &visible_text(&status.identity),
                         ))),
                     )
+                    .children(members_link)
                     .children(plugin_lines)
                     .when_some(failed, |this, failed| {
                         let text = action_failed_line(failed);
@@ -823,6 +997,55 @@ mod tests {
         );
     }
 
+    /// A row counts what its source brings, and Remove names each of them, marks the edited
+    /// ones, and says what each button does.
+    #[test]
+    fn a_source_counts_and_names_what_it_brings() {
+        use super::*;
+        use domain::resource::ResourceKind::{Agent, Command, Skill};
+        assert_eq!(members_line([Skill]).as_deref(), Some("1 skill"));
+        assert_eq!(
+            members_line([Skill, Command, Skill, Skill]).as_deref(),
+            Some("3 skills, 1 command")
+        );
+        assert_eq!(members_line([]), None);
+        assert_eq!(
+            members_line_label("rust-skills", "3 skills, 1 command"),
+            "Show 3 skills, 1 command from rust-skills in the Library"
+        );
+        let member = |name: &str, kind, edited| RemovableMember {
+            name: name.to_owned(),
+            kind,
+            edited,
+        };
+        assert_eq!(
+            remove_members_detail(&[
+                member("achievement", Command, false),
+                member("coding-guidelines", Skill, true),
+                member("rust-learner", Skill, false),
+                member("unsafe-checker", Skill, false),
+            ]),
+            "It brought 3 skills and 1 command into your Library and every harness: \
+             achievement, coding-guidelines (you edited it), rust-learner and unsafe-checker."
+        );
+        assert_eq!(
+            remove_members_detail(&[member("release", Agent, false)]),
+            "It brought 1 agent into your Library and every harness: release."
+        );
+        let many = (0..10)
+            .map(|index| member(&format!("skill-{index}"), Skill, false))
+            .collect::<Vec<_>>();
+        assert!(
+            remove_members_detail(&many).ends_with("skill-6, skill-7 and 2 more."),
+            "{}",
+            remove_members_detail(&many)
+        );
+        assert_eq!(keep_members_label(1), "Keep it, stop updates");
+        assert_eq!(keep_members_label(4), "Keep them, stop updates");
+        assert_eq!(delete_members_label(1), "Delete it everywhere");
+        assert_eq!(delete_members_label(4), "Delete 4 everywhere");
+    }
+
     /// A moved plugin's one fix, Open marketplace, sits on its row (its spinner says "Opening
     /// marketplace" while the catalog is read), and the row's menu never repeats it.
     #[test]
@@ -869,8 +1092,14 @@ mod tests {
         for paused in [false, true] {
             assert!(!source_menu_items(paused).contains(&OPEN_MARKETPLACE));
         }
-        assert_eq!(source_menu_items(false), [CHECK_NOW, PAUSE_UPDATES, REMOVE]);
-        assert_eq!(source_menu_items(true), [CHECK_NOW, RESUME_UPDATES, REMOVE]);
+        assert_eq!(
+            source_menu_items(false),
+            [CHECK_NOW, PAUSE_UPDATES, REMOVE_ELLIPSIS]
+        );
+        assert_eq!(
+            source_menu_items(true),
+            [CHECK_NOW, RESUME_UPDATES, REMOVE_ELLIPSIS]
+        );
     }
 
     /// The page heading names the page; no group under it repeats "Sources".
@@ -880,7 +1109,7 @@ mod tests {
         cx.update(gpui_component::init);
         let (_, cx) = cx.add_window_view(|window, cx| {
             let library = LibrarySessionController::unattached(window, cx);
-            SourcesSettingsView::new(library, cx)
+            SourcesSettingsView::new(library, WeakEntity::new_invalid(), cx)
         });
         cx.update(|window, cx| {
             window.draw(cx).clear(cx);
@@ -903,7 +1132,7 @@ mod tests {
         cx.update(gpui_component::init);
         let (view, cx) = cx.add_window_view(|window, cx| {
             let library = LibrarySessionController::unattached(window, cx);
-            SourcesSettingsView::new(library, cx)
+            SourcesSettingsView::new(library, WeakEntity::new_invalid(), cx)
         });
         let sources = view.read_with(cx, |view, _| view.sources.clone());
         sources.update(cx, |sources, cx| {
@@ -927,6 +1156,47 @@ mod tests {
                 "the row is named without its ⚑ mark, with its status"
             );
         });
+    }
+
+    /// A row counts what its source brings; the count opens the Library filtered to them.
+    #[gpui::test]
+    fn a_rows_count_opens_its_members_in_the_library(cx: &mut gpui::TestAppContext) {
+        use super::*;
+        use crate::routes::library::sources_state::tests::status;
+        cx.update(gpui_component::init);
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            let library = LibrarySessionController::unattached(window, cx);
+            SourcesSettingsView::new(library, WeakEntity::new_invalid(), cx)
+        });
+        let shown = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let seen = shown.clone();
+        let _subscription = cx.update(|_, cx| {
+            cx.subscribe(&view, move |_, event: &SourcesEvent, _| {
+                seen.borrow_mut().push(event.clone());
+            })
+        });
+        let sources = view.read_with(cx, |view, _| view.sources.clone());
+        sources.update(cx, |sources, cx| {
+            sources.receive(Ok(vec![status(None)]), cx);
+        });
+        let bounds = cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let link = desktop_ui::rendered_node(window, ("source-row-members", 0_usize));
+            assert_eq!(link.role(), Some(gpui::Role::Link));
+            assert_eq!(
+                link.label(),
+                Some("Show 1 skill from acme/skills in the Library")
+            );
+            link.bounds()
+        });
+        cx.simulate_click(bounds.center(), gpui::Modifiers::default());
+        assert_eq!(
+            shown.borrow().as_slice(),
+            [SourcesEvent::ShowMembers(SourceFilter {
+                source_id: desktop_app::test_id("source-1"),
+                name: "acme/skills".to_owned(),
+            })]
+        );
     }
 
     #[test]

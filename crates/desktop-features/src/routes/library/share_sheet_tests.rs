@@ -29,7 +29,6 @@ fn the_sheet_says_what_happens_in_plain_words() {
         "Add ui-ux-review to a marketplace"
     );
     assert_eq!(add_to("team-plugins"), "Add to team-plugins");
-    assert_eq!(update_in("team-plugins"), "Update in team-plugins");
     assert_eq!(files_to_add(1), "1 file to add");
     assert_eq!(files_to_add(3), "3 files to add");
     assert_eq!(files_differ(1), "1 file differs");

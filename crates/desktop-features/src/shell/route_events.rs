@@ -162,6 +162,7 @@ impl KitlingDesktop {
             | ResourceCollectionEvent::DeleteSelected
             | ResourceCollectionEvent::TurnOffSelected
             | ResourceCollectionEvent::TagFilter(_)
+            | ResourceCollectionEvent::RemoveSourceFilter
             | ResourceCollectionEvent::TagSelected { .. }
             | ResourceCollectionEvent::SwitchTag { .. }
             | ResourceCollectionEvent::RenameTag

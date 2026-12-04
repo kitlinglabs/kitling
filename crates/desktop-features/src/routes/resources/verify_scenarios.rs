@@ -67,8 +67,11 @@ fn versions_fact() -> Query {
     }
 }
 
-/// The version history's heading, and its More actions item.
+/// The version history's heading.
 const VERSION_HISTORY: &str = "Version history";
+
+/// A Skill's More actions → Delete, which names what it deletes and opens its sheet.
+const DELETE_SKILL: &str = "Delete skill…";
 
 fn search_box() -> Query {
     Query::role(RoleName::Textbox).named("Search resources")
@@ -84,7 +87,9 @@ fn delete_sheet(state: &str, seed: Seed) -> Result<Scenario, InvalidScenarioId> 
     Ok(Scenario::new(ScenarioRoute::Resources, state, seed)?
         .act(Act::Click(deploy_row()))
         .act(Act::Click(button("More actions")))
-        .act(Act::Click(Query::role(RoleName::Menuitem).named("Delete")))
+        .act(Act::Click(
+            Query::role(RoleName::Menuitem).named(DELETE_SKILL),
+        ))
         .act(Act::WaitMs(500)))
 }
 
@@ -289,9 +294,8 @@ fn harness_edits() -> Result<Vec<Scenario>, InvalidScenarioId> {
 const SEEDED_RELEASE_NOTES: &str = "Writes";
 
 /// Release notes, installed from Kitling's catalog, with its update applied or waiting as
-/// `seed` says, its details opened by searching for the word only its description holds, then
-/// its See changes.
-fn release_notes_update(
+/// `seed` says, its details opened by searching for the word only its description holds.
+fn release_notes_details(
     state: &str,
     seed: crate::verify::scenario::SourceUpdateSeed,
 ) -> Result<Scenario, InvalidScenarioId> {
@@ -301,14 +305,25 @@ fn release_notes_update(
                 target: search_box(),
                 text: SEEDED_RELEASE_NOTES.to_owned(),
             })
-            .act(Act::Click(Query::role(RoleName::Listitem)))
-            .act(Act::Click(button("See changes")))
-            .act(Act::WaitMs(500)),
+            .act(Act::Click(Query::role(RoleName::Listitem))),
     )
 }
 
-/// What an update changed (L5): See changes on the source line opens Version history on the
-/// version the update made, and on a waiting update, on what it would change.
+/// Release notes with its update applied, then Version history on the version the update made.
+fn release_notes_update(
+    state: &str,
+    seed: crate::verify::scenario::SourceUpdateSeed,
+) -> Result<Scenario, InvalidScenarioId> {
+    Ok(release_notes_details(state, seed)?
+        .act(Act::Click(versions_fact()))
+        .act(Act::Click(button(
+            "Received from release-notes, just now, current version",
+        )))
+        .act(Act::WaitMs(500)))
+}
+
+/// What an update changed (L5): Version history on the version the update made, and the
+/// banner's See changes on a waiting update, on what it would change.
 fn update_changes() -> Result<Vec<Scenario>, InvalidScenarioId> {
     use crate::verify::scenario::SourceUpdateSeed;
     let file = |name: &str| Query::role(RoleName::Listitem).named(name);
@@ -338,7 +353,9 @@ fn update_changes() -> Result<Vec<Scenario>, InvalidScenarioId> {
             .expect(Expectation::Present(file("SKILL.md, +263 −0"))),
         // Updates paused: the banner's See changes shows the waiting update above the current
         // version, before Use update.
-        release_notes_update("update-waiting-see-changes", SourceUpdateSeed::Waiting)?
+        release_notes_details("update-waiting-see-changes", SourceUpdateSeed::Waiting)?
+            .act(Act::Click(button("See changes")))
+            .act(Act::WaitMs(500))
             .expect(Expectation::Present(button(
                 "Update waiting · not used yet",
             )))
@@ -478,10 +495,10 @@ fn turn_off() -> Result<Vec<Scenario>, InvalidScenarioId> {
                 Query::role(RoleName::Menuitem).named(TURN_OFF),
             ))
             .expect(Expectation::Present(
-                Query::role(RoleName::Menuitem).named("Delete"),
+                Query::role(RoleName::Menuitem).named(DELETE_SKILL),
             )),
-        // Turned off, the details lead with the Off line and its Turn on, and More actions
-        // reads Turn on.
+        // Turned off, the details lead with the Off line and its Turn on; More actions does
+        // not repeat it.
         turned_off("off-details", fixture())?
             .expect(Expectation::Present(off_line("Off · in your Library only")))
             .expect(Expectation::Present(button(TURN_ON)))
@@ -698,7 +715,6 @@ fn share() -> Result<Vec<Scenario>, InvalidScenarioId> {
         ADD_TO_A_MARKETPLACE, CANCEL, DONE, EXPORT_A_COPY, MAKE_IT_A_MARKETPLACE, NO_MARKETPLACES,
         NOT_A_MARKETPLACE_YET, REPLACE_WITH_YOURS, SHOW_IN_FINDER, START_A_NEW_MARKETPLACE, add_to,
         added_line, changed_title, files_differ, files_to_add, marketplace_title, share_title,
-        update_in,
     };
     use crate::verify::scenario::MarketplaceSeed;
     let status = |text: &str| Query::role(RoleName::Native(gpui::Role::Status)).named(text);
@@ -795,12 +811,6 @@ fn share() -> Result<Vec<Scenario>, InvalidScenarioId> {
                 "team-plugins has an older version",
             )))
             .expect(Expectation::Present(button("Update it there"))),
-        // More actions offers the update too.
-        published("marketplace-behind-menu", MarketplaceSeed::Behind)?
-            .act(Act::Click(button("More actions")))
-            .expect(Expectation::Present(
-                Query::role(RoleName::Menuitem).named(update_in("team-plugins")),
-            )),
         // Update it there brings the marketplace up to date; the commit is the user's.
         published("marketplace-updated", MarketplaceSeed::Behind)?
             .act(Act::Click(button("Update it there")))
@@ -1296,7 +1306,9 @@ fn browsing() -> Result<Vec<Scenario>, InvalidScenarioId> {
         .act(Act::WaitMs(3_000))
         .act(Act::Click(row("Code Review, Skill in the Library")))
         .act(Act::Click(button("More actions")))
-        .act(Act::Click(Query::role(RoleName::Menuitem).named("Delete")))
+        .act(Act::Click(
+            Query::role(RoleName::Menuitem).named(DELETE_SKILL),
+        ))
         .act(Act::WaitMs(500))
         .expect(Expectation::Present(button("Show 4 folders"))),
         // A search alone that matches nothing says it was the search, and offers to clear it
@@ -1490,8 +1502,8 @@ fn details_and_views() -> Result<Vec<Scenario>, InvalidScenarioId> {
         .act(Act::WaitMs(500))
         // Send shows only beside a Target the Resource is not sent to.
         .expect(Expectation::Present(button("Send"))),
-        // A skill an enabled Claude Code plugin provides: its Source row names the plugin after
-        // the source, with the ⓘ saying why Kitling sends nothing there.
+        // A skill an enabled Claude Code plugin provides: its Source row names the plugin it is
+        // from and nothing more, since Kitling has no copy there to remove.
         Scenario::new(
             ScenarioRoute::Resources,
             "plugin-source",
@@ -1502,13 +1514,54 @@ fn details_and_views() -> Result<Vec<Scenario>, InvalidScenarioId> {
             "changelog, Skill in the Library, From plugin release-tools",
         )))
         .act(Act::WaitMs(500))
-        .expect(Expectation::Present(
+        .expect(Expectation::Absent(
             Query::role(RoleName::Native(gpui::Role::Group)).named("Claude Code plugin"),
         ))
         .expect(Expectation::Present(Query {
             id: Some("resource-source-fact-value".to_owned()),
             ..Query::default()
         })),
+        // Claude Code runs it from the plugin that provides it, not from Kitling's plugin.
+        Scenario::new(
+            ScenarioRoute::Resources,
+            "plugin-source-command",
+            Seed::ClaudeCodePlugins,
+        )?
+        .act(Act::WaitMs(3_000))
+        .act(Act::Click(row(
+            "changelog, Skill in the Library, From plugin release-tools",
+        )))
+        .act(Act::WaitMs(500))
+        .expect(Expectation::Present(Query {
+            id: Some("resource-invocation-fact".to_owned()),
+            name: Some("/release-tools:changelog".to_owned()),
+            ..Query::default()
+        })),
+        // More actions holds the source's actions after the skill's own: Show all from it and
+        // Stop updates. Check for updates and Remove stay in Settings › Sources.
+        Scenario::new(
+            ScenarioRoute::Resources,
+            "plugin-source-actions",
+            Seed::ClaudeCodePlugins,
+        )?
+        .act(Act::WaitMs(3_000))
+        .act(Act::Click(row(
+            "changelog, Skill in the Library, From plugin release-tools",
+        )))
+        .act(Act::WaitMs(500))
+        .act(Act::Click(button("More actions")))
+        .expect(Expectation::Absent(
+            Query::role(RoleName::Menuitem).named("Check for updates"),
+        ))
+        .expect(Expectation::Present(
+            Query::role(RoleName::Menuitem).named("Stop updates to this skill"),
+        ))
+        .expect(Expectation::Present(
+            Query::role(RoleName::Menuitem).named("Show all from release-tools"),
+        ))
+        .expect(Expectation::Absent(
+            Query::role(RoleName::Menuitem).named("Remove release-tools…"),
+        )),
         // Installed with its tool permissions declined: the Permissions row says the harness
         // asks before running it, with a quiet Allow.
         Scenario::new(
@@ -1574,7 +1627,9 @@ fn details_and_views() -> Result<Vec<Scenario>, InvalidScenarioId> {
         .act(Act::WaitMs(3_000))
         .act(Act::Click(row("Code Review, Skill in the Library")))
         .act(Act::Click(button("More actions")))
-        .act(Act::Click(Query::role(RoleName::Menuitem).named("Delete")))
+        .act(Act::Click(
+            Query::role(RoleName::Menuitem).named(DELETE_SKILL),
+        ))
         .act(Act::WaitMs(500))
         .act(Act::Click(button("Show 2 folders")))
         .expect(Expectation::Present(Query {
@@ -1622,21 +1677,6 @@ fn details_and_views() -> Result<Vec<Scenario>, InvalidScenarioId> {
                 Query::role(RoleName::Heading).named(VERSION_HISTORY),
             ))
             .expect(Expectation::Present(button("Back to Code Review"))),
-        // More actions → Version history opens it too.
-        Scenario::new(
-            ScenarioRoute::Resources,
-            "versions-from-more-actions",
-            fixture(),
-        )?
-        .act(Act::Click(row("Code Review, Skill in the Library")))
-        .act(Act::Click(button("More actions")))
-        .act(Act::Click(
-            Query::role(RoleName::Menuitem).named(VERSION_HISTORY),
-        ))
-        .expect(Expectation::Present(
-            Query::role(RoleName::Heading).named(VERSION_HISTORY),
-        ))
-        .expect(Expectation::Present(button("Back to Code Review"))),
         // Claude's unpublished attempts sit in one shut row under the version they were tried
         // against, with the best verdict among them.
         versions_with_attempts("history-attempts")?.expect(Expectation::Present(

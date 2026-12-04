@@ -540,6 +540,8 @@ pub(crate) enum SettingsEvent {
     /// Open a harness's instruction page, which the Resource editor runs; the shell builds the
     /// editor on first use.
     OpenInstructions(HarnessId),
+    /// A source's count in Settings › Sources: the Library, filtered to what it brings.
+    ShowSourceMembers(crate::routes::library::library_route::SourceFilter),
 }
 
 const fn watch_error(status: &LibraryWatchStatus) -> Option<&'static str> {
@@ -685,8 +687,13 @@ impl SettingsView {
         });
         let kitling_skill =
             cx.new(|cx| super::kitling_skill_view::KitlingSkillView::new(library.clone(), cx));
-        let sources =
-            cx.new(|cx| super::sources_settings::SourcesSettingsView::new(library.clone(), cx));
+        let sources = cx.new(|cx| {
+            super::sources_settings::SourcesSettingsView::new(
+                library.clone(),
+                resource_route.downgrade(),
+                cx,
+            )
+        });
         let plugin_name = cx.new(|_| super::plugin_name_settings::PluginNameSettingsView::new());
         let library_file =
             cx.new(|cx| LibraryFileView::new(library.clone(), LibraryFilePlacement::Settings, cx));
@@ -737,6 +744,11 @@ impl SettingsView {
             cx.subscribe(&harnesses, |_, _, event, cx| match *event {
                 HarnessesEvent::OpenInstructions(harness) => {
                     cx.emit(SettingsEvent::OpenInstructions(harness));
+                }
+            }),
+            cx.subscribe(&sources, |_, _, event, cx| match event {
+                super::sources_settings::SourcesEvent::ShowMembers(filter) => {
+                    cx.emit(SettingsEvent::ShowSourceMembers(filter.clone()));
                 }
             }),
         ];

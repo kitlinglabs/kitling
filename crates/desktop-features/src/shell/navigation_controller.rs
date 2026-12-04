@@ -825,6 +825,27 @@ impl KitlingDesktop {
         self.record_navigation(previous, cx);
     }
 
+    /// A source's count in Settings › Sources: the whole Library, filtered to that source's
+    /// members alone, with the other filters cleared so nothing hides one of them.
+    pub(crate) fn show_source_members(
+        &mut self,
+        filter: crate::routes::library::library_route::SourceFilter,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let previous = self.navigation_location(cx);
+        self.set_route(Route::Resources, window, cx);
+        self.resource_route.update(cx, |route, cx| {
+            // A source's members are the user's Library, not a Project's.
+            route.select_workspace(WorkspaceSelection::GlobalVault, cx);
+            route.clear_filters(window, cx);
+            route.set_tag_filter(None, false, cx);
+            route.set_source_filter(Some(filter), cx);
+            route.focus_collection(window, cx);
+        });
+        self.record_navigation(previous, cx);
+    }
+
     pub(crate) fn show_setup(
         &mut self,
         _: &ShowSetup,

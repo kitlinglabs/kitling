@@ -41,6 +41,14 @@ pub(crate) fn tag_filter_label(filter: &ResourceTagFilter) -> String {
     }
 }
 
+/// The Source filter's chip: "Source is rust-skills".
+pub(crate) fn source_filter_label(name: &str) -> String {
+    format!("Source is {}", visible(name))
+}
+
+/// The Source filter chip's remove button.
+pub(crate) const REMOVE_SOURCE_FILTER: &str = "Remove source filter";
+
 /// A tag chip in the details opens the tag's page.
 pub(crate) fn open_tag_label(tag: &str) -> String {
     format!("Open tag {}", visible(tag))

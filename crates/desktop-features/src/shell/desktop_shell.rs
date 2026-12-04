@@ -867,6 +867,9 @@ impl KitlingDesktop {
                         editor.open_harness_instruction_page(harness, window, cx);
                     });
                 }
+                SettingsEvent::ShowSourceMembers(ref filter) => {
+                    this.show_source_members(filter.clone(), window, cx);
+                }
             }),
         );
         self.settings_view = Some(view.clone());

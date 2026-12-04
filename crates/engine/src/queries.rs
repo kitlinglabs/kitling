@@ -58,6 +58,8 @@ pub struct ResourcePageRequest {
     pub only_off: bool,
     /// Only Resources carrying one tag, or only those with none.
     pub tag: Option<ResourceTagFilter>,
+    /// Only the members of one upstream source (a plugin or a git repository).
+    pub source: Option<domain::identifiers::UpstreamSourceId>,
 }
 
 /// The Tag filter: one tag's Resources, or the untagged ones.
@@ -175,6 +177,7 @@ impl ResourcePageRequest {
             instruction_filter: ResourceInstructionFilter::All,
             only_off: false,
             tag: None,
+            source: None,
         }
     }
 
@@ -259,6 +262,14 @@ impl ResourcePageRequest {
     #[must_use]
     pub fn with_tag(mut self, tag: Option<ResourceTagFilter>) -> Self {
         self.tag = tag;
+        self
+    }
+
+    /// Restricts this request to one upstream source's members (Settings › Sources, a
+    /// Resource's Source line), or lifts that restriction.
+    #[must_use]
+    pub fn with_source(mut self, source: Option<domain::identifiers::UpstreamSourceId>) -> Self {
+        self.source = source;
         self
     }
 }

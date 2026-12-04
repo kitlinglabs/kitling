@@ -34,6 +34,7 @@ use std::path::{Path, PathBuf};
 const SELECT_FIRST: &str = "Select a resource and wait for its details to load.";
 const CHANGE_PENDING: &str = "This one already has a change in progress.";
 const LIBRARY_LOADING: &str = "Your Library is still loading. Try again in a moment.";
+const COULDNT_READ_MEMBERS: &str = "Couldn’t read what it brought. Try again in a moment.";
 const LIBRARY_BUSY: &str = "Your Library is busy. Try again in a moment.";
 const CHANGED_BEFORE_DELETION: &str = "It changed before deletion started. Refresh and try again.";
 const CHANGED_WHILE_REVIEWED: &str =
@@ -69,6 +70,15 @@ impl DeletionTarget {
             kind: entry.kind,
         })
     }
+}
+
+/// A member of a source that Remove deletes with it ("Delete 4 everywhere"): its current
+/// version is read before the Delete sheet opens on it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct SourceMemberTarget {
+    pub(crate) resource_id: ResourceId,
+    pub(crate) name: String,
+    pub(crate) kind: ResourceKind,
 }
 
 impl From<&engine::insights::usage_overview::UsageRow> for DeletionTarget {
@@ -312,6 +322,61 @@ impl ResourceRoute {
             })
             .flatten();
         self.ask_to_delete(members, unreported, window, cx);
+    }
+
+    /// Remove › Delete N everywhere: reads each member's current version, then opens the same
+    /// Delete sheet on them all. The source goes with its last member. A member whose version
+    /// can't be read is left out and keeps the source; when none can be, a notice says so.
+    pub(crate) fn request_source_deletion(
+        &self,
+        members: Vec<SourceMemberTarget>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(handle) = self.library.read(cx).request_handle() else {
+            window.push_notification(Notification::error(LIBRARY_LOADING), cx);
+            return;
+        };
+        let reads = members
+            .into_iter()
+            .filter_map(|member| {
+                handle
+                    .request_resource_revisions(member.resource_id.clone(), 1)
+                    .map(|receiver| (member, receiver))
+            })
+            .collect::<Vec<_>>();
+        cx.spawn_in(window, async move |route, cx| {
+            let mut targets = Vec::with_capacity(reads.len());
+            for (member, receiver) in reads {
+                let head = match receiver.recv().await {
+                    Ok(revisions) => revisions.into_iter().next(),
+                    Err(error) => {
+                        tracing::warn!(?error, "a source member's version could not be read");
+                        None
+                    }
+                };
+                if let Some(revision) = head {
+                    let (head, content) = revision.into_parts();
+                    targets.push(DeletionTarget {
+                        resource_id: member.resource_id,
+                        precondition: domain::lineage::Precondition::HeadAndBundle {
+                            head,
+                            bundle_digest: content.bundle_digest,
+                        },
+                        name: member.name,
+                        kind: member.kind,
+                    });
+                }
+            }
+            let _ = route.update_in(cx, |route, window, cx| {
+                if targets.is_empty() {
+                    window.push_notification(Notification::error(COULDNT_READ_MEMBERS), cx);
+                } else {
+                    route.request_targets_deletion(targets, &[], window, cx);
+                }
+            });
+        })
+        .detach();
     }
 
     /// Reads every member's plan and opens the Delete sheet on them while they answer.

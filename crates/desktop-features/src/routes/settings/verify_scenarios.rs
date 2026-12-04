@@ -200,6 +200,22 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         .expect(Expectation::Present(Query::name(
             "Won't come across: hooks, MCP servers",
         ))),
+        // A source's row counts what it brought; the count opens the Library on it alone, its
+        // filter named on a chip.
+        Scenario::new(
+            ScenarioRoute::Settings,
+            "sources-show-members",
+            Seed::ClaudeCodePlugins,
+        )?
+        .act(Act::WaitMs(3_000))
+        .act(Act::Click(tree_item("Sources")))
+        .act(Act::Click(
+            Query::role(RoleName::Link).named("Show 1 skill from release-tools in the Library"),
+        ))
+        .expect(Expectation::Present(Query::name(
+            "Source is release-tools filter",
+        )))
+        .expect(Expectation::Present(button("Remove source filter"))),
         // Clearing usage history asks first, in the window. Only the question's own buttons are
         // in reach while it is open, not the page's Clear history behind it.
         Scenario::new(ScenarioRoute::Settings, "clear-history", fixture())?

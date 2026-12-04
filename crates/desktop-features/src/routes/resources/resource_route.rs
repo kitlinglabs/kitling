@@ -694,6 +694,10 @@ impl ResourceRoute {
                 self.set_tag_filter(filter.clone(), false, cx);
                 self.focus_collection(window, cx);
             }
+            ResourceCollectionEvent::RemoveSourceFilter => {
+                self.set_source_filter(None, cx);
+                self.focus_collection(window, cx);
+            }
             ResourceCollectionEvent::TagSelected { tag, add } => {
                 self.tag_selected(tag, *add, window, cx);
             }
@@ -901,7 +905,22 @@ impl ResourceRoute {
         self.reset_query(cx);
     }
 
-    /// Clears the kind, harness, Off, and search filters and hides the details; the page starts
+    /// Lists only `filter`'s members (a source), or every Resource again.
+    pub(crate) fn set_source_filter(
+        &mut self,
+        filter: Option<crate::routes::library::library_route::SourceFilter>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.library_route.read(cx).model().source_filter == filter {
+            return;
+        }
+        LibraryRoute::mutate(&self.library_route, cx, |route| {
+            route.set_source_filter(filter);
+        });
+        self.reset_query(cx);
+    }
+
+    /// Clears the kind, harness, Off, Source, and search filters and hides the details; the page starts
     /// over when a filter was set.
     pub(crate) fn clear_filters(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (unchanged, search) = {
@@ -909,7 +928,8 @@ impl ResourceRoute {
             (
                 model.kind_filter == KindFilter::All
                     && model.harness_filter.is_none()
-                    && !model.only_off,
+                    && !model.only_off
+                    && model.source_filter.is_none(),
                 model.search.clone(),
             )
         };
@@ -919,6 +939,7 @@ impl ResourceRoute {
                 route.set_kind_filter(KindFilter::All);
                 route.set_harness_filter(None);
                 route.set_only_off(false);
+                route.set_source_filter(None);
             });
         }
         search.update(cx, |state, cx| {

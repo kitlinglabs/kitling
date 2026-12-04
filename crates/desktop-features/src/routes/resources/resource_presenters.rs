@@ -112,6 +112,30 @@ pub(crate) fn current_plugin_name(cx: &App) -> String {
         })
 }
 
+/// The plugin whose name Claude Code invokes the Resource by: the harness plugin that provides
+/// it to Claude Code (`rust-skills`), where one does, since Kitling sends nothing there and its
+/// own plugin has no such command; otherwise Kitling's plugin ([`current_plugin_name`]).
+pub(crate) fn invocation_plugin_name(
+    detail: &engine::read_models::ResourceDetail,
+    cx: &App,
+) -> String {
+    providing_claude_plugin(detail).map_or_else(|| current_plugin_name(cx), str::to_owned)
+}
+
+/// The plugin that provides the Resource to Claude Code, its user Target first.
+fn providing_claude_plugin(detail: &engine::read_models::ResourceDetail) -> Option<&str> {
+    let mut targets: Vec<_> = detail
+        .targets
+        .iter()
+        .filter(|target| target.harness == domain::harness::HarnessId::ClaudeCode)
+        .collect();
+    targets.sort_by_key(|target| target.scope != domain::resource::Scope::User);
+    targets
+        .into_iter()
+        .find_map(|target| detail.plugin_providing(target.id.as_str()))
+        .map(|provided| provided.plugin.as_str())
+}
+
 /// How Claude Code invokes a Resource (`/<plugin>:<slug>` for a Skill or Command,
 /// `<plugin>:<slug>` for an Agent; `None` for an Instruction, which is an ambient file).
 pub(crate) fn resource_invocation_command(
