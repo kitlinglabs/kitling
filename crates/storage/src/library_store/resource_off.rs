@@ -9,76 +9,95 @@ use domain::{identifiers::ResourceId, resource::ResourceKind};
 use rusqlite::{OptionalExtension as _, TransactionBehavior, params};
 
 impl LibraryStore {
-    /// Turns `resource_id` off. Turning off a Resource that is already off changes nothing.
+    /// Turns each of `resource_ids` off, in one transaction. Turning off a Resource that is
+    /// already off changes nothing. Each Resource stands on its own: its result, in order, is
+    /// [`LibraryError::NotFound`] for an unknown Resource or [`LibraryError::Validation`] holding
+    /// [`engine::mutations::InstructionStaysOn`] for an Instruction, and the rest are off.
     ///
     /// # Errors
     ///
-    /// Returns [`LibraryError::NotFound`] for an unknown Resource,
-    /// [`LibraryError::Validation`] holding [`engine::mutations::InstructionStaysOn`] for an
-    /// Instruction, or a storage error.
-    pub fn turn_off(&mut self, resource_id: &ResourceId) -> Result<(), LibraryError> {
+    /// Returns a storage error, and then none is off.
+    pub fn turn_off(
+        &mut self,
+        resource_ids: &[ResourceId],
+    ) -> Result<Vec<Result<(), LibraryError>>, LibraryError> {
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|source| sqlite_error("begin turn off", source))?;
-        let kind: Option<String> = transaction
-            .query_row(
-                "SELECT kind FROM resources WHERE id = ?1",
-                params![resource_id.as_str()],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(|source| sqlite_error("read the Resource to turn off", source))?;
-        match kind.as_deref().map(ResourceKind::from_wire) {
-            None => {
-                return Err(LibraryError::NotFound(format!(
-                    "resource {resource_id} was not found"
-                )));
-            }
-            Some(Some(ResourceKind::Instruction)) => {
-                return Err(LibraryError::Validation(Box::new(
+        let mut results = Vec::with_capacity(resource_ids.len());
+        for resource_id in resource_ids {
+            let kind: Option<String> = transaction
+                .query_row(
+                    "SELECT kind FROM resources WHERE id = ?1",
+                    params![resource_id.as_str()],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(|source| sqlite_error("read the Resource to turn off", source))?;
+            let result = match kind.as_deref().map(ResourceKind::from_wire) {
+                None => Err(not_found(resource_id)),
+                Some(Some(ResourceKind::Instruction)) => Err(LibraryError::Validation(Box::new(
                     engine::mutations::InstructionStaysOn,
-                )));
-            }
-            Some(_) => {}
+                ))),
+                Some(_) => {
+                    transaction
+                        .execute(
+                            "INSERT OR IGNORE INTO resource_off (resource_id) VALUES (?1)",
+                            params![resource_id.as_str()],
+                        )
+                        .map_err(|source| sqlite_error("record off", source))?;
+                    Ok(())
+                }
+            };
+            results.push(result);
         }
         transaction
-            .execute(
-                "INSERT OR IGNORE INTO resource_off (resource_id) VALUES (?1)",
-                params![resource_id.as_str()],
-            )
-            .map_err(|source| sqlite_error("record off", source))?;
-        transaction
             .commit()
-            .map_err(|source| sqlite_error("commit turn off", source))
+            .map_err(|source| sqlite_error("commit turn off", source))?;
+        Ok(results)
     }
 
-    /// Turns `resource_id` on again. A Resource that is not off is left as it is.
+    /// Turns each of `resource_ids` on again, in one transaction. A Resource that is not off is
+    /// left as it is. Each result, in order, is [`LibraryError::NotFound`] for an unknown
+    /// Resource; the rest are on.
     ///
     /// # Errors
     ///
-    /// Returns [`LibraryError::NotFound`] for an unknown Resource, or a storage error.
-    pub fn turn_on(&self, resource_id: &ResourceId) -> Result<(), LibraryError> {
-        let exists: bool = self
+    /// Returns a storage error, and then none changed.
+    pub fn turn_on(
+        &mut self,
+        resource_ids: &[ResourceId],
+    ) -> Result<Vec<Result<(), LibraryError>>, LibraryError> {
+        let transaction = self
             .connection
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM resources WHERE id = ?1)",
-                params![resource_id.as_str()],
-                |row| row.get(0),
-            )
-            .map_err(|source| sqlite_error("read the Resource to turn on", source))?;
-        if !exists {
-            return Err(LibraryError::NotFound(format!(
-                "resource {resource_id} was not found"
-            )));
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|source| sqlite_error("begin turn on", source))?;
+        let mut results = Vec::with_capacity(resource_ids.len());
+        for resource_id in resource_ids {
+            let exists: bool = transaction
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM resources WHERE id = ?1)",
+                    params![resource_id.as_str()],
+                    |row| row.get(0),
+                )
+                .map_err(|source| sqlite_error("read the Resource to turn on", source))?;
+            if !exists {
+                results.push(Err(not_found(resource_id)));
+                continue;
+            }
+            transaction
+                .execute(
+                    "DELETE FROM resource_off WHERE resource_id = ?1",
+                    params![resource_id.as_str()],
+                )
+                .map_err(|source| sqlite_error("remove off", source))?;
+            results.push(Ok(()));
         }
-        self.connection
-            .execute(
-                "DELETE FROM resource_off WHERE resource_id = ?1",
-                params![resource_id.as_str()],
-            )
-            .map(|_| ())
-            .map_err(|source| sqlite_error("remove off", source))
+        transaction
+            .commit()
+            .map_err(|source| sqlite_error("commit turn on", source))?;
+        Ok(results)
     }
 
     /// Whether `resource_id` is off.
@@ -113,4 +132,8 @@ impl LibraryStore {
         })
         .collect()
     }
+}
+
+fn not_found(resource_id: &ResourceId) -> LibraryError {
+    LibraryError::NotFound(format!("resource {resource_id} was not found"))
 }

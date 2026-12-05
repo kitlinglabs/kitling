@@ -115,13 +115,6 @@ where
         Ok(attempt)
     }
 
-    /// Holds `key` without starting a read, so the next invalidation reaches it.
-    pub(crate) fn retain_key(&mut self, key: K) {
-        self.entries
-            .entry(key)
-            .or_insert(QueryEntry::never_loaded());
-    }
-
     /// The retained value of `key`, so a caller can move it out and extend it in place.
     pub(crate) fn value_mut(&mut self, key: &K) -> Option<&mut Option<V>> {
         Some(&mut self.entries.get_mut(key)?.value)

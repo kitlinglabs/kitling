@@ -27,9 +27,37 @@ static SINK: OnceLock<&'static dyn Diagnostics> = OnceLock::new();
 static FIRST_INDEXED_DATA: AtomicBool = AtomicBool::new(false);
 static CONTENT_RENDERED: AtomicBool = AtomicBool::new(false);
 
-/// Installs the process's sink. Only the first install takes effect.
+/// Installs the process's sink, which also receives the runtime's timed write steps
+/// (`runtime::timing`). Only the first install takes effect.
 pub fn install(sink: &'static dyn Diagnostics) {
-    let _ = SINK.set(sink);
+    if SINK.set(sink).is_ok() {
+        runtime::timing::install(&RuntimeSteps);
+    }
+}
+
+/// Forwards the runtime's timed write steps to the installed sink as milestones.
+struct RuntimeSteps;
+
+impl runtime::timing::StepSink for RuntimeSteps {
+    fn begin(&self, step: runtime::timing::Step) -> u64 {
+        sink().map_or(0, |sink| sink.begin(Milestone::from(step)))
+    }
+
+    fn end(&self, step: runtime::timing::Step, event_id: u64, elapsed: Duration) {
+        if let Some(sink) = sink() {
+            sink.end(Milestone::from(step), event_id, elapsed);
+        }
+    }
+}
+
+impl From<runtime::timing::Step> for Milestone {
+    fn from(step: runtime::timing::Step) -> Self {
+        match step {
+            runtime::timing::Step::Commit => Self::MutationCommit,
+            runtime::timing::Step::AttentionRecount => Self::AttentionRecount,
+            runtime::timing::Step::SourceReferencesAfterCommit => Self::SourceReferencesAfterCommit,
+        }
+    }
 }
 
 fn sink() -> Option<&'static dyn Diagnostics> {
@@ -65,7 +93,7 @@ pub enum Milestone {
     NativeAdoptionBatch,
     SourceObservation,
     ActivityObservation,
-    /// A Resource add, edit, or removal was admitted.
+    /// A window submitted a Library mutation (an add, edit, removal, Turn off, Keep, …).
     ResourceMutationSubmitted,
     /// The write lane's work for a mutation: its commit and any inline Harness delivery.
     ResourceMutation,
@@ -73,6 +101,19 @@ pub enum Milestone {
     QueryEdited,
     /// An accepted first page has been drawn; recorded at the start of the frame after it.
     PageFrame,
+    /// A mutation's own commit inside the write lane (`runtime::timing::Step::Commit`).
+    MutationCommit,
+    /// The committed status's attention counted again (`runtime::timing`).
+    AttentionRecount,
+    /// The git sources cache told what a commit changed (`runtime::timing`).
+    SourceReferencesAfterCommit,
+    /// A committed mutation published to the query store and the windows.
+    MutationPublication,
+    /// A window's Library sources were read again and are current.
+    SourcesCurrent,
+    /// The views of a window first hold the expected result of the change it last submitted
+    /// (its Resources gone, or switched off or on); the frame that draws it follows.
+    ChangeShown,
 }
 
 /// Whether milestones are being captured.

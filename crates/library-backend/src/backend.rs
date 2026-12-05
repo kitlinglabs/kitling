@@ -1773,6 +1773,13 @@ impl LibraryBackend for SqliteLibraryBackend {
                 resource_id,
                 target_ids,
             } => return self.sync_copies(library, resource_id, target_ids, operation),
+            // Each Resource is its own durable operation; the run has no ledger row of its own.
+            LibraryMutation::DeleteResources { plans } => {
+                let written = self
+                    .harness_folders_written_by(mutation)
+                    .unwrap_or_default();
+                return self.delete_resources(library, plans, written, operation);
+            }
             _ => {}
         }
         self.execute_mutation(library, mutation, operation)

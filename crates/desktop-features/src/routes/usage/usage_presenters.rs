@@ -1711,6 +1711,17 @@ pub(crate) const fn kept_description(count: usize) -> &'static str {
     }
 }
 
+/// Under a Keep's notice when some of the rows changed (or left the Library) since they were
+/// shown, so they stay suggested: "Didn’t keep review: it changed since it was shown."
+pub(crate) fn not_kept_line(names: &[&str]) -> String {
+    let changed = if names.len() == 1 {
+        "it changed since it was shown"
+    } else {
+        "they changed since they were shown"
+    };
+    format!("Didn’t keep {}: {changed}.", named_or_counted(names))
+}
+
 /// The read failed: logs the technical cause, as the shared failure copy does, and gives
 /// [`LOAD_FAILED`].
 pub(crate) fn read_failure(error: &str) -> &'static str {

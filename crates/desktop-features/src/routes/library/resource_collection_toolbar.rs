@@ -291,7 +291,7 @@ fn resource_property_menu(
         .model()
         .library_status_read_model
         .as_deref()
-        .map(|status| (status.tags.clone(), status.untagged_count))
+        .map(|status| (route.shown_tags().into_owned(), status.untagged_count))
         .filter(|(tags, _)| !tags.is_empty());
     // On a tag's page the page names its tag; Filters › Tag then leaves the page.
     let tag_filter = (!route.model().tag_page)
@@ -973,19 +973,18 @@ impl ResourceCollectionView {
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
         let entries = view.page.as_ref().map_or(&[][..], |page| &page.entries[..]);
-        let members = self.selection.read(cx).many_members();
+        let route = self.library_route.read(cx);
+        let selection = self.selection.read(cx);
+        let members = selection.many_members(route.pending_changes());
         let labels = selection_bar_labels(
             many.len(),
-            members,
+            &members,
             entries.len(),
             many.all_selected(entries.iter().map(|entry| &entry.id)),
         );
         let nothing_to_delete = members.is_empty();
         // A selected Resource's own change in flight holds the switch until it ends.
-        let turning_off = {
-            let route = self.library_route.read(cx);
-            many.ids().any(|id| route.resource_mutation_pending(id))
-        };
+        let turning_off = many.ids().any(|id| route.resource_mutation_pending(id));
         // Kit's unstyled Toolbar: the toolbar role, and Left and Right moving between its
         // controls. Laid out as the h_flex it replaced.
         Toolbar::new("resource-selection-bar")

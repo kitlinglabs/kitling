@@ -159,6 +159,8 @@ impl VerifyApp for KitlingVerify {
     }
 
     fn prepare(home: &Path, cx: &mut App) -> Result<(), HookError> {
+        // First: a library-copy sandbox installs its own supervisor, which `prepare_app` keeps.
+        library_copy::prepare(home, cx)?;
         Ok(mount::prepare_app(sandbox_host(home), home, cx)?)
     }
 
@@ -180,6 +182,9 @@ impl VerifyApp for KitlingVerify {
         cx.set_global(mount::ShownSocketPath(
             "/Users/someone/Library/Application Support/Kitling/run/kitling.sock",
         ));
+        if frame.scenario.seed == Seed::LibraryCopy {
+            return seed_library_copy(frame, &home, cx);
+        }
         // Folders the frame makes unreadable, last, once nothing else in the seed can fail;
         // `unmount` makes them readable again so the next frame can reset the home.
         let mut unreadable = seed_data_dir(frame, &home)?;
@@ -265,15 +270,7 @@ impl VerifyApp for KitlingVerify {
                 cx,
             )?;
         }
-        desktop_app::preference_writer::reload_dismissed_project_suggestions(cx);
-        desktop_app::preference_writer::reload_agent_access(cx);
-        seed_help(&frame.scenario.seed, &home, cx)?;
-        mount::install_eval_harnesses(frame.scenario.seed.eval_harnesses(), cx);
-        mount::seed_eval_setup(frame.scenario.seed.eval_setup(), cx)?;
-        let plan = plan(frame)?;
-        // Saved as the sandbox's theme preference (under its HOME), so the shell keeps it when
-        // the window reports the system appearance; the app's own preference path applies it.
-        desktop_app::preference_writer::set_theme(plan.theme, cx);
+        seed_app_state(frame, &home, cx)?;
         seed_harness_homes(&frame.scenario.seed, &mut unreadable, cx)?;
         make_unreadable(&unreadable, cx)?;
         Ok(())
@@ -326,7 +323,7 @@ impl VerifyApp for KitlingVerify {
         if has_claude_code_plugins(&frame.scenario.seed)
             && frame.scenario.route == ScenarioRoute::Settings
         {
-            mount::read_harness_plugins(&shell, window, cx);
+            mount::settings_opened(&shell, window, cx);
         }
         Mounted {
             root,
@@ -349,6 +346,43 @@ impl VerifyApp for KitlingVerify {
                 || node.id.ends_with("-empty")
                 || node.id.ends_with("-empty-state"))
     }
+}
+
+/// [`Seed::LibraryCopy`]'s `before_window`: the frame's copy checked (it never mounts unless the
+/// scan passes) and the app state every frame resets, without the other seeds' harness folders,
+/// which would replace the copied ones.
+fn seed_library_copy(
+    frame: &FrameSpec<'_, ScenarioRoute, Seed, ReadFault>,
+    home: &Path,
+    cx: &mut App,
+) -> Result<(), HookError> {
+    library_copy::seed(frame.data_dir, home)?;
+    let mut host = desktop_app::host::Host::get(cx);
+    host.harness_specs = Some(home.join("Library/Application Support/Kitling/harnesses"));
+    host.install(cx);
+    restore_harness_configuration(cx);
+    seed_agent_setup(false, cx);
+    set_automatic_source_checks(false, cx);
+    seed_app_state(frame, home, cx)
+}
+
+/// What every frame's `before_window` ends with: the preferences a frame may have changed read
+/// again, Help's files, the eval setup, and the frame's theme.
+fn seed_app_state(
+    frame: &FrameSpec<'_, ScenarioRoute, Seed, ReadFault>,
+    home: &Path,
+    cx: &mut App,
+) -> Result<(), HookError> {
+    desktop_app::preference_writer::reload_dismissed_project_suggestions(cx);
+    desktop_app::preference_writer::reload_agent_access(cx);
+    seed_help(&frame.scenario.seed, home, cx)?;
+    mount::install_eval_harnesses(frame.scenario.seed.eval_harnesses(), cx);
+    mount::seed_eval_setup(frame.scenario.seed.eval_setup(), cx)?;
+    let plan = plan(frame)?;
+    // Saved as the sandbox's theme preference (under its HOME), so the shell keeps it when
+    // the window reports the system appearance; the app's own preference path applies it.
+    desktop_app::preference_writer::set_theme(plan.theme, cx);
+    Ok(())
 }
 
 /// Shows the run `seed` seeds, as the Library's run in flight: the update check on Release
@@ -602,7 +636,8 @@ fn plan(
         | Seed::MoreHarnesses
         | Seed::SharedCodexFolder
         | Seed::Help(_)
-        | Seed::CustomHarness => MountLibrary::Opened(frame.data_dir.to_path_buf()),
+        | Seed::CustomHarness
+        | Seed::LibraryCopy => MountLibrary::Opened(frame.data_dir.to_path_buf()),
         Seed::Fixture(name) => return Err(UnknownFixture(name.clone())),
     };
     let project = frame
@@ -2815,6 +2850,9 @@ mod harness_edit;
 
 #[path = "verify_app_marketplace.rs"]
 mod marketplace;
+
+#[path = "verify_app_library_copy.rs"]
+mod library_copy;
 
 #[cfg(test)]
 #[path = "verify_app_tests.rs"]

@@ -155,7 +155,7 @@ pub(crate) struct Selection {
     /// selecting, as its row last showed it: a row a filter hides keeps its target.
     targets: HashMap<ResourceId, SelectedResource>,
     /// The kinds of `targets` and whether each is off, in selection order (see
-    /// [`Self::many_members`]).
+    /// [`Self::many_members`]); worked out when the selection or its rows change.
     members: Vec<(ResourceKind, bool)>,
     /// How many of `targets` carry each tag (see [`Self::many_tag_counts`]).
     tag_counts: BTreeMap<String, usize>,
@@ -274,13 +274,35 @@ impl Selection {
     }
 
     /// The kinds of the selected Resources with a Delete target and whether each is off, in
-    /// selection order; worked out when the selection or its rows change, not on every render.
-    pub(crate) fn many_members(&self) -> &[(ResourceKind, bool)] {
-        &self.members
+    /// selection order, with a Turn off or Turn on in flight shown as it will leave them, as
+    /// their rows show it. Borrowed when nothing selected is being switched.
+    pub(crate) fn many_members(
+        &self,
+        pending: &desktop_app::pending_changes::PendingResources,
+    ) -> std::borrow::Cow<'_, [(ResourceKind, bool)]> {
+        use desktop_app::pending_changes::Expected;
+        let Some(many) = self.many.as_ref().filter(|_| !pending.is_empty()) else {
+            return std::borrow::Cow::Borrowed(&self.members);
+        };
+        let shown_off = |selected: &SelectedResource| match pending
+            .expected(&selected.target.resource_id, None)
+        {
+            Some(Expected::Off(off)) => off,
+            Some(Expected::Deleted | Expected::Kept(_) | Expected::Written) | None => selected.off,
+        };
+        let selected = || many.ids().filter_map(|id| self.targets.get(id));
+        if selected().all(|selected| shown_off(selected) == selected.off) {
+            return std::borrow::Cow::Borrowed(&self.members);
+        }
+        std::borrow::Cow::Owned(
+            selected()
+                .map(|selected| (selected.target.kind, shown_off(selected)))
+                .collect(),
+        )
     }
 
-    /// How many of the selected Resources carry each tag, by tag; worked out with
-    /// [`Self::many_members`].
+    /// How many of the selected Resources carry each tag, by tag; worked out with the
+    /// selection's members.
     pub(crate) const fn many_tag_counts(&self) -> &BTreeMap<String, usize> {
         &self.tag_counts
     }

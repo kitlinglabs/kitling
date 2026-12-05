@@ -14,6 +14,7 @@
 
 use super::{SupervisorHandle, SupervisorRequestError};
 use crate::catalog::CatalogService;
+use crate::library_queries::{CachedQueryValue, HarnessPluginsRead, LibraryQueryKey};
 use domain::identifiers::UpstreamSourceId;
 use domain::upstream::{ProposedSource, UpstreamPath};
 use engine::{
@@ -620,65 +621,118 @@ impl SupervisorHandle {
         })
     }
 
-    /// Every source with its members and last update check.
-    pub fn read_sources(
-        &self,
-        library: &LibraryId,
-        cx: &App,
-    ) -> Task<Result<Vec<UpstreamSourceStatus>, SupervisorRequestError>> {
-        let Some(runtime) = self.registered_runtime(library) else {
-            return SupervisorRequestError::not_open();
-        };
-        cx.background_spawn(async move {
-            runtime::sources::source_statuses(&runtime).map_err(SupervisorRequestError::Command)
-        })
+    /// Reads every source with its members and last update check into the Library's query
+    /// store, unless it holds them current or a read runs. Every window hears of the answer
+    /// through [`LibraryQueryKey::Sources`], and again whenever the sources change.
+    pub fn request_sources(&self, library: &LibraryId, cx: &App) {
+        self.request_store_read(
+            library,
+            LibraryQueryKey::Sources,
+            |runtime| {
+                runtime::sources::source_statuses(runtime)
+                    .map(|statuses| CachedQueryValue::Sources(Arc::new(statuses)))
+            },
+            cx,
+        );
     }
 
-    /// What Kitling did with the plugins the harnesses load at user scope, as last observed.
-    pub fn read_harness_plugins(
-        &self,
-        library: &LibraryId,
-        cx: &App,
-    ) -> Task<Result<engine::plugin_provision::HarnessPluginsReport, SupervisorRequestError>> {
-        let Some(runtime) = self.registered_runtime(library) else {
-            return SupervisorRequestError::not_open();
-        };
-        cx.background_spawn(async move {
-            runtime::sources::harness_plugins::harness_plugins(&runtime)
-                .map_err(SupervisorRequestError::Command)
-        })
+    /// Reads every Skill of the Library by name, for Discover's "In your Library", as
+    /// [`Self::request_sources`] reads the sources ([`LibraryQueryKey::LibrarySkills`]).
+    pub fn request_library_skills(&self, library: &LibraryId, cx: &App) {
+        self.request_store_read(
+            library,
+            LibraryQueryKey::LibrarySkills,
+            |runtime| {
+                runtime::sources::library_skills(runtime)
+                    .map(|skills| CachedQueryValue::LibrarySkills(Arc::new(skills)))
+            },
+            cx,
+        );
     }
 
-    /// What each plugin Kitling brought in from a harness left out, read from the harnesses'
-    /// own installed copies.
-    pub fn read_harness_plugin_sources(
-        &self,
-        library: &LibraryId,
-        cx: &App,
-    ) -> Task<
-        Result<Vec<runtime::sources::harness_plugins::HarnessPluginSource>, SupervisorRequestError>,
-    > {
-        let Some(runtime) = self.registered_runtime(library) else {
-            return SupervisorRequestError::not_open();
-        };
-        cx.background_spawn(async move {
-            runtime::sources::harness_plugins::harness_plugin_sources(&runtime)
-                .map_err(SupervisorRequestError::Command)
-        })
+    /// Reads what Kitling did with the plugins the harnesses load, from the last observation,
+    /// and what each plugin it brought in left out, from the harnesses' installed copies, as
+    /// [`Self::request_sources`] reads the sources ([`LibraryQueryKey::HarnessPlugins`]).
+    pub fn request_harness_plugins(&self, library: &LibraryId, cx: &App) {
+        self.request_store_read(
+            library,
+            LibraryQueryKey::HarnessPlugins,
+            |runtime| {
+                let report = runtime::sources::harness_plugins::harness_plugins(runtime)?;
+                let sources = runtime::sources::harness_plugins::harness_plugin_sources(runtime)
+                    .unwrap_or_else(|error| {
+                        tracing::warn!(%error, "could not read what brought-in plugins left out");
+                        Vec::new()
+                    });
+                Ok(CachedQueryValue::HarnessPlugins(Arc::new(
+                    HarnessPluginsRead { report, sources },
+                )))
+            },
+            cx,
+        );
     }
 
-    /// Reads every Skill of the Library by name, for Discover's "In your Library".
-    pub fn read_library_skills(
+    /// [`Self::request_harness_plugins`], whatever the store holds: what the harnesses load and
+    /// the settings that bring their plugins in change without a commit, so opening Settings
+    /// reads them again.
+    pub fn read_harness_plugins_again(&self, library: &LibraryId, cx: &App) {
+        if let Some(registration) = self.state.borrow_mut().libraries.get_mut(library) {
+            registration
+                .queries
+                .invalidate(&LibraryQueryKey::HarnessPlugins);
+        }
+        self.request_harness_plugins(library, cx);
+    }
+
+    /// Reads `key` off the foreground with `read` into the Library's query store, unless the
+    /// store holds it current or a read of it runs, then tells every window. A read the store
+    /// stopped waiting for (the key went stale again, the Library closed) lands on nothing.
+    fn request_store_read(
         &self,
         library: &LibraryId,
+        key: LibraryQueryKey,
+        read: fn(&LibraryRuntime) -> Result<CachedQueryValue, runtime::errors::CommandFailure>,
         cx: &App,
-    ) -> Task<Result<Vec<engine::upstream::LibrarySkill>, SupervisorRequestError>> {
-        let Some(runtime) = self.registered_runtime(library) else {
-            return SupervisorRequestError::not_open();
+    ) {
+        let (admission, runtime) = {
+            let mut state = self.state.borrow_mut();
+            let Some(registration) = state.libraries.get_mut(library) else {
+                return;
+            };
+            if !registration.queries.wants_read(&key) {
+                return;
+            }
+            (
+                registration.queries.admit_read(key),
+                Arc::clone(&registration.runtime),
+            )
         };
-        cx.background_spawn(async move {
-            runtime::sources::library_skills(&runtime).map_err(SupervisorRequestError::Command)
+        let read = cx.background_spawn(async move { read(&runtime) });
+        let state = std::rc::Rc::downgrade(&self.state);
+        let library = library.clone();
+        cx.spawn(async move |_| {
+            let result = read.await.map_err(|failure| {
+                runtime::errors::SupervisorError::Request(engine::errors::RequestError::Storage {
+                    detail: failure.detail,
+                })
+            });
+            let Some(state) = state.upgrade() else {
+                return;
+            };
+            let mut state = state.borrow_mut();
+            let accepted = state
+                .libraries
+                .get_mut(&library)
+                .is_some_and(|registration| registration.queries.complete_read(&admission, result));
+            if accepted {
+                super::subscriber_delivery::deliver_query_update(
+                    &mut state,
+                    &library,
+                    admission.key(),
+                );
+            }
         })
+        .detach();
     }
 
     /// Shares a Skill's current files (text or not) into the marketplace clone the user chose
@@ -702,10 +756,10 @@ impl SupervisorHandle {
     }
 
     /// Checks one source now, or every source but the paused ones for `None`, one at a time,
-    /// and reads them all again. A failed check is recorded on its source. With Update
-    /// automatically on (`automatic`), every offered update that waits on no edited member then
-    /// applies, as the daily pass does: each applied update offers its Undo, and every window on
-    /// the Library reads its sources again.
+    /// and reads them all again for every window on the Library. A failed check is recorded on
+    /// its source. With Update automatically on (`automatic`), every offered update that waits
+    /// on no edited member then applies, as the daily pass does: each applied update offers its
+    /// Undo.
     pub fn check_sources(
         &self,
         library: &LibraryId,
@@ -713,7 +767,7 @@ impl SupervisorHandle {
         only: Option<UpstreamSourceId>,
         automatic: bool,
         cx: &App,
-    ) -> Task<Result<Vec<UpstreamSourceStatus>, SupervisorRequestError>> {
+    ) -> Task<Result<(), SupervisorRequestError>> {
         let Some(runtime) = self.registered_runtime(library) else {
             return SupervisorRequestError::not_open();
         };
@@ -741,14 +795,25 @@ impl SupervisorHandle {
         let library = library.clone();
         cx.spawn(async move |_| {
             let (statuses, applied) = check.await?;
-            if !applied.is_empty()
-                && let Some(registry) = state.upgrade()
-            {
-                let mut registry = registry.borrow_mut();
+            let Some(registry) = state.upgrade() else {
+                return statuses.map(drop);
+            };
+            let mut registry = registry.borrow_mut();
+            if !applied.is_empty() {
                 super::proposals::updates_applied(&mut registry, &library, &applied);
                 super::proposals::sources_changed(&mut registry, &library);
             }
-            statuses
+            match statuses {
+                // The list as the check left it is what a read would bring now.
+                Ok(statuses) => {
+                    super::subscriber_delivery::publish_sources(&mut registry, &library, statuses);
+                    Ok(())
+                }
+                Err(error) => {
+                    super::proposals::sources_changed(&mut registry, &library);
+                    Err(error)
+                }
+            }
         })
     }
 
@@ -914,7 +979,8 @@ impl SupervisorHandle {
         })
     }
 
-    /// Records a skipped update, or a paused or resumed source, machine-locally.
+    /// Records a skipped update, or a paused or resumed source, machine-locally; every window
+    /// reads the sources again once it is recorded.
     pub fn record_update_check(
         &self,
         library: &LibraryId,
@@ -925,9 +991,20 @@ impl SupervisorHandle {
         let Some(runtime) = self.registered_runtime(library) else {
             return SupervisorRequestError::not_open();
         };
-        cx.background_spawn(async move {
+        let recorded = cx.background_spawn(async move {
             runtime::sources::record_update_check(&runtime, &source_id, write)
                 .map_err(SupervisorRequestError::Command)
+        });
+        let state = std::rc::Rc::downgrade(&self.state);
+        let library = library.clone();
+        cx.spawn(async move |_| {
+            let result = recorded.await;
+            if result.is_ok()
+                && let Some(registry) = state.upgrade()
+            {
+                super::proposals::sources_changed(&mut registry.borrow_mut(), &library);
+            }
+            result
         })
     }
 

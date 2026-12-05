@@ -532,6 +532,178 @@ fn adoption_batch(c: &mut Criterion) {
     group.finish();
 }
 
+/// A Library of [`SOURCE_REMOVAL_LIBRARY`] adopted skills, the first [`SOURCE_REMOVAL_MEMBERS`]
+/// of which also sit in two more harness folders (three native copies each, as a plugin's
+/// members delivered to every harness do), with each member's id. Built below disposable
+/// folders; the returned `TempDir`s keep them alive.
+const SOURCE_REMOVAL_LIBRARY: usize = 250;
+const SOURCE_REMOVAL_MEMBERS: usize = 68;
+
+fn source_removal_fixture() -> (
+    TempDir,
+    TempDir,
+    LibraryCoordinator<SqliteLibraryBackend>,
+    Vec<domain::identifiers::ResourceId>,
+) {
+    let library = tempfile::tempdir().unwrap_or_else(|error| panic!("create library: {error}"));
+    let home = tempfile::tempdir().unwrap_or_else(|error| panic!("create home: {error}"));
+    let write_skill = |folder: &str, name: &str| {
+        let root = home.path().join(folder).join(name);
+        std::fs::create_dir_all(&root)
+            .unwrap_or_else(|error| panic!("create skill fixture: {error}"));
+        std::fs::write(
+            root.join("SKILL.md"),
+            format!("---\nname: {name}\ndescription: Removal fixture\n---\n\n# {name}\n"),
+        )
+        .unwrap_or_else(|error| panic!("write skill fixture: {error}"));
+    };
+    for index in 0..SOURCE_REMOVAL_LIBRARY {
+        let name = format!("removal-skill-{index:03}");
+        write_skill(".cursor/skills", &name);
+        if index < SOURCE_REMOVAL_MEMBERS {
+            write_skill(".claude/skills", &name);
+            write_skill(".agents/skills", &name);
+        }
+    }
+    let environment = HarnessEnvironment::for_home(home.path());
+    let scan = discover_native_resources(&environment, &[])
+        .unwrap_or_else(|error| panic!("discover fixtures: {error}"));
+    let coordinator = LibraryCoordinator::new(
+        LibraryId::from_u128(1),
+        SqliteLibraryBackend::new(library.path(), environment),
+        CoordinatorConfig::default(),
+    );
+    let generation = coordinator
+        .current_generation()
+        .unwrap_or_else(|error| panic!("library generation: {error}"));
+    coordinator
+        .execute(LibraryCommand::Mutate {
+            generation,
+            mutation: LibraryMutation::AdoptNativeResources {
+                candidates: scan.candidates.into_boxed_slice(),
+            },
+        })
+        .unwrap_or_else(|error| panic!("adopt fixtures: {error}"));
+    let snapshot = LibraryStore::open(library.path())
+        .and_then(|mut store| store.authoritative_snapshot())
+        .unwrap_or_else(|error| panic!("read fixture snapshot: {error}"));
+    assert_eq!(snapshot.resources.len(), SOURCE_REMOVAL_LIBRARY);
+    let mut members = snapshot
+        .resources
+        .iter()
+        .filter(|resource| resource.sources.len() > 1)
+        .map(|resource| {
+            domain::identifiers::ResourceId::try_new(resource.id.clone())
+                .unwrap_or_else(|error| panic!("fixture resource id: {error}"))
+        })
+        .collect::<Vec<_>>();
+    members.sort();
+    assert_eq!(members.len(), SOURCE_REMOVAL_MEMBERS);
+    (library, home, coordinator, members)
+}
+
+/// The deletion plan of `resource_id` at its current version.
+fn deletion_plan(
+    coordinator: &LibraryCoordinator<SqliteLibraryBackend>,
+    resource_id: &domain::identifiers::ResourceId,
+) -> engine::insights::deletion::ResourceDeletionPlan {
+    let generation = coordinator
+        .current_generation()
+        .unwrap_or_else(|error| panic!("library generation: {error}"));
+    let CommandResult::Resource { detail, .. } = coordinator
+        .execute(LibraryCommand::ReadResource {
+            generation,
+            resource_id: resource_id.clone(),
+        })
+        .unwrap_or_else(|error| panic!("read member: {error}"))
+    else {
+        panic!("member read did not complete");
+    };
+    let CommandResult::ResourceDeletionPlan { plan, .. } = coordinator
+        .execute(LibraryCommand::PrepareResourceDeletion {
+            generation,
+            resource_id: resource_id.clone(),
+            precondition: detail.precondition(),
+        })
+        .unwrap_or_else(|error| panic!("plan member deletion: {error}"))
+    else {
+        panic!("member deletion plan did not complete");
+    };
+    assert!(plan.is_executable(), "fixture member deletion is blocked");
+    assert_eq!(plan.artifacts.len(), 3, "fixture member has three copies");
+    plan
+}
+
+/// Remove › Delete N everywhere on a source of [`SOURCE_REMOVAL_MEMBERS`] members in a Library of
+/// [`SOURCE_REMOVAL_LIBRARY`]: each member's plan, then the deletes, one mutation per member
+/// (`one_by_one`) or one run for all (`one_run`, what the Delete sheet submits).
+fn source_removal(c: &mut Criterion) {
+    let mut group = c.benchmark_group(format!(
+        "source_removal/members_{SOURCE_REMOVAL_MEMBERS}/library_{SOURCE_REMOVAL_LIBRARY}"
+    ));
+    group.sample_size(10);
+    group.bench_function("one_by_one", |benchmark| {
+        benchmark.iter_batched(
+            source_removal_fixture,
+            |(_library, _home, coordinator, members)| {
+                for plan in members
+                    .iter()
+                    .map(|member| deletion_plan(&coordinator, member))
+                    .collect::<Vec<_>>()
+                {
+                    let result = coordinator
+                        .execute(LibraryCommand::Mutate {
+                            generation: coordinator
+                                .current_generation()
+                                .unwrap_or_else(|error| panic!("library generation: {error}")),
+                            mutation: LibraryMutation::DeleteResource {
+                                plan: Box::new(plan),
+                            },
+                        })
+                        .unwrap_or_else(|error| panic!("delete member: {error}"));
+                    assert!(matches!(
+                        result,
+                        CommandResult::Mutation {
+                            outcome: MutationOutcome::ResourceDeleted { .. },
+                            ..
+                        }
+                    ));
+                }
+            },
+            BatchSize::PerIteration,
+        );
+    });
+    group.bench_function("one_run", |benchmark| {
+        benchmark.iter_batched(
+            source_removal_fixture,
+            |(_library, _home, coordinator, members)| {
+                let plans = members
+                    .iter()
+                    .map(|member| deletion_plan(&coordinator, member))
+                    .collect::<Vec<_>>();
+                let result = coordinator
+                    .execute(LibraryCommand::Mutate {
+                        generation: coordinator
+                            .current_generation()
+                            .unwrap_or_else(|error| panic!("library generation: {error}")),
+                        mutation: LibraryMutation::DeleteResources { plans },
+                    })
+                    .unwrap_or_else(|error| panic!("delete members: {error}"));
+                let CommandResult::Mutation {
+                    outcome: MutationOutcome::ResourcesDeleted { deleted, stopped },
+                    ..
+                } = result
+                else {
+                    panic!("the deletion run did not complete");
+                };
+                assert_eq!((deleted.len(), stopped), (SOURCE_REMOVAL_MEMBERS, None));
+            },
+            BatchSize::PerIteration,
+        );
+    });
+    group.finish();
+}
+
 criterion_group!(
     benches,
     sqlite_page_and_footprints,
@@ -539,6 +711,7 @@ criterion_group!(
     receipt_publication,
     full_snapshot_publication,
     resource_search_index,
-    adoption_batch
+    adoption_batch,
+    source_removal
 );
 criterion_main!(benches);

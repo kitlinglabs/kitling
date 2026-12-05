@@ -6,6 +6,7 @@ pub mod mutants;
 pub mod performance;
 pub mod size;
 pub mod verify;
+pub mod verify_library_copy;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
@@ -89,7 +90,7 @@ pub enum Command {
         command: size::Command,
     },
     /// Verify desktop changes: gates, sandboxed scenarios, screenshots, and baselines.
-    Verify(gpui_verify_xtask::VerifyOptions),
+    Verify(verify::VerifyArgs),
     /// Check `target/verify/last-pass` against the tree (`--check`) or decide a Stop (`--gate`).
     #[command(hide = true)]
     VerifyStamp(gpui_verify_xtask::StampOptions),
@@ -104,7 +105,7 @@ pub fn run(command: Command) -> Result<()> {
         Command::Mutants(options) => mutants::run(&options),
         Command::Perf { command } => performance::run(command),
         Command::Size { command } => size::run(command),
-        Command::Verify(options) => verify::run(&options),
+        Command::Verify(args) => verify::run(&args),
         Command::VerifyStamp(options) => verify::check_stamp(&options),
     }
 }

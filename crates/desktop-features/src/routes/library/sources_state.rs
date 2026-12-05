@@ -1,12 +1,15 @@
 //! The window's view of the Library's upstream sources: the list with each source's last update
 //! check, and which checks are running. Settings → Sources, the Library's rows, and the
-//! Resource page's source line observe this entity; the Library session controller fills it.
+//! Resource page's source line observe this entity; the Library session controller fills it
+//! from the Library's query store.
 
+use desktop_app::query_state::{QueryLoadState, QuerySnapshot};
 use domain::identifiers::{ResourceId, UpstreamSourceId};
 use domain::upstream::UpstreamSourceKind;
 use engine::upstream::{UpdateCheckErrorKind, UpstreamSourceStatus};
-use gpui::{Context, Entity, Subscription, Task};
+use gpui::{Context, Entity, Subscription};
 use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 
 /// How the list last loaded.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -43,6 +46,15 @@ pub(crate) enum SourceCondition {
     UpToDate,
     /// Never checked.
     NotChecked,
+}
+
+/// Whether Settings › Sources lists `status`: git sources and marketplace plugins (Kitling
+/// picks are not listed there).
+pub(crate) const fn listed_in_settings(status: &UpstreamSourceStatus) -> bool {
+    !matches!(
+        status.source.kind,
+        UpstreamSourceKind::KitlingCatalog { .. }
+    )
 }
 
 /// Whether `statuses` follow the plugin source `kind` ([`SourcesState::has_plugin`]): the same
@@ -130,10 +142,12 @@ impl CheckPhase {
     }
 }
 
-/// The window's sources.
+/// The window's sources, as the Library's query store last read them, with the checks and
+/// actions this window runs on them.
 #[derive(Default)]
 pub(crate) struct SourcesState {
-    statuses: Vec<UpstreamSourceStatus>,
+    /// Shared with the query store: a read every window shows is held once.
+    statuses: Arc<Vec<UpstreamSourceStatus>>,
     /// Each member Resource's index in `statuses` (the first source that lists it), rebuilt with
     /// `statuses`, so every Library row finds its source without scanning them all.
     by_resource: HashMap<ResourceId, usize>,
@@ -151,16 +165,6 @@ pub(crate) struct SourcesState {
     opening_marketplace: Option<UpstreamSourceId>,
     /// Sources whose Update runs, so a second press starts nothing.
     updating: Vec<UpstreamSourceId>,
-    /// The watch that re-reads the list when another window or the daily check changes it.
-    pub(super) watch_task: Option<Task<()>>,
-    /// The latest read of the list. A new read replaces (and so cancels) the one before, so a
-    /// slow older read can never land after a newer one.
-    pub(super) read_task: Option<Task<()>>,
-    /// The latest read of the Library's Skills, replaced (and so cancelled) by a newer one.
-    pub(super) skills_task: Option<Task<()>>,
-    /// Counts resets: a read or check started before the last reset (for another Library)
-    /// carries an older epoch, and its result is dropped.
-    epoch: u64,
     /// Counts changes to `statuses`, so a reader keyed on the list skips the notifies that
     /// change only checks and actions in flight.
     statuses_revision: u64,
@@ -168,6 +172,8 @@ pub(crate) struct SourcesState {
     /// Discover finds a skill the Library has with no source it follows (adopted from a harness
     /// folder, or written here): "In your Library".
     skills: HashMap<String, ResourceId>,
+    /// The read `skills` was built from, so the same read shown again rebuilds nothing.
+    skills_read: Option<Arc<Vec<engine::upstream::LibrarySkill>>>,
     /// The Library's eval runs, followed so a row and the details say when a skill's update
     /// waits on its check, and for how long (docs/evals-plan.md, E12).
     eval_runs: Option<(Entity<desktop_app::eval_runs::EvalRuns>, Subscription)>,
@@ -323,17 +329,6 @@ impl SourcesState {
         matches!(self.all_check, Some(CheckPhase::Shown(_)))
     }
 
-    /// The sources Settings lists: git sources and marketplace plugins (Kitling picks are not
-    /// listed there).
-    pub(crate) fn settings_sources(&self) -> impl Iterator<Item = &UpstreamSourceStatus> {
-        self.statuses.iter().filter(|status| {
-            !matches!(
-                status.source.kind,
-                UpstreamSourceKind::KitlingCatalog { .. }
-            )
-        })
-    }
-
     pub(crate) const fn load(&self) -> SourcesLoad {
         self.load
     }
@@ -379,8 +374,12 @@ impl SourcesState {
             .and_then(|index| self.statuses.get(*index))
     }
 
-    /// Replaces the list and its index of member Resources.
-    fn set_statuses(&mut self, statuses: Vec<UpstreamSourceStatus>) {
+    /// Replaces the list and its index of member Resources; the same read again changes
+    /// nothing. Returns whether it replaced the list.
+    fn set_statuses(&mut self, statuses: Arc<Vec<UpstreamSourceStatus>>) -> bool {
+        if Arc::ptr_eq(&self.statuses, &statuses) {
+            return false;
+        }
         self.by_resource.clear();
         for (index, status) in statuses.iter().enumerate() {
             for member in &status.members {
@@ -391,13 +390,14 @@ impl SourcesState {
         }
         self.statuses = statuses;
         self.statuses_revision = self.statuses_revision.wrapping_add(1);
+        true
     }
 
     /// A window's sources holding `statuses`, for tests.
     #[cfg(test)]
     pub(crate) fn with_statuses(statuses: Vec<UpstreamSourceStatus>) -> Self {
         let mut state = Self::default();
-        state.set_statuses(statuses);
+        state.set_statuses(Arc::new(statuses));
         state
     }
 
@@ -405,20 +405,32 @@ impl SourcesState {
     #[cfg(test)]
     pub(crate) fn with_skills(skills: Vec<engine::upstream::LibrarySkill>) -> Self {
         let mut state = Self::default();
-        state.set_skills(skills);
+        state.set_skills(Arc::new(skills));
         state
     }
 
-    /// Replaces the index of the Library's Skills: each by its slug and by its name's.
-    fn set_skills(&mut self, skills: Vec<engine::upstream::LibrarySkill>) {
+    /// Replaces the index of the Library's Skills: each by its slug and by its name's. The same
+    /// read again changes nothing; returns whether it replaced the index.
+    fn set_skills(&mut self, skills: Arc<Vec<engine::upstream::LibrarySkill>>) -> bool {
+        if self
+            .skills_read
+            .as_ref()
+            .is_some_and(|read| Arc::ptr_eq(read, &skills))
+        {
+            return false;
+        }
         self.skills.clear();
-        for skill in skills {
+        for skill in skills.iter() {
             let by_name = domain::resource::slugify(&skill.name);
             self.skills
                 .entry(by_name.as_str().to_owned())
                 .or_insert_with(|| skill.resource_id.clone());
-            self.skills.entry(skill.slug).or_insert(skill.resource_id);
+            self.skills
+                .entry(skill.slug.clone())
+                .or_insert_with(|| skill.resource_id.clone());
         }
+        self.skills_read = Some(skills);
+        true
     }
 
     /// "From plugin release-tools" for a Resource that came from a marketplace plugin, for its
@@ -480,22 +492,15 @@ impl SourcesState {
         self.skills.get(domain::resource::slugify(name).as_str())
     }
 
-    /// Takes a read of the Library's Skills started at `epoch` (dropped after a reset since); a
-    /// failed read keeps the last index.
-    pub(crate) fn receive_skills_at(
+    /// Shows the Library's Skills as its query store read them.
+    pub(crate) fn show_skills(
         &mut self,
-        epoch: u64,
-        result: Result<Vec<engine::upstream::LibrarySkill>, String>,
+        skills: Arc<Vec<engine::upstream::LibrarySkill>>,
         cx: &mut Context<Self>,
     ) {
-        if epoch != self.epoch {
-            return;
+        if self.set_skills(skills) {
+            cx.notify();
         }
-        match result {
-            Ok(skills) => self.set_skills(skills),
-            Err(error) => tracing::warn!(%error, "could not read the Library's skills"),
-        }
-        cx.notify();
     }
 
     /// One source by id.
@@ -505,7 +510,41 @@ impl SourcesState {
             .find(|status| &status.source.id == source_id)
     }
 
-    /// Takes a read of the list; a failed read keeps the last list.
+    /// Shows the sources as the Library's query store holds them: a read replaces the list (the
+    /// same read again changes nothing), and a failed read keeps it.
+    pub(crate) fn show(
+        &mut self,
+        snapshot: QuerySnapshot<Arc<Vec<UpstreamSourceStatus>>>,
+        cx: &mut Context<Self>,
+    ) {
+        let current = snapshot.state == QueryLoadState::Ready;
+        let replaced = snapshot
+            .data
+            .is_some_and(|statuses| self.set_statuses(statuses));
+        if replaced && current {
+            desktop_app::diagnostics::event(desktop_app::diagnostics::Milestone::SourcesCurrent);
+        }
+        let load = match snapshot.state {
+            QueryLoadState::Failed | QueryLoadState::RefreshFailed => {
+                if let Some(error) = &snapshot.error {
+                    tracing::warn!(%error, "could not read the sources");
+                }
+                SourcesLoad::Failed
+            }
+            // Each holds a list: one read, perhaps being read again.
+            QueryLoadState::Ready | QueryLoadState::Stale | QueryLoadState::Refreshing => {
+                SourcesLoad::Ready
+            }
+            QueryLoadState::NeverLoaded | QueryLoadState::Loading => self.load,
+        };
+        if replaced || load != self.load {
+            self.load = load;
+            cx.notify();
+        }
+    }
+
+    /// Takes a read of the list, as [`Self::show`] does; a failed read keeps the last list.
+    #[cfg(test)]
     pub(crate) fn receive(
         &mut self,
         result: Result<Vec<UpstreamSourceStatus>, String>,
@@ -513,7 +552,7 @@ impl SourcesState {
     ) {
         match result {
             Ok(statuses) => {
-                self.set_statuses(statuses);
+                self.set_statuses(Arc::new(statuses));
                 self.load = SourcesLoad::Ready;
             }
             Err(error) => {
@@ -581,14 +620,15 @@ impl SourcesState {
         true
     }
 
-    /// The check `run` finished with the list as it stands after it. A check that failed as a
-    /// whole keeps the list and says "Couldn't check"; it is not a failed read of the list. The
-    /// answer of a run that is not the current one (a reset forgot it) is dropped.
+    /// The check `run` finished; the list as it stands after it reaches every window through
+    /// the Library's query store. A check that failed as a whole keeps the list and says
+    /// "Couldn't check"; it is not a failed read of the list. The answer of a run that is not
+    /// the current one (a reset forgot it) is dropped.
     pub(crate) fn finish_check(
         &mut self,
         run: CheckRun,
         source_id: Option<&UpstreamSourceId>,
-        result: Result<Vec<UpstreamSourceStatus>, String>,
+        result: Result<(), String>,
         cx: &mut Context<Self>,
     ) {
         if self.check_phase(source_id).map(|phase| phase.run()) != Some(run) {
@@ -600,26 +640,22 @@ impl SourcesState {
                 self.source_checks.remove(source_id);
             }
         }
-        match result {
-            Ok(statuses) => {
-                self.check_failed = false;
-                self.receive(Ok(statuses), cx);
-            }
+        self.check_failed = match result {
+            Ok(()) => false,
             Err(error) => {
                 tracing::warn!(%error, "an update check failed");
-                self.check_failed = true;
-                cx.notify();
+                true
             }
-        }
+        };
+        cx.notify();
     }
 
-    /// Forgets the list (a Library attached: a re-open, or the one switched to). Reads still
-    /// running from before land on nothing. Running checks and Open marketplace stay: a re-open
-    /// keeps them and their answers apply, and a switch already ended them
+    /// Forgets the list (a Library attached: a re-open, or the one switched to) until the
+    /// attached Library's is shown. Running checks and Open marketplace stay: a re-open keeps
+    /// them and their answers apply, and a switch already ended them
     /// ([`Self::library_switched`]).
     pub(crate) fn reset(&mut self, cx: &mut Context<Self>) {
         *self = Self {
-            epoch: self.epoch.wrapping_add(1),
             runs: self.runs,
             statuses_revision: self.statuses_revision.wrapping_add(1),
             all_check: self.all_check.take(),
@@ -630,33 +666,15 @@ impl SourcesState {
         cx.notify();
     }
 
-    /// Another Library replaced this one in the window: its sources, their watch and running
-    /// checks end here, whether or not the new Library opens, and late answers land on nothing.
+    /// Another Library replaced this one in the window: its sources and running checks end
+    /// here, whether or not the new Library opens, and late answers land on nothing.
     pub(crate) fn library_switched(&mut self, cx: &mut Context<Self>) {
         *self = Self {
-            epoch: self.epoch.wrapping_add(1),
             runs: self.runs,
             statuses_revision: self.statuses_revision.wrapping_add(1),
             ..Self::default()
         };
         cx.notify();
-    }
-
-    /// The epoch a read starting now carries (see [`Self::receive_at`]).
-    pub(crate) const fn epoch(&self) -> u64 {
-        self.epoch
-    }
-
-    /// [`Self::receive`] for a read started at `epoch`; dropped after a reset since.
-    pub(crate) fn receive_at(
-        &mut self,
-        epoch: u64,
-        result: Result<Vec<UpstreamSourceStatus>, String>,
-        cx: &mut Context<Self>,
-    ) {
-        if epoch == self.epoch {
-            self.receive(result, cx);
-        }
     }
 }
 
@@ -848,12 +866,12 @@ pub(crate) mod tests {
                 sources.is_checking(&source_id),
                 "an old answer ended the new check"
             );
-            sources.finish_check(again, None, Ok(vec![shown.clone()]), cx);
+            sources.finish_check(again, None, Ok(()), cx);
             // One source: revealed late too, and a reveal after it finished does nothing.
             let one = sources
                 .begin_check(Some(&source_id), cx)
                 .unwrap_or_else(|| panic!("the check did not start"));
-            sources.finish_check(one, Some(&source_id), Ok(vec![shown]), cx);
+            sources.finish_check(one, Some(&source_id), Ok(()), cx);
             assert!(!sources.reveal_check(one, Some(&source_id), cx));
             assert!(!sources.shows_checking(&source_id));
         });
@@ -913,48 +931,40 @@ pub(crate) mod tests {
         });
     }
 
-    /// A read or check started for one Library and landing after the window switched to another
-    /// is dropped: the new Library's list, and its own running check, stay.
+    /// A check started for one Library and answering after the window switched to another is
+    /// dropped: the new Library's list, and its own running check, stay.
     #[gpui::test]
-    fn results_for_a_library_before_a_reset_are_dropped(cx: &mut gpui::TestAppContext) {
+    fn a_check_answering_after_a_switch_is_dropped(cx: &mut gpui::TestAppContext) {
         use gpui::AppContext as _;
         let sources = cx.new(|_| SourcesState::default());
         sources.update(cx, |sources, cx| {
-            let before = sources.epoch();
             let old_run = sources
                 .begin_check(None, cx)
                 .unwrap_or_else(|| panic!("the check did not start"));
             // A switch: the checks end, then the new Library attaches.
             sources.library_switched(cx);
             sources.reset(cx);
-            let after = sources.epoch();
-            assert_ne!(before, after);
-            sources.receive_at(after, Ok(vec![status(None)]), cx);
+            sources.receive(Ok(vec![status(None)]), cx);
             let new_run = sources
                 .begin_check(None, cx)
                 .unwrap_or_else(|| panic!("the new Library's own check did not start"));
 
-            let mut old = status(Some(check(Some(pin('b')), None)));
-            old.source.id = desktop_app::test_id("old-library-source");
-            sources.receive_at(before, Ok(vec![old.clone()]), cx);
             assert!(!sources.reveal_check(old_run, None, cx));
             assert!(
                 !sources.shows_checking_all(),
                 "a stale reveal shows nothing"
             );
-            sources.finish_check(old_run, None, Ok(vec![old]), cx);
-            assert_eq!(sources.statuses().len(), 1);
-            assert_eq!(
-                sources.statuses()[0].source.id,
-                desktop_app::test_id::<UpstreamSourceId>("source-1"),
-                "a stale result replaced the list"
+            sources.finish_check(old_run, None, Err("offline".into()), cx);
+            assert!(
+                !sources.check_failed(),
+                "a stale answer failed the new check"
             );
             assert!(
                 sources.is_checking(&desktop_app::test_id("source-1")),
                 "a stale finish ended the new Library's check"
             );
-            sources.finish_check(new_run, None, Ok(Vec::new()), cx);
-            assert!(sources.statuses().is_empty());
+            sources.finish_check(new_run, None, Ok(()), cx);
+            assert_eq!(sources.statuses().len(), 1, "a check keeps the list");
             assert!(!sources.is_checking(&desktop_app::test_id("source-1")));
         });
     }

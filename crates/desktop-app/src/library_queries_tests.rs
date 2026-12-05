@@ -235,32 +235,6 @@ fn failed_resource_continuation_retains_prefix_and_can_restart() {
 }
 
 #[test]
-fn a_read_admitted_during_a_mutation_keeps_keys_waiting_on_it() {
-    let mut store = LibraryQueryStore::default();
-    let family = QueryFamily::PromptCollection;
-    let waiting = LibraryQueryKey::PromptCollection {
-        query: "waiting".into(),
-    };
-    let queued = LibraryQueryKey::PromptCollection {
-        query: "queued".into(),
-    };
-    store.retain_key(&waiting);
-    assert_eq!(
-        store.snapshot::<PromptPage>(&waiting).state,
-        QueryLoadState::NeverLoaded
-    );
-    assert!(store.needs_revalidation(&waiting));
-
-    let admission = store.admit_read_beside_waiting(queued);
-    assert!(store.accepts_read(&admission));
-    assert!(store.keys_for_family(family).contains(&waiting));
-    assert!(
-        store.begin_key(&waiting),
-        "a waiting key has no attempt blocking its later read"
-    );
-}
-
-#[test]
 fn read_admission_rejects_invalidated_replaced_and_completed_attempts() {
     let mut store = LibraryQueryStore::default();
     let key = LibraryQueryKey::PromptDetail("prompt".into());

@@ -17,6 +17,7 @@ use domain::{
 };
 use engine::{
     install_preview::ApprovalReview,
+    mutation_effects::{MutationEffects, SettledApprovals},
     mutations::{LibraryMutation, MutationOutcome},
     operation::{ActorKind, OperationContext},
 };
@@ -144,9 +145,10 @@ impl SqliteLibraryBackend {
         .flatten()
     }
 
-    /// Records the approvals a committed mutation implies and prunes superseded ones. A failure
-    /// is logged, not returned: a missing approval only withholds (fails closed), and a stale
-    /// one names a digest that no longer exists.
+    /// Records the approvals a committed mutation implies and prunes superseded ones, for the
+    /// Resources its outcome names (`effects.approvals`), as the mutation's
+    /// [`SettledApprovals`] says. A failure is logged, not returned: a missing approval only
+    /// withholds (fails closed), and a stale one names a digest that no longer exists.
     ///
     /// Nothing an edit or restore writes is approved anew, even in the app, because the app also
     /// saves agent proposals and restores revisions an agent may have written. An app edit that
@@ -156,54 +158,33 @@ impl SqliteLibraryBackend {
     pub(super) fn settle_file_approvals(
         &self,
         mutation: &LibraryMutation,
-        outcome: &MutationOutcome,
+        effects: &MutationEffects,
         approved_before: Option<&Capabilities>,
     ) {
-        let written = |outcome: &MutationOutcome| match outcome {
-            MutationOutcome::Resource { resource_id }
-            | MutationOutcome::ResourceCommitted { resource_id, .. } => {
-                vec![resource_id.clone()]
-            }
-            _ => Vec::new(),
-        };
-        let result =
-            match mutation {
-                LibraryMutation::CreateResource { .. }
-                | LibraryMutation::CreateHarnessInstruction { .. }
-                | LibraryMutation::UpdateResource { .. }
-                | LibraryMutation::ImportResource { .. }
-                | LibraryMutation::RestoreRevision { .. } => {
-                    self.approve_written(&written(outcome), |resource, approval| {
-                        approved_before.is_some_and(|before| {
-                            approval.kind == ApprovalKind::Permissions
+        let written = &effects.approvals;
+        let result = match mutation.settled_approvals() {
+            SettledApprovals::Unchanged => Ok(()),
+            SettledApprovals::CarriedWhenUnchanged => {
+                self.approve_written(written, |resource, approval| {
+                    approved_before.is_some_and(|before| {
+                        approval.kind == ApprovalKind::Permissions
                             && approval.path == resource.entrypoint_path
                             // Values compare in full (`CapabilityField::canonical`); unreadable
                             // text has no value to compare, so it never carries.
                             && *before != Capabilities::Unreadable
                             && entrypoint_values(resource) == *before
-                        })
                     })
-                }
-                // A resolve (or taking an update it did not take) records what was allowed in its
-                // own transaction; afterwards only approvals for bytes no longer present go.
-                LibraryMutation::ResolveUpstream { .. }
-                | LibraryMutation::UseSourceVersion { .. } => match outcome {
-                    MutationOutcome::UpstreamCommitted { resource_ids, .. } => {
-                        self.approve_written(resource_ids, |_, _| false)
-                    }
-                    _ => Ok(()),
-                },
-                // Allow approves the entrypoint permissions it just wrote, the user's own yes.
-                LibraryMutation::AllowRequestedPermissions { .. } => self
-                    .approve_written(&written(outcome), super::agent_changes::allowed_by_request),
-                LibraryMutation::TrustProject { .. } => match outcome {
-                    MutationOutcome::ProjectTrusted { resource_ids, .. } => {
-                        self.approve_written(resource_ids, |_, _| true)
-                    }
-                    _ => Ok(()),
-                },
-                _ => Ok(()),
-            };
+                })
+            }
+            // A resolve (or taking an update it did not take) records what was allowed in its own
+            // transaction; afterwards only approvals for bytes no longer present go.
+            SettledApprovals::Pruned => self.approve_written(written, |_, _| false),
+            // Allow approves the entrypoint permissions it just wrote, the user's own yes.
+            SettledApprovals::AllowedByRequest => {
+                self.approve_written(written, super::agent_changes::allowed_by_request)
+            }
+            SettledApprovals::All => self.approve_written(written, |_, _| true),
+        };
         if let Err(error) = result {
             tracing::warn!(error = %error, "file approvals could not be settled after a mutation");
         }

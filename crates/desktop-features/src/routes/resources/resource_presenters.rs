@@ -1,5 +1,6 @@
 //! Presentation recipes for Resources and their detail views.
 
+use crate::routes::resources::resource_route::turn_off::Switch;
 use desktop_app::resource_edit_session::ResourceEditStatus;
 use desktop_app::resource_edit_session::drafts::DraftPersistence;
 use desktop_ui::primitives::status::announce;
@@ -976,31 +977,58 @@ pub(crate) fn off_fact(detail: &engine::read_models::ResourceDetail) -> Option<S
     })
 }
 
-/// Turn off (or Turn on, when `turn_on`) of `name` changed nothing: which, then the Library's
-/// reason.
-pub(crate) fn turn_off_failed(turn_on: bool, name: &str, reason: &str) -> String {
-    let action = if turn_on { "turn on" } else { "turn off" };
-    let name = domain::trust::visible_text(name);
+/// Turn off (or Turn on) of `names` changed nothing: which, then the Library's reason.
+pub(crate) fn turn_off_failed(switch: Switch, names: &[String], reason: &str) -> String {
+    let action = match switch {
+        Switch::Off => "turn off",
+        Switch::On => "turn on",
+    };
+    let names = switched_names(names);
     let reason = domain::trust::visible_text(reason.trim().trim_end_matches('.'));
     if reason.is_empty() {
-        format!("Couldn’t {action} {name}. Try again.")
+        format!("Couldn’t {action} {names}. Try again.")
     } else {
-        format!("Couldn’t {action} {name}: {reason}.")
+        format!("Couldn’t {action} {names}: {reason}.")
     }
 }
 
 /// What Turn off (or Turn on) from the selection or Usage did, where no details show it:
 /// "Turned off Code Review", "Turned off Code Review and SQL Review", "Turned off 3 resources".
-pub(crate) fn turned_off_notice(turn_on: bool, names: &[String]) -> String {
-    let action = if turn_on { "Turned on" } else { "Turned off" };
+pub(crate) fn turned_off_notice(switch: Switch, names: &[String]) -> String {
+    let action = match switch {
+        Switch::Off => "Turned off",
+        Switch::On => "Turned on",
+    };
+    format!("{action} {}", switched_names(names))
+}
+
+/// A Turn off (or Turn on) that left some of its Resources as they were: which changed, which
+/// didn't, and the Library's reason. "Turned off Code Review. Couldn’t turn off House Rules:
+/// Instructions can't be turned off."
+pub(crate) fn turn_off_report(
+    switch: Switch,
+    done: &[String],
+    left: &[String],
+    reason: &str,
+) -> String {
+    let failed = turn_off_failed(switch, left, reason);
+    if done.is_empty() {
+        failed
+    } else {
+        format!("{}. {failed}", turned_off_notice(switch, done))
+    }
+}
+
+/// One or two Resources by name, more by count.
+fn switched_names(names: &[String]) -> String {
     match names {
-        [one] => format!("{action} {}", domain::trust::visible_text(one)),
+        [one] => domain::trust::visible_text(one),
         [first, second] => format!(
-            "{action} {} and {}",
+            "{} and {}",
             domain::trust::visible_text(first),
             domain::trust::visible_text(second)
         ),
-        many => format!("{action} {} resources", many.len()),
+        many => format!("{} resources", many.len()),
     }
 }
 

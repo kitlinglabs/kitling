@@ -699,7 +699,6 @@ impl LibrarySessionController {
                 this.sources.update(cx, |sources, cx| {
                     sources.new_members_ended(source_id, failed, cx);
                 });
-                this.refresh_sources(cx);
             });
         })
         .detach();
@@ -744,7 +743,6 @@ impl LibrarySessionController {
                 this.sources.update(cx, |sources, cx| {
                     sources.new_members_ended(source_id, failed, cx);
                 });
-                this.refresh_sources(cx);
             });
         })
         .detach();

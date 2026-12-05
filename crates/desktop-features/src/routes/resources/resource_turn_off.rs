@@ -1,16 +1,19 @@
 //! Turn off and Turn on (docs/library-control-plan.md, Phase 2): a Skill, Agent or Command
 //! stays in the Library and no harness loads it, or loads it again. Both apply at once with no
 //! confirmation, because the other undoes it. The details' More actions and Off line, the
-//! selection bar, and Usage's row actions all come here.
+//! selection bar, a tag page, and Usage's row actions all come here. However many Resources it
+//! acts on, one click is one write ([`LibraryMutation::TurnOff`] or [`LibraryMutation::TurnOn`])
+//! and at most one notice.
 
 use super::ResourceRoute;
 use crate::presenters::submission_error_message;
-use crate::routes::library::library_route::LibraryRoute;
 use crate::routes::resource_editor::controller::submit_resource_mutation;
-use crate::routes::resources::resource_presenters::{turn_off_failed, turned_off_notice};
+use crate::routes::resources::resource_presenters::{
+    turn_off_failed, turn_off_report, turned_off_notice,
+};
 use domain::identifiers::ResourceId;
 use domain::resource::ResourceKind;
-use engine::mutations::LibraryMutation;
+use engine::mutations::{LibraryMutation, MutationOutcome, RefusedResource};
 use gpui::{Context, Window};
 use gpui_component::{WindowExt as _, notification::Notification};
 use runtime::outcomes::LibraryMutationUpdate;
@@ -23,86 +26,154 @@ pub(crate) struct TurnOffTarget {
     pub(crate) kind: ResourceKind,
 }
 
+/// Which way a Turn off or Turn on switches its Resources.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Switch {
+    Off,
+    On,
+}
+
+impl Switch {
+    /// [`Self::On`] when `turn_on`, as the events that carry the choice say it.
+    pub(crate) const fn turning_on(turn_on: bool) -> Self {
+        if turn_on { Self::On } else { Self::Off }
+    }
+}
+
+/// Whether a Turn off that did everything it was asked says so.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Announce {
+    /// Always one notice: for callers whose rows do not show the change at once.
+    Always,
+    /// A notice only when a Resource stayed as it was: the view shows what changed.
+    Refusals,
+}
+
 impl ResourceRoute {
-    /// Turns `targets` off, or on again when `turn_on`. An Instruction is left as it is (it is
-    /// never off), and so is a Resource whose own change is still in flight. Each is its own
-    /// mutation, so one refused leaves the rest; a refusal says which and why. With `announce`
-    /// a notice also says what was done, for callers whose rows do not show it at once.
+    /// Turns `targets` off, or on again, as one write. An Instruction is left as it is (it is
+    /// never off), and so is a Resource whose own change is still in flight. Every view shows
+    /// them switched from the next frame. Each Resource stands on its own: one the Library
+    /// refuses shows as it is again, and one notice says which changed, which didn't, and why.
     pub(crate) fn turn_off_resources(
         &self,
         targets: Vec<TurnOffTarget>,
-        turn_on: bool,
-        announce: bool,
+        switch: Switch,
+        announce: Announce,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let mut submitted = Vec::new();
-        for target in targets {
-            if target.kind == ResourceKind::Instruction
-                || !LibraryRoute::mutate(&self.library_route, cx, |route| {
-                    route.begin_turn_off(target.resource_id.clone())
+        let targets = {
+            let route = self.library_route.read(cx);
+            targets
+                .into_iter()
+                .filter(|target| {
+                    target.kind != ResourceKind::Instruction
+                        && !route.resource_mutation_pending(&target.resource_id)
                 })
-            {
-                continue;
-            }
-            let resource_id = target.resource_id.clone();
-            let mutation = if turn_on {
-                LibraryMutation::TurnOn { resource_id }
-            } else {
-                LibraryMutation::TurnOff { resource_id }
-            };
-            match submit_resource_mutation(&self.library, mutation, cx) {
-                Ok((_, receiver)) => submitted.push((target, receiver)),
-                Err(error) => {
-                    tracing::warn!(?error, "could not submit a Turn off");
-                    LibraryRoute::mutate(&self.library_route, cx, |route| {
-                        route.end_turn_off(&target.resource_id);
-                    });
-                    window.push_notification(
-                        Notification::error(submission_error_message(error)),
-                        cx,
-                    );
-                }
-            }
-        }
-        if submitted.is_empty() {
+                .collect::<Vec<_>>()
+        };
+        if targets.is_empty() {
             return;
         }
-        let library_route = self.library_route.clone();
+        let resource_ids = targets
+            .iter()
+            .map(|target| target.resource_id.clone())
+            .collect::<Vec<_>>();
+        let mutation = match switch {
+            Switch::Off => LibraryMutation::TurnOff { resource_ids },
+            Switch::On => LibraryMutation::TurnOn { resource_ids },
+        };
+        let (admission, receiver) = match submit_resource_mutation(&self.library, mutation, cx) {
+            Ok(submitted) => submitted,
+            Err(error) => {
+                tracing::warn!(?error, "could not submit a Turn off");
+                window.push_notification(
+                    Notification::error(turn_off_failed(
+                        switch,
+                        &names(&targets),
+                        submission_error_message(error),
+                    )),
+                    cx,
+                );
+                return;
+            }
+        };
+        let library = self.library.clone();
         cx.spawn_in(window, async move |_, cx| {
-            let mut done = Vec::new();
-            for (target, receiver) in submitted {
-                let result = receiver.recv().await;
-                let _ = cx.update(|window, cx| {
-                    LibraryRoute::mutate(&library_route, cx, |route| {
-                        route.end_turn_off(&target.resource_id);
-                    });
-                    let reason = match result {
-                        Ok(LibraryMutationUpdate::Completed { .. }) => {
-                            done.push(target.name);
-                            return;
-                        }
-                        Ok(LibraryMutationUpdate::Error(error)) => {
-                            tracing::warn!(%error, "a Turn off changed nothing");
-                            error.to_string()
-                        }
-                        Err(_) => String::new(),
-                    };
-                    window.push_notification(
-                        Notification::error(turn_off_failed(turn_on, &target.name, &reason)),
-                        cx,
-                    );
-                });
-            }
-            if announce && !done.is_empty() {
-                let _ = cx.update(|window, cx| {
-                    window.push_notification(
-                        Notification::success(turned_off_notice(turn_on, &done)),
-                        cx,
-                    );
-                });
-            }
+            let result = receiver.recv().await;
+            let _ = cx.update(|window, cx| {
+                // The window moved to another Library: its answer ends without a word.
+                if !library.read(cx).session().same_library(admission) {
+                    return;
+                }
+                let notification = match result {
+                    Ok(LibraryMutationUpdate::Completed { outcome, .. }) => {
+                        switched_notice(switch, announce, &targets, &outcome)
+                    }
+                    Ok(LibraryMutationUpdate::Error(error)) => {
+                        tracing::warn!(%error, "a Turn off changed nothing");
+                        Some(Notification::error(turn_off_failed(
+                            switch,
+                            &names(&targets),
+                            &error.to_string(),
+                        )))
+                    }
+                    Err(_) => Some(Notification::error(turn_off_failed(
+                        switch,
+                        &names(&targets),
+                        "",
+                    ))),
+                };
+                if let Some(notification) = notification {
+                    window.push_notification(notification, cx);
+                }
+            });
         })
         .detach();
     }
 }
+
+fn names(targets: &[TurnOffTarget]) -> Vec<String> {
+    targets.iter().map(|target| target.name.clone()).collect()
+}
+
+/// The one notice a committed Turn off gives: what changed when `announce` asks for it, or
+/// which changed and which didn't, with the first refusal's reason.
+fn switched_notice(
+    switch: Switch,
+    announce: Announce,
+    targets: &[TurnOffTarget],
+    outcome: &MutationOutcome,
+) -> Option<Notification> {
+    let refused: &[RefusedResource] = match outcome {
+        MutationOutcome::TurnedOff { refused, .. } | MutationOutcome::TurnedOn { refused, .. } => {
+            refused
+        }
+        _ => &[],
+    };
+    let (left, done): (Vec<_>, Vec<_>) = targets.iter().partition(|target| {
+        refused
+            .iter()
+            .any(|refused| refused.resource_id == target.resource_id)
+    });
+    let names_of = |targets: Vec<&TurnOffTarget>| {
+        targets
+            .into_iter()
+            .map(|target| target.name.clone())
+            .collect::<Vec<_>>()
+    };
+    let done = names_of(done);
+    if let Some(first) = refused.first() {
+        return Some(Notification::error(turn_off_report(
+            switch,
+            &done,
+            &names_of(left),
+            &first.reason,
+        )));
+    }
+    (announce == Announce::Always).then(|| Notification::success(turned_off_notice(switch, &done)))
+}
+
+#[cfg(test)]
+#[path = "resource_turn_off_tests.rs"]
+mod tests;

@@ -314,7 +314,7 @@ fn token_footprint_mutation_refresh_only_verifies_the_affected_resource()
         content: "# Updated skill\n\nFollow these expanded instructions.\n".repeat(30),
         tags: Vec::new(),
     };
-    let changed = authoring.update_resource_at_current_head(root.path(), input.clone())?;
+    let changed = authoring.update_resource_at_current_head(root.path(), input)?;
     let canonical_path = |resource: &domain::resource::Resource| {
         root.path()
             .join("resources")
@@ -323,15 +323,8 @@ fn token_footprint_mutation_refresh_only_verifies_the_affected_resource()
             .join(&resource.files[0].relative_path)
     };
     fs::write(canonical_path(unaffected), "invalid unrelated bytes")?;
-    let mutation = LibraryMutation::UpdateResource {
-        input,
-        // Footprint refresh never evaluates the precondition.
-        precondition: domain::lineage::Precondition::Head(storage::test_support::test_id(
-            "unused-head",
-        )),
-    };
-    let outcome = backend.committed_resource_outcome(&changed)?;
-    backend.refresh_mutation_token_footprints(&mutation, &outcome)?;
+    let effects = backend.committed_resource_outcome(&changed)?.effects();
+    backend.refresh_mutation_token_footprints(&effects)?;
     let current = backend.with_index_store(|store| {
         store.current_token_footprints(&changed.id, &changed.bundle_digest)
     })?;
@@ -357,11 +350,7 @@ fn token_footprint_mutation_refresh_only_verifies_the_affected_resource()
         [] as [storage::library_store::ResourceTokenFootprint; 0]
     );
     fs::write(canonical_path(&changed), "invalid selected bytes")?;
-    assert!(
-        backend
-            .refresh_mutation_token_footprints(&mutation, &outcome)
-            .is_err()
-    );
+    assert!(backend.refresh_mutation_token_footprints(&effects).is_err());
     Ok(())
 }
 
@@ -1078,35 +1067,35 @@ fn keep_holds_a_candidate_back_until_its_content_changes() -> Result<(), Box<dyn
     };
     let head = current_precondition(&coordinator, &resource_id)?;
     let digest = head.bundle_digest().cloned().ok_or("no head digest")?;
-    let kept = mutate(LibraryMutation::KeepResource {
-        resource_id: resource_id.clone(),
-        bundle_digest: digest.clone(),
-    })?;
+    let keep = |bundle_digest| LibraryMutation::KeepResources {
+        resources: vec![engine::mutations::KeptResource {
+            resource_id: resource_id.clone(),
+            bundle_digest,
+        }],
+    };
+    let kept = mutate(keep(digest.clone()))?;
     assert!(matches!(
         kept,
         CommandResult::Mutation {
-            outcome: MutationOutcome::ResourceKept { .. },
+            outcome: MutationOutcome::ResourcesKept { ref kept, ref refused },
             ..
-        }
+        } if *kept == [resource_id.clone()] && refused.is_empty()
     ));
     assert_eq!(verdict()?, UsageVerdict::HeldBack(HeldBack::Kept));
 
     // Undo restores the candidate; keeping again holds it back again.
-    let unkept = mutate(LibraryMutation::UnkeepResource {
-        resource_id: resource_id.clone(),
+    let unkept = mutate(LibraryMutation::UnkeepResources {
+        resource_ids: vec![resource_id.clone()],
     })?;
     assert!(matches!(
         unkept,
         CommandResult::Mutation {
-            outcome: MutationOutcome::ResourceUnkept { .. },
+            outcome: MutationOutcome::ResourcesUnkept { .. },
             ..
         }
     ));
     assert_eq!(verdict()?, never_used);
-    mutate(LibraryMutation::KeepResource {
-        resource_id: resource_id.clone(),
-        bundle_digest: digest.clone(),
-    })?;
+    mutate(keep(digest.clone()))?;
 
     // Clear history leaves Keep decisions.
     mutate(LibraryMutation::ClearActivityHistory {
@@ -1128,20 +1117,13 @@ fn keep_holds_a_candidate_back_until_its_content_changes() -> Result<(), Box<dyn
     })?;
     assert_eq!(verdict()?, never_used);
     assert!(
-        mutate(LibraryMutation::KeepResource {
-            resource_id: resource_id.clone(),
-            bundle_digest: digest,
-        })
-        .is_err(),
+        mutate(keep(digest)).is_err(),
         "a Keep of changed content is refused"
     );
 
     // Deleting the Resource takes its Keep with it.
     let head = current_precondition(&coordinator, &resource_id)?;
-    mutate(LibraryMutation::KeepResource {
-        resource_id: resource_id.clone(),
-        bundle_digest: head.bundle_digest().cloned().ok_or("no head digest")?,
-    })?;
+    mutate(keep(head.bundle_digest().cloned().ok_or("no head digest")?))?;
     let CommandResult::ResourceDeletionPlan { plan, .. } =
         coordinator.execute(LibraryCommand::PrepareResourceDeletion {
             generation: coordinator.current_generation()?,

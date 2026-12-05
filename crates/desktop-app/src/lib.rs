@@ -24,12 +24,12 @@ pub mod library_watch;
 pub mod navigation;
 pub mod navigation_history;
 pub mod paged_collection;
+pub mod pending_changes;
 pub mod preference_writer;
 pub mod preferences;
 pub mod query_state;
 pub mod resource_edit_session;
 pub mod resource_inspector_session;
-pub mod resource_mutations;
 #[cfg(any(test, feature = "test-support"))]
 pub mod resource_test_support;
 pub mod save_admission;

@@ -10,7 +10,7 @@ use engine::{
         activity::ActivityCoverageStatus,
         token_footprint::{estimate_listing_footprint, estimate_target_artifact_tokens},
     },
-    mutations::{LibraryMutation, MutationOutcome},
+    mutation_effects::MutationEffects,
     usage::{
         UsageChangedPath, UsageCheckpoint, UsageCoverageReason, UsageFileScanState,
         UsageObservationBatch, UsageRepository, UsageRepositorySnapshot, UsageResourceBinding,
@@ -393,31 +393,14 @@ impl SqliteLibraryBackend {
         Ok(footprints)
     }
 
+    /// Computes again the token footprints of the Resources a commit with `effects` wrote or
+    /// delivered.
     pub(super) fn refresh_mutation_token_footprints(
         &self,
-        mutation: &LibraryMutation,
-        outcome: &MutationOutcome,
+        effects: &MutationEffects,
     ) -> Result<(), SqliteLibraryBackendError> {
-        let resource_id = match outcome {
-            MutationOutcome::Resource { resource_id }
-            | MutationOutcome::ResourceCommitted { resource_id, .. }
-            | MutationOutcome::SharedSourceUpdated { resource_id }
-            | MutationOutcome::AvailabilityRemoved { resource_id, .. } => resource_id,
-            MutationOutcome::Installed { .. } => {
-                let LibraryMutation::Install { plan } = mutation else {
-                    return Ok(());
-                };
-                &plan.resource_id
-            }
-            MutationOutcome::LinkedGroupInstalled { .. } => {
-                let LibraryMutation::InstallLinkedGroup { plan } = mutation else {
-                    return Ok(());
-                };
-                &plan.resource_id
-            }
-            _ => return Ok(()),
-        };
-        self.refresh_current_token_footprints(Some(&HashSet::from([resource_id.clone()])))
+        let resource_ids = effects.footprints.iter().cloned().collect::<HashSet<_>>();
+        self.refresh_current_token_footprints(Some(&resource_ids))
     }
 
     pub(super) fn refresh_current_token_footprints(

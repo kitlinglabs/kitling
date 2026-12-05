@@ -710,14 +710,14 @@ fn seeded_failing_steps() -> Vec<engine::eval_trial::TryStep> {
     ]
 }
 
-/// Reads the harnesses' plugins once the Library `shell` shows is open, as opening Settings
+/// Reads what opening Settings reads once the Library `shell` shows is open, as opening Settings
 /// from another page does: a frame that opens on Settings came from no other page.
-pub fn read_harness_plugins(shell: &Entity<KitlingDesktop>, window: &mut Window, cx: &mut App) {
+pub fn settings_opened(shell: &Entity<KitlingDesktop>, window: &mut Window, cx: &mut App) {
     use crate::routes::library::library_session_controller::LibrarySessionEvent;
     let library = shell.read(cx).library.clone();
     if library.read(cx).request_handle().is_some() {
         library.update(cx, |library, cx| {
-            library.read_harness_plugins(cx);
+            library.settings_opened(cx);
         });
         return;
     }
@@ -725,7 +725,7 @@ pub fn read_harness_plugins(shell: &Entity<KitlingDesktop>, window: &mut Window,
         .subscribe(&library, cx, |library, event, _, cx| {
             if let LibrarySessionEvent::Attached(_) = event {
                 library.update(cx, |library, cx| {
-                    library.read_harness_plugins(cx);
+                    library.settings_opened(cx);
                 });
             }
         })

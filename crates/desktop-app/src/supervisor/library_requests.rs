@@ -3,6 +3,7 @@
 use super::{LATEST_CHANNEL_CAPACITY, SupervisorHandle, subscriber_delivery};
 use crate::diagnostics::{self, Milestone};
 use crate::library_queries::{LibraryQueryKey, LibraryQueryStore};
+use crate::pending_changes::Expected;
 use async_channel::Receiver;
 use domain::identifiers::ResourceId;
 use engine::ids::LibraryId;
@@ -27,12 +28,6 @@ impl SupervisorHandle {
             .page_ready::<engine::read_models::ResourcePage>(request)
         {
             subscriber_delivery::deliver_query_update(&mut state, library, &key);
-            return true;
-        }
-        // Settling the mutation invalidates and delivers this key. Delivering it here would make
-        // the window, which re-requests a stale key, ask again in a loop.
-        if registration.mutations.has_pending() {
-            registration.queries.retain_key(&key);
             return true;
         }
         let started = registration.queries.begin_key(&key);
@@ -83,6 +78,10 @@ impl SupervisorHandle {
         enqueue(&state.libraries.get(library)?.scheduler, sender).then_some(receiver)
     }
 
+    /// Admits `mutation` to the Library's write lane. A change to Resources is first admitted
+    /// as a pending change, all or nothing over its Resources, and every window shows its
+    /// expected result from here; `None` when it was refused (one of its Resources is busy) or
+    /// the lane is full.
     pub(super) fn submit_mutation(
         &self,
         library: &LibraryId,
@@ -90,45 +89,43 @@ impl SupervisorHandle {
     ) -> Option<Receiver<LibraryMutationUpdate>> {
         let (result_sender, result_receiver) = async_channel::bounded(LATEST_CHANNEL_CAPACITY);
         let mut state = self.state.borrow_mut();
-        let invalidated_keys = {
-            let registration = state.libraries.get_mut(library)?;
-            let resource_id = targeted_resource(&mutation);
-            let journal_id = if is_journaled(&mutation) {
-                diagnostics::event(Milestone::ResourceMutationSubmitted);
-                Some(registration.mutations.admit(resource_id.clone()).ok()?)
-            } else {
-                None
-            };
-            if !registration
-                .scheduler
-                .enqueue_mutation(MutationRequest::Library {
-                    mutation,
-                    result_sender,
-                    journal_id,
-                })
-            {
-                if let Some(journal_id) = journal_id
-                    && let Err(error) = registration.mutations.complete(journal_id)
+        let registration = state.libraries.get_mut(library)?;
+        diagnostics::event(Milestone::ResourceMutationSubmitted);
+        let change = match pending_change(&mutation) {
+            Some((resources, expected)) => {
+                let generation = registration.queries.status_generation();
+                match registration
+                    .changes
+                    .request(resources, expected, generation)
                 {
-                    tracing::warn!(
-                        %error,
-                        "Resource mutation journal could not record a rejection"
-                    );
+                    Ok(change) => Some(change),
+                    Err(error) => {
+                        tracing::debug!(%error, "a change to Resources was refused");
+                        return None;
+                    }
                 }
-                return None;
             }
-            // Create and import have no existing identity to fence.
-            if journal_id.is_some() {
-                let ids = resource_id.into_iter().collect::<Vec<_>>();
-                subscriber_delivery::invalidate_resource_ids(registration, Some(&ids))
-            } else {
-                Vec::new()
-            }
+            None => None,
         };
-        for key in invalidated_keys {
-            subscriber_delivery::deliver_query_update(&mut state, library, &key);
+        let enqueued = registration
+            .scheduler
+            .enqueue_mutation(MutationRequest::Library {
+                mutation,
+                result_sender,
+                journal_id: change,
+            });
+        if let Some(change) = change {
+            let moved = if enqueued {
+                registration.changes.submitted(change)
+            } else {
+                registration.changes.failed(change).map(drop)
+            };
+            if let Err(error) = moved {
+                tracing::warn!(%error, "a change to Resources could not move");
+            }
+            subscriber_delivery::post_pending_changes(registration);
         }
-        Some(result_receiver)
+        enqueued.then_some(result_receiver)
     }
 
     /// Admits one Prompt or Context read for `key`. A read the full content lane rejects fails
@@ -156,22 +153,75 @@ impl SupervisorHandle {
     }
 }
 
-/// Whether the Resource mutation journal tracks `mutation`.
-const fn is_journaled(mutation: &LibraryMutation) -> bool {
-    matches!(
-        mutation,
-        LibraryMutation::CreateResource { .. }
-            | LibraryMutation::UpdateResource { .. }
-            | LibraryMutation::ImportResource { .. }
-            | LibraryMutation::DeleteResource { .. }
-    )
-}
-
-/// The existing Resource a journaled mutation targets; create and import have none yet.
-fn targeted_resource(mutation: &LibraryMutation) -> Option<ResourceId> {
+/// The pending change a mutation a window submits makes: the existing Resources it changes (none
+/// for a create or an import, which have none yet) and the result every view shows from the
+/// click on. `None` for a mutation that changes no Resource this way.
+fn pending_change(mutation: &LibraryMutation) -> Option<(Vec<ResourceId>, Expected)> {
     match mutation {
-        LibraryMutation::UpdateResource { input, .. } => Some(input.id.clone()),
-        LibraryMutation::DeleteResource { plan } => Some(plan.resource_id.clone()),
-        _ => None,
+        LibraryMutation::CreateResource { .. } | LibraryMutation::ImportResource { .. } => {
+            Some((Vec::new(), Expected::Written))
+        }
+        LibraryMutation::UpdateResource { input, .. } => {
+            Some((vec![input.id.clone()], Expected::Written))
+        }
+        LibraryMutation::RemoveAvailability { plan } => {
+            Some((vec![plan.resource_id.clone()], Expected::Written))
+        }
+        LibraryMutation::DeleteResource { plan } => {
+            Some((vec![plan.resource_id.clone()], Expected::Deleted))
+        }
+        LibraryMutation::DeleteResources { plans } => Some((
+            plans.iter().map(|plan| plan.resource_id.clone()).collect(),
+            Expected::Deleted,
+        )),
+        LibraryMutation::TurnOff { resource_ids } => {
+            Some((resource_ids.clone(), Expected::Off(true)))
+        }
+        LibraryMutation::TurnOn { resource_ids } => {
+            Some((resource_ids.clone(), Expected::Off(false)))
+        }
+        LibraryMutation::KeepResources { resources } => Some((
+            resources
+                .iter()
+                .map(|kept| kept.resource_id.clone())
+                .collect(),
+            Expected::Kept(true),
+        )),
+        LibraryMutation::UnkeepResources { resource_ids } => {
+            Some((resource_ids.clone(), Expected::Kept(false)))
+        }
+        LibraryMutation::CreateHarnessInstruction { .. }
+        | LibraryMutation::SaveAttempt { .. }
+        | LibraryMutation::PublishAttempt { .. }
+        | LibraryMutation::SaveEvalSuite { .. }
+        | LibraryMutation::RestoreRevision { .. }
+        | LibraryMutation::AddProject { .. }
+        | LibraryMutation::RemoveProject { .. }
+        | LibraryMutation::TrustProject { .. }
+        | LibraryMutation::AdoptNativeResources { .. }
+        | LibraryMutation::Install { .. }
+        | LibraryMutation::InstallLinkedGroup { .. }
+        | LibraryMutation::ResolveRecovery { .. }
+        | LibraryMutation::ExportPortablePackage { .. }
+        | LibraryMutation::ImportPortablePackage { .. }
+        | LibraryMutation::ClearActivityHistory { .. }
+        | LibraryMutation::ImportFolder { .. }
+        | LibraryMutation::ReplaceWithFolder { .. }
+        | LibraryMutation::ApproveFiles { .. }
+        | LibraryMutation::DeclineFiles { .. }
+        | LibraryMutation::IncludeTarget { .. }
+        | LibraryMutation::ExcludeTarget { .. }
+        | LibraryMutation::ReplaceInstructionFile { .. }
+        | LibraryMutation::SyncCopies { .. }
+        | LibraryMutation::DismissAutoSyncNotice
+        | LibraryMutation::InstallFromUpstream { .. }
+        | LibraryMutation::ResolveUpstream { .. }
+        | LibraryMutation::AddUpstreamMembers { .. }
+        | LibraryMutation::StopUpstreamUpdates { .. }
+        | LibraryMutation::SetUpstreamUpdates { .. }
+        | LibraryMutation::UseSourceVersion { .. }
+        | LibraryMutation::RemoveUpstreamSource { .. }
+        | LibraryMutation::AllowRequestedPermissions { .. }
+        | LibraryMutation::ChangeTags { .. } => None,
     }
 }

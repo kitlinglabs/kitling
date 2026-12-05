@@ -3,7 +3,7 @@
 //! ledger operation, whatever it changes; each Resource it changes gets a new version.
 
 use super::ResourceRoute;
-use super::turn_off::TurnOffTarget;
+use super::turn_off::{Announce, Switch, TurnOffTarget};
 use crate::presenters::submission_error_message;
 use crate::routes::library::library_collection_view::tag_popover::{
     TagAddHandler, TagToggleHandler, new_tag_input, render_tag_picker_body,
@@ -109,7 +109,13 @@ impl ResourceRoute {
                 kind: member.kind,
             })
             .collect();
-        self.turn_off_resources(targets, turn_on, false, window, cx);
+        self.turn_off_resources(
+            targets,
+            Switch::turning_on(turn_on),
+            Announce::Refusals,
+            window,
+            cx,
+        );
     }
 
     /// Gives `tag` to `resource_id`, or takes it off when `add` is false.

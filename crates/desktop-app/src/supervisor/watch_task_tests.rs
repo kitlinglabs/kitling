@@ -176,8 +176,8 @@ fn watch_after_own_write() -> (
         .libraries
         .get_mut(&library)
         .unwrap_or_else(|| panic!("registration"))
-        .mutations
-        .record_own_write(crate::test_id("own"), written);
+        .changes
+        .record_own_writes([&crate::test_id("own")], written);
     let state = std::rc::Rc::new(RefCell::new(registry));
     let (scheduler, _reads, _writes, _maintenance) = LibraryScheduler::new();
     let (_wake_sender, wake) = async_channel::bounded(1);
@@ -315,20 +315,31 @@ fn a_root_change_alongside_an_own_write_is_processed_in_full(cx: &gpui::TestAppC
 /// Settling a committed mutation is what marks its Resource as the app's own write.
 #[gpui::test]
 fn a_committed_mutation_marks_its_resource_as_an_own_write(cx: &gpui::TestAppContext) {
-    use crate::supervisor::subscriber_delivery::settle_resource_mutation;
+    use crate::supervisor::subscriber_delivery::settle_resource_change;
     use runtime::outcomes::LibraryMutationUpdate;
 
     let (mut watch, state, mailbox, _written) = watch_after_own_write();
     let saved = crate::test_id::<domain::identifiers::ResourceId>("saved");
-    let journal_id = state
-        .borrow_mut()
-        .libraries
-        .get_mut(&watch.library)
-        .unwrap_or_else(|| panic!("registration"))
-        .mutations
-        .admit(Some(saved.clone()))
-        .unwrap_or_else(|error| panic!("mutation admission: {error:?}"));
-    settle_resource_mutation(
+    let journal_id = {
+        let mut state = state.borrow_mut();
+        let changes = &mut state
+            .libraries
+            .get_mut(&watch.library)
+            .unwrap_or_else(|| panic!("registration"))
+            .changes;
+        let change = changes
+            .request(
+                [saved.clone()],
+                crate::pending_changes::Expected::Written,
+                0,
+            )
+            .unwrap_or_else(|error| panic!("change admission: {error:?}"));
+        changes
+            .submitted(change)
+            .unwrap_or_else(|error| panic!("submission: {error:?}"));
+        change
+    };
+    settle_resource_change(
         &mut state.borrow_mut(),
         &watch.library,
         journal_id,

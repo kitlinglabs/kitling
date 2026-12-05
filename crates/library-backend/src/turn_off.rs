@@ -1,8 +1,9 @@
-//! Turn off (docs/library-control-plan.md, Phase 2): once the Resource is recorded off, every
-//! copy Kitling wrote leaves its harness folder through the receipt-checked removal
-//! `RemoveAvailability` uses, each journaled as its own availability removal. A copy changed in
-//! the harness, one Kitling cannot check, and the user's own copy stay, and the outcome names
-//! them. Automatic delivery skips an Off Resource, so nothing writes them back.
+//! Turn off (docs/library-control-plan.md, Phase 2): once the Resources are recorded off, all
+//! in one step, every copy Kitling wrote of each leaves its harness folder through the
+//! receipt-checked removal `RemoveAvailability` uses, each journaled as its own availability
+//! removal. A copy changed in the harness, one Kitling cannot check, and the user's own copy
+//! stay, and the outcome names them. Automatic delivery skips an Off Resource, so nothing
+//! writes them back. The status is read once, after the last removal.
 
 use std::collections::HashSet;
 
@@ -16,16 +17,44 @@ use engine::mutations::{CopyLeft, CopyLeftReason, LibraryMutation, MutationOutco
 use engine::operation::OperationContext;
 
 impl SqliteLibraryBackend {
-    /// Removes the copies Kitling wrote of the Off `resource_id`, linked aliases before the
-    /// copies they point at, and reports what stayed in `execution`'s outcome. A removal that
-    /// fails leaves its copy where it is, reported with the rest; Off itself stands.
-    pub(super) fn remove_copies_of_off(
+    /// [`LibraryMutation::TurnOff`]: records every Resource it can turn off as off, then removes
+    /// the copies Kitling wrote of each and reports, per Resource, what stayed.
+    pub(super) fn turn_off(
         &mut self,
         library: &LibraryId,
-        resource_id: &ResourceId,
-        mut execution: MutationExecution,
+        mutation: &LibraryMutation,
         operation: &OperationContext,
     ) -> Result<OperationResult<MutationExecution>, SqliteLibraryBackendError> {
+        let _span = tracing::info_span!(
+            "library.turn_off",
+            library_id = %library,
+            generation = operation.generation().get(),
+        )
+        .entered();
+        let mut outcome = match self.commit_step(mutation, operation)? {
+            OperationResult::Completed(outcome) => outcome,
+            OperationResult::Cancelled => return Ok(OperationResult::Cancelled),
+        };
+        if let MutationOutcome::TurnedOff { turned_off, .. } = &mut outcome {
+            for resource in turned_off {
+                resource.removed = self.remove_copies_of_off(&resource.resource_id, operation)?;
+                resource.left = self.copies_left(&resource.resource_id)?;
+            }
+        }
+        Ok(OperationResult::Completed(MutationExecution {
+            read_model: self.committed_read_model(library, operation)?,
+            outcome,
+        }))
+    }
+
+    /// Removes the copies Kitling wrote of the Off `resource_id`, linked aliases before the
+    /// copies they point at, and returns how many went. A removal that fails leaves its copy
+    /// where it is, reported with the rest; Off itself stands.
+    fn remove_copies_of_off(
+        &self,
+        resource_id: &ResourceId,
+        operation: &OperationContext,
+    ) -> Result<usize, SqliteLibraryBackendError> {
         let mut removed = 0;
         let mut tried = HashSet::new();
         while let Some((receipt_id, removal)) = self.next_off_removal(resource_id, &tried)? {
@@ -33,11 +62,8 @@ impl SqliteLibraryBackend {
             let mutation = LibraryMutation::RemoveAvailability {
                 plan: Box::new(removal),
             };
-            match self.execute_mutation(library, &mutation, &operation.ledger_step()) {
-                Ok(OperationResult::Completed(removal)) => {
-                    removed += 1;
-                    execution.read_model = removal.read_model;
-                }
+            match self.commit_step(&mutation, &operation.ledger_step()) {
+                Ok(OperationResult::Completed(_)) => removed += 1,
                 Ok(OperationResult::Cancelled) => break,
                 Err(error) => {
                     tracing::warn!(
@@ -48,12 +74,7 @@ impl SqliteLibraryBackend {
                 }
             }
         }
-        execution.outcome = MutationOutcome::TurnedOff {
-            resource_id: resource_id.clone(),
-            removed,
-            left: self.copies_left(resource_id)?,
-        };
-        Ok(OperationResult::Completed(execution))
+        Ok(removed)
     }
 
     /// The next copy Kitling wrote that its receipt alone accounts for and that is still what

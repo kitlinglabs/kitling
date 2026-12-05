@@ -9,6 +9,7 @@ use crate::routes::library::library_session_controller::LibrarySessionController
 use crate::routes::library::library_session_controller::one_click::{
     Replaced, UNDO_REPLACE, UndoReplace, replaced_words, say_undo_refused, undo_words,
 };
+use desktop_app::library_queries::HarnessPluginsRead;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
 use desktop_ui::primitives::status::{muted_line, text_line};
 use domain::harness::HarnessId;
@@ -24,6 +25,7 @@ use gpui_component::{Disableable as _, checkbox::Checkbox, h_flex, v_flex};
 use runtime::sources::harness_plugins::HarnessPluginSource;
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
+use std::sync::Arc;
 
 /// The picker's title when nothing was just added.
 pub(crate) const ADD_PLUGINS_TITLE: &str = "Add plugins to your other harnesses";
@@ -31,37 +33,36 @@ pub(crate) const ADD_PLUGINS_TITLE: &str = "Add plugins to your other harnesses"
 const EACH_REVIEWED: &str = "Anything to decide is asked once, before any of them install.";
 const CANCEL: &str = "Cancel";
 
-/// What Kitling did with the plugins the harnesses load at user scope (`None` until the first
-/// read lands), and what each plugin it brought in left out, as last read.
+/// What Kitling did with the plugins the harnesses load at user scope, and what each plugin it
+/// brought in left out, as the Library's query store last read them (`None` until the first
+/// read lands).
 #[derive(Default)]
 pub(crate) struct HarnessPlugins {
-    report: Option<HarnessPluginsReport>,
-    sources: Vec<HarnessPluginSource>,
-    /// The read in flight; a newer read replaces it.
-    pub(crate) read_task: Option<gpui::Task<()>>,
+    read: Option<Arc<HarnessPluginsRead>>,
 }
 
 impl HarnessPlugins {
-    pub(crate) fn receive(
-        &mut self,
-        report: HarnessPluginsReport,
-        sources: Vec<HarnessPluginSource>,
-        cx: &mut Context<Self>,
-    ) {
-        if self.report.as_ref() != Some(&report) || self.sources != sources {
-            self.report = Some(report);
-            self.sources = sources;
+    /// Shows `read`; the same read again changes nothing.
+    pub(crate) fn receive(&mut self, read: Arc<HarnessPluginsRead>, cx: &mut Context<Self>) {
+        if self
+            .read
+            .as_ref()
+            .is_none_or(|shown| !Arc::ptr_eq(shown, &read) && **shown != *read)
+        {
+            self.read = Some(read);
             cx.notify();
         }
     }
 
-    pub(crate) const fn report(&self) -> Option<&HarnessPluginsReport> {
-        self.report.as_ref()
+    pub(crate) fn report(&self) -> Option<&HarnessPluginsReport> {
+        self.read.as_ref().map(|read| &read.report)
     }
 
     /// What the plugin `source_id` brought in left out, when it left something out.
     pub(crate) fn source(&self, source_id: &UpstreamSourceId) -> Option<&HarnessPluginSource> {
-        self.sources
+        self.read
+            .as_ref()?
+            .sources
             .iter()
             .find(|source| &source.source_id == source_id)
     }

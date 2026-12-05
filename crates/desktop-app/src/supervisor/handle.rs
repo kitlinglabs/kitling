@@ -334,6 +334,22 @@ impl SupervisorHandle {
             runtime::harness_host::HarnessHost::at_home(home, false, []);
     }
 
+    /// Test hook: the host the `kitling` command and agents reach this process's Libraries
+    /// through, as the socket server hands it a request.
+    ///
+    /// # Panics
+    ///
+    /// Panics when no Library is registered.
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn command_line_host_for_test(&self) -> std::sync::Arc<runtime::host::Host> {
+        self.state
+            .borrow()
+            .agent_hosts
+            .find(None)
+            .unwrap_or_else(|error| panic!("no Library serves the command line: {}", error.message))
+    }
+
     /// Test hook: whether the supervisor checks sources automatically.
     #[cfg(test)]
     pub(crate) fn automatic_source_checks_for_test(&self) -> bool {

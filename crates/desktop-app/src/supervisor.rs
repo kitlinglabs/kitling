@@ -36,6 +36,8 @@ mod library_handles;
 mod library_requests;
 mod numbered_copies;
 #[cfg(test)]
+mod pending_change_tests;
+#[cfg(test)]
 mod plugin_name_tests;
 mod project_suggestions;
 mod project_trust;
@@ -219,6 +221,34 @@ impl ApplicationSupervisor {
                 harness_host: HarnessHost::at_home(home, true, []),
                 automatic_source_checks: false,
                 agent_socket_path: None,
+                ..LibraryRegistry::default()
+            },
+        );
+    }
+
+    /// [`Self::install_sandboxed`], but with `enabled` Harnesses turned on and each Library's
+    /// native watch loop running through `watcher`: for a timing run on a copy of a person's
+    /// Library (`cargo xtask verify --library-copy`), which measures the app as it runs, with
+    /// the person's Harnesses and the watcher. Every Harness folder is still looked for under
+    /// `home` only, and `watcher` must refuse any root outside the sandbox. Changes nothing when
+    /// a supervisor is already installed.
+    #[cfg(any(test, feature = "test-support", feature = "verify"))]
+    pub fn install_sandboxed_watching(
+        cx: &mut App,
+        home: &std::path::Path,
+        enabled: impl IntoIterator<Item = domain::harness::HarnessId>,
+        watcher: std::sync::Arc<dyn crate::library_watch::LibraryWatcher>,
+    ) {
+        if cx.has_global::<Self>() {
+            return;
+        }
+        Self::install_registry(
+            cx,
+            LibraryRegistry {
+                harness_host: HarnessHost::at_home(home, true, enabled),
+                automatic_source_checks: false,
+                agent_socket_path: None,
+                library_watcher: watcher,
                 ..LibraryRegistry::default()
             },
         );

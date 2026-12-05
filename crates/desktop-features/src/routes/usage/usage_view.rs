@@ -7,6 +7,7 @@ use crate::busy_backoff::BusyRetry;
 use crate::routes::library::library_session_controller::{
     LibrarySessionController, LibrarySessionEvent,
 };
+use crate::routes::library::pending_projection::project_usage;
 use crate::routes::resource_editor::controller::submit_resource_mutation;
 use crate::routes::resources::resource_route::delete::DeletionTarget;
 use crate::routes::resources::resource_route::turn_off::TurnOffTarget;
@@ -14,11 +15,12 @@ use crate::routes::usage::usage_presenters::{
     DEFAULT_PERIOD, TrimGroupKind, UsageHistory, UsagePage, read_failure, usage_page,
 };
 use crate::routes::usage::usage_presenters::{
-    UNDO, UNDO_FAILED, keep_failed, kept_description, kept_notice,
+    UNDO, UNDO_FAILED, keep_failed, kept_description, kept_notice, not_kept_line,
 };
-use crate::shell::desktop_shell::MutationState;
 use crate::shell::shell_state::ShellState;
 use desktop_app::navigation::Route;
+use desktop_app::pending_changes::Commits;
+use desktop_app::pending_changes::PendingResources;
 use desktop_app::supervisor::LibraryRequestHandle;
 use domain::harness::HarnessId;
 use domain::identifiers::ResourceId;
@@ -26,13 +28,14 @@ use engine::errors::FailureClass;
 use engine::insights::activity::ActivityWindow;
 use engine::insights::usage_overview::{HarnessReport, UsageRow};
 use engine::insights::usage_overview::{UsageOverview, UsageOverviewRequest};
-use engine::mutations::LibraryMutation;
+use engine::mutations::{KeptResource, LibraryMutation, MutationOutcome};
 use gpui::{Context, Entity, EventEmitter, ScrollHandle, SharedString, Subscription, Task, Window};
 use gpui_component::{WindowExt as _, button::Button, notification::Notification};
 use runtime::errors::CommandFailure;
 use runtime::outcomes::LibraryMutationUpdate;
 use std::collections::BTreeSet;
 use std::rc::Rc;
+use std::sync::Arc;
 
 /// What the Usage page asks the shell to do.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -71,6 +74,19 @@ pub(crate) enum TrimSort {
 pub(crate) struct UsageReadTicket {
     generation: u64,
     period: ActivityWindow,
+    /// The Library's commits the window knew of when the read started: the overview shows
+    /// every change committed by then, and later ones are overlaid on it.
+    commits_seen: Option<Commits>,
+}
+
+impl UsageReadTicket {
+    /// This read, started once the window knew of `commits_seen`.
+    const fn at(self, commits_seen: Commits) -> Self {
+        Self {
+            commits_seen: Some(commits_seen),
+            ..self
+        }
+    }
 }
 
 /// Where the latest read stands.
@@ -103,6 +119,8 @@ pub(crate) struct UsageRead {
     generation: u64,
     /// The overview shown and the time it was read at, for "Last used 3 days ago".
     shown: Option<(Box<UsageOverview>, i64)>,
+    /// The Library's commits the shown overview's read started after.
+    shown_at: Option<Commits>,
     status: ReadStatus,
 }
 
@@ -115,6 +133,7 @@ impl UsageRead {
         UsageReadTicket {
             generation: self.generation,
             period,
+            commits_seen: None,
         }
     }
 
@@ -132,6 +151,7 @@ impl UsageRead {
         self.status = match result {
             Ok(overview) if overview.window == ticket.period => {
                 self.shown = Some((Box::new(overview), now_ms));
+                self.shown_at = ticket.commits_seen;
                 ReadStatus::Idle
             }
             Ok(_) => {
@@ -158,6 +178,7 @@ impl UsageRead {
         self.generation = self.generation.wrapping_add(1);
         self.status = ReadStatus::Idle;
         self.shown = None;
+        self.shown_at = None;
     }
 
     pub(crate) fn shown(&self) -> Option<(&UsageOverview, i64)> {
@@ -229,9 +250,10 @@ pub(crate) struct UsageView {
     /// Whether the window is wide enough for the trim table to name each type beside its icon;
     /// set as each frame renders.
     pub(super) type_labels: bool,
-    /// The page derived from the shown overview and the history it was derived under. Deriving
-    /// sorts and formats every row, so it happens when either changes, not on every render.
-    page: Option<(UsageHistory, Rc<UsagePage>)>,
+    /// The page derived from the shown overview, the history it was derived under, and the
+    /// changes in flight overlaid on it. Deriving sorts and formats every row, so it happens
+    /// when any of them changes, not on every render.
+    page: Option<(UsageHistory, Arc<PendingResources>, Rc<UsagePage>)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -264,9 +286,22 @@ impl UsageView {
             | LibrarySessionEvent::ResourcePageAccepted
             | LibrarySessionEvent::ProjectAdded(_) => {}
         });
-        // The selection bar shows a change in flight as busy.
-        let mutation_state = library.read(cx).mutation_state().clone();
-        let busy = cx.observe(&mutation_state, |_, _, cx| cx.notify());
+        // The changes in flight show on the rows, and a selected row's busy; a row being
+        // deleted leaves the page, and with it the selection.
+        let library_route = library.read(cx).library_route().clone();
+        let pending = cx.observe(&library_route, |view, route, cx| {
+            let pending = route.read(cx).pending_changes();
+            if view
+                .page
+                .as_ref()
+                .is_some_and(|(_, shown, _)| !Arc::ptr_eq(shown, pending))
+            {
+                let shown_at = view.read.shown_at;
+                view.selected
+                    .retain(|resource_id| !pending.deleted(resource_id, shown_at));
+                cx.notify();
+            }
+        });
         Self {
             library: library.clone(),
             request_handle,
@@ -285,7 +320,7 @@ impl UsageView {
             trim_show_all: BTreeSet::new(),
             type_labels: true,
             page: None,
-            _subscriptions: vec![subscription, busy],
+            _subscriptions: vec![subscription, pending],
         }
     }
 
@@ -353,6 +388,13 @@ impl UsageView {
             return;
         };
         let now_ms = crate::features::relative_time::now_ms(cx);
+        let ticket = ticket.at(self
+            .library
+            .read(cx)
+            .library_route()
+            .read(cx)
+            .pending_changes()
+            .commits());
         let read = handle.read_usage_overview(UsageOverviewRequest::new(ticket.period, now_ms), cx);
         self.read_task = Some(cx.spawn(async move |this, cx| {
             let result = read.await;
@@ -394,8 +436,9 @@ impl UsageView {
         }
     }
 
-    /// The page for the shown overview, derived again only when the overview or the Library's
-    /// history reading changed since the last render.
+    /// The page for the shown overview with the changes in flight overlaid, derived again only
+    /// when the overview, the Library's history reading, or the changes changed since the last
+    /// render.
     pub(super) fn page(&mut self, cx: &gpui::App) -> Option<Rc<UsagePage>> {
         let (overview, now_ms) = self.read.shown_for(self.period)?;
         let library = self.library.read(cx);
@@ -403,7 +446,9 @@ impl UsageView {
             library.usage_history_read(),
             library.usage_history_reading(),
         );
-        if let Some((derived_under, page)) = &self.page
+        let pending = Arc::clone(library.library_route().read(cx).pending_changes());
+        if let Some((derived_under, derived_with, page)) = &self.page
+            && Arc::ptr_eq(derived_with, &pending)
             && match derived_under {
                 UsageHistory::Read => read,
                 UsageHistory::Reading { still } => !read && still.as_slice() == reading,
@@ -418,8 +463,9 @@ impl UsageView {
                 still: reading.to_vec(),
             }
         };
-        let page = Rc::new(usage_page(overview, &history, now_ms));
-        self.page = Some((history, Rc::clone(&page)));
+        let overview = project_usage(overview, self.read.shown_at, &pending);
+        let page = Rc::new(usage_page(&overview, &history, now_ms));
+        self.page = Some((history, pending, Rc::clone(&page)));
         Some(page)
     }
 
@@ -524,9 +570,12 @@ impl UsageView {
         cx.notify();
     }
 
-    /// Whether a change to the Library is in flight.
+    /// Whether a selected row has a change in flight: the selection waits for it.
     pub(super) fn is_busy(&self, cx: &gpui::App) -> bool {
-        self.library.read(cx).mutation_state().read(cx).is_busy()
+        let route = self.library.read(cx).library_route().read(cx);
+        self.selected
+            .iter()
+            .any(|resource_id| route.resource_mutation_pending(resource_id))
     }
 
     /// Whether every shown candidate is selected.
@@ -585,8 +634,9 @@ impl UsageView {
         }
     }
 
-    /// Keep: Usage stops suggesting `ids` for deletion until their content changes. It applies
-    /// at once; its notice offers Undo.
+    /// Keep: Usage stops suggesting `ids` for deletion until their content changes, all in one
+    /// write. It applies at once; its notice offers Undo, and names any row that changed since
+    /// it was shown and so stays.
     pub(super) fn keep(
         &mut self,
         ids: &BTreeSet<ResourceId>,
@@ -594,48 +644,69 @@ impl UsageView {
         cx: &mut Context<Self>,
     ) {
         let rows = self.candidates_among(ids);
-        let mutations = rows
+        let resources = rows
             .iter()
             .filter_map(|row| {
-                Some(LibraryMutation::KeepResource {
+                Some(KeptResource {
                     resource_id: row.resource_id.clone(),
                     bundle_digest: row.precondition.bundle_digest()?.clone(),
                 })
             })
             .collect::<Vec<_>>();
-        if mutations.len() != rows.len() || rows.is_empty() {
+        if resources.len() != rows.len() || rows.is_empty() {
             window.push_notification(Notification::error(keep_failed(ids.len())), cx);
             return;
         }
-        let names = rows.iter().map(|row| row.name.clone()).collect::<Vec<_>>();
-        let kept = rows
+        let names = rows
             .iter()
-            .map(|row| row.resource_id.clone())
+            .map(|row| (row.resource_id.clone(), row.name.clone()))
             .collect::<Vec<_>>();
-        self.submit_usage_mutations(mutations, window, cx, move |view, done, window, cx| {
-            if done {
-                for id in &kept {
-                    view.selected.remove(id);
-                }
-                Self::notify_kept(kept, &names, window, cx);
-            } else {
-                window.push_notification(Notification::error(keep_failed(kept.len())), cx);
+        let count = names.len();
+        let mutation = LibraryMutation::KeepResources { resources };
+        self.submit_usage_mutation(mutation, window, cx, move |view, outcome, window, cx| {
+            let Some(MutationOutcome::ResourcesKept { kept, refused }) = outcome else {
+                window.push_notification(Notification::error(keep_failed(count)), cx);
+                return;
+            };
+            for id in &kept {
+                view.selected.remove(id);
             }
+            let name_of = |id: &ResourceId| {
+                names
+                    .iter()
+                    .find(|(named, _)| named == id)
+                    .map_or("", |(_, name)| name.as_str())
+            };
+            let kept_names = kept.iter().map(name_of).collect::<Vec<_>>();
+            let refused_names = refused
+                .iter()
+                .map(|refused| name_of(&refused.resource_id))
+                .collect::<Vec<_>>();
+            Self::notify_kept(kept, &kept_names, &refused_names, window, cx);
         });
     }
 
-    /// "Kept review" with Undo, which takes the Keep back.
+    /// "Kept review" with Undo, which takes the Keep back; `not_kept` rows are named under it.
     fn notify_kept(
         kept: Vec<ResourceId>,
-        names: &[String],
+        names: &[&str],
+        not_kept: &[&str],
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let view = cx.weak_entity();
-        let names = names.iter().map(String::as_str).collect::<Vec<_>>();
         let kept = std::rc::Rc::new(kept);
-        let notification = Notification::success(kept_description(names.len()))
-            .title(kept_notice(&names))
+        let description = if not_kept.is_empty() {
+            kept_description(names.len()).to_owned()
+        } else {
+            format!(
+                "{} {}",
+                kept_description(names.len()),
+                not_kept_line(not_kept)
+            )
+        };
+        let notification = Notification::success(description)
+            .title(kept_notice(names))
             .action(move |_, _, _| {
                 let view = view.clone();
                 let kept = std::rc::Rc::clone(&kept);
@@ -650,73 +721,52 @@ impl UsageView {
         window.push_notification(notification, cx);
     }
 
-    /// Undo of Keep: Usage judges `ids` again.
+    /// Undo of Keep: Usage judges `ids` again, in one write.
     pub(crate) fn unkeep(
         &mut self,
         ids: Vec<ResourceId>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let mutations = ids
-            .into_iter()
-            .map(|resource_id| LibraryMutation::UnkeepResource { resource_id })
-            .collect();
-        self.submit_usage_mutations(mutations, window, cx, |_, done, window, cx| {
-            if !done {
+        let mutation = LibraryMutation::UnkeepResources { resource_ids: ids };
+        self.submit_usage_mutation(mutation, window, cx, |_, outcome, window, cx| {
+            if outcome.is_none() {
                 window.push_notification(Notification::error(UNDO_FAILED), cx);
             }
         });
     }
 
-    /// Submits `mutations` in order with the window busy, then reads the overview again and
-    /// hands `then` whether every one committed.
-    fn submit_usage_mutations(
+    /// Submits `mutation`, whose rows show its expected result from the next frame, then reads
+    /// the overview again and hands `then` what it committed, or `None` when it changed nothing.
+    fn submit_usage_mutation(
         &mut self,
-        mutations: Vec<LibraryMutation>,
+        mutation: LibraryMutation,
         window: &mut Window,
         cx: &mut Context<Self>,
-        then: impl FnOnce(&mut Self, bool, &mut Window, &mut Context<Self>) + 'static,
+        then: impl FnOnce(&mut Self, Option<MutationOutcome>, &mut Window, &mut Context<Self>) + 'static,
     ) {
-        let wanted = mutations.len();
-        let mut receivers = Vec::with_capacity(wanted);
-        let mut admission = None;
-        for mutation in mutations {
-            match submit_resource_mutation(&self.library, mutation, cx) {
-                Ok((admitted, receiver)) => {
-                    admission = Some(admitted);
-                    receivers.push(receiver);
-                }
-                Err(error) => {
-                    tracing::warn!(?error, "a Usage change could not be submitted");
-                    break;
-                }
+        let (admission, receiver) = match submit_resource_mutation(&self.library, mutation, cx) {
+            Ok(submitted) => submitted,
+            Err(error) => {
+                tracing::warn!(?error, "a Usage change could not be submitted");
+                then(self, None, window, cx);
+                return;
             }
-        }
-        let submitted_all = admission.is_some() && receivers.len() == wanted;
-        let Some(admission) = admission else {
-            then(self, false, window, cx);
-            return;
         };
-        let mutation_state = self.library.read(cx).mutation_state().clone();
-        let ticket = mutation_state.update(cx, MutationState::begin);
         cx.spawn_in(window, async move |view, cx| {
-            let mut committed = submitted_all;
-            for receiver in receivers {
-                match receiver.recv().await {
-                    Ok(LibraryMutationUpdate::Completed { .. }) => {}
-                    Ok(LibraryMutationUpdate::Error(error)) => {
-                        tracing::warn!(%error, "a Usage change changed nothing");
-                        committed = false;
-                    }
-                    Err(_) => committed = false,
+            let outcome = match receiver.recv().await {
+                Ok(LibraryMutationUpdate::Completed { outcome, .. }) => Some(outcome),
+                Ok(LibraryMutationUpdate::Error(error)) => {
+                    tracing::warn!(%error, "a Usage change changed nothing");
+                    None
                 }
-            }
+                Err(_) => None,
+            };
             let _ = view.update_in(cx, |view, window, cx| {
-                mutation_state.update(cx, |state, cx| state.finish(ticket, cx));
                 if !view.library.read(cx).session().same_library(admission) {
                     return;
                 }
-                then(view, committed, window, cx);
+                then(view, outcome, window, cx);
                 view.refresh(cx);
             });
         })

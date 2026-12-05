@@ -831,7 +831,9 @@ fn install_and_remove_mutations_keep_receipts_inside_the_engine_lane() -> Result
         },
     })?;
     let CommandResult::Mutation {
-        outcome: MutationOutcome::Installed { installation_id },
+        outcome: MutationOutcome::Installed {
+            installation_id, ..
+        },
         ..
     } = result
     else {

@@ -15,7 +15,7 @@ pub(crate) const RESOURCE_LIST_CONTEXT: &str = "ResourceList";
 pub(crate) const RESOURCE_GRID_CONTEXT: &str = "ResourceGrid";
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -24,6 +24,7 @@ use crate::routes::library::library_projection::{
     KindFilter, ResourceListView, project_resource_list_view,
 };
 use desktop_app::diagnostics::{self, Milestone};
+use desktop_app::pending_changes::PendingResources;
 use desktop_app::workspace_selection::WorkspaceSelection;
 use domain::{harness::HarnessId, library::Project};
 use engine::{
@@ -118,85 +119,10 @@ pub(crate) struct LibraryViewState {
     pub(crate) activity_coverage_unavailable: bool,
 }
 
-/// Where one Resource's deletion stands. A Resource with no deletion has no entry.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum ResourceDeletion {
-    /// Its deletion plan is being read.
-    Planning,
-    /// The delete is submitted.
-    Deleting,
-    /// The Library deleted it; it ends once an accepted page no longer lists it.
-    Committed,
-}
-
-/// The Resources being deleted, each in one [`ResourceDeletion`] state. A refusal or failure
-/// ends a deletion wherever it stands; a switch ends them all.
-#[derive(Default)]
-pub(crate) struct ResourceDeletions(HashMap<domain::identifiers::ResourceId, ResourceDeletion>);
-
-impl ResourceDeletions {
-    /// Starts planning the deletion of `resource_id`; false when one is already under way.
-    fn plan(&mut self, resource_id: domain::identifiers::ResourceId) -> bool {
-        if self.0.contains_key(&resource_id) {
-            return false;
-        }
-        self.0.insert(resource_id, ResourceDeletion::Planning);
-        true
-    }
-
-    /// The plan was accepted and the delete submitted.
-    fn submit(&mut self, resource_id: domain::identifiers::ResourceId) {
-        self.0.insert(resource_id, ResourceDeletion::Deleting);
-    }
-
-    /// The Library deleted `resource_id`; only a deletion under way can commit.
-    fn commit(&mut self, resource_id: &domain::identifiers::ResourceId) -> bool {
-        match self.0.get_mut(resource_id) {
-            Some(state @ (ResourceDeletion::Planning | ResourceDeletion::Deleting)) => {
-                *state = ResourceDeletion::Committed;
-                true
-            }
-            Some(ResourceDeletion::Committed) | None => false,
-        }
-    }
-
-    /// Ends the deletion of `resource_id` wherever it stands.
-    fn reject(&mut self, resource_id: &domain::identifiers::ResourceId) -> bool {
-        self.0.remove(resource_id).is_some()
-    }
-
-    /// Ends each committed deletion `page` no longer lists.
-    fn settle(&mut self, page: Option<&ResourcePage>) {
-        self.0.retain(|resource_id, state| {
-            *state != ResourceDeletion::Committed
-                || page.is_some_and(|page| {
-                    page.entries
-                        .iter()
-                        .any(|entry| entry.id == resource_id.as_str())
-                })
-        });
-    }
-
-    pub(crate) fn state(
-        &self,
-        resource_id: &domain::identifiers::ResourceId,
-    ) -> Option<ResourceDeletion> {
-        self.0.get(resource_id).copied()
-    }
-
-    fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-
-    fn clear(&mut self) {
-        self.0.clear();
-    }
-}
-
 /// Render-time memo of the shown page and its row labels, keyed by the accepted page's identity,
 /// the harness lens, and the minute that relative "Used …" recency is rendered against, so
-/// unchanged frames reuse one shared page instead of re-copying rows. A change to the pending
-/// deletions drops it.
+/// unchanged frames reuse one shared page instead of re-copying rows. New pending changes drop
+/// it.
 struct ProjectedPageCache {
     base: Arc<ResourcePage>,
     projected: Arc<ResourcePage>,
@@ -217,15 +143,10 @@ pub struct LibraryRoute {
     navigation_scroll: HashMap<usize, navigation::ResourceScrollOffsets>,
     /// The current Resource page request and where it stands.
     page_request: page_transitions::PageRequest,
-    /// The Resources being deleted; each row is hidden until its deletion ends.
-    resource_deletions: ResourceDeletions,
-    /// Resources whose Remove copy (S4b) is in flight: Delete waits for it, as it waits for
-    /// another deletion, but the row stays listed.
-    /// Remove copy requests in flight, by Resource and Target.
-    pending_copy_removals: HashSet<(domain::identifiers::ResourceId, String)>,
-    /// Resources whose Turn off or Turn on is in flight: neither switch nor Delete can start
-    /// beside it.
-    pending_turn_offs: HashSet<domain::identifiers::ResourceId>,
+    /// The changes to Resources in flight, as the Library's supervisor last told the window:
+    /// every view overlays them on what it shows (`pending_projection`), and a busy Resource's
+    /// actions wait.
+    pending_changes: Arc<PendingResources>,
     projected_page: RefCell<Option<ProjectedPageCache>>,
     refresh_task: Option<Task<()>>,
     query_debounce: Debounced,
@@ -417,9 +338,7 @@ impl LibraryRoute {
                 activity_coverage_unavailable: false,
             },
             page_request: page_transitions::PageRequest::None,
-            resource_deletions: ResourceDeletions::default(),
-            pending_copy_removals: HashSet::new(),
-            pending_turn_offs: HashSet::new(),
+            pending_changes: Arc::default(),
             projected_page: RefCell::new(None),
             refresh_task: None,
             query_debounce: Debounced::default(),
@@ -491,97 +410,44 @@ impl LibraryRoute {
         true
     }
 
-    pub(crate) fn begin_resource_deletion(
-        &mut self,
-        resource_id: domain::identifiers::ResourceId,
-    ) -> bool {
+    /// Takes in the changes to Resources in flight; returns whether they changed.
+    pub(crate) fn accept_pending_changes(&mut self, pending: Arc<PendingResources>) -> bool {
+        if Arc::ptr_eq(&pending, &self.pending_changes) {
+            return false;
+        }
         self.release_projected_page();
-        self.resource_deletions.plan(resource_id)
+        self.pending_changes = pending;
+        true
     }
 
-    /// The deletion of `resource_id` was submitted after its plan was accepted.
-    pub(crate) fn submit_resource_deletion(
-        &mut self,
-        resource_id: domain::identifiers::ResourceId,
-    ) {
-        self.release_projected_page();
-        self.resource_deletions.submit(resource_id);
+    /// The changes to Resources in flight, as every view overlays them.
+    pub(crate) const fn pending_changes(&self) -> &Arc<PendingResources> {
+        &self.pending_changes
     }
 
-    #[cfg(test)]
-    pub(crate) fn resource_deletion(
-        &self,
-        resource_id: &domain::identifiers::ResourceId,
-    ) -> Option<ResourceDeletion> {
-        self.resource_deletions.state(resource_id)
-    }
-
+    /// Whether `resource_id` has a change in flight: its actions wait for it.
     pub(crate) fn resource_mutation_pending(
         &self,
         resource_id: &domain::identifiers::ResourceId,
     ) -> bool {
-        self.resource_deletions.state(resource_id).is_some()
-            || self.pending_turn_offs.contains(resource_id)
-            || self
-                .pending_copy_removals
-                .iter()
-                .any(|(pending, _)| pending == resource_id)
+        self.pending_changes.is_busy(resource_id)
     }
 
-    pub(crate) fn has_resource_mutations(&self) -> bool {
-        !self.resource_deletions.is_empty()
-            || !self.pending_copy_removals.is_empty()
-            || !self.pending_turn_offs.is_empty()
+    /// Whether a change to Resources is still being written: a refresh waits for it.
+    pub(crate) fn resource_changes_writing(&self) -> bool {
+        self.pending_changes.any_writing()
     }
 
-    /// Marks a Remove copy on `resource_id` at `target_id` in flight, so Delete cannot start
-    /// beside it.
-    pub(crate) fn begin_copy_removal(
-        &mut self,
-        resource_id: domain::identifiers::ResourceId,
-        target_id: String,
-    ) {
-        self.pending_copy_removals.insert((resource_id, target_id));
-    }
-
-    /// Ends the Remove copy [`Self::begin_copy_removal`] started, however it ended.
-    pub(crate) fn end_copy_removal(
-        &mut self,
-        resource_id: &domain::identifiers::ResourceId,
-        target_id: &str,
-    ) {
-        self.pending_copy_removals
-            .retain(|(pending, target)| !(pending == resource_id && target == target_id));
-    }
-
-    /// Ends every Remove copy on a Library switch; a reply arriving later has nothing to end.
-    pub(crate) fn end_copy_removals(&mut self) {
-        self.pending_copy_removals.clear();
-    }
-
-    /// Marks a Turn off or Turn on of `resource_id` in flight; false when one already is.
-    pub(crate) fn begin_turn_off(&mut self, resource_id: domain::identifiers::ResourceId) -> bool {
-        self.pending_turn_offs.insert(resource_id)
-    }
-
-    /// Ends the Turn off or Turn on [`Self::begin_turn_off`] started, however it ended.
-    pub(crate) fn end_turn_off(&mut self, resource_id: &domain::identifiers::ResourceId) {
-        self.pending_turn_offs.remove(resource_id);
-    }
-
-    pub(crate) fn reject_resource_deletion(
-        &mut self,
-        resource_id: &domain::identifiers::ResourceId,
-    ) -> bool {
-        self.release_projected_page();
-        self.resource_deletions.reject(resource_id)
-    }
-
-    pub(crate) fn commit_resource_deletion(
-        &mut self,
-        resource_id: &domain::identifiers::ResourceId,
-    ) -> bool {
-        self.resource_deletions.commit(resource_id)
+    /// The Library's tags as the sidebar and a Tag page show them, with the changes in flight.
+    pub(crate) fn shown_tags(&self) -> std::borrow::Cow<'_, [engine::read_models::TagSummary]> {
+        let Some(status) = self.model.library_status_read_model.as_deref() else {
+            return std::borrow::Cow::Borrowed(&[]);
+        };
+        crate::routes::library::pending_projection::project_tags(
+            &status.tags,
+            self.model.library_resource_page.as_deref(),
+            &self.pending_changes,
+        )
     }
 
     pub(crate) fn reset_for_library_switch(&mut self) {
@@ -595,9 +461,7 @@ impl LibraryRoute {
         self.model.library_status_read_model = None;
         self.reset_resource_page_state();
         self.release_projected_page();
-        self.resource_deletions.clear();
-        self.pending_copy_removals.clear();
-        self.pending_turn_offs.clear();
+        self.pending_changes = Arc::default();
         self.model.activity_coverage_unavailable = false;
         self.clear_tasks();
     }

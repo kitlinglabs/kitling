@@ -258,7 +258,9 @@ impl LibrarySessionController {
         // The Library's eval runs and checks run whichever page shows.
         desktop_app::eval_runs::EvalRuns::for_library(&request_handle, cx);
         cx.emit(LibrarySessionEvent::Attached(request_handle));
+        let pending = subscription.pending_changes();
         let lease = self.session.attach_subscription(subscription);
+        self.accept_pending_changes(pending, cx);
         let epoch = lease.epoch();
         let mailbox = lease.mailbox();
         self.set_status(library_folder_status(folder_exists), cx);
@@ -324,6 +326,7 @@ impl LibrarySessionController {
             queries,
             usage_history_reading,
             usage_history_read,
+            pending_changes,
         } = delivery;
         for message in watch {
             self.receive_watch_message(message, cx);
@@ -338,6 +341,11 @@ impl LibrarySessionController {
         for key in queries {
             self.receive_library_query_key(key, window, cx);
         }
+        // After the reads it may have waited for: a change that settled leaves its rows to the
+        // page read after it, taken in above, in the same frame.
+        if let Some(pending) = pending_changes {
+            self.accept_pending_changes(pending, cx);
+        }
         if let Some(harnesses) = usage_history_reading {
             self.set_usage_history_reading(harnesses, cx);
         }
@@ -345,10 +353,12 @@ impl LibrarySessionController {
             self.set_usage_history_reading(Vec::new(), cx);
             self.set_usage_history_read(true, cx);
         }
+        self.check_change_watch(cx);
     }
 
-    /// Applies a changed query the session owns (Resource paging, global search, and Discover's
-    /// index of the Library's Skills), then reports it to the entities that follow the session.
+    /// Applies a changed query the session owns (Resource paging, global search, the sources,
+    /// Discover's index of the Library's Skills, and the harnesses' plugins), then reports it to
+    /// the entities that follow the session.
     fn receive_library_query_key(
         &mut self,
         key: LibraryQueryKey,
@@ -363,9 +373,10 @@ impl LibrarySessionController {
                     });
                 }
                 self.receive_resource_page_query(&key, window, cx);
-                // The Resources changed: a Skill added, adopted, renamed or deleted.
-                self.refresh_library_skills(cx);
             }
+            LibraryQueryKey::Sources => self.show_sources(cx),
+            LibraryQueryKey::LibrarySkills => self.show_library_skills(cx),
+            LibraryQueryKey::HarnessPlugins => self.show_harness_plugins(cx),
             LibraryQueryKey::PromptCollection { .. }
             | LibraryQueryKey::ContextCollection { .. } => {
                 if let Some(handle) = self.request_handle() {

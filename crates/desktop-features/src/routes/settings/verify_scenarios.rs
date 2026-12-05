@@ -216,6 +216,23 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
             "Source is release-tools filter",
         )))
         .expect(Expectation::Present(button("Remove source filter"))),
+        // Remove on a source asks first, its three choices stacked inside the confirmation:
+        // keep what it brought, delete it everywhere, or cancel.
+        Scenario::new(
+            ScenarioRoute::Settings,
+            "sources-remove",
+            Seed::ClaudeCodePlugins,
+        )?
+        .act(Act::WaitMs(3_000))
+        .act(Act::Click(tree_item("Sources")))
+        .act(Act::Click(button("Actions for release-tools")))
+        .act(Act::Click(Query::role(RoleName::Menuitem).named("Remove…")))
+        .expect(Expectation::Present(
+            Query::role(RoleName::Native(gpui::Role::AlertDialog)).named("Remove release-tools?"),
+        ))
+        .expect(Expectation::Present(button("Keep it, stop updates")))
+        .expect(Expectation::Present(button("Delete it everywhere")))
+        .expect(Expectation::Present(button("Cancel"))),
         // Clearing usage history asks first, in the window. Only the question's own buttons are
         // in reach while it is open, not the page's Clear history behind it.
         Scenario::new(ScenarioRoute::Settings, "clear-history", fixture())?

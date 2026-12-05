@@ -1,0 +1,667 @@
+# Resource changes plan: one write per action, explicit change state, and fast feedback
+
+Drafted 2026-12-05 after removing a 68-member plugin (`rust-skills`) failed part-way. The goal is
+an app that answers a click within one frame and always shows the Library as it is, whoever
+changed it. This plan covers how a change to Resources travels from a click to the Library and
+back, the state that tracks it, and how each step is measured against a copy of a real Library.
+
+## Status (2026-12-05)
+
+**Built before this plan (the `rust-skills` fix):**
+
+- Remove › Delete N everywhere reads each member's version one at a time
+  (`ResourceRoute::request_source_deletion`), so a source with more members than the
+  revision-read queue holds (32) is offered whole. Test:
+  `a_large_source_offers_every_member_for_deletion`.
+- `LibraryMutation::DeleteResources { plans }`: a bulk Delete (Usage's selection, Remove › Delete
+  N everywhere) is one write. Each Resource keeps its own `delete-resource` operation record, so
+  recovery reads it as one deletion; their Library metadata leaves in one publication
+  (`LibraryWriteSession::remove_canonical_resources`); the run stops at the first Resource that
+  can't go. Tests: `a_deletion_run_*` in `library-backend/src/tests/deletion.rs`.
+- Both delete paths re-read the sources after a delete (`refresh_sources`), and the
+  confirmation stacks three or more choices full width (`shell/prompt.rs`).
+- Bench `source_removal` (`library-backend/benches/sqlite_library.rs`), 68 members of a
+  250-Resource Library, release: one write per member 4.75 s, one run 1.94 s. The same removal
+  through the whole app in a debug test: 7.6 s before, 0.49 s after.
+
+**Phase 0 built (2026-12-05): measuring a copy of the real Library.**
+
+- `cargo xtask verify --library-copy <library> --adhoc <scenario.json> [--runs N] [--release]
+  [--fresh-snapshot]` (`xtask/src/commands/verify_library_copy.rs`). Snapshot once into
+  `target/verify/library-snapshot/`: SQLite online backup from a read-only connection plus
+  `cp -c` clones of the Library folder (other databases and locks left behind) and of the
+  harness paths it names (receipts' artifact roots, Native sources, the links beside them and
+  what those point into; Targets' install roots made empty; never a harness home; never
+  writing through a copied link). Each run clones the snapshot, rewrites every text value and
+  symlink (`storage::library_copy`: Library folder → copy, real home → sandbox home;
+  triggers set aside and restored; length-prefixed usage keys re-encoded) and scans every
+  text/blob value of every table plus every symlink; one hit, or any unscanned database,
+  exits 2 before the runner starts. The runner rescans each frame's own copy before mounting.
+  `Seed::LibraryCopy` is ad hoc only (test: no registered scenario uses it); no baselines,
+  no `last-pass`, no CI.
+- Timing frames: release runner (`--release`, `gpui_verify_xtask::build_runner_with`), the
+  person's Harnesses turned on and the native `FSEvents` watcher on, confined to the sandbox
+  (`install_sandboxed_watching`, `ConfinedWatcher`), the performance ledger per run, one frame
+  (light, regular) per run; the report gives median and slowest per measure.
+- New milestones and spans: `resource_mutation_submitted` now for every window mutation (it
+  was journaled ones only, so bulk deletes had none), `sources_current`, `mutation_publication`
+  (desktop-app), and `runtime::timing` steps `mutation_commit`, `attention_recount`,
+  `source_references_after_commit` forwarded to the ledger (debug lines without one).
+- Tests: `library_copy::tests::*` in `storage` (the scan refuses one unrewritten path; letter
+  case and JSON escapes; paths outside and `..` climbs; the rewrite of receipts, targets,
+  native sources, usage keys, harness home and the Library's own paths; symlinks retargeted and
+  an escaping one refused; triggers kept; the snapshot leaves its source untouched),
+  `a_ledger_gives_click_write_gap_and_sources_timings` and the flag tests in `xtask`,
+  `no_registered_scenario_opens_a_library_copy`.
+
+**Phase 0 measurements (2026-12-05, release runner, 3 runs each, copy of the person's Library:
+197 Resources, 14 sources, 447 receipts; scenario files kept local under
+`target/verify/library-copy-scenarios/`).** Median / slowest, ms:
+
+| Scenario | Click → result | Click → committed | Write | Committed → Sources current |
+|---|---|---|---|---|
+| Remove `pg` (11 members, the largest source left) › Delete everywhere | not recorded (see below) | 502 / 564 | 1 write, 500 / 562 (commit 500) | 48 / 49 |
+| Turn off tag `imported` (61: 42 Skills, 13 Commands, 6 Agents) | not recorded | 18 121 / 18 287 | 32 writes, 457 / 468 each, 15 183 total | — |
+| Usage Delete 20 / Keep 40 | not measured | | | |
+| `kitling` command deletes a source member | not measured | | | |
+
+- `rust-skills` is no longer in the Library (it was removed after the fix), so Remove ran on
+  `pg`, the largest source left.
+- Turn off reproduces cause 1 on the real Library: 61 submitted, 32 written, the rest refused
+  by the journal's limit.
+- **The gap between per-Resource writes** (Turn off): median 97 ms / slowest 99 ms, and
+  inside each write the commit itself is all but ~0.2 ms (`mutation_commit` 15 178 of 15 183 ms
+  total). Publication costs 0.1 ms per write, `after_commit` nothing (Turn off isn't one of
+  its outcomes; 0.0–0.1 ms after the delete), and the attention recount never ran (nothing
+  awaiting delivery). So in this run the time between writes is not in those three spans: it
+  is the window and supervisor work between one write's end and the next's start (re-reading
+  pages and the published status: the open run logs ~500 page queries). The real app's
+  ~425 ms gap was not reproduced here: the runner's scheduler runs everything on one thread,
+  and its timers only move with the test clock, so watcher-debounced maintenance between
+  writes doesn't fire in that window. [INFERENCE] the rest of the 425 ms in the real app is
+  that maintenance and real-time debounces.
+- Click → result is not recorded: `page_frame` is only emitted for an accepted first page,
+  which a mutation's re-read doesn't produce in the runner. Phase 3 needs a milestone for the
+  frame that shows a change's expected result.
+- Usage was not measured: the copy's Usage page says "Usage isn't available" even with the
+  person's Harnesses on. [INFERENCE] The harnesses' activity folders (`~/.claude/projects`, …)
+  are deliberately not copied, so their usage sources read as unavailable; the plan's
+  assumption that the activity tables alone keep the page working looks wrong. Next to try:
+  those roots made empty in the sandbox.
+- The `kitling` command scenario was not measured: the verify sandbox serves no
+  `kitling.cli/1` socket and acts only drive the window. Today a CLI change never makes the
+  window's Sources current (no `refresh_sources` call), which phase 2 fixes.
+- Each copy frame takes ~80–100 s, almost all of it the copy's first open: the cloned harness
+  folders' new inodes and paths make the first reconcile re-verify and redeliver (it also logs
+  "Entrypoint must be included in the bundle" and "the source changed while it was being
+  observed" warnings on a few Skills, worth a look).
+
+**Phase 1 built (2026-12-05): one write per action.**
+
+- Engine (`engine/src/mutations.rs`): `TurnOff { resource_ids }` and `TurnOn { resource_ids }`
+  (one variant per action, still open to every actor: a command and MCP send one Resource, so
+  their requests and replies are unchanged), `KeepResources { resources: Vec<KeptResource> }`
+  and `UnkeepResources { resource_ids }` (app-only, replacing `KeepResource` /
+  `UnkeepResource`). Outcomes list a result per Resource and don't stop at a refusal:
+  `TurnedOff { turned_off: Vec<TurnedOffResource>, refused: Vec<RefusedResource> }`,
+  `TurnedOn { turned_on, refused }`, `ResourcesKept { kept, refused }`, `ResourcesUnkept`. With
+  none done the first refusal is the mutation's error, so a lone Resource fails exactly as
+  before (the CLI's Instruction refusal is unchanged). `MAX_RESOURCES_PER_DELETION` became
+  `MAX_RESOURCES_PER_ACTION` (1024) and bounds all five; the engine refuses an empty or
+  repeated set (`resource_set_is_bounded` in `commands.rs`).
+- Storage: `turn_off`, `turn_on`, `keep_resources`, `unkeep_resources` take the whole set in
+  one transaction and return each Resource's result.
+- Backend (`library-backend/src/turn_off.rs`, `lib.rs`): Turn off records every Off row as one
+  `turn-off` operation, then removes each Resource's copies, each removal still its own
+  journaled `RemoveAvailability` operation, through `commit_step` (applied and recorded
+  complete without reading the status); the status is read once at the end
+  (`committed_read_model`). `execute_admitted_mutation` is split into
+  `apply_admitted_mutation` + the read, so both paths share admission, ledger and failure
+  handling. Recovery is unchanged: the same operation kinds, each removal's record as before.
+- Supervisor: `ResourceMutationJournal::admit(Vec<ResourceId>)` admits one entry per action,
+  all or nothing (`ResourceBusy` when any overlaps); `complete` returns the set.
+  `journaled_resources` (`library_requests.rs`) journals `DeleteResources`, `TurnOff`,
+  `TurnOn`, `KeepResources` and `UnkeepResources` besides the four single-Resource kinds.
+  Settling records an own write for every Resource of the set and re-reads each one's
+  details; `DeleteResources`' special case in `invalidate_mutation_queries` is gone.
+- Routes: `turn_off_resources` (details, selection bar, a row's menu, tag page, Usage) submits
+  one mutation and gives one notice (`Switch`, `Announce` replace its two `bool`s; a reply for
+  another Library ends without a word). A partial result says both sides in one notice
+  (`turn_off_report`). Usage's Keep and its Undo submit one mutation
+  (`submit_usage_mutation`); a row that changed since it was shown is named under the Kept
+  notice (`not_kept_line`). `resource_tags.rs`' tag-page Turn off goes through the same path.
+- Tests: `turning_off_many_skills_turns_off_every_one_with_one_notice` and
+  `keep_of_many_rows_keeps_every_one` (40 each; both failed first: 32 turned off, 32 kept),
+  `a_set_of_resources_is_admitted_all_or_nothing`,
+  `an_instruction_beside_a_skill_stays_on_and_the_skill_turns_off`,
+  `a_partial_turn_off_names_both_sides_once`; existing turn off, Keep, wire and journal tests
+  updated to the set shapes.
+
+**Phase 1 measurements (2026-12-05, same snapshot and scenario as phase 0, release, 3 runs).**
+Turn off tag `imported` (61): median / slowest, ms.
+
+| | Turned off | Writes | Click → committed |
+|---|---|---|---|
+| Phase 0 | 32 of 61, the rest refused | 32 | 18 121 / 18 287 |
+| Phase 1 | 61 of 61 (scenario expects "Turn on these 61") | 1 | 27 150 / 32 144 |
+
+- Per Resource it is 445 ms against 566 ms (write plus gap) before; the total is longer only
+  because all 61 now go. One run with temporary timers (removed) splits the write: the 61 Off
+  rows 0.7 ms; 257 copy removals 25.3 s, 98.6 ms each and almost constant (97% of the write);
+  finding the next removal 318 × 2.1 ms; what stayed 61 × 0.3 ms. [INFERENCE] each removal's
+  cost is its device flushes (ledger checkpoints and the folder flushes), not CPU: the same
+  removal takes 5 ms in a debug test on a temporary folder. That is phase 4's "one flush per
+  parent folder" and fewer ledger checkpoints per removal, now the whole cost of Turn off.
+- Click → result is still not recorded (no milestone yet; phase 3).
+- Checks: filtered nextest runs in each changed crate, then one `cargo xtask verify --changed`:
+  fmt, arch, clippy (changed packages all targets, workspace) and tests passed; 1092 frames
+  passed; exit 4 only for the known baseline regressions (`resources/add-eval-menu`,
+  `resources/turn-off-menu` (its More actions menu lists items an earlier session changed),
+  `settings/sources-harness-plugin`, `settings/sources-new-skills`,
+  `settings/sources-new-skills-skipped`) and the missing `settings/sources-remove`,
+  `settings/sources-show-members`. No baselines updated.
+
+**Phase 2 built (2026-12-05): effects drive refresh.**
+
+- Engine (`engine/src/mutation_effects.rs`): `MutationOutcome::effects() -> MutationEffects
+  { resources: ChangedResources, footprints, approvals, sources_changed, reconcile:
+  Option<Reconcile>, rewrite_source_references }`, `LibraryMutation::planned_folders() ->
+  PlannedFolders` and `LibraryMutation::settled_approvals() -> SettledApprovals`, each matching
+  every variant by name. New outcome `UpstreamUpdatesSet { resource_id }` (Pause / Resume /
+  held for check, was `Completed`; the wire still says `completed`); `Installed` and
+  `LinkedGroupInstalled` carry their `resource_id` (wire unchanged).
+- The six matches read them: `SourceReferences::after_commit`, `reconciliation_for_mutation`,
+  `invalidate_mutation_queries` (its `resource_query_families` helper and `_ =>` arm gone),
+  `settle_file_approvals`, `refresh_mutation_token_footprints`, `harness_folders_written_by`
+  (now also used by the `DeleteResources` run, and the "delivery records its own ledger"
+  check reads `planned_folders`). Behaviour is the same except: the sources (and harness
+  plugins and Library Skills) go stale on `sources_changed` (upstream install/resolve/stop/
+  remove/set, package import, recovery, Project removal) and on any commit whose changed
+  Resources include a member of the sources the store holds.
+- Supervisor: `LibraryQueryKey::{Sources, HarnessPlugins, LibrarySkills}` families
+  (`HarnessPluginsRead`), read by `SupervisorHandle::request_sources` /
+  `request_harness_plugins` / `request_library_skills` (and `read_harness_plugins_again` when
+  Settings opens). Library Skills go stale with every Resource-list invalidation. The daily
+  check and `record_update_check` invalidate them (`proposals::sources_changed` no longer wakes
+  proposal watchers); Check sources publishes the list it read (`publish_sources`); a plugin
+  observation that changed anything invalidates them. `read_sources`, `read_harness_plugins`,
+  `read_harness_plugin_sources`, `read_library_skills` are gone.
+- Window: `SourcesState` holds the store's `Arc` (epoch, read tasks and the proposal-driven
+  watch loop gone; `show`, `show_skills`; `finish_check` takes `Result<(), String>`),
+  `HarnessPlugins` holds `Arc<HarnessPluginsRead>`. Every `refresh_sources`,
+  `refresh_library_skills` and the window's `read_harness_plugins` call went (12 sites);
+  Retry on "Couldn't read sources" is `retry_sources`; opening Settings is `settings_opened`.
+- Tests (all three failed first): `a_member_the_command_line_deletes_leaves_the_windows_source`
+  (a `cli:test` delete through the app's `Host`, `command_line_host_for_test`),
+  `a_check_holding_a_members_updates_shows_in_its_source` (Evals' `SetUpstreamUpdates`),
+  `a_renamed_member_shows_its_new_name_in_its_source`. Updated: the `sources_state` check and
+  switch tests, a Discover skills test, `token_footprint_mutation_refresh_only_verifies_the_affected_resource`,
+  `opening_a_library_looks_for_no_git`; removed the helper test of `resource_query_families`.
+- Checks: `cargo nextest run -p desktop-features -E 'test(/sources/) | test(/discover/) |
+  test(/harness_plugins/) | test(/resource_delete/) | test(/one_click/)'` 358 passed;
+  `cargo nextest run -p desktop-app -p library-backend -p runtime -p engine -p protocol` 1437
+  passed; `cargo xtask verify --changed`: fmt, arch, clippy (changed packages all targets,
+  workspace) and tests passed, 1092 frames passed, exit 4 only for the known baseline
+  regressions (`resources/add-eval-menu`, `resources/turn-off-menu`,
+  `settings/sources-harness-plugin`, `settings/sources-new-skills`,
+  `settings/sources-new-skills-skipped`) and the missing `settings/sources-remove`,
+  `settings/sources-show-members`. No baselines updated.
+- **Phase 2 measurements (2026-12-05, same snapshot and `remove-pg` scenario as phase 0,
+  release, 3 runs).** Median / slowest, ms:
+
+  | | Click → committed | Write (commit) | Committed → Sources current | Committed → page accepted |
+  |---|---|---|---|---|
+  | Phase 0 | 502 / 564 | 500 / 562 | 48 / 49 | ~150 (ledger: 151, 152, 144) |
+  | Phase 2 | 493 / 494 | 490 / 491 | 131.5 / 138.2 | ~130 (ledger: 132, 128, 138) |
+
+  The measure is the same (the first `sources_current` after the last `resource_mutation_end`,
+  emitted when the window shows a sources read that succeeded), but what starts the read moved.
+  In phase 0 the deleting window's own answer handler called `refresh_sources` about 40 ms after
+  the commit, before the window's other work; the read landed at 48 ms, and the page landed
+  ~100 ms later. Now the read starts when the window drains the `Sources` key from its mailbox,
+  and the ledgers show ~120 ms of foreground work after publication before either the page
+  query or the sources read starts (publication itself is 0.1 ms); the sources and the page
+  then land together at ~130 ms. So the window is current sooner as a whole (page and sources
+  ~130 ms against ~150 ms), and every window and actor now gets the read, but the sources line
+  alone is ~80 ms later than phase 0's. Still under the provisional 1 s target; no code was
+  changed for it. [INFERENCE] the ~120 ms is the window handling the status delivery (it was
+  the ~100 ms between page query and page accepted in phase 0); phase 3 should time it, and the
+  supervisor could start the sources read itself at invalidation rather than wait for a window
+  to drain its mailbox.
+
+**Phase 3 complete (2026-12-05): pending changes. Built, tested, shot and measured on the copied
+Library.**
+
+- Measurement first: `Milestone::ChangeShown` (`change_shown`) records when a window's views
+  first hold the expected result of the change it last submitted (`change_watch.rs`: its
+  Resources gone from the Library list and Settings › Sources, or every listed one off/on).
+  It fires as the views take the result in, not on a frame callback: the verify runner draws
+  without frame callbacks, which is also why `page_frame` never fired there. The library-copy
+  report's `click_to_frame` became `click_to_result`.
+- Before (release, 3 runs, same snapshot), median / slowest ms:
+
+  | Scenario | Click → result | Click → committed | Committed → Sources current |
+  |---|---|---|---|
+  | Remove `pg` › Delete everywhere | 633.8 / 667.4 | 498.0 / 536.2 | 132.0 / 145.6 |
+  | Turn off tag `imported` (61) | 27 672 / 28 621 | 27 474 / 28 239 | — |
+
+- desktop-app: `pending_changes.rs` (`PendingChanges`, `PendingChange`, `ChangeState`,
+  `Expected` {Deleted, Off, Kept, Written}, `ChangeEnd`, `PendingChangeError`, snapshot
+  `PendingResources`) replaces `resource_mutations.rs`' journal (own-write echo moved with
+  it). Ids never repeat in the process. Committed changes settle when the page each window
+  shows (`SubscriberMailbox::shown_page`, set by `LibrarySession::bind_resource_query`), the
+  details a window shows of one of its Resources, and the sources are no longer stale or in
+  flight (`settle_caught_up_changes`, run from `deliver_query_update`); settled Resources stay
+  in the snapshot with their commit generation (1024 kept) so data read before the commit
+  (pages, status, the Usage overview) still shows the result. `PartlyApplied → Abandoned` is
+  allowed (the diagram didn't draw it; a switch must end it too).
+- Supervisor: `submit_mutation` admits a pending change (`pending_change`: also
+  `RemoveAvailability`, as `Written`) and posts the snapshot to every window
+  (`SubscriberDelivery::pending_changes`); `settle_resource_change` moves it on the answer
+  (`done_resources`: a stopped run keeps what went, refusals are released). Page/status
+  publication no longer pauses while any change runs (`has_pending` gates gone; details of a
+  Resource still being written are still retired); submission no longer invalidates reads;
+  `admit_read_beside_waiting` and `retain_key` went. Phase 2 follow-up: the controller starts a
+  stale sources read itself after each publication (`read_stale_sources`; only `Stale`, so a
+  failed read is never retried).
+- Window: `LibraryRoute::{resource_deletions, pending_turn_offs, pending_copy_removals}` and
+  `ResourceDeletions` went; the route holds the snapshot (`accept_pending_changes`, taken
+  synchronously by `LibrarySessionController::submit_resource_change` and from each delivery
+  after its query keys). Projections in `routes/library/pending_projection.rs` (replaces
+  `optimistic_projection.rs`): `project_page`, `project_usage`, `project_detail`,
+  `project_sources`, `project_tags` (sidebar, Tag page header, Filters › Tag). Delete, bulk
+  Delete, Turn off/on, Usage Keep/Unkeep and Remove copy take no `MutationState` ticket; the
+  progress bar also shows while a change is being written. `MutationState` stays for: editor
+  save, version restore, Add project, Clear history, Library file import/export, Evals' check
+  toggle.
+- Tests: `pending_changes::tests::*` (transition table, disallowed moves, a switch at every
+  state, all-or-nothing admission, overlay fencing), `supervisor::pending_change_tests::*`
+  (a Turn off in flight holds back neither reads nor other Resources; settles only once the
+  shown page is read again, in the same delivery; failed write; stopped run; late answer after
+  abandon), `pending_projection::tests::*` (one per view). Updated: the supervisor page test
+  (renamed `a_page_requested_while_a_resource_change_runs_is_read_at_once`), the route memo
+  test; removed the `ResourceDeletions` state tests and the journal's own tests (ported).
+  `cargo nextest run -p desktop-app`: 315 passed.
+- Finished (second session): the 8 failing desktop-features tests triaged. Updated to the new
+  behaviour (busy from submission, not a window-wide `MutationState`):
+  `a_delete_refused_after_a_reopen_says_so`, `a_delete_answered_after_a_reopen_ends`,
+  `a_copy_removal_answered_after_a_reopen_shows_how_it_ended` (assert the Resource pending,
+  not the shell busy); `a_copy_removal_{answered,planned}_across/after_a_switch…` (the old
+  Library's removal must not hold the Resource in the new one); the two shell tests became
+  `a_refused_remove_copy_keeps_the_running_one` and
+  `a_remove_copy_line_ends_with_its_answer_or_a_library_switch` (the line, not the hold; a
+  second Remove copy is refused while one runs: `copy_removal_running`). Real bug fixed for
+  `an_edit_typed_during_a_save_is_saved_after_moving_on`: a save queued behind its own save was
+  refused `ResourceBusy` because the first save's change stays pending until it settles; a
+  `Written` change may now take a Resource over from a committed `Written` one
+  (`PendingChanges::request`, test `a_write_follows_a_committed_write_of_the_same_resource`).
+- Real bug found by the new app-level test: a deleted row came back between the commit and the
+  page re-read, because Library generations don't move with writes (data read before and after
+  a commit carry the same one). Overlays are now shown until a change settles, whatever the
+  data; once settled, a deletion still shows everywhere, and other results only on data dated
+  before the commit by a commit count (`Commits`, Usage stamps its reads with it). Settling no
+  longer compares page generations. `abandon_all` now runs when a registration retires.
+- Also: the selection bar shows Turn on for rows being turned off (`Selection::many_members`
+  overlays the snapshot); a bulk Delete ends selecting at submission; Usage drops rows being
+  deleted from its selection; verify `mutate` faults (hold/fail a window's change,
+  `ControllerLane::fault_work`).
+- New tests: `the_list_hides_a_deleted_row_before_the_write_commits`,
+  `a_refused_delete_restores_its_row_with_one_notice`,
+  `the_list_marks_a_turn_off_before_the_write_commits`,
+  `a_deleted_row_leaves_usage_before_the_write_commits`, `a_settled_deletion_shows_everywhere`.
+  Scenarios `resources/{pending-off,pending-delete,failed-off-restores}`, `usage/pending-delete`.
+- `architecture.md` "Changes to Resources" written.
+- **Phase 3 measurements (2026-12-05, same snapshot and scenarios as phase 0, release, 3 runs
+  each, nothing else building).** Median / slowest, ms:
+
+  | Scenario | | Click → result | Click → committed | Committed → Sources current |
+  |---|---|---|---|---|
+  | Remove `pg` › Delete everywhere | Phase 2 | — | 493 / 494 | 131.5 / 138.2 |
+  | | Phase 3 before | 633.8 / 667.4 | 498.0 / 536.2 | 132.0 / 145.6 |
+  | | Phase 3 after | 1.0 / 1.0 | 491.6 / 503.2 | 152.5 / 194.1 |
+  | Turn off tag `imported` (61) | Phase 1 | — | 27 150 / 32 144 | — |
+  | | Phase 3 before | 27 672 / 28 621 | 27 474 / 28 239 | 197.7 / 382.3 |
+  | | Phase 3 after | 0.6 / 0.6 | 27 534 / 29 914 | 157.2 / 187.1 |
+
+  Click → result meets the < 50 ms target: `change_shown` lands 1 ms after
+  `resource_mutation_submitted`, before the write lane starts the write. The write itself is
+  unchanged (Remove 489 ms commit, Turn off 27.5 s, still phase 4's copy removals).
+  Committed → Sources current is within run-to-run spread of before (the per-run ledgers for
+  Remove: 129, 152, 194). The ledgers show the same shape as phase 2: publication at +0, then
+  123–187 ms before the next page query starts, and the sources and the page land together
+  ~7 ms later, so the controller's `read_stale_sources` didn't make the sources line sooner.
+  [INFERENCE] that gap is still the window's foreground work handling the delivery; not
+  pursued here (it doesn't affect click → result).
+- Closing checks: `pending_change` matches every `LibraryMutation` variant by name (no `_`
+  arm). `cargo clippy -p desktop-app -p desktop-features --all-targets --locked -- -D warnings`
+  is clean after fixing phase 3's findings (long first doc paragraphs in `pending_changes.rs`,
+  `map_or_default`, a binding named like `state`, redundant clones left by removed uses, the
+  Usage scenario list split so `pending-delete` is its own function; `read_stale_sources`'
+  doc had taken `sync_project_source_roots`' first lines). The architecture diagrams render
+  with `@mermaid-js/mermaid-cli` (a `;` in the state diagram's Failed label split it). One
+  `cargo xtask verify --changed`: fmt, arch, clippy (changed packages all targets, workspace)
+  and tests (3991) passed, 1108 frames passed; exit 4 only for the known baseline regressions
+  (`resources/add-eval-menu`, `resources/turn-off-menu`, `settings/sources-harness-plugin`,
+  `settings/sources-new-skills`, `settings/sources-new-skills-skipped`) and the missing
+  `settings/sources-remove`, `settings/sources-show-members` and phase 3's new shots. No
+  baselines updated.
+- Left: per-view frame tests for the Tag page, details, Settings › Sources and the sidebar
+  (projections are unit-tested only).
+
+Nothing below is built yet beyond what phase 3 lists above.
+
+## Why this plan
+
+Three causes sat under the failed removal. Each one shows up elsewhere today.
+
+1. **One click became many writes through bounded queues.** Requests past a queue's limit were
+   refused or dropped, and the run carried on with the rest. True for Turn off and Turn on
+   (`resource_turn_off.rs`: 40 Skills turned off 32 and showed 8 error notices, reproduced) and
+   for Keep and Unkeep in Usage (`usage_view.rs`, `submit_usage_mutations`: past 32 it kept 32
+   and said it kept nothing) until phase 1.
+2. **Sources in a window are refreshed by hand.** `SourcesState` is read again only where a call
+   site remembers `refresh_sources` (about 12 places), or on a proposal change. A change from the
+   `kitling` command, an agent, or Evals (`SetUpstreamUpdates` in `evals_view.rs`) leaves
+   Settings › Sources and a Resource's source line stale.
+3. **What follows a commit is decided in many separate matches with `_ =>` fallbacks:**
+   `SourceReferences::after_commit`, `invalidate_mutation_queries`,
+   `reconciliation_for_mutation`, `settle_file_approvals`, `refresh_mutation_token_footprints`,
+   `harness_folders_written_by`. A new mutation compiles with wrong defaults; adding
+   `DeleteResources` needed two of them found by reading.
+
+And the click itself waits for the disk. Except a deletion in the Library list, a change shows
+only once its write commits; in the real Library each per-Resource delete was about 185 ms in
+the write and about 425 ms between writes, and the write is mostly device flushes, which a
+release build does not remove (bench: debug 4.9 s, release 4.8 s).
+
+## How a change travels today
+
+```mermaid
+flowchart TD
+  subgraph W["Window (desktop-features)"]
+    A["Route action<br/>Delete sheet · Turn off · Keep · Remove · tags"]
+    P["In-flight sets in LibraryRoute<br/>resource_deletions · pending_turn_offs · pending_copy_removals<br/>+ MutationState ticket (window busy)"]
+    V["Views draw the published read model<br/>(deletions hidden early by hide_pending_deletions)"]
+    SS["SourcesState / HarnessPlugins<br/>read again by refresh_sources calls"]
+  end
+  subgraph S["Supervisor (desktop-app)"]
+    J["ResourceMutationJournal<br/>one Resource per entry, 32 at most"]
+    QS["Query store (cached reads)"]
+    PUB["publish_mutation: settle journal,<br/>invalidate_mutation_queries, publish status"]
+  end
+  subgraph R["Runtime"]
+    WL["Write lane: user writes in order, 32 waiting at most"]
+    EX["execute_submitted_mutation<br/>create-time delivery · attention recount ·<br/>SourceReferences::after_commit"]
+    REC["reconciliation_for_mutation<br/>(automatic delivery)"]
+  end
+  subgraph C["Engine → library-backend → storage, harnesses"]
+    CO["LibraryCoordinator<br/>generation · Actor · app-only checks"]
+    BE["SqliteLibraryBackend::execute_admitted_mutation<br/>operation record · Target artifact removal ·<br/>approvals · token footprints"]
+    PUBL["LibraryWriteSession: one journaled publication"]
+    RM["Status read model rebuilt"]
+  end
+  CLI["kitling command / MCP<br/>(cli:*, agent:*)"] --> WL
+  A --> P --> J --> WL --> EX --> CO --> BE --> PUBL --> RM
+  EX --> REC
+  RM --> PUB --> QS --> V
+  A -. "remembered call sites" .-> SS
+  PUB -. "never reaches" .-> SS
+```
+
+## How a change travels after this plan
+
+```mermaid
+flowchart TD
+  subgraph W["Window"]
+    A["Route action (one per click)"]
+    V["Views draw published + pending<br/>(pure projection functions)"]
+  end
+  subgraph S["Supervisor"]
+    CH["Pending changes<br/>(one owner, state machine below)"]
+    QS["Query store: the only cache<br/>Resources · pages · status · sources · harness plugins"]
+    PUB["Publication driven by MutationEffects"]
+  end
+  subgraph R["Runtime"]
+    WL["Write lane: one entry per action"]
+    EX["After commit: reads MutationEffects<br/>(delivery, git sources cache, attention)"]
+  end
+  subgraph C["Engine → backend → storage"]
+    MU["Multi-Resource mutation<br/>DeleteResources · TurnOff/TurnOn · Keep/Unkeep · ChangeTags"]
+    EF["MutationEffects<br/>(exhaustive, no fallback)"]
+    BE["One write session, one operation record per Resource,<br/>one publication, one status rebuild"]
+  end
+  CLI["kitling command / MCP"] --> WL
+  A -->|"Requested"| CH
+  CH --> V
+  CH -->|"submit"| WL --> MU --> BE --> EF
+  EF --> EX
+  EF --> PUB --> QS --> V
+  PUB -->|"Committed, then Settled"| CH
+```
+
+A click records a pending change, and every view of the affected Resources shows its expected
+result in the next frame. The write runs in the background. Its effects say which cached reads
+to read again, for every window and whoever made the change. The pending change ends when those
+reads have caught up, or rolls back with one notice.
+
+## Explicit change state
+
+### Ownership
+
+| State | One owner | Who reads it | Replaces |
+|---|---|---|---|
+| Published Library data (pages, details, status, sources, harness plugins) | Supervisor query store | Every window | `SourcesState`'s own reads, `HarnessPlugins`' own reads, the `refresh_*` calls |
+| Pending changes | Supervisor `PendingChanges` | Every window's views; routes, to tell when a Resource is busy | `LibraryRoute::{resource_deletions, pending_turn_offs, pending_copy_removals}`, `ResourceMutationJournal`'s per-Resource entries, the window-wide `MutationState` busy |
+| What a commit touched | Engine `MutationEffects` | Runtime, supervisor, pending changes | The six `_ =>` matches listed above |
+| What a view shows | Nobody: computed | — | Per-route copies of Library facts |
+
+Every window sees the same pending changes: a Delete in one window hides the rows in another.
+
+### A pending change
+
+```rust
+struct PendingChange {
+    id: ChangeId,
+    library: LibraryId,
+    generation_seen: Generation,
+    resources: BTreeSet<ResourceId>,
+    expected: Expected,      // Deleted · Off(bool) · Kept(bool) · Tags(TagChange) · SourceRemoved
+    state: ChangeState,
+}
+```
+
+```mermaid
+stateDiagram-v2
+  [*] --> Requested: user confirmed (the view shows the expected result from here)
+  Requested --> Submitted: write lane accepted it
+  Requested --> Failed: refused (Library busy or closing)
+  Submitted --> Committed: write committed at generation g
+  Submitted --> PartlyApplied: run stopped part-way (some Resources done)
+  Submitted --> Failed: nothing applied
+  Committed --> Settled: every read in its effects is at generation ≥ g
+  PartlyApplied --> Settled: done Resources' reads at ≥ g, the rest shown as they are
+  Requested --> Abandoned: the window's Library changed
+  Submitted --> Abandoned: the window's Library changed
+  Committed --> Abandoned: the window's Library changed
+  Failed --> [*]: one notice, and the view shows the Library as published
+  Settled --> [*]
+  Abandoned --> [*]: no notice (an answer for another Library)
+```
+
+Rules:
+
+- **Moves go through methods that return `Result`.** A move not drawn above is an error that is
+  logged, never ignored; `ResourceMutationJournalError::Unknown` is the precedent.
+- **Admission is all or nothing.** A change whose Resources overlap a change still pending is
+  refused as a whole (today's `ResourceBusy`), and the route disables the action for busy rows
+  instead of submitting.
+- **The expected result is shown from `Requested` until `Settled`.** Settling waits for the
+  re-read cached reads, not for the commit alone, so a row never comes back for one frame
+  between the commit and the re-read. This is what `ResourceDeletions::settle` already does for
+  deletions.
+- **Only the expected field is overlaid.** A change from another actor to the same Resource
+  (an agent, automatic delivery) still shows, because a pending Off hides nothing else.
+- **`PartlyApplied` keeps what went.** A Delete run that stopped at its fifth Resource settles the
+  first four and restores the rest, with one notice naming both, as `deletion_report` does.
+  Turn off and Keep don't stop at a failure (each Resource is independent), so their outcome
+  lists a result per Resource and only the refused ones are restored.
+- **Generations fence answers.** A change belongs to the generation it was requested at;
+  switching Library abandons it, and a late answer for an abandoned change does nothing.
+- **Busy is per Resource.** The window-wide `MutationState` busy goes: another action on other
+  Resources is never blocked by a run in flight.
+
+### Views
+
+Each view gets one pure function from the published read model and the pending changes to its
+rows, testable without GPUI:
+
+| View | Projection |
+|---|---|
+| Library list and Tag page | Hide `Deleted`; mark `Off(_)` |
+| Usage | Hide `Deleted`; drop `Kept(true)` rows from the suggestions |
+| Resource details | Off line and actions from `Off(_)`; closed when `Deleted` |
+| Settings › Sources | Member counts less `Deleted` members; a source whose members are all pending `Deleted` shows as leaving |
+| Sidebar counts | Counts less `Deleted` |
+
+`hide_pending_deletions` (`routes/library/library_route_paging.rs`) is the first of these,
+generalised.
+
+### MutationEffects
+
+```rust
+pub struct MutationEffects {
+    pub resources: Vec<ResourceId>,            // details and pages to read again
+    pub sources_changed: bool,                 // sources and harness plugins to read again
+    pub reconcile: Option<HarnessReconciliationRequest>,
+    pub rewrite_source_references: bool,
+}
+impl MutationOutcome { pub fn effects(&self) -> MutationEffects }   // exhaustive match
+```
+
+The harness folders a mutation writes are known only before it applies (a delete's receipts are
+gone after), so they stay a separate `LibraryMutation::planned_folders`, also matched
+exhaustively. A new mutation or outcome then fails to compile until its effects are declared.
+
+## Verifying against a copy of a real Library
+
+Every phase is measured on a copy of the person's own Library inside the verify sandbox. Unit
+tests and the bench stay; this adds the realistic case.
+
+### The danger, and the rule
+
+The Library stores absolute paths into the person's home: Installation receipts
+(`artifact_root`, a linked alias's `owner_path`), Targets' install roots, Native sources,
+Projects, and symlinks in harness folders (a link-only source into
+`~/.claude/plugins/...`). The verify sandbox redirects `HOME` and the harness variables, but
+not paths already in the database. A plain folder copy would delete the person's real harness
+files. **No frame may start while the copied Library names any path outside the sandbox.**
+
+### `cargo xtask verify --library-copy <library>`
+
+1. **Snapshot without disturbing the running app.** SQLite's online backup of `workspace.db`
+   (consistent while the app writes; never opened for writing) and an APFS clone (`cp -c`) of
+   the Library folder, once, into `target/verify/library-snapshot/` (git-ignored). Every run
+   clones the snapshot again, so numbers compare.
+2. **Clone the harness folders the Library names, and only those:** the roots of its receipts,
+   Native sources and Targets (for example `~/.claude/skills`, `~/.agents/skills`,
+   `~/.cursor/skills`, the plugin folders link-only sources point into), into the sandbox's
+   home. Never whole harness homes: `~/.claude/projects` alone is gigabytes of transcripts.
+   Usage is read from the Library's own activity tables, so its page still has data.
+3. **Point every path at the sandbox.** Rewrite each absolute path under the real home, in every
+   text and JSON column, and every symlink target in the cloned folders, to the sandbox's home.
+   Artifact ids are digests of their paths, so plans are read after the rewrite, never reused.
+4. **Fail closed.** Scan every text column of every table, and every symlink, for the real home
+   and for any absolute path outside the sandbox; one hit refuses the frame with exit 2 before
+   the app starts. The scan doesn't trust the rewrite's list of columns.
+5. **Keep it local.** Shots and reports of this seed show the person's Resource names: the seed
+   never records baselines, never runs in CI, and nothing from it is committed.
+
+Export Library → Import is the fallback when a rewrite can't be made safe: safe by
+construction, but the Library file carries no receipts, so removing harness copies (about 20% of
+a delete) goes unmeasured until sandbox delivery writes them again.
+
+### What runs, and what it records
+
+- **A release runner.** Timing frames run a release build of the runner (`--release`); debug
+  timings mislead. The first release build is a cold build of its own (`cargo xtask verify`
+  refuses one with too little disk); later runs are incremental.
+- **The native watcher on, inside the sandbox.** Verify frames start no native watcher today
+  (`verify_app.rs`), and the real Library's 425 ms between deletes likely includes watcher-driven
+  maintenance. Timing frames start the FSEvents watcher on the sandbox's roots only; without it,
+  phase 0 would measure a different app.
+- **Timings from the app's own ledger** (`--performance-output`, `docs/performance.md`), not from
+  act durations (acts wait to settle). The report adds, per scenario and run:
+  `resource_mutation_submitted` → next `page_frame` (click to result),
+  `resource_mutation_start` → `resource_mutation_end` (write), and commit → sources current.
+  Phase 0 adds the milestones missing for the last one, and debug spans timing publication,
+  `after_commit` and the attention recount, to explain the gap before any phase claims to fix
+  it.
+- **Several runs per scenario**, each on a fresh clone, reported as median and slowest.
+
+| Scenario on the copied Library | Click → result | Click → committed | Committed → Sources current |
+|---|---|---|---|
+| Remove `rust-skills` › Delete everywhere | < 50 ms | measured | < 1 s (provisional) |
+| Turn off a tag with more than 32 Skills | < 50 ms | measured | — |
+| Usage: Delete 20, Keep 40 | < 50 ms | measured | — |
+| A `kitling` command deletes a source member | — | measured | < 1 s (provisional) |
+
+The Sources targets are provisional: a sources read builds a three-way plan for every member
+(`upstream_status`), so its cost on the real Library is measured in phase 0 before a target is
+set.
+
+## Phases
+
+Phases run one after another in this tree, never in parallel worktrees. Each updates Status.
+
+### Phase 0: measure the real Library
+
+- `--library-copy`: snapshot, harness-folder clone, rewrite, fail-closed scan, local-only seed.
+- Release runner and in-sandbox native watcher for timing frames; timing rows in the report.
+- Missing milestones and debug spans (publication, `after_commit`, attention recount).
+- Done when: the scan refuses a copy with one unrewritten path (test); the four scenarios run on
+  the person's Library; today's numbers are recorded here, including what the 425 ms gap is.
+
+### Phase 1: one write per action
+
+- `TurnOff`/`TurnOn { resource_ids }` and `KeepResources`/`UnkeepResources`, app-only like
+  `DeleteResources`, with per-Resource results (they don't stop at a refusal).
+- The journal admits a set of Resources, all or nothing; `DeleteResources` becomes journaled and
+  its special case in `invalidate_mutation_queries` goes.
+- Routes submit one mutation per action: `resource_turn_off.rs`, `usage_view.rs`
+  (`submit_usage_mutations`), `resource_tags.rs`.
+- Done when: turning off 40 Skills turns off 40 with one notice (test, the case reproduced
+  above); Keep 40 likewise; the Turn off scenario on the copied Library.
+
+### Phase 2: effects drive refresh
+
+- `MutationOutcome::effects` and `LibraryMutation::planned_folders`, exhaustive; the six matches
+  read them.
+- Sources and harness plugins become query-store families, read again when
+  `sources_changed`; every `refresh_sources` call goes.
+- Done when: Settings › Sources is current after a delete from the app, the `kitling` command,
+  and Evals' check toggle (tests); the sources column of the scenarios.
+
+### Phase 3: pending changes
+
+- `PendingChanges` in the supervisor with the state machine above; the projections; per-Resource
+  busy; the three `LibraryRoute` sets and `MutationState` busy go.
+- Tests: the transition table, including that every change ends `Settled`, `Failed` or
+  `Abandoned`; one per view that the expected result shows the frame after the click; a failed
+  write restores rows with one notice; a Library switch abandons silently.
+- Done when: click → result under 50 ms in every scenario on the copied Library.
+
+### Phase 4: cheaper commits, where phase 0 points
+
+- Deletion plans read in one request (the Delete sheet reads 68 plans one after another today).
+- One flush per parent folder for a run's harness removals (about 20% of a run).
+- Only what a change touched rebuilt in the status, if profiling still shows it after batching.
+- Done when: click → committed beats phase 0's numbers in the bench and on the copied Library.
+
+## Docs to update as phases land
+
+- `architecture.md`: a "Changes to Resources" section with the second flow diagram and the state
+  machine (phase 3), and the write lane's admission by action (phase 1).
+- `docs/performance.md`: the library-copy timing run (phase 0).
+- `docs/agent-verification.md` and the `kitling-verify` skill: `--library-copy` and its rules
+  (phase 0).
+- `glossary.md`: none planned; "pending change" is internal and never product copy.

@@ -357,7 +357,9 @@ fn completed_create_skips_disabled_harness() -> Result<(), Box<dyn std::error::E
 #[test]
 fn turning_off_removes_kitlings_copies_and_turning_on_puts_them_back()
 -> Result<(), Box<dyn std::error::Error>> {
-    use engine::mutations::{CopyLeft, CopyLeftReason, LibraryMutation, MutationOutcome};
+    use engine::mutations::{
+        CopyLeft, CopyLeftReason, LibraryMutation, MutationOutcome, TurnedOffResource,
+    };
     let root = tempfile::tempdir()?;
     let home = root.path().join("home");
     let library = root.path().join("library");
@@ -381,21 +383,25 @@ fn turning_off_removes_kitlings_copies_and_turning_on_puts_them_back()
     assert!(claude.is_file() && codex.is_file(), "delivered to both");
     std::fs::write(&codex, "# Instant Skill\nEdited in Codex.\n")?;
 
+    let skill_off = TurnedOffResource {
+        resource_id: resource_id.clone(),
+        removed: 1,
+        left: vec![CopyLeft {
+            harness: domain::harness::HarnessId::Codex,
+            reason: CopyLeftReason::Changed,
+        }],
+    };
     let outcome = mutate(
         &harness,
         LibraryMutation::TurnOff {
-            resource_id: resource_id.clone(),
+            resource_ids: vec![resource_id.clone()],
         },
     )?;
     assert_eq!(
         outcome,
         MutationOutcome::TurnedOff {
-            resource_id: resource_id.clone(),
-            removed: 1,
-            left: vec![CopyLeft {
-                harness: domain::harness::HarnessId::Codex,
-                reason: CopyLeftReason::Changed,
-            }],
+            turned_off: vec![skill_off],
+            refused: Vec::new(),
         }
     );
     assert!(!claude.exists(), "Kitling's own copy left");
@@ -412,14 +418,104 @@ fn turning_off_removes_kitlings_copies_and_turning_on_puts_them_back()
     harness.runtime.run_until_idle();
     assert!(!claude.exists(), "nothing delivers an Off Resource");
 
-    mutate(&harness, LibraryMutation::TurnOn { resource_id })?;
+    mutate(
+        &harness,
+        LibraryMutation::TurnOn {
+            resource_ids: vec![resource_id],
+        },
+    )?;
     assert!(claude.is_file(), "Turn on delivers it again");
 
-    let MutationOutcome::Resource {
-        resource_id: instruction,
-    } = mutate(
+    let instruction = mutate_instruction(&harness)?;
+    let refused = mutate(
+        &harness,
+        LibraryMutation::TurnOff {
+            resource_ids: vec![instruction],
+        },
+    );
+    assert!(
+        refused.as_ref().is_err_and(|error| error
+            .to_string()
+            .contains("Instructions can't be turned off")),
+        "{refused:?}"
+    );
+    Ok(())
+}
+
+/// Each Resource of a Turn off stands on its own: an Instruction beside a Skill is refused,
+/// with why, and the Skill still turns off in the same write.
+#[test]
+fn an_instruction_beside_a_skill_stays_on_and_the_skill_turns_off()
+-> Result<(), Box<dyn std::error::Error>> {
+    use engine::mutations::{LibraryMutation, MutationOutcome, TurnedOffResource};
+    let root = tempfile::tempdir()?;
+    let home = root.path().join("home");
+    let library = root.path().join("library");
+    std::fs::create_dir_all(&library)?;
+    std::fs::create_dir_all(home.join(".claude"))?;
+    std::fs::create_dir_all(home.join(".codex"))?;
+    let harness = CreateHarness::new(&home, &library, &linked_configuration());
+    let MutationOutcome::Resource { resource_id: skill } = mutate(
         &harness,
         LibraryMutation::CreateResource {
+            input: skill_input(domain::resource::InvocationPolicy::default()),
+            project_id: None,
+            idempotency_key: None,
+        },
+    )?
+    else {
+        return Err("the create named no Resource".into());
+    };
+    let instruction = mutate_instruction(&harness)?;
+
+    let outcome = mutate(
+        &harness,
+        LibraryMutation::TurnOff {
+            resource_ids: vec![instruction.clone(), skill.clone()],
+        },
+    )?;
+    let MutationOutcome::TurnedOff {
+        turned_off,
+        refused,
+    } = outcome
+    else {
+        return Err("the Turn off was answered with another outcome".into());
+    };
+    assert_eq!(
+        turned_off,
+        [TurnedOffResource {
+            resource_id: skill,
+            removed: 2,
+            left: Vec::new(),
+        }],
+        "the Skill turned off, both its copies gone"
+    );
+    assert_eq!(
+        refused
+            .iter()
+            .map(|refused| (
+                &refused.resource_id,
+                refused.reason.contains("Instructions can't be turned off")
+            ))
+            .collect::<Vec<_>>(),
+        [(&instruction, true)],
+        "the Instruction stays on and says why"
+    );
+    assert!(
+        !home
+            .join(".claude/skills/kitling/skills/instant-skill/SKILL.md")
+            .exists()
+    );
+    Ok(())
+}
+
+/// Creates a user-wide Instruction through the write lane, as a mutation answered in full.
+fn mutate_instruction(
+    harness: &CreateHarness,
+) -> Result<domain::identifiers::ResourceId, Box<dyn std::error::Error>> {
+    let engine::mutations::MutationOutcome::Resource { resource_id } = mutate(
+        harness,
+        engine::mutations::LibraryMutation::CreateResource {
             input: domain::inputs::CreateResourceInput {
                 name: "Shared Instruction".into(),
                 description: String::new(),
@@ -435,19 +531,7 @@ fn turning_off_removes_kitlings_copies_and_turning_on_puts_them_back()
     else {
         return Err("the create named no Resource".into());
     };
-    let refused = mutate(
-        &harness,
-        LibraryMutation::TurnOff {
-            resource_id: instruction,
-        },
-    );
-    assert!(
-        refused.as_ref().is_err_and(|error| error
-            .to_string()
-            .contains("Instructions can't be turned off")),
-        "{refused:?}"
-    );
-    Ok(())
+    Ok(resource_id)
 }
 
 #[test]

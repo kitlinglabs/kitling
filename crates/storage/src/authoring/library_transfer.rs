@@ -394,8 +394,8 @@ pub(super) fn import(
         }
     }
     let store = session.store()?;
-    for off in &package.off {
-        store.turn_off(off)?;
+    for turned_off in store.turn_off(&package.off)? {
+        turned_off?;
     }
     for followed in &package.followed_marketplaces {
         store.record_marketplace_follow(&MarketplaceFollowWrite::Follow {

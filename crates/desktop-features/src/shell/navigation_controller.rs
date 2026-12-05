@@ -80,7 +80,7 @@ impl KitlingDesktop {
         if route == Route::Settings {
             if current != Route::Settings {
                 self.library.update(cx, |library, cx| {
-                    library.read_harness_plugins(cx);
+                    library.settings_opened(cx);
                 });
                 let return_route = current;
                 self.settings_route.update(cx, |settings, cx| {

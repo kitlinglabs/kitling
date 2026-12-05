@@ -828,6 +828,41 @@ fn deleting_a_row_removes_it_and_reads_usage_again(cx: &mut gpui::TestAppContext
     assert_eq!(notice_count(cx), 1, "the delete says it was done");
 }
 
+/// The rows Usage draws now, by Resource.
+fn drawn_usage_rows(cx: &mut VisualTestContext) -> Vec<gpui::ElementId> {
+    cx.update(|window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+        crate::test_harness::keyed_rows("usage-trim-more", window)
+    })
+}
+
+/// The frame after Delete is pressed no longer draws the row, before the write has run.
+#[gpui::test]
+fn a_deleted_row_leaves_usage_before_the_write_commits(cx: &mut gpui::TestAppContext) {
+    let (library, ids, shell, view, cx) = usage_over_candidates(cx, &["Alpha", "Review"]);
+    let row = |id: &ResourceId| desktop_ui::keyed_id("usage-trim-more", id.as_str().to_owned());
+    assert_eq!(drawn_usage_rows(cx).len(), 2);
+    view.update(cx, |view, cx| {
+        view.delete(&std::collections::BTreeSet::from([ids[1].clone()]), cx);
+    });
+    settle_library(cx);
+    press_delete(&shell, cx);
+
+    assert_eq!(
+        drawn_usage_rows(cx),
+        vec![row(&ids[0])],
+        "the deleted row is drawn after the press"
+    );
+    assert!(
+        library.head(&ids[1]).is_ok(),
+        "the write ran before the frame"
+    );
+    settle_library(cx);
+    assert!(library.head(&ids[1]).is_err(), "the delete committed");
+    assert!(!drawn_usage_rows(cx).contains(&row(&ids[1])));
+}
+
 /// A row whose Resource changed since Usage read it is read again at its current version: the
 /// sheet shows that plan with "This changed since you opened it.", and nothing goes until
 /// Delete is pressed.
@@ -970,6 +1005,41 @@ fn keep_hides_the_row_and_undo_takes_it_back(cx: &mut gpui::TestAppContext) {
     });
     settle_library(cx);
     assert_eq!(kept(), None, "Undo took the Keep back");
+}
+
+/// Keep of more rows than the write lane holds requests keeps every one, in one write, and says
+/// so once.
+#[gpui::test]
+fn keep_of_many_rows_keeps_every_one(cx: &mut gpui::TestAppContext) {
+    let names = (0..40)
+        .map(|index| format!("skill-{index:02}"))
+        .collect::<Vec<_>>();
+    let names = names.iter().map(String::as_str).collect::<Vec<_>>();
+    let (library, ids, _shell, view, cx) = usage_over_candidates(cx, &names);
+    view.update(cx, |view, cx| view.select_all(true, cx));
+    view.update_in(cx, |view, window, cx| {
+        let selected = view.selected.clone();
+        view.keep(&selected, window, cx);
+    });
+    settle_library(cx);
+
+    let store = storage::library_store::LibraryStore::open(library.path())
+        .unwrap_or_else(|error| panic!("{error}"));
+    let kept = ids
+        .iter()
+        .filter(|id| {
+            store
+                .kept_bundle_digest(id)
+                .unwrap_or_else(|error| panic!("{error}"))
+                .is_some()
+        })
+        .count();
+    assert_eq!(kept, ids.len(), "every row was kept");
+    assert!(
+        view.read_with(cx, |view, _| view.selected.is_empty()),
+        "Keep reported success: kept rows leave the selection"
+    );
+    assert_eq!(notice_count(cx), 1, "one notice for the action");
 }
 
 /// Edit opens the Resource in the Library and its editor once the detail loads.

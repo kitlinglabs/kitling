@@ -138,6 +138,16 @@ where
     Ok(RunnerOutput { results, summary })
 }
 
+/// Which theme × width frames the runner renders for each scenario.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Frames {
+    /// Both themes at both widths.
+    Every,
+    /// One frame: the light theme at the regular width (a timing run, where every frame
+    /// costs a fresh copy of the data).
+    LightRegular,
+}
+
 /// How to invoke the runner.
 pub struct Invocation<'a> {
     pub config: &'a Config,
@@ -149,6 +159,7 @@ pub struct Invocation<'a> {
     pub scenarios: &'a [String],
     pub adhoc: Option<&'a Path>,
     pub shots: Shots,
+    pub frames: Frames,
 }
 
 impl Invocation<'_> {
@@ -172,6 +183,9 @@ impl Invocation<'_> {
         }
         if self.shots == Shots::Skip {
             arguments.push("--no-shots".into());
+        }
+        if self.frames == Frames::LightRegular {
+            arguments.extend(["--themes", "light", "--widths", "regular"].map(Into::into));
         }
         arguments
     }
@@ -241,9 +255,10 @@ pub fn run(invocation: &Invocation<'_>) -> Result<RunnerOutput> {
 /// Locale variables are left out on purpose so shots do not vary with the caller's locale.
 const INHERITED: [&str; 4] = ["PATH", "TMPDIR", "RUST_BACKTRACE", "RUST_LOG"];
 
-/// The runner's whole environment: [`INHERITED`] variables taken from `parent`, then `HOME`
-/// pointed at the sandbox home and `sandbox_env` at the sandbox. The caller clears
-/// the inherited environment before applying it.
+/// The runner's whole environment.
+///
+/// [`INHERITED`] variables taken from `parent`, then `HOME` pointed at the sandbox home and
+/// `sandbox_env` at the sandbox. The caller clears the inherited environment before applying it.
 pub fn environment(
     parent: impl IntoIterator<Item = (OsString, OsString)>,
     home: &Path,

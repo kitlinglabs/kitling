@@ -15,6 +15,7 @@ use domain::{harness::HarnessId, resource::SourceStatus, revision::RestoreRevisi
 use engine::{
     applications::{MutationExecution, OperationResult},
     ids::LibraryId,
+    mutation_effects::PlannedFolders,
     mutations::{LibraryMutation, MutationOutcome},
     operation::OperationContext,
     read_models::MissingTrackedSource,
@@ -773,6 +774,10 @@ impl SqliteLibraryBackend {
                 "native delivery is disabled for this Harness".to_owned(),
             )));
         }
+        // Turn off: the Resources are off first, then each copy Kitling wrote leaves.
+        if matches!(mutation, LibraryMutation::TurnOff { .. }) {
+            return self.turn_off(library, mutation, operation);
+        }
         // Replace: the replaced Resources' harness copies leave first, each journaled as its
         // own availability removal. If the install then does not go through, they go back.
         let retired = self.retire_replaced_copies(library, mutation, operation)?;
@@ -780,29 +785,109 @@ impl SqliteLibraryBackend {
         if !retired.is_empty() && !matches!(result, Ok(OperationResult::Completed(_))) {
             self.put_back_retired_copies(&retired);
         }
-        // Turn off: the Resource is off first, then each copy Kitling wrote leaves.
-        if let LibraryMutation::TurnOff { resource_id } = mutation
-            && let Ok(OperationResult::Completed(execution)) = result
-        {
-            return self.remove_copies_of_off(library, resource_id, execution, operation);
-        }
         result
     }
 
     /// [`Self::execute_mutation`] once a Replace's harness copies have left.
-    #[allow(clippy::too_many_lines)] // One mutation's admission, ledger, and each way it ends.
     fn execute_admitted_mutation(
         &mut self,
         library: &LibraryId,
         mutation: &LibraryMutation,
         operation: &OperationContext,
     ) -> Result<OperationResult<MutationExecution>, SqliteLibraryBackendError> {
+        let (admission, outcome) = match self.apply_admitted_mutation(mutation, operation)? {
+            OperationResult::Completed(applied) => applied,
+            OperationResult::Cancelled => return Ok(OperationResult::Cancelled),
+        };
+        let indexed_model = self.indexed_read_model()?;
+        self.ensure_catalog_runtime_evidence();
+        self.complete_operation(operation)?;
+        drop(admission);
+        let read_model = resource_queries::compact_read_model(
+            library,
+            operation.generation(),
+            indexed_model,
+            &self.harness_environment,
+            &self.harness_configuration,
+            &self.runtime_evidence,
+        );
+        Ok(OperationResult::Completed(MutationExecution {
+            read_model,
+            outcome,
+        }))
+    }
+
+    /// One step of an action that reads the status once, at its end: `mutation` applied as
+    /// [`Self::execute_admitted_mutation`] applies it, its operation recorded complete, and the
+    /// status left unread.
+    fn commit_step(
+        &self,
+        mutation: &LibraryMutation,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<MutationOutcome>, SqliteLibraryBackendError> {
+        let _span = tracing::info_span!(
+            "library.mutate_step",
+            operation_id = operation.operation_id().get(),
+            mutation = mutations::mutation_name(mutation),
+        )
+        .entered();
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        let (admission, outcome) = match self.apply_admitted_mutation(mutation, operation)? {
+            OperationResult::Completed(applied) => applied,
+            OperationResult::Cancelled => return Ok(OperationResult::Cancelled),
+        };
+        self.complete_operation(operation)?;
+        drop(admission);
+        Ok(OperationResult::Completed(outcome))
+    }
+
+    /// The status after an action whose steps committed with [`Self::commit_step`], read once.
+    fn committed_read_model(
+        &mut self,
+        library: &LibraryId,
+        operation: &OperationContext,
+    ) -> Result<engine::read_models::LibraryStatusReadModel, SqliteLibraryBackendError> {
+        let indexed_model = self.indexed_read_model()?;
+        self.ensure_catalog_runtime_evidence();
+        Ok(resource_queries::compact_read_model(
+            library,
+            operation.generation(),
+            indexed_model,
+            &self.harness_environment,
+            &self.harness_configuration,
+            &self.runtime_evidence,
+        ))
+    }
+
+    /// Records `operation` complete.
+    fn complete_operation(
+        &self,
+        operation: &OperationContext,
+    ) -> Result<(), SqliteLibraryBackendError> {
+        self.with_index_store(|store| {
+            store
+                .update_operation(operation.ledger_id(), OperationLedgerState::Complete, None)
+                .map(|_| ())
+        })
+    }
+
+    /// Admits `mutation`, applies it, and records it as far as its last step before complete.
+    /// The admission returned must stay alive until the operation is recorded complete.
+    #[allow(clippy::too_many_lines)] // One mutation's admission, ledger, and each way it ends.
+    fn apply_admitted_mutation(
+        &self,
+        mutation: &LibraryMutation,
+        operation: &OperationContext,
+    ) -> Result<OperationResult<(OperationAdmission, MutationOutcome)>, SqliteLibraryBackendError>
+    {
         #[cfg(test)]
         if matches!(mutation, LibraryMutation::InstallFromUpstream { .. }) {
             self.maybe_inject_failure(FailurePoint::CopiesRetired)?;
         }
         let (mutation_kind, mutation_details) = mutations::mutation_ledger_details(mutation)?;
-        let _admission = self.admit_operation(
+        let admission = self.admit_operation(
             operation.ledger_id(),
             mutation_kind,
             operation.generation().get(),
@@ -849,17 +934,13 @@ impl SqliteLibraryBackend {
             self.own_harness_writes
                 .record(written, std::time::Instant::now());
         }
-        self.settle_file_approvals(mutation, &outcome, approved_before.as_ref());
-        if let Err(error) = self.refresh_mutation_token_footprints(mutation, &outcome) {
+        let effects = outcome.effects();
+        self.settle_file_approvals(mutation, &effects, approved_before.as_ref());
+        if let Err(error) = self.refresh_mutation_token_footprints(&effects) {
             tracing::warn!(error = %error, "current Resource token footprints could not be refreshed");
         }
-        if !matches!(
-            mutation,
-            LibraryMutation::Install { .. }
-                | LibraryMutation::InstallLinkedGroup { .. }
-                | LibraryMutation::RemoveAvailability { .. }
-                | LibraryMutation::DeleteResource { .. }
-        ) {
+        // A delivery (the mutations that write harness folders) records its own ledger steps.
+        if matches!(mutation.planned_folders(), PlannedFolders::None) {
             let ledger_result = self.complete_non_delivery_ledger(operation.ledger_id());
             if let Err(error) = ledger_result {
                 let message = error.to_string();
@@ -870,74 +951,81 @@ impl SqliteLibraryBackend {
                 });
             }
         }
-        let indexed_model = self.indexed_read_model()?;
-        self.ensure_catalog_runtime_evidence();
-        self.with_index_store(|store| {
-            store
-                .update_operation(operation.ledger_id(), OperationLedgerState::Complete, None)
-                .map(|_| ())
-        })?;
-        let read_model = resource_queries::compact_read_model(
-            library,
-            operation.generation(),
-            indexed_model,
-            &self.harness_environment,
-            &self.harness_configuration,
-            &self.runtime_evidence,
-        );
-        Ok(OperationResult::Completed(MutationExecution {
-            read_model,
-            outcome,
-        }))
+        Ok(OperationResult::Completed((admission, outcome)))
     }
 }
 
 impl SqliteLibraryBackend {
-    /// The harness folders a delivery mutation (an install, restore, or removal) changes: every
-    /// receipt's copy of its Resource and the native paths its removal plan names. Read before
-    /// and after it applies, so copies it removes and copies it creates both count. `None` for a
-    /// mutation that never writes into a harness folder.
+    /// The harness folders a delivery mutation (an install, restore, removal or delete) changes,
+    /// as [`LibraryMutation::planned_folders`] names them: every receipt's copy of its Resource
+    /// and the native paths its removal or deletion plan names. Read before and after it
+    /// applies, so copies it removes and copies it creates both count. `None` for a mutation
+    /// that never writes into a harness folder.
     fn harness_folders_written_by(&self, mutation: &LibraryMutation) -> Option<Vec<PathBuf>> {
-        let (resource_id, plan_paths): (_, Vec<&str>) = match mutation {
-            LibraryMutation::Install { plan } => (&plan.resource_id, Vec::new()),
-            LibraryMutation::InstallLinkedGroup { plan } => (&plan.resource_id, Vec::new()),
-            LibraryMutation::RemoveAvailability { plan } => (
-                &plan.resource_id,
-                plan.artifact
-                    .source_paths
+        match mutation.planned_folders() {
+            PlannedFolders::None => None,
+            PlannedFolders::Copies {
+                resource_id,
+                removal,
+            } => Some(
+                self.harness_folders_of(
+                    resource_id,
+                    removal
+                        .iter()
+                        .flat_map(|removal| removal.artifact.source_paths.iter())
+                        .map(String::as_str)
+                        .collect(),
+                ),
+            ),
+            PlannedFolders::Deletions(plans) => Some(
+                plans
                     .iter()
-                    .map(String::as_str)
+                    .flat_map(|plan| self.harness_folders_deleted_by(plan))
                     .collect(),
             ),
-            LibraryMutation::DeleteResource { plan } => (
-                &plan.resource_id,
-                plan.artifacts
-                    .iter()
-                    .chain(&plan.linked_aliases)
-                    .flat_map(|artifact| artifact.source_paths.iter().map(String::as_str))
-                    .collect(),
-            ),
-            _ => return None,
-        };
+        }
+    }
+
+    /// The harness folders deleting a Resource with `plan` changes, as
+    /// [`Self::harness_folders_written_by`] reads them.
+    fn harness_folders_deleted_by(
+        &self,
+        plan: &engine::insights::deletion::ResourceDeletionPlan,
+    ) -> Vec<PathBuf> {
+        self.harness_folders_of(
+            &plan.resource_id,
+            plan.artifacts
+                .iter()
+                .chain(&plan.linked_aliases)
+                .flat_map(|artifact| artifact.source_paths.iter().map(String::as_str))
+                .collect(),
+        )
+    }
+
+    /// Every receipt's copy of `resource_id` (and the copy each linked alias points at), and
+    /// `plan_paths`.
+    fn harness_folders_of(
+        &self,
+        resource_id: &domain::identifiers::ResourceId,
+        plan_paths: Vec<&str>,
+    ) -> Vec<PathBuf> {
         let receipts = self
             .with_index_store(|store| store.installations_for_resource(resource_id.as_str()))
             .unwrap_or_default();
-        Some(
-            receipts
-                .iter()
-                .flat_map(|receipt| {
-                    std::iter::once(receipt.artifact_root.as_str()).chain(
-                        receipt
-                            .linked_alias
-                            .as_ref()
-                            .map(|alias| alias.owner_path.as_str()),
-                    )
-                })
-                .chain(plan_paths)
-                .filter(|path| !path.is_empty())
-                .map(PathBuf::from)
-                .collect(),
-        )
+        receipts
+            .iter()
+            .flat_map(|receipt| {
+                std::iter::once(receipt.artifact_root.as_str()).chain(
+                    receipt
+                        .linked_alias
+                        .as_ref()
+                        .map(|alias| alias.owner_path.as_str()),
+                )
+            })
+            .chain(plan_paths)
+            .filter(|path| !path.is_empty())
+            .map(PathBuf::from)
+            .collect()
     }
 
     fn committed_resource_outcome(
@@ -1055,23 +1143,39 @@ impl SqliteLibraryBackend {
         details_json: &str,
         actor: &engine::operation::Actor,
     ) -> Result<OperationAdmission, SqliteLibraryBackendError> {
-        // Try recovery once before admission; afterwards this process's own admission keeps
-        // every recovery attempt away from the live ledger row.
-        self.index.recover_interrupted_if_idle()?;
-        let admission = OperationAdmission::acquire(&self.data_root)?;
+        let admission = self.acquire_admission()?;
         self.with_authoritative_index_store(|store| {
-            store.begin_operation_as(
-                operation_id,
-                kind,
-                generation,
-                details_json,
-                actor.as_str(),
-            )?;
-            store
-                .update_operation(operation_id, OperationLedgerState::Applying, None)
-                .map(|_| ())
+            begin_operation_row(store, operation_id, kind, generation, details_json, actor)
         })?;
         Ok(admission)
+    }
+
+    /// The admission one or several operations run under, taken after one attempt at
+    /// recovering interrupted ones: afterwards this process's own admission keeps every recovery
+    /// attempt away from its live ledger rows.
+    fn acquire_admission(&self) -> Result<OperationAdmission, SqliteLibraryBackendError> {
+        self.index.recover_interrupted_if_idle()?;
+        Ok(OperationAdmission::acquire(&self.data_root)?)
+    }
+
+    /// Records another operation's `begin` and `Applying` checkpoints under an admission the
+    /// caller holds, with the write session held too.
+    fn begin_admitted_operation_locked(
+        &self,
+        operation: &OperationContext,
+        kind: &str,
+        details_json: &str,
+    ) -> Result<(), SqliteLibraryBackendError> {
+        self.with_authoritative_index_store_locked(|store| {
+            begin_operation_row(
+                store,
+                operation.ledger_id(),
+                kind,
+                operation.generation().get(),
+                details_json,
+                operation.actor(),
+            )
+        })
     }
 
     /// Marks a committed operation for recovery review, logging when the ledger itself fails.
@@ -1138,6 +1242,21 @@ impl SqliteLibraryBackend {
         self.maybe_inject_failure(FailurePoint::ReceiptRecorded)?;
         Ok(())
     }
+}
+
+/// Records one operation's `begin` and `Applying` checkpoints.
+fn begin_operation_row(
+    store: &LibraryStore,
+    operation_id: &str,
+    kind: &str,
+    generation: u64,
+    details_json: &str,
+    actor: &engine::operation::Actor,
+) -> Result<(), LibraryError> {
+    store.begin_operation_as(operation_id, kind, generation, details_json, actor.as_str())?;
+    store
+        .update_operation(operation_id, OperationLedgerState::Applying, None)
+        .map(|_| ())
 }
 
 /// Applies observed ownership changes and the bytes read at each source, and forgets sources,

@@ -87,7 +87,10 @@ pub(super) fn spawn_controller_task(cx: &App, lane: ControllerLane) -> Task<()> 
                     source_check.finish(&scheduler, &work_span, &outcome);
                 }
                 match work_span.in_scope(|| lane.publisher(query.as_ref()).publish(outcome)) {
-                    Publication::Delivered => lane.sync_project_source_roots(cx),
+                    Publication::Delivered => {
+                        lane.read_stale_sources(cx);
+                        lane.sync_project_source_roots(cx);
+                    }
                     Publication::RegistryGone => return,
                     Publication::RetryAfter { request, delay } => {
                         // A pending retry must not outlive supervisor shutdown.
@@ -162,6 +165,31 @@ pub(super) fn spawn_controller_task(cx: &App, lane: ControllerLane) -> Task<()> 
 }
 
 impl ControllerLane {
+    /// Starts reading the sources again once a publication made the ones the store holds
+    /// stale, instead of waiting for a window to ask: every window shows them current sooner,
+    /// and a change waiting for them settles. A read that failed is not stale, so it is never
+    /// tried again here.
+    fn read_stale_sources(&self, cx: &AsyncApp) {
+        let Some(state) = self.state.upgrade() else {
+            return;
+        };
+        let sources_stale =
+            state
+                .borrow()
+                .libraries
+                .get(&self.library)
+                .is_some_and(|registration| {
+                    registration
+                        .queries
+                        .load_state(&crate::library_queries::LibraryQueryKey::Sources)
+                        == crate::query_state::QueryLoadState::Stale
+                });
+        if sources_stale {
+            let handle = SupervisorHandle { state };
+            cx.update(|cx| handle.request_sources(&self.library, cx));
+        }
+    }
+
     /// Writes and maintenance can change the Project catalog; after publishing one, the
     /// registration re-derives its watched source roots from the Library's Projects.
     fn sync_project_source_roots(&self, cx: &AsyncApp) {
@@ -179,11 +207,13 @@ impl ControllerLane {
         });
     }
 
-    /// Answers a version list or files read, or a Library refresh, that a verify scenario faults
-    /// (`crate::verify_faults`) instead of running it: the read's own reply carries the busy or
-    /// failed error (a held one is kept unanswered), and the refresh publishes the error as its
-    /// status, as a failed reconcile does (a held one publishes nothing). `None` when the fault
-    /// answered; otherwise the work, to run as usual.
+    /// Answers a version list or files read, a Library refresh, or a window's change to the
+    /// Library, that a verify scenario faults (`crate::verify_faults`) instead of running it:
+    /// the read's own reply carries the busy or failed error (a held one is kept unanswered),
+    /// the refresh publishes the error as its status, as a failed reconcile does (a held one
+    /// publishes nothing), and the change is refused as a write that failed is (a held one
+    /// stays submitted, so its expected result keeps showing). `None` when the fault answered;
+    /// otherwise the work, to run as usual.
     #[cfg(any(test, feature = "test-support", feature = "verify"))]
     fn fault_work(
         &self,
@@ -191,8 +221,8 @@ impl ControllerLane {
         cx: &AsyncApp,
     ) -> Option<ScheduledLibraryWork> {
         use engine::commands::OperationKind;
-        use runtime::execution::maintenance::MaintenanceOutcome;
-        use runtime::outcomes::LibraryStatusUpdate;
+        use runtime::execution::{maintenance::MaintenanceOutcome, writes::WriteOutcome};
+        use runtime::outcomes::{LibraryMutationError, LibraryMutationUpdate, LibraryStatusUpdate};
 
         let read =
             match &work {
@@ -205,6 +235,9 @@ impl ControllerLane {
                 ScheduledLibraryWork::Maintenance(BackgroundLibraryMaintenance::Reconcile(
                     request,
                 )) if request.refresh => OperationKind::Refresh,
+                ScheduledLibraryWork::SerializedWrite(SerializedLibraryWrite::Mutation(
+                    MutationRequest::Library { .. },
+                )) => OperationKind::Mutate,
                 _ => return Some(work),
             };
         let Some(answer) = cx
@@ -227,6 +260,33 @@ impl ControllerLane {
                 let (_, _, responder) = request.into_parts();
                 answer_faulted(responder, error, cx);
             }
+            ScheduledLibraryWork::SerializedWrite(SerializedLibraryWrite::Mutation(
+                MutationRequest::Library {
+                    result_sender,
+                    journal_id,
+                    ..
+                },
+            )) => match answer.mutation_failure() {
+                Some(failure) => {
+                    let _ = self.publisher(None).publish(ExecutionOutcome::Write(
+                        WriteOutcome::Mutation {
+                            result_sender,
+                            update: LibraryMutationUpdate::Error(LibraryMutationError::rejected(
+                                failure,
+                            )),
+                            journal_id,
+                            inline_delivery: false,
+                        },
+                    ));
+                }
+                None => cx
+                    .background_executor()
+                    .spawn(async move {
+                        let _held = result_sender;
+                        std::future::pending::<()>().await;
+                    })
+                    .detach(),
+            },
             _ => {
                 if let Some(error) = error {
                     // A registry that is gone stops the lane at its next admission.

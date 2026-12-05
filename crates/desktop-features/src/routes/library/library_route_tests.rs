@@ -58,16 +58,30 @@ fn shown_page_is_shared_without_deletions_and_memoized_until_they_change(
             .unwrap_or_else(|| panic!("projected page"));
         assert!(Arc::ptr_eq(&projected, &base));
 
-        // A pending deletion of an unlisted identity changes nothing and still shares the base.
-        route.begin_resource_deletion(desktop_app::test_id::<domain::identifiers::ResourceId>(
-            "absent",
-        ));
+        // A change in flight of an unlisted identity changes nothing and still shares the base.
+        let mut changes = desktop_app::pending_changes::PendingChanges::new(8);
+        let id = desktop_app::test_id::<domain::identifiers::ResourceId>;
+        let absent = changes
+            .request(
+                [id("absent")],
+                desktop_app::pending_changes::Expected::Deleted,
+                0,
+            )
+            .unwrap_or_else(|error| panic!("{error}"));
+        route.accept_pending_changes(changes.snapshot());
         let projected = route
             .projected_resource_page()
             .unwrap_or_else(|| panic!("projected page"));
         assert!(Arc::ptr_eq(&projected, &base));
 
-        route.begin_resource_deletion(desktop_app::test_id::<domain::identifiers::ResourceId>("a"));
+        let deletion = changes
+            .request(
+                [id("a")],
+                desktop_app::pending_changes::Expected::Deleted,
+                0,
+            )
+            .unwrap_or_else(|error| panic!("{error}"));
+        route.accept_pending_changes(changes.snapshot());
         let first = route
             .projected_resource_page()
             .unwrap_or_else(|| panic!("projected page"));
@@ -78,86 +92,21 @@ fn shown_page_is_shared_without_deletions_and_memoized_until_they_change(
             .unwrap_or_else(|| panic!("projected page"));
         assert!(
             Arc::ptr_eq(&first, &second),
-            "unchanged deletions reuse the memo"
+            "unchanged pending changes reuse the memo"
         );
 
-        route.reject_resource_deletion(&desktop_app::test_id::<domain::identifiers::ResourceId>(
-            "a",
-        ));
+        assert!(changes.failed(deletion).is_ok());
+        assert!(changes.failed(absent).is_ok());
+        route.accept_pending_changes(changes.snapshot());
         let restored = route
             .projected_resource_page()
             .unwrap_or_else(|| panic!("projected page"));
         assert!(
             !Arc::ptr_eq(&restored, &first),
-            "a deletion change recomputes"
+            "a failed change recomputes"
         );
         assert_eq!(restored.entries.len(), 2);
-    });
-}
-
-/// A refusal ends a deletion wherever it stands. Left pending, the row stays hidden, and every
-/// refresh waits for a mutation that already ended.
-#[gpui::test]
-fn rejecting_a_committed_deletion_leaves_nothing_pending(cx: &mut gpui::TestAppContext) {
-    let cx = cx.add_empty_window();
-    let route = cx.update(|window, cx| {
-        let search = cx.new(|cx| InputState::new(window, cx));
-        cx.new(|cx| LibraryRoute::new(search, cx))
-    });
-    route.update(cx, |route, _| {
-        let id = desktop_app::test_id::<domain::identifiers::ResourceId>("a");
-        route.begin_resource_deletion(id.clone());
-        route.commit_resource_deletion(&id);
-        assert!(route.reject_resource_deletion(&id));
-        assert!(!route.resource_mutation_pending(&id));
-        assert!(!route.has_resource_mutations());
-    });
-}
-
-/// A deletion is planned, then submitted, then committed, and a committed one ends only once a
-/// page no longer lists its Resource.
-#[gpui::test]
-fn a_deletion_moves_through_one_state_at_a_time(cx: &mut gpui::TestAppContext) {
-    let cx = cx.add_empty_window();
-    let route = cx.update(|window, cx| {
-        let search = cx.new(|cx| InputState::new(window, cx));
-        cx.new(|cx| LibraryRoute::new(search, cx))
-    });
-    route.update(cx, |route, _| {
-        let id = desktop_app::test_id::<domain::identifiers::ResourceId>("a");
-        assert!(!route.commit_resource_deletion(&id), "nothing to commit");
-        assert!(route.begin_resource_deletion(id.clone()));
-        assert!(
-            !route.begin_resource_deletion(id.clone()),
-            "one deletion at a time"
-        );
-        assert_eq!(
-            route.resource_deletion(&id),
-            Some(ResourceDeletion::Planning)
-        );
-        route.submit_resource_deletion(id.clone());
-        assert_eq!(
-            route.resource_deletion(&id),
-            Some(ResourceDeletion::Deleting)
-        );
-        assert!(route.commit_resource_deletion(&id));
-        assert!(
-            !route.commit_resource_deletion(&id),
-            "a deletion commits once"
-        );
-
-        let request =
-            route.start_initial_resource_page_request(ResourcePageRequest::new(0, 10, "", None));
-        route.accept_library_page(Arc::new(page(&request, &["a"], 1)));
-        assert_eq!(
-            route.resource_deletion(&id),
-            Some(ResourceDeletion::Committed),
-            "a page still listing it does not end it"
-        );
-        let request = route.start_initial_resource_page_request(request);
-        route.accept_library_page(Arc::new(page(&request, &["b"], 1)));
-        assert_eq!(route.resource_deletion(&id), None);
-        assert!(!route.has_resource_mutations());
+        assert!(!route.resource_changes_writing());
     });
 }
 

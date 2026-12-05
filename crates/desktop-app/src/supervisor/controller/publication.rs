@@ -11,8 +11,8 @@ use crate::supervisor::subscriber_delivery::{
     admit_initial_observation, deliver_page, deliver_read_model, deliver_resource, deliver_source,
     deliver_usage_history_read, deliver_usage_history_reading, invalidate_and_deliver,
     invalidate_context_queries, invalidate_mutation_queries, invalidate_prompt_queries,
-    invalidate_resource_mutation_queries, publish_context_command, publish_prompt_command,
-    recount_attention_after_delivery, settle_resource_mutation,
+    invalidate_resource_mutation_queries, invalidate_sources, publish_context_command,
+    publish_prompt_command, recount_attention_after_delivery, settle_resource_change,
 };
 use async_channel::Sender;
 use engine::ids::LibraryId;
@@ -231,10 +231,12 @@ impl Publisher<'_> {
         journal_id: Option<ResourceMutationId>,
         inline_delivery: bool,
     ) {
+        let _publication =
+            crate::diagnostics::interval(crate::diagnostics::Milestone::MutationPublication);
         self.with_registry(|state, library| {
             // A settled Resource journal already advanced the query fences.
             if let Some(journal_id) = journal_id {
-                settle_resource_mutation(state, library, journal_id, &update);
+                settle_resource_change(state, library, journal_id, &update);
             }
             let journal_settled = journal_id.is_some();
             match &update {
@@ -272,7 +274,8 @@ impl Publisher<'_> {
     fn publish_maintenance(&self, outcome: MaintenanceOutcome) -> Publication {
         // Changed harness plugins change which Targets any Resource is provided to; the first
         // observation can also change what a list shown before it says, and plugins brought in
-        // add sources and Resources.
+        // add sources and Resources. What the harnesses' plugins came to is read again with the
+        // sources.
         let reconciled =
             runtime::execution::maintenance::reconcile_after_plugin_change(self.scheduler);
         let display_changed =
@@ -284,6 +287,7 @@ impl Publisher<'_> {
         if (reconciled || display_changed || adopted)
             && !self.with_registry(|state, library| {
                 invalidate_and_deliver(state, library, None, invalidate_resource_mutation_queries);
+                invalidate_sources(state, library);
             })
         {
             return Publication::RegistryGone;

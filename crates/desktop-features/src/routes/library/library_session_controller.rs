@@ -156,6 +156,8 @@ pub(crate) fn track_dialog(
         dialogs.update(cx, |dialogs, _| dialogs.opened(sheet, dialog));
     }
 }
+#[path = "change_watch.rs"]
+mod change_watch;
 #[path = "harness_plugins_controller.rs"]
 mod harness_plugins_queue;
 #[path = "install_controller.rs"]
@@ -288,6 +290,8 @@ pub(crate) struct LibrarySessionController {
     in_use_attempts: u32,
     /// The next open of a Library owned elsewhere, waiting out its backoff.
     in_use_retry: Option<gpui::Task<()>>,
+    /// With diagnostics on, the change the window submitted last, until a frame shows it.
+    change_watch: Option<change_watch::ChangeWatch>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -426,6 +430,7 @@ impl LibrarySessionController {
             retrying_screen: None,
             in_use_attempts: 0,
             in_use_retry: None,
+            change_watch: None,
             _subscriptions: vec![global_search_subscription, discover_subscription],
         }
     }
@@ -516,6 +521,45 @@ impl LibrarySessionController {
 
     pub(crate) const fn library_route(&self) -> &Entity<LibraryRoute> {
         &self.library_route
+    }
+
+    /// Takes in the changes to Resources in flight, for every view to overlay, and tells the
+    /// views that follow the Library route when they changed.
+    pub(crate) fn accept_pending_changes(
+        &self,
+        pending: std::sync::Arc<desktop_app::pending_changes::PendingResources>,
+        cx: &mut App,
+    ) {
+        self.library_route.update(cx, |route, cx| {
+            if route.accept_pending_changes(pending) {
+                cx.notify();
+            }
+        });
+    }
+
+    /// Submits a change to Resources (a Delete, Turn off, Keep, an edit, Remove copy): the
+    /// Library admits it as a pending change, and this window shows its expected result from
+    /// the next frame.
+    ///
+    /// # Errors
+    ///
+    /// Why the Library did not admit it: not open yet, or busy (a Resource of it has a change
+    /// in flight, or the write lane is full).
+    pub(crate) fn submit_resource_change(
+        &mut self,
+        mutation: engine::mutations::LibraryMutation,
+        cx: &mut App,
+    ) -> Result<
+        desktop_app::library_session::AdmittedLibraryMutation,
+        desktop_app::library_session::LibraryMutationSubmissionError,
+    > {
+        self.watch_change(&mutation);
+        let admitted = self.session.submit_mutation(mutation)?;
+        if let Some(subscription) = self.session.subscription() {
+            self.accept_pending_changes(subscription.pending_changes(), cx);
+        }
+        self.check_change_watch(cx);
+        Ok(admitted)
     }
 
     pub(crate) const fn setup_route(&self) -> &Entity<SetupRoute> {
@@ -1001,7 +1045,7 @@ impl LibrarySessionController {
                     let gate = refresh_gate(
                         this.session.generation(),
                         generation,
-                        this.library_route.read(cx).has_resource_mutations(),
+                        this.library_route.read(cx).resource_changes_writing(),
                     );
                     if gate == RefreshGate::Ready {
                         this.set_status(LibraryWatchStatus::Pending, cx);

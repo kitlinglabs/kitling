@@ -89,6 +89,29 @@ run `cargo xtask verify --skip-gates --adhoc <file>`:
 Unknown fields are rejected (exit 2). If fixture scenarios report "schema version … is
 unsupported", the generated fixture is stale: run `cargo xtask fixtures`.
 
+## A copy of a real Library
+
+To measure or check something on a person's own Library (timings, a large source, many
+Skills), run an ad hoc scenario whose seed is `"library_copy"` on a copy of it:
+
+```sh
+cargo xtask verify --library-copy "$HOME/Library/Application Support/Kitling/Library" \
+  --adhoc target/verify/library-copy-scenarios/<scenario>.json --runs 5 --release
+```
+
+Rules (`docs/agent-verification.md`, Library copies):
+
+- Never open, copy, or delete anything in the real Library or its harness folders yourself;
+  the command only reads them (an online backup and APFS clones into
+  `target/verify/library-snapshot/`) and works on copies whose paths it rewrote into the
+  sandbox.
+- A run that exits 2 with "refusing the copy" found a place still naming somewhere outside the
+  sandbox: stop and report it. Never work around the scan.
+- Keep the scenario files and everything the run writes out of the repository (they name the
+  person's Resources): no baselines, no `last-pass`, no CI. Put scenarios under `target/`.
+- Start the scenario with a `wait_ms` (the copy's first open reconciles its harness folders),
+  use `--release` for timings, and read the report's median and slowest, never one run.
+
 ## Baselines
 
 `apps/desktop/tests/visual-baselines/` holds reference PNGs for one machine fingerprint; on

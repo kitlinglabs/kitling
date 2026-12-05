@@ -512,7 +512,14 @@ impl ResourceDetailView {
         // While the next detail is read, the one being left stands in for it (see
         // `render_stand_in`); it is never the selected detail.
         let (detail, stand_in) = match (route.shown_detail(), session.outgoing()) {
-            (Some(detail), _) => (Arc::clone(detail), false),
+            // A Turn off or Turn on in flight shows from the click: the Off line and its action.
+            (Some(detail), _) => (
+                crate::routes::library::pending_projection::project_detail(
+                    detail,
+                    route.library_route.read(cx).pending_changes(),
+                ),
+                false,
+            ),
             (None, Some(outgoing)) => (Arc::clone(outgoing), true),
             (None, None) => return render_detail_placeholder(session, compact, cx),
         };
@@ -1363,8 +1370,17 @@ impl super::ResourceRoute {
                         kind: detail.resource.kind,
                     };
                     // The details show what changed: their Off line comes or goes.
-                    let turn_on = event == ResourceDetailEvent::TurnOn;
-                    self.turn_off_resources(vec![target], turn_on, false, window, cx);
+                    let switch = match event {
+                        ResourceDetailEvent::TurnOn => super::turn_off::Switch::On,
+                        _ => super::turn_off::Switch::Off,
+                    };
+                    self.turn_off_resources(
+                        vec![target],
+                        switch,
+                        super::turn_off::Announce::Refusals,
+                        window,
+                        cx,
+                    );
                 }
             }
             ResourceDetailEvent::CopyInvocation => {

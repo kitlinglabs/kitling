@@ -131,10 +131,11 @@ impl ProposalSource {
     }
 }
 
-/// Wakes the windows watching `library` after its sources or their checks changed outside a
-/// window (the daily update check); they re-read proposals and sources.
+/// Reads the sources of `library` again in every window, after they or their checks changed
+/// outside a commit (the daily update check, an update check's record), and wakes the models
+/// following the Library.
 pub(super) fn sources_changed(state: &mut super::registry::LibraryRegistry, library: &LibraryId) {
-    notify_watchers(state, library);
+    super::subscriber_delivery::invalidate_sources(state, library);
     library_changed(state, library);
 }
 

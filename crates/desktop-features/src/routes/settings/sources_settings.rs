@@ -27,7 +27,9 @@ use crate::routes::library::source_presenters::{
     checked_ago, list_name, source_line,
 };
 use crate::routes::library::source_presenters::{CHECKING, COULDNT_CHECK};
-use crate::routes::library::sources_state::{SourceActionFailure, SourcesLoad, SourcesState};
+use crate::routes::library::sources_state::{
+    SourceActionFailure, SourcesLoad, SourcesState, listed_in_settings,
+};
 use crate::routes::resources::resource_route::ResourceRoute;
 use desktop_app::github_session::{GitHubSession, GitHubState};
 use desktop_app::preference_writer::{set_update_automatically, update_automatically};
@@ -37,8 +39,9 @@ use desktop_ui::primitives::setting_row::SettingRow;
 use desktop_ui::primitives::status::muted_line;
 use domain::resource::ResourceKind;
 use domain::trust::visible_text;
+use engine::upstream::UpstreamSourceStatus;
 use gpui::{
-    Context, Entity, IntoElement, ParentElement as _, Render, Role, SharedString, Styled as _,
+    App, Context, Entity, IntoElement, ParentElement as _, Render, Role, SharedString, Styled as _,
     Subscription, WeakEntity, Window, div, prelude::*, px,
 };
 use gpui_base::TestSupportExt as _;
@@ -52,6 +55,7 @@ use gpui_component::{
     tooltip::Tooltip,
     v_flex,
 };
+use std::sync::Arc;
 
 pub(crate) const UPDATE_AUTOMATICALLY: &str = "Update automatically";
 /// What Update automatically does, under its title.
@@ -351,6 +355,8 @@ pub(crate) struct SourcesSettingsView {
     kept_open: Vec<domain::identifiers::UpstreamSourceId>,
     /// Whether the window-bound GitHub subscriptions are in place (made on first render).
     watching: bool,
+    /// The changes in flight the rows last showed, so only new ones redraw them.
+    pending_seen: Arc<desktop_app::pending_changes::PendingResources>,
     subscriptions: Vec<Subscription>,
 }
 
@@ -366,12 +372,21 @@ impl SourcesSettingsView {
         let plugins = library.read(cx).harness_plugins().clone();
         let requests = library.read(cx).requests().clone();
         let github = GitHubSession::shared(cx);
+        let library_route = library.read(cx).library_route().clone();
         let observe = vec![
             cx.observe(&sources, |_, _, cx| cx.notify()),
             cx.observe(&plugins, |_, _, cx| cx.notify()),
             // Suggested sources are listed until answered.
             cx.observe(&requests, |_, _, cx| cx.notify()),
             cx.observe(&github, |_, _, cx| cx.notify()),
+            // A Delete in flight leaves its members' sources from the click.
+            cx.observe(&library_route, |view, route, cx| {
+                let pending = route.read(cx).pending_changes();
+                if !Arc::ptr_eq(&view.pending_seen, pending) {
+                    view.pending_seen = Arc::clone(pending);
+                    cx.notify();
+                }
+            }),
         ];
         Self {
             library,
@@ -381,6 +396,7 @@ impl SourcesSettingsView {
             github,
             kept_open: Vec::new(),
             watching: false,
+            pending_seen: Arc::default(),
             subscriptions: observe,
         }
     }
@@ -668,8 +684,12 @@ impl SourcesSettingsView {
     fn rows(&self, cx: &Context<Self>) -> Vec<gpui::AnyElement> {
         let sources = self.sources.read(cx);
         let now = chrono::Utc::now().timestamp_millis();
-        sources
-            .settings_sources()
+        // A Delete in flight shows from the click: its members leave their sources' counts, and
+        // a source whose last member goes leaves with it.
+        let shown = self.shown_sources(cx);
+        shown
+            .iter()
+            .filter(|status| listed_in_settings(status))
             .enumerate()
             .map(|(index, status)| {
                 let line = source_line(&status.source.kind, &sources.condition_of(status), now);
@@ -828,7 +848,7 @@ impl SourcesSettingsView {
                 app_button("sources-retry", ButtonRole::Neutral)
                     .label(RETRY)
                     .on_click(move |_, _, cx| {
-                        library.update(cx, |library, cx| library.refresh_sources(cx));
+                        library.update(cx, |library, cx| library.retry_sources(cx));
                     }),
             )
             .into_any_element()
@@ -856,13 +876,25 @@ impl SourcesSettingsView {
 }
 
 impl SourcesSettingsView {
+    /// The Library's sources with the changes to Resources in flight overlaid.
+    fn shown_sources<'a>(&self, cx: &'a App) -> std::borrow::Cow<'a, [UpstreamSourceStatus]> {
+        crate::routes::library::pending_projection::project_sources(
+            self.sources.read(cx).statuses(),
+            self.library
+                .read(cx)
+                .library_route()
+                .read(cx)
+                .pending_changes(),
+        )
+    }
+
     /// "Checked 5m ago": when a check last reached any listed source, said once for the page
     /// rather than on every row.
     fn last_checked(&self, cx: &Context<Self>) -> Option<String> {
         let newest = self
-            .sources
-            .read(cx)
-            .settings_sources()
+            .shown_sources(cx)
+            .iter()
+            .filter(|status| listed_in_settings(status))
             .filter_map(|status| status.last_check.as_ref())
             .map(|check| check.checked_at_ms)
             .filter(|checked_at_ms| *checked_at_ms > 0)

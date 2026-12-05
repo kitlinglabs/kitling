@@ -47,12 +47,7 @@ impl ControllerLane {
         if !Arc::ptr_eq(registration.coordinator(), self.runtime.coordinator()) {
             return QueryAdmission::Stop;
         }
-        let admission = if registration.mutations.has_pending() {
-            registration.queries.admit_read_beside_waiting(key)
-        } else {
-            registration.queries.admit_read(key)
-        };
-        QueryAdmission::Proceed(Some(admission))
+        QueryAdmission::Proceed(Some(registration.queries.admit_read(key)))
     }
 
     /// Answers a Resource page or detail, Prompt, or Context read that a verify scenario faults

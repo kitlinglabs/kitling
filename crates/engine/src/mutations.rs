@@ -84,10 +84,16 @@ pub enum MutationOutcome {
         remaining_review_count: u64,
         failures: Vec<MutationFailure>,
     },
-    /// A tracked native installation was applied and its receipt recorded.
-    Installed { installation_id: String },
-    /// A regular owner and all of its linked members were recorded together.
-    LinkedGroupInstalled { installation_ids: Vec<String> },
+    /// A tracked native installation of `resource_id` was applied and its receipt recorded.
+    Installed {
+        installation_id: String,
+        resource_id: ResourceId,
+    },
+    /// A regular owner of `resource_id` and all of its linked members were recorded together.
+    LinkedGroupInstalled {
+        installation_ids: Vec<String>,
+        resource_id: ResourceId,
+    },
     /// One shared native artifact and all of its tracked source baselines were updated.
     SharedSourceUpdated { resource_id: ResourceId },
     /// One physical native availability group was removed while retaining its Resource.
@@ -99,6 +105,13 @@ pub enum MutationOutcome {
     ResourceDeleted {
         resource_id: ResourceId,
         native_artifact_count: usize,
+    },
+    /// Several Resources were deleted at once ([`LibraryMutation::DeleteResources`]), in plan
+    /// order: `deleted` went, each with its reviewed native artifacts. The run stops at the
+    /// first Resource that could not go, named in `stopped` with why; those after it stay.
+    ResourcesDeleted {
+        deleted: Vec<DeletedResource>,
+        stopped: Option<StoppedDeletion>,
     },
     /// A durable operation was explicitly resolved after recovery review.
     RecoveryResolved {
@@ -120,6 +133,9 @@ pub enum MutationOutcome {
     },
     /// A Resource stopped following its upstream source; it and its revisions stay.
     UpstreamUpdatesStopped { resource_id: ResourceId },
+    /// One member's updates from its source were paused, resumed, or held for its check
+    /// ([`LibraryMutation::SetUpstreamUpdates`]).
+    UpstreamUpdatesSet { resource_id: ResourceId },
     /// An upstream source was removed with its baseline; every former member stays, without
     /// updates.
     UpstreamSourceRemoved {
@@ -132,14 +148,14 @@ pub enum MutationOutcome {
         /// The Resources adopted from the Project, for targeted reconciliation.
         resource_ids: Box<[ResourceId]>,
     },
-    /// Usage stops suggesting this Resource for deletion while its content stays at
-    /// `bundle_digest` (Keep).
-    ResourceKept {
-        resource_id: ResourceId,
-        bundle_digest: Box<domain::identifiers::BundleDigest>,
+    /// Usage stops suggesting each of `kept` for deletion while its content stays at the digest
+    /// the user saw (Keep). `refused` changed since it was shown, or is gone.
+    ResourcesKept {
+        kept: Vec<ResourceId>,
+        refused: Vec<RefusedResource>,
     },
-    /// A Keep was taken back: Usage judges the Resource again.
-    ResourceUnkept { resource_id: ResourceId },
+    /// Keeps were taken back: Usage judges these Resources again.
+    ResourcesUnkept { resource_ids: Vec<ResourceId> },
     /// Local activity history was cleared and a new collection baseline was recorded.
     ActivityHistoryCleared {
         /// Number of historical activity observations removed by the clear.
@@ -149,15 +165,19 @@ pub enum MutationOutcome {
     },
     /// The mutation committed without a more specific identity.
     Completed,
-    /// A Resource was turned off: `removed` copies Kitling wrote left the harness folders, and
-    /// `left` lists the copies that stayed (changed in the harness, or the user's own).
+    /// Resources were turned off: from each of `turned_off`, the copies Kitling wrote left the
+    /// harness folders, and the copies that stayed are listed (changed in the harness, or the
+    /// user's own). `refused` stay on, each with why (an Instruction, or gone).
     TurnedOff {
-        resource_id: ResourceId,
-        removed: usize,
-        left: Vec<CopyLeft>,
+        turned_off: Vec<TurnedOffResource>,
+        refused: Vec<RefusedResource>,
     },
-    /// A Resource was turned on again; automatic delivery puts its copies back.
-    TurnedOn { resource_id: ResourceId },
+    /// Resources were turned on again; automatic delivery puts their copies back. `refused`
+    /// were gone.
+    TurnedOn {
+        turned_on: Vec<ResourceId>,
+        refused: Vec<RefusedResource>,
+    },
     /// Tags changed: each Resource in `resource_ids` got a new version with its new tags.
     /// Resources the change left as they were are not listed.
     Retagged { resource_ids: Box<[ResourceId]> },
@@ -195,6 +215,52 @@ pub enum TagChange {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 #[error("Instructions can't be turned off: their harness instruction file would be emptied")]
 pub struct InstructionStaysOn;
+
+/// The most Resources one action on several Resources changes.
+///
+/// It bounds a [`LibraryMutation::DeleteResources`] run, a [`LibraryMutation::TurnOff`] or
+/// [`LibraryMutation::TurnOn`], and a [`LibraryMutation::KeepResources`] or
+/// [`LibraryMutation::UnkeepResources`].
+pub const MAX_RESOURCES_PER_ACTION: usize = 1024;
+
+/// A Resource an action on several Resources left as it was, and why. The others still changed:
+/// each Resource of a Turn off, Turn on or Keep stands on its own.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RefusedResource {
+    pub resource_id: ResourceId,
+    pub reason: String,
+}
+
+/// One Resource a [`LibraryMutation::TurnOff`] turned off: how many copies Kitling wrote left
+/// the harness folders, and the copies that stayed.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TurnedOffResource {
+    pub resource_id: ResourceId,
+    pub removed: usize,
+    pub left: Vec<CopyLeft>,
+}
+
+/// One Resource [`LibraryMutation::KeepResources`] keeps, at the head digest the user saw.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct KeptResource {
+    pub resource_id: ResourceId,
+    pub bundle_digest: domain::identifiers::BundleDigest,
+}
+
+/// One Resource a [`LibraryMutation::DeleteResources`] run deleted.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DeletedResource {
+    pub resource_id: ResourceId,
+    /// Native artifacts removed with it, as [`MutationOutcome::ResourceDeleted`] counts them.
+    pub native_artifact_count: usize,
+}
+
+/// The Resource a [`LibraryMutation::DeleteResources`] run stopped at, and why it could not go.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct StoppedDeletion {
+    pub resource_id: ResourceId,
+    pub reason: String,
+}
 
 /// A copy of an Off Resource that Turn off left in a harness folder, and why.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -338,6 +404,11 @@ pub enum LibraryMutation {
     RemoveAvailability { plan: Box<AvailabilityRemovalPlan> },
     /// Removes a Resource and every reviewed native harness artifact represented by its plan.
     DeleteResource { plan: Box<ResourceDeletionPlan> },
+    /// Deletes several Resources everywhere, each with its own reviewed plan, in plan order and
+    /// in one write: each keeps its own durable operation record, and their Library metadata
+    /// leaves in one publication. The run stops at the first Resource that can't go; the ones
+    /// before it are deleted. Only the app submits it.
+    DeleteResources { plans: Vec<ResourceDeletionPlan> },
     /// Resolves one durable operation after an explicit user review.
     ResolveRecovery {
         operation_id: String,
@@ -354,23 +425,26 @@ pub enum LibraryMutation {
     /// Clears all local activity observations and establishes a new history baseline. Keep
     /// decisions are not history and stay.
     ClearActivityHistory { effective_at_ms: i64 },
-    /// Keep: Usage stops suggesting this Resource for deletion while its content stays at
-    /// `bundle_digest`, the head digest the user saw. A content change makes it a candidate
-    /// again. Machine-local, never exported; refused when `bundle_digest` is no longer the head's.
-    KeepResource {
-        resource_id: ResourceId,
-        bundle_digest: domain::identifiers::BundleDigest,
-    },
-    /// Takes back a Keep (its Undo). Nothing kept is a no-op.
-    UnkeepResource { resource_id: ResourceId },
-    /// Turn off: no harness loads this Skill, Agent or Command, now or on a harness or Project
-    /// added later. Recorded first (portable, never a Revision), then every copy Kitling wrote
-    /// leaves through its receipt-checked removal (`RemoveAvailability` rules); a copy changed
-    /// in the harness or the user's own stays and is reported. Refused for an Instruction
-    /// ([`InstructionStaysOn`]). Turn on undoes it, so any writer may submit it.
-    TurnOff { resource_id: ResourceId },
-    /// Turn on: automatic delivery reaches every Target again and puts the copies back.
-    TurnOn { resource_id: ResourceId },
+    /// Keep: Usage stops suggesting each of these Resources for deletion while its content
+    /// stays at its `bundle_digest`, the head digest the user saw. A content change makes it a
+    /// candidate again. Machine-local, never exported. Each stands on its own: one whose digest
+    /// is no longer the head's, or that is gone, is refused and the rest are kept; with none
+    /// kept, the first refusal is the mutation's error.
+    KeepResources { resources: Vec<KeptResource> },
+    /// Takes back the Keeps of these Resources (Keep's Undo). One not kept is left as it is.
+    UnkeepResources { resource_ids: Vec<ResourceId> },
+    /// Turn off: no harness loads these Skills, Agents and Commands, now or on a harness or
+    /// Project added later. Each is recorded first (portable, never a Revision), all in one
+    /// write, then every copy Kitling wrote leaves through its receipt-checked removal
+    /// (`RemoveAvailability` rules, each its own operation); a copy changed in the harness or
+    /// the user's own stays and is reported. Each Resource stands on its own: an Instruction
+    /// ([`InstructionStaysOn`]) or a Resource that is gone is refused and the rest turn off;
+    /// with none turned off, the first refusal is the mutation's error. Turn on undoes it, so
+    /// any writer may submit it.
+    TurnOff { resource_ids: Vec<ResourceId> },
+    /// Turn on: automatic delivery reaches every Target again and puts the copies back. A
+    /// Resource that is gone is refused, as by [`Self::TurnOff`].
+    TurnOn { resource_ids: Vec<ResourceId> },
     /// Imports one skill folder through the discovery bundle reader, bound to what the user
     /// reviewed: the bundle digest and an answer for every permission. Allowing any
     /// of them is a trust grant.
@@ -520,9 +594,10 @@ impl LibraryMutation {
 impl LibraryMutation {
     /// Whether only the app may submit this mutation, though it grants no trust: removing a
     /// source or a Project, stopping, pausing, or resuming one member's updates, taking an update
-    /// it did not take, declining files, answering a name clash, or keeping a Resource Usage
-    /// suggests deleting (and taking that back). No protocol request becomes one, and the engine refuses it from every actor but
-    /// the app, like a trust grant.
+    /// it did not take, declining files, answering a name clash, keeping a Resource Usage
+    /// suggests deleting (and taking that back), or deleting several Resources at once. No
+    /// protocol request becomes one, and the engine refuses it from every actor but the app,
+    /// like a trust grant.
     #[must_use]
     pub const fn is_app_only(&self) -> bool {
         matches!(
@@ -537,9 +612,10 @@ impl LibraryMutation {
                 | Self::SyncCopies { .. }
                 | Self::DismissAutoSyncNotice
                 | Self::DeclineFiles { .. }
-                | Self::KeepResource { .. }
-                | Self::UnkeepResource { .. }
+                | Self::KeepResources { .. }
+                | Self::UnkeepResources { .. }
                 | Self::ReplaceWithFolder { .. }
+                | Self::DeleteResources { .. }
         )
     }
 }
@@ -604,15 +680,26 @@ mod tests {
         );
         let resource_id = crate::test_support::test_id::<domain::identifiers::ResourceId>("idle");
         for mutation in [
-            super::LibraryMutation::KeepResource {
-                resource_id: resource_id.clone(),
-                bundle_digest: crate::test_support::test_id("digest-idle"),
+            super::LibraryMutation::KeepResources {
+                resources: vec![super::KeptResource {
+                    resource_id: resource_id.clone(),
+                    bundle_digest: crate::test_support::test_id("digest-idle"),
+                }],
             },
-            super::LibraryMutation::UnkeepResource { resource_id },
+            super::LibraryMutation::UnkeepResources {
+                resource_ids: vec![resource_id.clone()],
+            },
         ] {
             assert!(mutation.is_app_only(), "only the app keeps: {mutation:?}");
             assert!(!mutation.is_trust_grant(), "{mutation:?}");
         }
+        assert!(
+            !super::LibraryMutation::TurnOff {
+                resource_ids: vec![resource_id]
+            }
+            .is_app_only(),
+            "Turn on undoes it, so any writer may turn off"
+        );
         assert!(!super::LibraryMutation::ClearActivityHistory { effective_at_ms: 0 }.is_app_only());
         assert!(UpdateCheckWrite::Paused { paused: true }.is_users_decision());
         assert!(UpdateCheckWrite::Paused { paused: false }.is_users_decision());

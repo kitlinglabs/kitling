@@ -214,6 +214,22 @@ pub(crate) fn nth_keyed(name: &'static str, n: usize, window: &gpui::Window) -> 
         .unwrap_or_else(|| panic!("no {name} row {n} drawn"))
 }
 
+/// Draws the window afresh, running nothing else, and returns the label of every option it drew
+/// (the Library list's rows and cards), top to bottom.
+pub(crate) fn drawn_option_labels(cx: &mut VisualTestContext) -> Vec<String> {
+    cx.update(|window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+        let mut options = gpui_base::test_support::snapshots(window)
+            .iter()
+            .filter(|node| node.role() == Some(gpui::Role::ListBoxOption))
+            .filter_map(|node| Some((node.bounds().origin.y, node.label()?.to_owned())))
+            .collect::<Vec<_>>();
+        options.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+        options.into_iter().map(|(_, label)| label).collect()
+    })
+}
+
 /// Counts notifications of `entity`, so a test can prove a change bypassed it. Keep the
 /// subscription alive for as long as the count matters.
 pub(crate) fn notification_counter<T: 'static>(

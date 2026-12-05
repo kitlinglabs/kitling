@@ -109,6 +109,7 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         open_archive()?,
         select_many()?,
         turn_off()?,
+        pending_changes()?,
         tags()?,
         update_check()?,
         update_changes()?,
@@ -544,6 +545,60 @@ fn turn_off() -> Result<Vec<Scenario>, InvalidScenarioId> {
             .expect(Expectation::Present(row(
                 "SQL Review, Skill in the Library, Off",
             ))),
+    ])
+}
+
+/// A change shows its result from the click (docs/resource-changes-plan.md, Phase 3). With its
+/// write held, Turn off marks its rows Off and a Delete takes its rows from the list; a change
+/// the Library refuses shows its rows as they are again, with one notice.
+fn pending_changes() -> Result<Vec<Scenario>, InvalidScenarioId> {
+    let write = |answer| ReadFault::new(OperationKind::Mutate, answer);
+    let delete_now = Query {
+        id: Some("delete-sheet-delete".to_owned()),
+        ..button("Delete 2 skills")
+    };
+    Ok(vec![
+        selecting_with_instruction("pending-off")?
+            .fault(write(FaultAnswer::Hold))
+            .act(Act::Click(button("Turn off 2")))
+            .act(Act::WaitMs(500))
+            .expect(Expectation::Present(row(
+                "Code Review, Skill in the Library, Off",
+            )))
+            .expect(Expectation::Present(row(
+                "SQL Review, Skill in the Library, Off",
+            )))
+            .expect(Expectation::Present(button("Turn on 2"))),
+        selecting_two("pending-delete")?
+            .fault(write(FaultAnswer::Hold))
+            .act(Act::Click(button("Delete 2 skills")))
+            .act(Act::WaitMs(500))
+            .act(Act::Click(delete_now))
+            .act(Act::WaitMs(500))
+            .expect(Expectation::Absent(row(
+                "Code Review, Skill in the Library",
+            )))
+            .expect(Expectation::Absent(row("SQL Review, Skill in the Library")))
+            .expect(Expectation::Count {
+                query: Query::role(RoleName::Listitem),
+                count: FIXTURE_RESOURCES - 2,
+            }),
+        selecting_with_instruction("failed-off-restores")?
+            .fault(write(FaultAnswer::Fail))
+            .act(Act::Click(button("Turn off 2")))
+            .act(Act::WaitMs(500))
+            .expect(Expectation::Present(row(
+                "Code Review, Skill in the Library",
+            )))
+            .expect(Expectation::Present(row(
+                "SQL Review, Skill in the Library",
+            )))
+            .expect(Expectation::Present(button("Turn off 2")))
+            .expect(Expectation::Present(
+                Query::role(RoleName::Native(gpui::Role::Alert)).named(
+                    "Couldn’t turn off Code Review and SQL Review: failed (a verify fault).",
+                ),
+            )),
     ])
 }
 

@@ -1,15 +1,16 @@
 //! Read faults a verify scenario injects (`faults` in docs/agent-verification.md).
 //!
 //! A faulted Library read answers busy, fails, or never answers, so a scenario can put a route
-//! into its loading, error, and busy states. Compiled only for tests and the `verify` runner,
-//! never into a release build.
+//! into its loading, error, and busy states. A window's change to the Library (`mutate`) can be
+//! faulted the same way: refused, or held unanswered so its expected result stays on screen.
+//! Compiled only for tests and the `verify` runner, never into a release build.
 //!
 //! The verify mount installs [`VerifyFaults`] from the scenario before the frame's window opens.
 //! The supervisor's direct reads (`supervisor::proposals::execute_direct`) consult it, and so do
 //! the Resource page and detail, Prompt, and Context reads its lanes run for the query store
-//! (`supervisor::controller::query_admission`), a version's files and the Library refresh its
-//! lanes run (`supervisor::controller::faulted_work`), and the catalog refresh
-//! (`crate::catalog::CatalogService::refresh`).
+//! (`supervisor::controller::query_admission`), a version's files, the Library refresh and a
+//! window's change its lanes run (`supervisor::controller::fault_work`), and the catalog
+//! refresh (`crate::catalog::CatalogService::refresh`).
 
 use crate::library_queries::LibraryQueryKey;
 use engine::commands::OperationKind;
@@ -180,6 +181,16 @@ impl FaultAnswer {
             Self::Hold => return None,
         })
     }
+
+    /// What a faulted change to the Library is refused with; `None` for [`Self::Hold`], which
+    /// leaves it unanswered.
+    pub(crate) const fn mutation_failure(self) -> Option<&'static str> {
+        match self {
+            Self::Busy => Some("busy (a verify fault)"),
+            Self::Fail => Some("failed (a verify fault)"),
+            Self::Hold => None,
+        }
+    }
 }
 
 /// A Prompt or Context read, which the query store runs on its lanes rather than as a Library
@@ -225,7 +236,10 @@ impl ContentRead {
             LibraryQueryKey::ContextRendered(_) => Self::RenderContext,
             LibraryQueryKey::Status
             | LibraryQueryKey::ResourceCollection(_)
-            | LibraryQueryKey::ResourceDetail(_) => return None,
+            | LibraryQueryKey::ResourceDetail(_)
+            | LibraryQueryKey::Sources
+            | LibraryQueryKey::HarnessPlugins
+            | LibraryQueryKey::LibrarySkills => return None,
         })
     }
 

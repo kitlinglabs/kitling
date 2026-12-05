@@ -131,6 +131,35 @@ The ledger also records what a person does in the Library, so the delay between 
 
 The `dev-fps` feature adds a frame-rate overlay for watching dropped frames during the same run.
 
+## Library-copy timing runs
+
+`cargo xtask verify --library-copy <library> --adhoc <scenario.json> --runs 5 --release` runs
+one scenario on fresh copies of a real Library inside the verify sandbox (how the copy is
+made safe: [agent-verification.md](agent-verification.md#library-copies---library-copy)). Each
+run writes the app's ledger to `<run>/performance.jsonl`, with the native watcher on the
+sandbox's folders, and the report (`target/verify/library-copy-<time>/report.json`) reads it
+per run and gives each measure's median and slowest across the runs:
+
+| Measure | From | To |
+| --- | --- | --- |
+| `click_to_result` | first `resource_mutation_submitted` (any mutation a window submits) | the next `change_shown`: the window's views first hold the change's expected result, drawn by the frame that follows (its Resources gone from the Library list and Settings › Sources, or every listed one off or on) |
+| `click_to_committed` | first `resource_mutation_submitted` | the last `resource_mutation_end` |
+| `committed_to_sources` | the last `resource_mutation_end` | the next `sources_current` (a window's sources read again) |
+| `writes_total`, `write_median` | each `resource_mutation_start` | its `resource_mutation_end` |
+| `gap_between_writes_median` | one write's `resource_mutation_end` | the next write's `resource_mutation_start` |
+| `mutation_commit_total` | `mutation_commit_start` (the coordinator's command) | `mutation_commit_end` |
+| `attention_recount_total` | `attention_recount_start` | `attention_recount_end` |
+| `source_references_after_commit_total` | `source_references_after_commit_start` (the git sources cache rewritten) | its end |
+| `mutation_publication_total` | `mutation_publication_start` (the supervisor publishing a commit) | its end |
+
+`mutation_commit`, `attention_recount`, and `source_references_after_commit` are
+`runtime::timing` steps, which the app's Diagnostics port forwards to the ledger; without a
+ledger they are debug lines under `kitling.performance`. The runner
+schedules tasks deterministically on one thread (GPUI's test dispatcher), so a write and the
+frames around it run in turn rather than at once: `click_to_result` includes the work queued
+before that frame was drawn, and is an upper bound of what a person waits. The copy's
+snapshot, its shots, and its report name the person's Resources: they stay local.
+
 ## Size reports
 
     KITLING_PERF_PROFILE=release cargo xtask size report \

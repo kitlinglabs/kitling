@@ -208,80 +208,98 @@ impl LibraryStore {
         Ok(baselines)
     }
 
-    /// Keep: records that Usage stops suggesting `resource_id` for deletion while its head stays
-    /// at `bundle_digest`, replacing an earlier Keep. Machine-local: never exported, and Clear
-    /// history leaves it, since it is a decision rather than history.
+    /// Keep: records that Usage stops suggesting each Resource of `kept` for deletion while its
+    /// head stays at the bundle digest given with it, replacing an earlier Keep, in one
+    /// transaction. Machine-local: never exported, and Clear history leaves it, since it is a
+    /// decision rather than history. Each Resource stands on its own: its result, in order, is
+    /// [`LibraryError::NotFound`] for an unknown Resource or [`LibraryError::Conflict`] when the
+    /// digest is no longer its head's (the user decided on content that has changed), and the
+    /// rest are kept.
     ///
     /// # Errors
     ///
-    /// Returns [`LibraryError::NotFound`] for an unknown Resource, [`LibraryError::Conflict`] when
-    /// `bundle_digest` is no longer its head's (the user decided on content that has changed), or
-    /// a storage error.
-    pub fn keep_resource(
+    /// Returns a storage error, and then none is kept.
+    pub fn keep_resources(
         &mut self,
-        resource_id: &ResourceId,
-        bundle_digest: &BundleDigest,
+        kept: &[engine::mutations::KeptResource],
         kept_at_ms: i64,
-    ) -> Result<(), LibraryError> {
+    ) -> Result<Vec<Result<(), LibraryError>>, LibraryError> {
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|source| sqlite_error("begin keep", source))?;
-        let head: Option<String> = transaction
-            .query_row(
-                "SELECT revision.bundle_digest
-                 FROM resource_heads AS head
-                 JOIN resource_revisions AS revision ON revision.revision_id = head.revision_id
-                 WHERE head.resource_id = ?1",
-                params![resource_id.as_str()],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(|source| sqlite_error("read kept Resource head", source))?;
-        match head {
-            None => {
-                return Err(LibraryError::NotFound(format!(
+        let mut results = Vec::with_capacity(kept.len());
+        for engine::mutations::KeptResource {
+            resource_id,
+            bundle_digest,
+        } in kept
+        {
+            let head: Option<String> = transaction
+                .query_row(
+                    "SELECT revision.bundle_digest
+                     FROM resource_heads AS head
+                     JOIN resource_revisions AS revision ON revision.revision_id = head.revision_id
+                     WHERE head.resource_id = ?1",
+                    params![resource_id.as_str()],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(|source| sqlite_error("read kept Resource head", source))?;
+            let result = match head {
+                None => Err(LibraryError::NotFound(format!(
                     "resource {resource_id} was not found"
-                )));
-            }
-            Some(head) if head != bundle_digest.as_str() => {
-                return Err(LibraryError::Conflict(format!(
-                    "resource {resource_id} changed since it was shown"
-                )));
-            }
-            Some(_) => {}
+                ))),
+                Some(head) if head != bundle_digest.as_str() => Err(LibraryError::Conflict(
+                    format!("resource {resource_id} changed since it was shown"),
+                )),
+                Some(_) => {
+                    transaction
+                        .execute(
+                            "INSERT INTO usage_keeps (resource_id, bundle_digest, kept_at_ms)
+                             VALUES (?1, ?2, ?3)
+                             ON CONFLICT (resource_id) DO UPDATE
+                             SET bundle_digest = excluded.bundle_digest,
+                                 kept_at_ms = excluded.kept_at_ms",
+                            params![
+                                resource_id.as_str(),
+                                bundle_digest.as_str(),
+                                kept_at_ms.max(0)
+                            ],
+                        )
+                        .map_err(|source| sqlite_error("record keep", source))?;
+                    Ok(())
+                }
+            };
+            results.push(result);
         }
         transaction
-            .execute(
-                "INSERT INTO usage_keeps (resource_id, bundle_digest, kept_at_ms)
-                 VALUES (?1, ?2, ?3)
-                 ON CONFLICT (resource_id) DO UPDATE
-                 SET bundle_digest = excluded.bundle_digest, kept_at_ms = excluded.kept_at_ms",
-                params![
-                    resource_id.as_str(),
-                    bundle_digest.as_str(),
-                    kept_at_ms.max(0)
-                ],
-            )
-            .map_err(|source| sqlite_error("record keep", source))?;
-        transaction
             .commit()
-            .map_err(|source| sqlite_error("commit keep", source))
+            .map_err(|source| sqlite_error("commit keep", source))?;
+        Ok(results)
     }
 
-    /// Takes back a Keep, so Usage judges the Resource again. Nothing kept is a no-op.
+    /// Takes back the Keeps of `resource_ids` in one transaction, so Usage judges them again.
+    /// One not kept is left as it is.
     ///
     /// # Errors
     ///
-    /// Returns a storage error when the row cannot be removed.
-    pub fn unkeep_resource(&self, resource_id: &ResourceId) -> Result<(), LibraryError> {
-        self.connection
-            .execute(
-                "DELETE FROM usage_keeps WHERE resource_id = ?1",
-                params![resource_id.as_str()],
-            )
-            .map(|_| ())
-            .map_err(|source| sqlite_error("remove keep", source))
+    /// Returns a storage error when the rows cannot be removed, and then none is.
+    pub fn unkeep_resources(&mut self, resource_ids: &[ResourceId]) -> Result<(), LibraryError> {
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|source| sqlite_error("begin unkeep", source))?;
+        for resource_id in resource_ids {
+            transaction
+                .execute(
+                    "DELETE FROM usage_keeps WHERE resource_id = ?1",
+                    params![resource_id.as_str()],
+                )
+                .map_err(|source| sqlite_error("remove keep", source))?;
+        }
+        transaction
+            .commit()
+            .map_err(|source| sqlite_error("commit unkeep", source))
     }
 
     /// The bundle digest `resource_id` was kept at, if it is kept.

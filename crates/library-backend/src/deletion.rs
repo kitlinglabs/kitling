@@ -1149,13 +1149,25 @@ impl SqliteLibraryBackend {
         resource_id: &ResourceId,
         precondition: &domain::lineage::Precondition,
     ) -> Result<(LibraryWriteSession, ResourceDeletionMetadata), SqliteLibraryBackendError> {
+        let session = LibraryWriteSession::acquire(&self.data_root)?;
+        let metadata = self.review_deletion_locked(plan_validation, resource_id, precondition)?;
+        Ok((session, metadata))
+    }
+
+    /// The checks of [`Self::begin_reviewed_deletion`] for a caller already holding the write
+    /// session.
+    fn review_deletion_locked(
+        &self,
+        plan_validation: Result<(), engine::insights::deletion::ResourceDeletionPlanError>,
+        resource_id: &ResourceId,
+        precondition: &domain::lineage::Precondition,
+    ) -> Result<ResourceDeletionMetadata, SqliteLibraryBackendError> {
         plan_validation.map_err(|error| {
             SqliteLibraryBackendError::Index(LibraryError::Validation(Box::new(error)))
         })?;
-        let session = LibraryWriteSession::acquire(&self.data_root)?;
         let metadata = self.load_resource_deletion_metadata_locked(resource_id)?;
         self.check_resource_precondition_locked(&metadata.0, precondition)?;
-        Ok((session, metadata))
+        Ok(metadata)
     }
 
     /// Records the external-effect intent before the first native root is touched.
@@ -1495,21 +1507,22 @@ impl SqliteLibraryBackend {
         })
     }
 
+    /// Checks the reviewed `plan` under the write session the caller holds: its age and shape,
+    /// the Resource's version, and every native artifact against what was reviewed. Removes
+    /// nothing; [`Self::remove_prepared_natives`] does.
     #[allow(clippy::too_many_lines)]
-    pub(super) fn delete_resource(
+    fn prepare_resource_deletion_locked(
         &self,
         plan: &ResourceDeletionPlan,
-        operation: &OperationContext,
-    ) -> Result<MutationOutcome, SqliteLibraryBackendError> {
-        let (mut session, (resource, projects, targets, installations)) = self
-            .begin_reviewed_deletion(
-                plan.validate(
-                    Utc::now().timestamp_millis(),
-                    engine::insights::deletion::DEFAULT_DELETION_PLAN_MAX_AGE_MS,
-                ),
-                &plan.resource_id,
-                &plan.precondition,
-            )?;
+    ) -> Result<PreparedDeletion, SqliteLibraryBackendError> {
+        let (resource, projects, targets, installations) = self.review_deletion_locked(
+            plan.validate(
+                Utc::now().timestamp_millis(),
+                engine::insights::deletion::DEFAULT_DELETION_PLAN_MAX_AGE_MS,
+            ),
+            &plan.resource_id,
+            &plan.precondition,
+        )?;
 
         // Kitling's own delivery adopted back by mistake leaves without its sources: they are
         // another Resource's delivered copy (or Kitling's plugin folder), so only the metadata
@@ -1786,57 +1799,244 @@ impl SqliteLibraryBackend {
                 "there is no Trash to move the changed copies to on this system".to_owned(),
             )));
         }
+        Ok(PreparedDeletion {
+            bundle_digest: resource.bundle_digest.as_str().to_owned(),
+            trash_moves,
+            receipt_removals,
+            source_removals,
+            changed_copy_links,
+            source_alias_removals,
+        })
+    }
 
-        // Persist the external-effect intent before touching the first native root. If a later
-        // adapter call fails (or the process crashes), the mutation is already past the safe
-        // terminal-failure checkpoint and recovery can inspect the bounded operation details.
-        self.checkpoint_external_effect(operation)?;
-
-        // Changed copies go first: a Trash move that fails leaves every copy in place.
-        for (target, installation, expected) in &trash_moves {
+    /// Removes a prepared deletion's native artifacts. Changed copies go first: a Trash move
+    /// that fails leaves every copy in place.
+    fn remove_prepared_natives(
+        &self,
+        prepared: &PreparedDeletion,
+    ) -> Result<(), SqliteLibraryBackendError> {
+        for (target, installation, expected) in &prepared.trash_moves {
             harnesses::workflow::trash_changed_copy(target, installation, expected, |path| {
                 self.trash.move_item(path)
             })?;
             #[cfg(test)]
             self.maybe_inject_failure(FailurePoint::NativeArtifactRemoved)?;
         }
-        for (target, installation) in &receipt_removals {
+        for (target, installation) in &prepared.receipt_removals {
             self.harness_target_gateway.remove(target, installation)?;
             #[cfg(test)]
             self.maybe_inject_failure(FailurePoint::NativeArtifactRemoved)?;
         }
-        for (target, installation) in &source_removals {
+        for (target, installation) in &prepared.source_removals {
             harnesses::workflow::remove_installation(target, installation)?;
             #[cfg(test)]
             self.maybe_inject_failure(FailurePoint::NativeArtifactRemoved)?;
         }
-        for (target, receipt) in &changed_copy_links {
+        for (target, receipt) in &prepared.changed_copy_links {
             harnesses::linked_delivery::remove_link_to_changed_copy(target, receipt)?;
         }
-        remove_source_aliases(&source_alias_removals)?;
+        remove_source_aliases(&prepared.source_alias_removals)?;
+        Ok(())
+    }
 
+    pub(super) fn delete_resource(
+        &self,
+        plan: &ResourceDeletionPlan,
+        operation: &OperationContext,
+    ) -> Result<MutationOutcome, SqliteLibraryBackendError> {
+        let mut session = LibraryWriteSession::acquire(&self.data_root)?;
+        let prepared = self.prepare_resource_deletion_locked(plan)?;
+        // Persist the external-effect intent before touching the first native root. If a later
+        // adapter call fails (or the process crashes), the mutation is already past the safe
+        // terminal-failure checkpoint and recovery can inspect the bounded operation details.
+        self.checkpoint_external_effect(operation)?;
+        self.remove_prepared_natives(&prepared)?;
         self.record_deletion_metadata(
             operation,
-            session.remove_canonical_resource(
-                plan.resource_id.as_str(),
-                resource.bundle_digest.as_str(),
-            ),
+            session.remove_canonical_resource(plan.resource_id.as_str(), &prepared.bundle_digest),
         )?;
         Ok(MutationOutcome::ResourceDeleted {
             resource_id: plan.resource_id.clone(),
-            // A Target reading another's copy through its Project folder removed nothing.
-            native_artifact_count: receipt_removals
-                .iter()
-                .filter(|(_, installation)| {
-                    !installation
-                        .linked_alias
-                        .as_ref()
-                        .is_some_and(|link| link.through_folder)
-                })
-                .count()
-                + source_removals.len()
-                + trash_moves.len(),
+            native_artifact_count: prepared.native_artifact_count(),
         })
+    }
+
+    /// [`engine::mutations::LibraryMutation::DeleteResources`]: each plan in order, checked and
+    /// removed as [`Self::delete_resource`] does, under one admission and one write session. Each
+    /// Resource is recorded as its own `delete-resource` operation, so recovery reads it as one
+    /// deletion, and the Library metadata of every Resource whose artifacts went leaves in one
+    /// publication. The run stops at the first Resource that can't go; with none deleted, its
+    /// error is the mutation's. `written` are the harness folders its plans name, read before it
+    /// applies.
+    pub(super) fn delete_resources(
+        &mut self,
+        library: &engine::ids::LibraryId,
+        plans: &[ResourceDeletionPlan],
+        written: Vec<std::path::PathBuf>,
+        operation: &OperationContext,
+    ) -> Result<
+        engine::applications::OperationResult<engine::applications::MutationExecution>,
+        SqliteLibraryBackendError,
+    > {
+        use engine::applications::{MutationExecution, OperationResult};
+        let _span = tracing::info_span!(
+            "library.delete_resources",
+            library_id = %library,
+            generation = operation.generation().get(),
+            resources = plans.len(),
+        )
+        .entered();
+        if operation.is_cancelled() {
+            return Ok(OperationResult::Cancelled);
+        }
+        let admission = self.acquire_admission()?;
+        let mut session = LibraryWriteSession::acquire(&self.data_root)?;
+        let mut removed = Vec::with_capacity(plans.len());
+        let mut stop = None;
+        for plan in plans {
+            // Only closing the Library cancels: what already went is still published.
+            if operation.is_cancelled() {
+                break;
+            }
+            let record = operation.ledger_step();
+            match self.remove_deletion_step(&record, plan) {
+                Ok(prepared) => removed.push((record, plan, prepared)),
+                Err(error) => {
+                    stop = Some((plan.resource_id.clone(), error));
+                    break;
+                }
+            }
+        }
+        if !removed.is_empty() {
+            let removals = removed
+                .iter()
+                .map(|(_, plan, prepared)| {
+                    (plan.resource_id.as_str(), prepared.bundle_digest.as_str())
+                })
+                .collect::<Vec<_>>();
+            if let Err(error) = session.remove_canonical_resources(&removals) {
+                let message = error.to_string();
+                for (step, _, _) in &removed {
+                    self.require_operation_recovery(step, &message);
+                }
+                return Err(error.into());
+            }
+            for (step, _, _) in &removed {
+                self.record_deletion_metadata(step, Ok::<(), SqliteLibraryBackendError>(()))?;
+            }
+        }
+        drop(session);
+        self.own_harness_writes
+            .record(written, std::time::Instant::now());
+        if removed.is_empty() {
+            return match stop {
+                Some((_, error)) => Err(error),
+                None => Ok(OperationResult::Cancelled),
+            };
+        }
+        let indexed_model = self.indexed_read_model()?;
+        self.ensure_catalog_runtime_evidence();
+        for (step, _, _) in &removed {
+            self.with_index_store(|store| {
+                store
+                    .update_operation(step.ledger_id(), OperationLedgerState::Complete, None)
+                    .map(|_| ())
+            })?;
+        }
+        drop(admission);
+        let read_model = super::resource_queries::compact_read_model(
+            library,
+            operation.generation(),
+            indexed_model,
+            &self.harness_environment,
+            &self.harness_configuration,
+            &self.runtime_evidence,
+        );
+        Ok(OperationResult::Completed(MutationExecution {
+            read_model,
+            outcome: MutationOutcome::ResourcesDeleted {
+                deleted: removed
+                    .iter()
+                    .map(|(_, plan, prepared)| engine::mutations::DeletedResource {
+                        resource_id: plan.resource_id.clone(),
+                        native_artifact_count: prepared.native_artifact_count(),
+                    })
+                    .collect(),
+                stopped: stop.map(|(resource_id, error)| engine::mutations::StoppedDeletion {
+                    resource_id,
+                    reason: error.to_string(),
+                }),
+            },
+        }))
+    }
+
+    /// One Resource of a deletion run, recorded as its own `delete-resource` operation `step`:
+    /// checked, then its native artifacts removed. Its Library metadata stays for the run's
+    /// publication. A failure is recorded on its operation, as a lone deletion's is.
+    fn remove_deletion_step(
+        &self,
+        step: &OperationContext,
+        plan: &ResourceDeletionPlan,
+    ) -> Result<PreparedDeletion, SqliteLibraryBackendError> {
+        let (kind, details) = super::recovery::deletion_ledger_details(plan)?;
+        self.begin_admitted_operation_locked(step, kind, &details)?;
+        let result = self
+            .prepare_resource_deletion_locked(plan)
+            .and_then(|prepared| {
+                // As a lone deletion: the intent is durable before the first native root changes.
+                self.checkpoint_external_effect(step)?;
+                self.remove_prepared_natives(&prepared)?;
+                Ok(prepared)
+            });
+        if let Err(error) = &result {
+            let message = error.to_string();
+            if self.fail_operation_ledger(step.ledger_id(), &message)
+                == Some(OperationLedgerState::RecoveryRequired)
+            {
+                return Err(SqliteLibraryBackendError::RecoveryRequired {
+                    operation_id: step.ledger_id().to_owned(),
+                    message,
+                });
+            }
+        }
+        result
+    }
+}
+
+/// A reviewed Resource deletion checked under the write session: what its removal takes out of
+/// the harness folders, and the bundle digest its publication removes.
+struct PreparedDeletion {
+    bundle_digest: String,
+    /// Copies that changed in a harness and that the person confirmed deleting anyway: each
+    /// goes to the Trash with the fingerprint the plan recorded.
+    trash_moves: Vec<(
+        HarnessTarget,
+        domain::installation::InstallationReceipt,
+        String,
+    )>,
+    receipt_removals: Vec<(HarnessTarget, domain::installation::InstallationReceipt)>,
+    source_removals: Vec<(HarnessTarget, domain::installation::InstallationReceipt)>,
+    /// The links of a linked pair that lead to a changed copy, which leave without their own
+    /// content check.
+    changed_copy_links: Vec<(HarnessTarget, domain::installation::InstallationReceipt)>,
+    source_alias_removals: Vec<(PathBuf, PathBuf, PathBuf)>,
+}
+
+impl PreparedDeletion {
+    /// The native artifacts its removal takes out. A Target reading another's copy through its
+    /// Project folder removes nothing.
+    fn native_artifact_count(&self) -> usize {
+        self.receipt_removals
+            .iter()
+            .filter(|(_, installation)| {
+                !installation
+                    .linked_alias
+                    .as_ref()
+                    .is_some_and(|link| link.through_folder)
+            })
+            .count()
+            + self.source_removals.len()
+            + self.trash_moves.len()
     }
 }
 

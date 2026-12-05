@@ -490,6 +490,7 @@ impl SqliteLibraryBackend {
         self.maybe_inject_failure(FailurePoint::ReceiptRecorded)?;
         Ok(MutationOutcome::Installed {
             installation_id: installed.id.to_string(),
+            resource_id: resource.id.clone(),
         })
     }
 
@@ -682,6 +683,7 @@ impl SqliteLibraryBackend {
         self.maybe_inject_failure(FailurePoint::ReceiptRecorded)?;
         Ok(MutationOutcome::LinkedGroupInstalled {
             installation_ids: installation_ids.iter().map(ToString::to_string).collect(),
+            resource_id: resource.id.clone(),
         })
     }
 }

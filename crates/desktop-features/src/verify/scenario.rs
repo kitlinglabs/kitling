@@ -254,6 +254,11 @@ pub enum Seed {
     HarnessEdit(HarnessEditSeed),
     /// The fixture Library with what Help reads (L9–L11), as [`HelpSeed`] says.
     Help(HelpSeed),
+    /// A copy of a person's own Library, made by `cargo xtask verify --library-copy`: its
+    /// paths rewritten into the sandbox and scanned before the frame starts. Only ad hoc
+    /// scenarios use it (they name the person's Resources): no registered scenario, no
+    /// baseline, never CI. A frame refuses to mount it outside such a sandbox.
+    LibraryCopy,
 }
 
 /// What [`Seed::Help`] leaves for Help to read.
@@ -539,5 +544,19 @@ mod tests {
             "{unknown:?}"
         );
         Ok(())
+    }
+
+    /// A person's Library is never a registered scenario's: those run in CI and record
+    /// baselines.
+    #[test]
+    fn no_registered_scenario_opens_a_library_copy() {
+        let scenarios = crate::verify::registry::scenarios()
+            .unwrap_or_else(|error| panic!("registry: {error}"));
+        let copies: Vec<&str> = scenarios
+            .iter()
+            .filter(|scenario| scenario.seed == Seed::LibraryCopy)
+            .map(|scenario| scenario.id.as_str())
+            .collect();
+        assert_eq!(copies, Vec::<&str>::new());
     }
 }

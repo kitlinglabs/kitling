@@ -2,6 +2,7 @@ use crate::routes::library::source_folder::FolderPhase;
 use crate::routes::library::source_folder::SourceTarget;
 use crate::shell::desktop_shell::KitlingDesktop;
 use crate::test_harness::{TempLibrary, dialog_layers, open_library, settle_library};
+use domain::identifiers::ResourceId;
 use gpui::{Entity, VisualTestContext};
 
 /// A fetch in flight at a switch is cancelled with its sheet. Its answer lands while the same
@@ -248,4 +249,233 @@ fn without_git_the_folder_list_fails_rather_than_loading(cx: &mut gpui::TestAppC
     settle_library(cx);
 
     assert_eq!(folder_phase(&view, cx), FolderPhase::Failed);
+}
+
+/// A Library with one plugin source of two Skills, `alpha` and `beta`, installed as the app
+/// installs one; their ids in that order.
+fn library_with_source() -> (TempLibrary, [ResourceId; 2]) {
+    use crate::routes::library::library_session_controller::one_click::GitInstall;
+    use crate::routes::library::library_session_controller::one_click::tests::{
+        plugin_with, preview_of,
+    };
+    use engine::commands::{CommandResult, LibraryCommand};
+    use engine::mutations::MutationOutcome;
+    let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+    let skill = |name: &str| format!("---\nname: {name}\ndescription: {name}.\n---\n# {name}\n");
+    let (alpha, beta) = (skill("alpha"), skill("beta"));
+    let git = preview_of(
+        &library,
+        plugin_with(
+            "pair",
+            &[
+                ("skills/alpha/SKILL.md", &alpha, false),
+                ("skills/beta/SKILL.md", &beta, false),
+            ],
+        ),
+    );
+    let Ok((mutation, _)) = GitInstall {
+        git,
+        request: None,
+        plugin: None,
+    }
+    .read_install()
+    .mutation(&engine::one_click::InstallChoices::default()) else {
+        panic!("the source has no install");
+    };
+    let home = tempfile::tempdir().unwrap_or_else(|error| panic!("{error}"));
+    let coordinator = engine::coordinator::LibraryCoordinator::new(
+        engine::ids::LibraryId::from_u128(1),
+        library_backend::SqliteLibraryBackend::new(
+            library.path(),
+            harnesses::inventory::HarnessEnvironment::for_home(home.path()),
+        ),
+        engine::config::CoordinatorConfig::default(),
+    );
+    let generation = coordinator
+        .current_generation()
+        .unwrap_or_else(|error| panic!("{error}"));
+    let Ok(CommandResult::Mutation {
+        outcome: MutationOutcome::UpstreamCommitted { .. },
+        ..
+    }) = coordinator.execute(LibraryCommand::Mutate {
+        generation,
+        mutation,
+    })
+    else {
+        panic!("the source did not install");
+    };
+    let mut store = storage::library_store::LibraryStore::open(library.path())
+        .unwrap_or_else(|error| panic!("{error}"));
+    let resources = store
+        .authoritative_snapshot()
+        .unwrap_or_else(|error| panic!("{error}"))
+        .resources;
+    let named = |name: &str| {
+        resources
+            .iter()
+            .find(|resource| resource.name == name)
+            .map_or_else(
+                || panic!("no member named {name}"),
+                |resource| resource.id.clone(),
+            )
+    };
+    let members = [named("alpha"), named("beta")];
+    drop(store);
+    (library, members)
+}
+
+/// The window's one source, as its sources read it now.
+fn window_source(
+    view: &Entity<KitlingDesktop>,
+    cx: &VisualTestContext,
+) -> engine::upstream::UpstreamSourceStatus {
+    view.read_with(cx, |view, cx| {
+        match view.library.read(cx).sources.read(cx).statuses() {
+            [source] => source.clone(),
+            other => panic!("the window lists {} sources, not one", other.len()),
+        }
+    })
+}
+
+fn member_names(source: &engine::upstream::UpstreamSourceStatus) -> Vec<String> {
+    let mut names = source
+        .members
+        .iter()
+        .map(|member| member.name.clone())
+        .collect::<Vec<_>>();
+    names.sort();
+    names
+}
+
+/// Submits `mutation` through the window's write path and waits for its answer.
+fn submit_from_window(
+    view: &Entity<KitlingDesktop>,
+    mutation: engine::mutations::LibraryMutation,
+    cx: &mut VisualTestContext,
+) {
+    let library = view.read_with(cx, |view, _| view.library.clone());
+    let (_, receiver) = cx
+        .update(|_, cx| {
+            crate::routes::resource_editor::controller::submit_resource_mutation(
+                &library, mutation, cx,
+            )
+        })
+        .unwrap_or_else(|error| panic!("the mutation was not submitted: {error:?}"));
+    settle_library(cx);
+    match receiver.try_recv() {
+        Ok(runtime::outcomes::LibraryMutationUpdate::Completed { .. }) => {}
+        other => panic!("the mutation did not commit: {other:?}"),
+    }
+    settle_library(cx);
+}
+
+/// A member deleted by the `kitling` command leaves the source in every window, though no
+/// window asked for the delete.
+#[gpui::test]
+fn a_member_the_command_line_deletes_leaves_the_windows_source(cx: &mut gpui::TestAppContext) {
+    use protocol::request::{Request, RequestEnvelope};
+    let (library, [alpha, _]) = library_with_source();
+    let (view, cx) = open_library(cx, &library);
+    assert_eq!(member_names(&window_source(&view, cx)), ["alpha", "beta"]);
+
+    let host = cx.update(|_, cx| {
+        cx.global::<desktop_app::supervisor::ApplicationSupervisor>()
+            .handle()
+            .command_line_host_for_test()
+    });
+    let (answered, answer) = async_channel::bounded(1);
+    // The command runs on its own thread, through the app's write lane, as the socket runs it.
+    std::thread::spawn(move || {
+        let as_cli = |request| RequestEnvelope {
+            actor: Some("cli:test".to_owned()),
+            ..RequestEnvelope::new(request)
+        };
+        let app = engine::operation::Actor::app();
+        let read = host.handle_as(
+            as_cli(Request::ResourceGet {
+                kind: domain::resource::ResourceKind::Skill,
+                selector: alpha.as_str().to_owned(),
+            }),
+            &app,
+        );
+        let deleted = read.etag.map(|if_match| {
+            host.handle_as(
+                as_cli(Request::ResourceDelete {
+                    kind: domain::resource::ResourceKind::Skill,
+                    selector: alpha.as_str().to_owned(),
+                    if_match,
+                    dry_run: false,
+                }),
+                &app,
+            )
+        });
+        let _ = answered.send_blocking(deleted);
+    });
+    cx.executor().allow_parking();
+    let deleted = cx
+        .foreground_executor()
+        .block_test(answer.recv())
+        .unwrap_or_else(|_| panic!("the command thread exited without answering"))
+        .unwrap_or_else(|| panic!("the member's read gave no etag"));
+    assert!(deleted.ok, "{deleted:?}");
+    settle_library(cx);
+
+    assert_eq!(member_names(&window_source(&view, cx)), ["beta"]);
+}
+
+/// Evals' before-update check holds a member's updates: the source says so at once.
+#[gpui::test]
+fn a_check_holding_a_members_updates_shows_in_its_source(cx: &mut gpui::TestAppContext) {
+    let (library, [alpha, _]) = library_with_source();
+    let (view, cx) = open_library(cx, &library);
+    assert_eq!(
+        window_source(&view, cx).updates_of(&alpha),
+        Some(engine::upstream::FollowState::Following)
+    );
+
+    submit_from_window(
+        &view,
+        engine::mutations::LibraryMutation::SetUpstreamUpdates {
+            resource_id: alpha.clone(),
+            updates: engine::upstream::FollowUpdates::HeldForCheck,
+        },
+        cx,
+    );
+
+    assert!(
+        matches!(
+            window_source(&view, cx).updates_of(&alpha),
+            Some(engine::upstream::FollowState::Paused(_))
+        ),
+        "the source still says the member follows"
+    );
+}
+
+/// A member renamed in the Library goes by its new name in its source.
+#[gpui::test]
+fn a_renamed_member_shows_its_new_name_in_its_source(cx: &mut gpui::TestAppContext) {
+    let (library, [alpha, _]) = library_with_source();
+    let head = library
+        .head(&alpha)
+        .unwrap_or_else(|error| panic!("{error}"));
+    let (view, cx) = open_library(cx, &library);
+    assert_eq!(member_names(&window_source(&view, cx)), ["alpha", "beta"]);
+
+    submit_from_window(
+        &view,
+        engine::mutations::LibraryMutation::UpdateResource {
+            input: domain::inputs::UpdateResourceInput {
+                id: alpha,
+                name: "gamma".into(),
+                description: "alpha.".into(),
+                content: "# alpha\n".into(),
+                tags: Vec::new(),
+                invocation_policy: domain::resource::InvocationPolicy::default(),
+            },
+            precondition: domain::lineage::Precondition::Head(head),
+        },
+        cx,
+    );
+
+    assert_eq!(member_names(&window_source(&view, cx)), ["beta", "gamma"]);
 }

@@ -688,7 +688,13 @@ impl ResourceRoute {
                         kind: selected.target.kind,
                     })
                     .collect();
-                self.turn_off_resources(targets, turn_on, true, window, cx);
+                self.turn_off_resources(
+                    targets,
+                    turn_off::Switch::turning_on(turn_on),
+                    turn_off::Announce::Always,
+                    window,
+                    cx,
+                );
             }
             ResourceCollectionEvent::TagFilter(filter) => {
                 self.set_tag_filter(filter.clone(), false, cx);
@@ -746,7 +752,13 @@ impl ResourceRoute {
                 }
             }
             ResourceRowAction::SetOff { target, turn_on } => {
-                self.turn_off_resources(vec![target.clone()], *turn_on, true, window, cx);
+                self.turn_off_resources(
+                    vec![target.clone()],
+                    turn_off::Switch::turning_on(*turn_on),
+                    turn_off::Announce::Always,
+                    window,
+                    cx,
+                );
             }
             ResourceRowAction::Tag { resource_id, name } => {
                 self.open_row_tag_dialog(resource_id.clone(), name, window, cx);

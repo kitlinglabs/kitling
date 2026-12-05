@@ -187,6 +187,7 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
         .expect(Expectation::Focused(
             Query::role(RoleName::Button).named("Cancel"),
         )),
+        pending_delete()?,
         // The only group is the tab shown, and its rows name only what is known: no empty
         // "Every session" or "Use" columns, and "not reported" is said once, by the page. Each
         // cell says its own part of the row.
@@ -234,6 +235,33 @@ pub(crate) fn scenarios() -> Result<Vec<Scenario>, InvalidScenarioId> {
     ];
     scenarios.extend(states()?);
     Ok(scenarios)
+}
+
+/// Delete pressed in the bulk sheet, its write held: both rows leave the page at once.
+fn pending_delete() -> Result<Scenario, InvalidScenarioId> {
+    Ok(Scenario::new(
+        ScenarioRoute::Usage,
+        "pending-delete",
+        Seed::ClaudeCodeManySessions,
+    )?
+    .fault(ReadFault::new(OperationKind::Mutate, FaultAnswer::Hold))
+    .act(Act::WaitMs(3_000))
+    .act(Act::Click(
+        Query::role(RoleName::Checkbox).named("Select API Design"),
+    ))
+    .act(Act::Click(
+        Query::role(RoleName::Checkbox).named("Select Test Plan"),
+    ))
+    .act(Act::Click(Query::role(RoleName::Button).named("Delete 2")))
+    .act(Act::WaitMs(500))
+    .act(Act::Click(by_id("delete-sheet-delete")))
+    .act(Act::WaitMs(500))
+    .expect(Expectation::Absent(
+        Query::role(RoleName::Checkbox).named("Select API Design"),
+    ))
+    .expect(Expectation::Absent(
+        Query::role(RoleName::Checkbox).named("Select Test Plan"),
+    )))
 }
 
 /// Library rows draw no usage meter while no harness reports usage: an empty meter would say

@@ -222,29 +222,50 @@ pub(super) fn removal_ledger_details(
             expected_head_revision_id: removal_head_revision_id(&plan.precondition)?,
             artifacts: vec![RemovalArtifact::from(&plan.artifact)],
         },
-        engine::mutations::LibraryMutation::DeleteResource { plan } => RemovalEvidence {
-            mutation: RemovalKind::DeleteResource,
-            version: REMOVAL_EVIDENCE_VERSION,
-            resource_id: plan.resource_id.as_str().to_owned(),
-            expected_bundle_digest: removal_bundle_digest(&plan.precondition)?,
-            expected_head_revision_id: removal_head_revision_id(&plan.precondition)?,
-            artifacts: plan.artifacts.iter().map(RemovalArtifact::from).collect(),
-        },
+        engine::mutations::LibraryMutation::DeleteResource { plan } => deletion_evidence(plan)?,
         _ => return Ok(None),
     };
+    encode_removal_evidence(&evidence).map(Some)
+}
+
+/// The ledger kind and details of one Resource's deletion, as a
+/// [`engine::mutations::LibraryMutation::DeleteResource`] records it: a deletion run records
+/// each of its Resources the same way, so recovery reads each as one deletion.
+pub(super) fn deletion_ledger_details(
+    plan: &engine::insights::deletion::ResourceDeletionPlan,
+) -> Result<(&'static str, String), SqliteLibraryBackendError> {
+    encode_removal_evidence(&deletion_evidence(plan)?)
+}
+
+fn deletion_evidence(
+    plan: &engine::insights::deletion::ResourceDeletionPlan,
+) -> Result<RemovalEvidence, SqliteLibraryBackendError> {
+    Ok(RemovalEvidence {
+        mutation: RemovalKind::DeleteResource,
+        version: REMOVAL_EVIDENCE_VERSION,
+        resource_id: plan.resource_id.as_str().to_owned(),
+        expected_bundle_digest: removal_bundle_digest(&plan.precondition)?,
+        expected_head_revision_id: removal_head_revision_id(&plan.precondition)?,
+        artifacts: plan.artifacts.iter().map(RemovalArtifact::from).collect(),
+    })
+}
+
+fn encode_removal_evidence(
+    evidence: &RemovalEvidence,
+) -> Result<(&'static str, String), SqliteLibraryBackendError> {
     if !evidence.valid() {
         return Err(invalid_recovery_details(
             "removal evidence is not bounded or internally consistent",
         ));
     }
-    let details = serde_json::to_string(&evidence)
+    let details = serde_json::to_string(evidence)
         .map_err(|_| invalid_recovery_details("could not encode removal evidence"))?;
     if details.len() > MAX_REMOVAL_EVIDENCE_BYTES {
         return Err(invalid_recovery_details(
             "removal evidence exceeds its byte limit",
         ));
     }
-    Ok(Some((evidence.mutation.name(), details)))
+    Ok((evidence.mutation.name(), details))
 }
 
 fn removal_head_revision_id(

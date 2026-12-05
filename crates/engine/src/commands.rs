@@ -1130,6 +1130,20 @@ fn execute_application<B: LibraryBackend>(
         LibraryCommand::Mutate { mutation, .. } => {
             let executable = match &mutation {
                 LibraryMutation::DeleteResource { plan } => plan.is_executable(),
+                LibraryMutation::DeleteResources { plans } => {
+                    deletion_batch_is_executable(plans) && granted_by_user(operation)
+                }
+                LibraryMutation::TurnOff { resource_ids }
+                | LibraryMutation::TurnOn { resource_ids } => {
+                    resource_set_is_bounded(resource_ids.iter())
+                }
+                LibraryMutation::KeepResources { resources } => {
+                    resource_set_is_bounded(resources.iter().map(|kept| &kept.resource_id))
+                        && granted_by_user(operation)
+                }
+                LibraryMutation::UnkeepResources { resource_ids } => {
+                    resource_set_is_bounded(resource_ids.iter()) && granted_by_user(operation)
+                }
                 LibraryMutation::RemoveAvailability { plan } => plan.is_executable(),
                 LibraryMutation::ClearActivityHistory { effective_at_ms } => *effective_at_ms >= 0,
                 // Trust grants (`Access::Trust`) are the user's decisions: only the in-process
@@ -1158,6 +1172,26 @@ fn execute_application<B: LibraryBackend>(
             )
         }
     }
+}
+
+/// Whether a [`LibraryMutation::DeleteResources`] run can start: a bounded set of plans
+/// ([`resource_set_is_bounded`]), each executable.
+fn deletion_batch_is_executable(plans: &[crate::insights::deletion::ResourceDeletionPlan]) -> bool {
+    resource_set_is_bounded(plans.iter().map(|plan| &plan.resource_id))
+        && plans
+            .iter()
+            .all(crate::insights::deletion::ResourceDeletionPlan::is_executable)
+}
+
+/// Whether an action on several Resources names one to
+/// [`crate::mutations::MAX_RESOURCES_PER_ACTION`] of them, each once.
+fn resource_set_is_bounded<'id>(
+    mut resource_ids: impl ExactSizeIterator<Item = &'id domain::identifiers::ResourceId>,
+) -> bool {
+    let count = resource_ids.len();
+    let mut seen = std::collections::HashSet::with_capacity(count);
+    (1..=crate::mutations::MAX_RESOURCES_PER_ACTION).contains(&count)
+        && resource_ids.all(|resource_id| seen.insert(resource_id))
 }
 
 /// Whether a trust grant or another decision only the user makes comes from the user: the

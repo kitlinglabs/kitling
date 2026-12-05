@@ -3200,29 +3200,21 @@ fn two_provided_detail() -> engine::read_models::ResourceDetail {
     detail
 }
 
-/// A Remove copy refused while another runs on the same Resource never started: it leaves the
-/// running one on "Removing" and Delete held.
+/// A Remove copy asked for while another runs on the same Resource never starts: the running
+/// one stays on "Removing". (The Library holds the Resource busy only once a removal is
+/// submitted; `a_copy_removal_keeps_holding_delete_across_a_reopen` covers that hold.)
 #[gpui::test]
-fn a_refused_remove_copy_keeps_the_running_one_and_delete_held(cx: &mut gpui::TestAppContext) {
+fn a_refused_remove_copy_keeps_the_running_one(cx: &mut gpui::TestAppContext) {
     use crate::routes::resources::resource_presenters::{PluginCopyPhase, PluginCopyRemoval};
     let (view, cx) = show_detail_pane(two_provided_detail(), cx);
     let resource_id = desktop_app::test_id::<domain::identifiers::ResourceId>("resource-1");
-    let pending = |cx: &mut gpui::VisualTestContext| {
-        view.read_with(cx, |view, cx| {
-            view.library
-                .read(cx)
-                .library_route()
-                .read(cx)
-                .resource_mutation_pending(&resource_id)
-        })
-    };
     let removing = |cx: &mut gpui::VisualTestContext| {
         view.read_with(cx, |view, cx| {
             view.resource_route.read(cx).plugin_copy_removal().cloned()
         })
     };
     let first = PluginCopyRemoval {
-        resource_id: resource_id.clone(),
+        resource_id,
         target_id: "target-cc".into(),
         phase: PluginCopyPhase::Removing,
     };
@@ -3242,7 +3234,7 @@ fn a_refused_remove_copy_keeps_the_running_one_and_delete_held(cx: &mut gpui::Te
         Some(first.clone()),
         "the running one stays Removing"
     );
-    assert!(pending(cx), "Delete stays held");
+    assert!(!cx.has_pending_prompt(), "the second removal asked anyway");
     assert_eq!(
         cx.update(|window, _| desktop_ui::rendered_node(
             window,
@@ -3257,13 +3249,16 @@ fn a_refused_remove_copy_keeps_the_running_one_and_delete_held(cx: &mut gpui::Te
             route.finish_plugin_copy_removal(first.clone(), PluginCopyPhase::Removed, window, cx);
         });
     });
-    assert!(!pending(cx), "Delete is offered once the running one ended");
+    assert_eq!(
+        removing(cx).map(|removal| removal.phase),
+        Some(PluginCopyPhase::Removed)
+    );
 }
 
-/// A running Remove copy holds Delete of the Resource, as a running Delete holds Remove copy;
-/// a Library session change before the reply ends it, so the line never stays on "Removing".
+/// A running Remove copy's line ends with its own answer; a re-open leaves it running, and a
+/// Library switch, whose answers are dropped, ends it so it never stays on "Removing".
 #[gpui::test]
-fn remove_copy_holds_delete_until_it_ends_or_the_library_switches(cx: &mut gpui::TestAppContext) {
+fn a_remove_copy_line_ends_with_its_answer_or_a_library_switch(cx: &mut gpui::TestAppContext) {
     use crate::routes::library::library_session_controller::LibrarySessionEvent;
     use crate::routes::resources::resource_presenters::{PluginCopyPhase, PluginCopyRemoval};
     let (view, cx) = show_detail_pane(
@@ -3271,22 +3266,13 @@ fn remove_copy_holds_delete_until_it_ends_or_the_library_switches(cx: &mut gpui:
         cx,
     );
     let resource_id = desktop_app::test_id::<domain::identifiers::ResourceId>("resource-1");
-    let pending = |cx: &mut gpui::VisualTestContext| {
-        view.read_with(cx, |view, cx| {
-            view.library
-                .read(cx)
-                .library_route()
-                .read(cx)
-                .resource_mutation_pending(&resource_id)
-        })
-    };
     let removing = |cx: &mut gpui::VisualTestContext| {
         view.read_with(cx, |view, cx| {
             view.resource_route.read(cx).plugin_copy_removal().cloned()
         })
     };
     let removal = PluginCopyRemoval {
-        resource_id: resource_id.clone(),
+        resource_id,
         target_id: "target-cc".into(),
         phase: PluginCopyPhase::Removing,
     };
@@ -3295,14 +3281,18 @@ fn remove_copy_holds_delete_until_it_ends_or_the_library_switches(cx: &mut gpui:
             route.start_plugin_copy_removal(removal.clone(), cx);
         });
     });
-    assert!(pending(cx), "Delete cannot start while the copy is removed");
+    assert_eq!(removing(cx), Some(removal.clone()));
 
     view.update_in(cx, |view, window, cx| {
         view.resource_route.update(cx, |route, cx| {
             route.finish_plugin_copy_removal(removal.clone(), PluginCopyPhase::Removed, window, cx);
         });
     });
-    assert!(!pending(cx), "Delete is offered again once it ended");
+    assert_eq!(
+        removing(cx).map(|removal| removal.phase),
+        Some(PluginCopyPhase::Removed),
+        "the line shows how it ended"
+    );
 
     view.update(cx, |view, cx| {
         view.resource_route.update(cx, |route, cx| {
@@ -3317,7 +3307,6 @@ fn remove_copy_holds_delete_until_it_ends_or_the_library_switches(cx: &mut gpui:
         Some(removal.clone()),
         "a re-open does not end a removal whose answer is still coming"
     );
-    assert!(pending(cx), "Delete still waits for it");
 
     view.update(cx, |view, cx| {
         view.resource_route.update(
@@ -3326,7 +3315,6 @@ fn remove_copy_holds_delete_until_it_ends_or_the_library_switches(cx: &mut gpui:
         );
     });
     assert_eq!(removing(cx), None, "the line does not stay on Removing");
-    assert!(!pending(cx));
 }
 
 /// The title bar's Back steps out of a marketplace or a detail on Discover before it leaves the

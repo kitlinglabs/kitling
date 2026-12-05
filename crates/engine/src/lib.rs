@@ -47,6 +47,7 @@ pub mod coordinator;
 pub mod errors;
 pub mod ids;
 pub mod library_runtime;
+pub mod mutation_effects;
 pub mod mutations;
 pub mod operation;
 pub mod ports;

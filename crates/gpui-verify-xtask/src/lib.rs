@@ -16,7 +16,7 @@ pub mod gate;
 mod plan;
 mod process;
 mod retention;
-mod runner;
+pub mod runner;
 mod scope;
 mod selection;
 mod stamp;
@@ -480,6 +480,7 @@ fn run_scenarios(
         scenarios: &globs,
         adhoc,
         shots,
+        frames: runner::Frames::Every,
     })?;
     Ok((output.results, Some(output.summary)))
 }
@@ -1071,7 +1072,7 @@ fn create_sandbox(config: &Config, root: &Path, sandbox_root: PathBuf) -> Result
 /// # Errors
 ///
 /// Fails when the runner cannot be copied.
-fn stage_runner(built: &Path, sandbox_root: &Path) -> Result<PathBuf> {
+pub fn stage_runner(built: &Path, sandbox_root: &Path) -> Result<PathBuf> {
     let name = built.file_name().map_or_else(
         || "runner".to_owned(),
         |name| name.to_string_lossy().into_owned(),
@@ -1087,24 +1088,59 @@ fn stage_runner(built: &Path, sandbox_root: &Path) -> Result<PathBuf> {
     Ok(staged)
 }
 
+/// The profile a runner is built with: debug for scenarios, release for timings (debug
+/// timings mislead).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Profile {
+    Debug,
+    Release,
+}
+
+impl Profile {
+    /// The folder under the build directory holding the profile's binaries.
+    #[must_use]
+    pub const fn directory(self) -> &'static str {
+        match self {
+            Self::Debug => "debug",
+            Self::Release => "release",
+        }
+    }
+}
+
 fn build_runner(config: &Config, root: &Path) -> Result<()> {
-    eprintln!("verify: building the runner");
+    build_runner_with(config, root, Profile::Debug).map(drop)
+}
+
+/// Builds the runner with `profile` and returns where the build left it (under
+/// `target/<profile>`; stage a copy with [`stage_runner`] before another build replaces it).
+///
+/// # Errors
+///
+/// Fails when the build fails.
+pub fn build_runner_with(config: &Config, root: &Path, profile: Profile) -> Result<PathBuf> {
+    eprintln!("verify: building the runner ({})", profile.directory());
     let features = config.features.join(",");
+    let mut arguments = vec![
+        "build",
+        "-p",
+        config.package,
+        "--locked",
+        "--features",
+        &features,
+    ];
+    if profile == Profile::Release {
+        arguments.push("--release");
+    }
     let status = cargo_command()
-        .args([
-            "build",
-            "-p",
-            config.package,
-            "--locked",
-            "--features",
-            &features,
-        ])
+        .args(arguments)
         .current_dir(root)
         .stdin(Stdio::null())
         .status()
         .context("could not build the runner")?;
     if status.success() {
-        Ok(())
+        Ok(target_dir(root)
+            .join(profile.directory())
+            .join(config.binary))
     } else {
         Err(failure(
             EXIT_RUNTIME,

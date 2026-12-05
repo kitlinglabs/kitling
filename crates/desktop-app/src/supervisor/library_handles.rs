@@ -5,6 +5,7 @@ use super::{
     subscriber_mailbox::SubscriberMailboxReceiver,
 };
 use crate::library_queries::{CachedQuery, CollectionPage, LibraryQueryKey, LibraryQueryStore};
+use crate::pending_changes::PendingResources;
 use crate::query_state::QuerySnapshot;
 use async_channel::Receiver;
 use domain::revision::ResourceRevision;
@@ -353,6 +354,31 @@ impl LibrarySubscription {
         })
     }
 
+    /// The changes to Resources in flight on this Library, as every window overlays them.
+    #[must_use]
+    pub fn pending_changes(&self) -> Arc<PendingResources> {
+        self.handle
+            .state
+            .borrow()
+            .libraries
+            .get(&self.library)
+            .map_or_default(|registration| registration.changes.snapshot())
+    }
+
+    /// Records the Resource page this subscriber's window shows: a change settles only once the
+    /// shown page has been read again after it.
+    pub(crate) fn show_resource_page(&self, key: LibraryQueryKey) {
+        let mut state = self.handle.state.borrow_mut();
+        if let Some(mailbox) = state
+            .libraries
+            .get_mut(&self.library)
+            .and_then(|registration| registration.subscribers.get_mut(&self.subscriber))
+        {
+            mailbox.shown_page = Some(key);
+        }
+        super::subscriber_delivery::settle_caught_up_changes(&mut state, &self.library);
+    }
+
     /// Records the Resource detail this subscriber's window shows, so the supervisor re-reads
     /// it, and only it, when it goes stale.
     pub(crate) fn show_resource_detail(&self, resource_id: ResourceId) {
@@ -418,7 +444,7 @@ impl LibrarySubscription {
             .libraries
             .get(&self.library)
             .is_some_and(|registration| {
-                !registration.mutations.has_pending_for(&resource_id)
+                !registration.changes.is_writing(&resource_id)
                     && registration.scheduler.enqueue_resource(resource_id)
             })
     }

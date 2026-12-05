@@ -6,10 +6,9 @@
 
 use crate::presenters::user_operation_error;
 use crate::routes::library::library_route::LibraryRoute;
-use crate::routes::library::library_session_controller::{
-    LibrarySessionController, open_sheet_dialog,
-};
+use crate::routes::library::library_session_controller::open_sheet_dialog;
 use crate::routes::library::sheet_dialogs::Sheet;
+use crate::routes::resource_editor::controller::submit_resource_mutation;
 use crate::routes::resources::delete_sheet_presenters::{
     COULDNT_CHECK, MemberReview, SheetAction, SheetMember,
 };
@@ -18,7 +17,6 @@ use crate::routes::resources::resource_presenters::{
     COPY_CHANGED, COPY_NOT_REMOVED, PluginCopyPhase, PluginCopyRemoval, remove_copy_prompt_detail,
 };
 use crate::routes::resources::resource_route::{ResourceRoute, ResourceRouteEvent};
-use crate::shell::desktop_shell::MutationState;
 use desktop_app::library_session;
 use domain::identifiers::ResourceId;
 use domain::resource::ResourceKind;
@@ -135,6 +133,16 @@ enum PlanFailure {
     Failed(String),
 }
 
+/// What a deletion the Library did not admit says.
+const fn submission_refused(
+    error: library_session::LibraryMutationSubmissionError,
+) -> &'static str {
+    match error {
+        library_session::LibraryMutationSubmissionError::LibraryUnavailable => LIBRARY_LOADING,
+        library_session::LibraryMutationSubmissionError::LibraryBusy => LIBRARY_BUSY,
+    }
+}
+
 fn deletion_removed_current_selection(selected: Option<&ResourceId>, deleted: &ResourceId) -> bool {
     selected == Some(deleted)
 }
@@ -223,8 +231,8 @@ impl ResourceRoute {
         Ok(())
     }
 
-    /// Submits a deletion `mutation` with the route busy, and hands `on_result` its update
-    /// unless the Library moved on meanwhile.
+    /// Submits a deletion `mutation`, whose Resources show their expected result and are busy
+    /// from here, and hands `on_result` its update unless the Library moved on meanwhile.
     fn submit_deletion(
         &self,
         mutation: LibraryMutation,
@@ -238,19 +246,8 @@ impl ResourceRoute {
             &mut Context<Self>,
         ) + 'static,
     ) -> Result<(), &'static str> {
-        let operation = self
-            .library
-            .read(cx)
-            .session()
-            .submit_mutation(mutation)
-            .map_err(|error| match error {
-                library_session::LibraryMutationSubmissionError::LibraryUnavailable => {
-                    LIBRARY_LOADING
-                }
-                library_session::LibraryMutationSubmissionError::LibraryBusy => LIBRARY_BUSY,
-            })?;
-        let (_, receiver) = operation.into_parts();
-        let ticket = self.mutation_state.update(cx, MutationState::begin);
+        let (_, receiver) =
+            submit_resource_mutation(&self.library, mutation, cx).map_err(submission_refused)?;
         let context = context.clone();
         cx.spawn_in(window, async move |view, cx| {
             let result = receiver
@@ -258,8 +255,6 @@ impl ResourceRoute {
                 .await
                 .map_err(|_| "This action was cancelled".to_owned());
             let _ = view.update_in(cx, |this, window, cx| {
-                this.mutation_state
-                    .update(cx, |state, cx| state.finish(ticket, cx));
                 if !context.session_matches(this, cx) {
                     return;
                 }
@@ -326,7 +321,9 @@ impl ResourceRoute {
 
     /// Remove › Delete N everywhere: reads each member's current version, then opens the same
     /// Delete sheet on them all. The source goes with its last member. A member whose version
-    /// can't be read is left out and keeps the source; when none can be, a notice says so.
+    /// can't be read (gone already, or refused) is left out and keeps the source; when none can
+    /// be, a notice says so. The reads go one at a time: the Library's revision-read queue holds
+    /// a bounded number of Resources, and a large source has more members than that.
     pub(crate) fn request_source_deletion(
         &self,
         members: Vec<SourceMemberTarget>,
@@ -337,17 +334,15 @@ impl ResourceRoute {
             window.push_notification(Notification::error(LIBRARY_LOADING), cx);
             return;
         };
-        let reads = members
-            .into_iter()
-            .filter_map(|member| {
-                handle
-                    .request_resource_revisions(member.resource_id.clone(), 1)
-                    .map(|receiver| (member, receiver))
-            })
-            .collect::<Vec<_>>();
         cx.spawn_in(window, async move |route, cx| {
-            let mut targets = Vec::with_capacity(reads.len());
-            for (member, receiver) in reads {
+            let mut targets = Vec::with_capacity(members.len());
+            for member in members {
+                let Some(receiver) =
+                    handle.request_resource_revisions(member.resource_id.clone(), 1)
+                else {
+                    tracing::warn!("a source member's version read was refused");
+                    continue;
+                };
                 let head = match receiver.recv().await {
                     Ok(revisions) => revisions.into_iter().next(),
                     Err(error) => {
@@ -709,10 +704,11 @@ impl ResourceRoute {
             window.push_notification(Notification::error(CHANGED_BEFORE_DELETION), cx);
             return;
         }
-        let resource_id = context.resource_id.clone();
-        if !LibraryRoute::mutate(&self.library_route, cx, |route| {
-            route.begin_resource_deletion(resource_id)
-        }) {
+        if self
+            .library_route
+            .read(cx)
+            .resource_mutation_pending(&context.resource_id)
+        {
             window.push_notification(Notification::error(CHANGE_PENDING), cx);
             return;
         }
@@ -735,9 +731,7 @@ impl ResourceRoute {
             deletion_context,
             window,
             cx,
-            {
-                let expected_resource_id = expected_resource_id.clone();
-                move |this, result, window, cx| {
+            move |this, result, window, cx| {
                     this.end_selecting(cx);
                     cx.emit(ResourceRouteEvent::DeletionsEnded);
                     let failure = match result {
@@ -752,12 +746,13 @@ impl ResourceRoute {
                         }) if resource_id == expected_resource_id => {
                             LibraryRoute::mutate(&this.library_route, cx, |route| {
                                 route.accept_status(read_model);
-                                route.commit_resource_deletion(&resource_id);
                             });
-                            this.library.update(
-                                cx,
-                                LibrarySessionController::request_library_resource_page,
-                            );
+                            // The Library's page; its sources follow the delete in every
+                            // window (a deleted member leaves its source's count, and the
+                            // last one takes the source with it).
+                            this.library.update(cx, |library, cx| {
+                                library.request_library_resource_page(cx);
+                            });
                             if deletion_removed_current_selection(
                                 this.selected_id(cx),
                                 &resource_id,
@@ -783,23 +778,13 @@ impl ResourceRoute {
                         }
                         Err(error) => user_operation_error("delete this item", &error),
                     };
-                    LibraryRoute::mutate(&this.library_route, cx, |route| {
-                        route.reject_resource_deletion(&expected_resource_id);
-                    });
+                    // The row is back: the Library dropped the change, and the window shows the
+                    // Library as published.
                     window.push_notification(Notification::error(failure), cx);
-                }
             },
         );
-        match submitted {
-            Ok(()) => LibraryRoute::mutate(&self.library_route, cx, |route| {
-                route.submit_resource_deletion(expected_resource_id);
-            }),
-            Err(message) => {
-                LibraryRoute::mutate(&self.library_route, cx, |route| {
-                    route.reject_resource_deletion(&expected_resource_id);
-                });
-                window.push_notification(Notification::error(message), cx);
-            }
+        if let Err(message) = submitted {
+            window.push_notification(Notification::error(message), cx);
         }
     }
 }
@@ -840,6 +825,10 @@ impl ResourceRoute {
             target_id,
             phase: PluginCopyPhase::Removing,
         };
+        if self.copy_removal_running() {
+            // One Remove copy runs at a time; its line keeps showing it.
+            return;
+        }
         let context = match self.deletion_context(cx) {
             Ok(context) => context,
             Err(reason) => {
@@ -888,10 +877,11 @@ impl ResourceRoute {
             );
             return;
         }
-        if self
-            .library_route
-            .read(cx)
-            .resource_mutation_pending(&removal.resource_id)
+        if self.copy_removal_running()
+            || self
+                .library_route
+                .read(cx)
+                .resource_mutation_pending(&removal.resource_id)
         {
             // Another change to this Resource started while the prompt was open.
             self.refuse_plugin_copy_removal(
@@ -1017,30 +1007,27 @@ impl ResourceRoute {
         }
     }
 
-    /// Shows `removal` running on its line and holds Delete of the Resource until it ends, as
-    /// a running Delete holds Remove copy.
+    /// Shows `removal` running on its line. Once submitted, the Library holds the Resource as
+    /// busy until the removal ends, so Delete waits for it as it waits for any change.
     pub(crate) fn start_plugin_copy_removal(
         &mut self,
         removal: PluginCopyRemoval,
         cx: &mut Context<Self>,
     ) {
-        let resource_id = removal.resource_id.clone();
-        let target_id = removal.target_id.clone();
-        LibraryRoute::mutate(&self.library_route, cx, |route| {
-            route.begin_copy_removal(resource_id, target_id);
-        });
         self.set_plugin_copy_removal(Some(removal), cx);
     }
 
-    /// Drops every Remove copy's state on a Library switch, whose replies are dropped, so its line
-    /// does not stay on "Removing" and Delete does not wait for it. A re-open changes nothing here:
-    /// the reply still comes, and only it says how the removal ended.
+    /// Whether a Remove copy is running: from the confirmation, while its plan is read, until
+    /// it answers. The Library holds the Resource busy only from its submission.
+    fn copy_removal_running(&self) -> bool {
+        self.plugin_copy_removal()
+            .is_some_and(|removal| removal.phase == PluginCopyPhase::Removing)
+    }
+
+    /// Drops the Remove copy's line on a Library switch, whose replies are dropped, so it does
+    /// not stay on "Removing". A re-open changes nothing here: the reply still comes, and only
+    /// it says how the removal ended.
     pub(crate) fn abandon_plugin_copy_removals(&mut self, cx: &mut Context<Self>) {
-        LibraryRoute::mutate(
-            &self.library_route,
-            cx,
-            crate::routes::library::library_route::LibraryRoute::end_copy_removals,
-        );
         if self.plugin_copy_removal().is_some() {
             self.set_plugin_copy_removal(None, cx);
         }
@@ -1055,9 +1042,6 @@ impl ResourceRoute {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        LibraryRoute::mutate(&self.library_route, cx, |route| {
-            route.end_copy_removal(&removal.resource_id, &removal.target_id);
-        });
         self.show_plugin_copy_phase(removal, phase, window, cx);
     }
 

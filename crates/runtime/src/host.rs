@@ -1191,13 +1191,21 @@ impl Host {
         outcome: &engine::mutations::MutationOutcome,
         actor: &Actor,
     ) -> Handled<Option<Box<ResourceDetail>>> {
-        let (engine::mutations::MutationOutcome::Resource { resource_id }
-        | engine::mutations::MutationOutcome::ResourceCommitted { resource_id, .. }
-        | engine::mutations::MutationOutcome::AttemptSaved { resource_id, .. }
-        | engine::mutations::MutationOutcome::TurnedOff { resource_id, .. }
-        | engine::mutations::MutationOutcome::TurnedOn { resource_id }) = outcome
-        else {
-            return Ok(None);
+        use engine::mutations::MutationOutcome;
+        let resource_id = match outcome {
+            MutationOutcome::Resource { resource_id }
+            | MutationOutcome::ResourceCommitted { resource_id, .. }
+            | MutationOutcome::AttemptSaved { resource_id, .. } => resource_id,
+            // A command turns one Resource off or on.
+            MutationOutcome::TurnedOff { turned_off, .. } => match turned_off.as_slice() {
+                [one] => &one.resource_id,
+                _ => return Ok(None),
+            },
+            MutationOutcome::TurnedOn { turned_on, .. } => match turned_on.as_slice() {
+                [one] => one,
+                _ => return Ok(None),
+            },
+            _ => return Ok(None),
         };
         self.read_resource(resource_id, actor).map(Some)
     }

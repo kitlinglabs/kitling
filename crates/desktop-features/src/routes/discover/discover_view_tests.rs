@@ -864,11 +864,9 @@ fn a_pick_named_like_a_library_skill_is_in_your_library(cx: &mut TestAppContext)
     };
     redraw(&view, cx);
     assert!(present(cx, "discover-pick-notes-install"));
-    let epoch = sources.read_with(cx, |sources, _| sources.epoch());
     sources.update(cx, |sources, cx| {
-        sources.receive_skills_at(
-            epoch,
-            Ok(library_skills(&[(
+        sources.show_skills(
+            std::sync::Arc::new(library_skills(&[(
                 "resource-notes",
                 "release-notes",
                 "release-notes",

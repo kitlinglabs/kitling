@@ -55,4 +55,5 @@ pub mod scheduling;
 pub mod sources;
 #[cfg(test)]
 mod test_support;
+pub mod timing;
 pub mod upstream_access;

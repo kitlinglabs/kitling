@@ -1829,24 +1829,20 @@ impl SourceReferences {
         *self.git.lock().unwrap_or_else(PoisonError::into_inner) = Some(git);
     }
 
-    /// After `outcome` commits: an install, resolve, Stop updates, a removed source, or a
-    /// deleted Resource (which leaves its source) rewrites the file. Failures are logged; collection rewrites
-    /// it again.
+    /// After `outcome` commits: one whose effects may change the git URLs the Library references
+    /// (`rewrite_source_references`: an install, resolve, Stop updates, a removed source, or a
+    /// deleted Resource, which leaves its source) rewrites the file. Failures are logged;
+    /// collection rewrites it again.
     pub(crate) fn after_commit(
         &self,
         coordinator: &LibraryCoordinator<SqliteLibraryBackend>,
         library_root: &Path,
         outcome: &MutationOutcome,
     ) {
-        if !matches!(
-            outcome,
-            MutationOutcome::UpstreamCommitted { .. }
-                | MutationOutcome::UpstreamUpdatesStopped { .. }
-                | MutationOutcome::UpstreamSourceRemoved { .. }
-                | MutationOutcome::ResourceDeleted { .. }
-        ) {
+        if !outcome.effects().rewrite_source_references {
             return;
         }
+        let _timed = crate::timing::step(crate::timing::Step::SourceReferencesAfterCommit);
         self.rewrite(coordinator, library_root);
     }
 

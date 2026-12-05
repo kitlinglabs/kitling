@@ -20,6 +20,7 @@ use crate::routes::library::library_session_controller::{
 use crate::routes::prompts::prompt_view::{PromptView, PromptViewEvent};
 use crate::routes::resource_editor::editor_controller::ResourceEditorController;
 use crate::routes::resource_editor::state::ResourceEditorState;
+use crate::routes::resources::resource_route::turn_off::{Announce, Switch};
 use crate::routes::resources::resource_route::{ResourceRoute, ResourceRouteEvent};
 use crate::routes::search::global_search_route::{
     GlobalSearchRoute, GlobalSearchRouteEvent, GlobalSearchTarget,
@@ -297,8 +298,9 @@ impl KitlingDesktop {
                 cx,
             )
         });
-        let mutation_progress =
-            cx.new(|cx| MutationProgressView::new(&mutation_state, shell_state.clone(), cx));
+        let mutation_progress = cx.new(|cx| {
+            MutationProgressView::new(&mutation_state, &library_route, shell_state.clone(), cx)
+        });
         let account_runtime = AccountRuntime::shared(cx);
         let settings_route = cx.new(|cx| SettingsRoute::new(account_runtime.clone(), cx));
         let resource_route = cx.new(|cx| {
@@ -939,7 +941,13 @@ impl KitlingDesktop {
                 }
                 UsageViewEvent::TurnOffResources { targets, turn_on } => {
                     this.resource_route.update(cx, |route, cx| {
-                        route.turn_off_resources(targets.clone(), *turn_on, true, window, cx);
+                        route.turn_off_resources(
+                            targets.clone(),
+                            Switch::turning_on(*turn_on),
+                            Announce::Always,
+                            window,
+                            cx,
+                        );
                     });
                 }
                 UsageViewEvent::PeriodChanged(previous) => {

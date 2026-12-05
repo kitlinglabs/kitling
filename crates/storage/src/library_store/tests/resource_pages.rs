@@ -778,7 +778,9 @@ fn tags_count_their_resources_and_filter_the_list() -> Result<(), Box<dyn std::e
     )?;
     authoring.create_resource(root.path(), tagged("Plain", ResourceKind::Command, &[]))?;
     let mut store = LibraryStore::open(root.path())?;
-    store.turn_off(&sql.id)?;
+    for turned_off in store.turn_off(std::slice::from_ref(&sql.id))? {
+        turned_off?;
+    }
 
     let (tags, untagged) = store.tag_summaries()?;
     assert_eq!(untagged, 1);

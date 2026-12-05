@@ -98,17 +98,42 @@ impl Render for ConfirmationPrompt {
         // window down, centred across it.
         let top = window.viewport_size().height / 10.;
         let theme = cx.theme();
-        let buttons = self.actions.iter().enumerate().map(|(index, action)| {
+        // Two choices sit side by side. Three or more, whose words don't fit across the
+        // dialog, stack full width as a macOS alert's do: the OK choice on top, the cancel
+        // choice at the bottom, the rest between in their order.
+        let stacked = self.actions.len() > 2;
+        let mut order = (0..self.actions.len()).collect::<Vec<_>>();
+        if stacked {
+            order.sort_by_key(|&index| match &self.actions[index] {
+                PromptButton::Ok(_) => 0,
+                action if action.is_cancel() => 2,
+                _ => 1,
+            });
+        }
+        let buttons = order.into_iter().map(|index| {
+            let action = &self.actions[index];
             button(
                 ElementId::from(("prompt-action", index)),
                 self.role_of(action),
             )
             .label(action.label().clone())
+            .when(stacked, Styled::w_full)
             .on_click(cx.listener(move |_, _, _, cx| {
                 cx.emit(PromptResponse(index));
                 cx.stop_propagation();
             }))
         });
+        let footer = if stacked {
+            v_flex()
+                .w_full()
+                .gap_2()
+                .children(buttons)
+                .into_any_element()
+        } else {
+            DialogFooter::new()
+                .child(h_flex().gap_2().children(buttons))
+                .into_any_element()
+        };
         // Focus sits on the dialog itself, so a screen reader announces it by its message; the
         // layer around it still takes the keys, which reach it from the focused dialog.
         let dialog = v_flex()
@@ -142,7 +167,7 @@ impl Render for ConfirmationPrompt {
                             .child(DialogDescription::new().child(detail))
                     })),
             )
-            .child(DialogFooter::new().child(h_flex().gap_2().children(buttons)));
+            .child(footer);
         div()
             .id("prompt-layer")
             .on_key_down(cx.listener(Self::on_key_down))

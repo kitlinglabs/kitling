@@ -105,13 +105,28 @@ pub const CONFIG: Config = Config {
     command: "cargo xtask verify",
 };
 
-/// `cargo xtask verify`.
+/// `cargo xtask verify`'s arguments: the orchestrator's, and `--library-copy`'s.
+#[derive(Debug, clap::Args)]
+pub struct VerifyArgs {
+    #[command(flatten)]
+    pub options: VerifyOptions,
+    #[command(flatten)]
+    pub library_copy: super::verify_library_copy::Options,
+}
+
+/// `cargo xtask verify`, or with `--library-copy`, an ad hoc scenario on a copy of a person's
+/// Library.
 ///
 /// # Errors
 ///
-/// See [`gpui_verify_xtask::run`].
-pub fn run(options: &VerifyOptions) -> Result<()> {
-    gpui_verify_xtask::run(&CONFIG, &repo_root()?, options)
+/// See [`gpui_verify_xtask::run`] and [`super::verify_library_copy::run`].
+pub fn run(args: &VerifyArgs) -> Result<()> {
+    match &args.library_copy.library_copy {
+        Some(library) => {
+            super::verify_library_copy::run(&args.options, &args.library_copy, library)
+        }
+        None => gpui_verify_xtask::run(&CONFIG, &repo_root()?, &args.options),
+    }
 }
 
 /// `cargo xtask verify-stamp`.
@@ -199,7 +214,7 @@ mod tests {
 
     #[test]
     fn parses_the_documented_flags() -> anyhow::Result<()> {
-        let Command::Verify(options) = Cli::try_parse_from([
+        let Command::Verify(args) = Cli::try_parse_from([
             "xtask",
             "verify",
             "--changed",
@@ -215,9 +230,33 @@ mod tests {
         else {
             anyhow::bail!("expected verify");
         };
+        let options = args.options;
         assert_eq!(options.changed.as_deref(), Some("HEAD"));
         assert_eq!(options.scenarios, ["resources/*", "settings/*"]);
         assert!(options.no_shots && options.skip_gates && options.json);
+        assert_eq!(args.library_copy.library_copy, None);
+        Ok(())
+    }
+
+    #[test]
+    fn a_library_copy_runs_one_ad_hoc_scenario() -> anyhow::Result<()> {
+        let Command::Verify(args) = Cli::try_parse_from([
+            "xtask",
+            "verify",
+            "--library-copy",
+            "/Library",
+            "--adhoc",
+            "a.json",
+            "--runs",
+            "3",
+            "--release",
+        ])?
+        .command
+        else {
+            anyhow::bail!("expected verify");
+        };
+        assert_eq!(args.library_copy.runs, 3);
+        assert!(args.library_copy.release);
         Ok(())
     }
 
@@ -227,6 +266,27 @@ mod tests {
             &["xtask", "verify", "--update-baselines", "--no-shots"][..],
             &["xtask", "verify", "--adhoc", "a.json", "--scenario", "x"],
             &["xtask", "verify-stamp"],
+            // A copy runs an ad hoc scenario, never the registry, and never as a gate.
+            &["xtask", "verify", "--library-copy", "/Library"],
+            &[
+                "xtask",
+                "verify",
+                "--library-copy",
+                "/L",
+                "--adhoc",
+                "a.json",
+                "--changed",
+            ],
+            &[
+                "xtask",
+                "verify",
+                "--library-copy",
+                "/L",
+                "--adhoc",
+                "a.json",
+                "--update-baselines",
+            ],
+            &["xtask", "verify", "--release"],
         ] {
             assert!(Cli::try_parse_from(arguments).is_err(), "{arguments:?}");
         }

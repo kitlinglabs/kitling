@@ -459,7 +459,6 @@ impl ResourceRoute {
                 });
                 self.library.update(cx, |library, cx| {
                     library.request_library_resource_page(cx);
-                    library.refresh_sources(cx);
                 });
                 self.request_detail(window, cx);
                 self.version_history.update(cx, |history, cx| {
@@ -693,7 +692,6 @@ impl ResourceRoute {
                         });
                         route.library.update(cx, |library, cx| {
                             library.request_library_resource_page(cx);
-                            library.refresh_sources(cx);
                         });
                         route.request_detail(window, cx);
                         route.version_history.update(cx, |history, cx| {

@@ -1343,14 +1343,10 @@ impl ResourceCollectionView {
             render_project_page_header(project, menu, cx)
         });
         let on_project_page = project_page.is_some();
+        // A Turn off in flight shows on the header from the click.
+        let tags = route.shown_tags();
         let tag_page = route.tag_page().and_then(|tag| {
-            let summary = route
-                .model()
-                .library_status_read_model
-                .as_deref()?
-                .tags
-                .iter()
-                .find(|summary| summary.name == tag)?;
+            let summary = tags.iter().find(|summary| summary.name == tag)?;
             let busy = summary
                 .switchable
                 .iter()

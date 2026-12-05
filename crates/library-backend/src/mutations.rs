@@ -1,7 +1,7 @@
 //! Mutation ledger encoding and execution for the `SQLite` backend.
 
 use domain::identifiers::ResourceId;
-use engine::mutations::{LibraryMutation, TagChange};
+use engine::mutations::{LibraryMutation, RefusedResource, TagChange};
 use std::path::Path;
 use storage::library_store::agent_lookup::CreateIdempotencyRecord;
 use storage::{
@@ -33,12 +33,13 @@ pub(crate) const fn mutation_name(mutation: &LibraryMutation) -> &'static str {
         LibraryMutation::InstallLinkedGroup { .. } => "install_linked_group",
         LibraryMutation::RemoveAvailability { .. } => "remove_availability",
         LibraryMutation::DeleteResource { .. } => "delete_resource",
+        LibraryMutation::DeleteResources { .. } => "delete_resources",
         LibraryMutation::ResolveRecovery { .. } => "resolve_recovery",
         LibraryMutation::ExportPortablePackage { .. } => "export_portable_package",
         LibraryMutation::ImportPortablePackage { .. } => "import_portable_package",
         LibraryMutation::ClearActivityHistory { .. } => "clear_activity_history",
-        LibraryMutation::KeepResource { .. } => "keep_resource",
-        LibraryMutation::UnkeepResource { .. } => "unkeep_resource",
+        LibraryMutation::KeepResources { .. } => "keep_resources",
+        LibraryMutation::UnkeepResources { .. } => "unkeep_resources",
         LibraryMutation::TurnOff { .. } => "turn_off",
         LibraryMutation::TurnOn { .. } => "turn_on",
         LibraryMutation::ImportFolder { .. } => "import_folder",
@@ -185,31 +186,39 @@ pub(crate) fn mutation_ledger_details(
                 "effectiveAtMs": effective_at_ms,
             }),
         ),
-        LibraryMutation::KeepResource {
-            resource_id,
-            bundle_digest,
-        } => (
+        LibraryMutation::KeepResources { resources } => (
             operation_kinds::INCLUDE_TARGET,
             serde_json::json!({
                 "mutation": operation_kinds::KEEP_RESOURCE,
-                "resourceId": resource_id.as_str(),
-                "bundleDigest": bundle_digest.as_str(),
+                "resources": resources
+                    .iter()
+                    .map(|kept| serde_json::json!({
+                        "resourceId": kept.resource_id.as_str(),
+                        "bundleDigest": kept.bundle_digest.as_str(),
+                    }))
+                    .collect::<Vec<_>>(),
             }),
         ),
-        LibraryMutation::UnkeepResource { resource_id } => (
+        LibraryMutation::UnkeepResources { resource_ids } => (
             operation_kinds::INCLUDE_TARGET,
             serde_json::json!({
                 "mutation": operation_kinds::UNKEEP_RESOURCE,
-                "resourceId": resource_id.as_str(),
+                "resourceIds": resource_ids.iter().map(ResourceId::as_str).collect::<Vec<_>>(),
             }),
         ),
-        LibraryMutation::TurnOff { resource_id } => (
+        LibraryMutation::TurnOff { resource_ids } => (
             operation_kinds::TURN_OFF,
-            serde_json::json!({"mutation": "turn-off", "resourceId": resource_id.as_str()}),
+            serde_json::json!({
+                "mutation": "turn-off",
+                "resourceIds": resource_ids.iter().map(ResourceId::as_str).collect::<Vec<_>>(),
+            }),
         ),
-        LibraryMutation::TurnOn { resource_id } => (
+        LibraryMutation::TurnOn { resource_ids } => (
             operation_kinds::TURN_ON,
-            serde_json::json!({"mutation": "turn-on", "resourceId": resource_id.as_str()}),
+            serde_json::json!({
+                "mutation": "turn-on",
+                "resourceIds": resource_ids.iter().map(ResourceId::as_str).collect::<Vec<_>>(),
+            }),
         ),
         LibraryMutation::ImportFolder { reviewed, .. } => (
             operation_kinds::IMPORT_FOLDER,
@@ -278,6 +287,12 @@ pub(crate) fn mutation_ledger_details(
         LibraryMutation::SyncCopies { .. } => {
             return Err(SqliteLibraryBackendError::Index(LibraryError::Invalid(
                 "a synced copy is recorded as its installs".into(),
+            )));
+        }
+        // A deletion run records each of its Resources as its own deletion.
+        LibraryMutation::DeleteResources { .. } => {
+            return Err(SqliteLibraryBackendError::Index(LibraryError::Invalid(
+                "a deletion run is recorded as each Resource's deletion".into(),
             )));
         }
         LibraryMutation::DismissAutoSyncNotice => (
@@ -412,6 +427,34 @@ pub(crate) fn mutation_ledger_details(
                 "could not encode ledger details: {source}"
             ))
         })
+}
+
+/// Splits the per-Resource `results` of an action on several Resources, in the order of
+/// `resource_ids`, into the Resources it changed and those it left, each with why. With none
+/// changed, the first refusal is the action's error, as a lone Resource's is.
+fn each_resource<'id>(
+    resource_ids: impl Iterator<Item = &'id ResourceId>,
+    results: Vec<Result<(), LibraryError>>,
+) -> Result<(Vec<ResourceId>, Vec<RefusedResource>), SqliteLibraryBackendError> {
+    let mut changed = Vec::with_capacity(results.len());
+    let mut refused = Vec::new();
+    let mut first_refusal = None;
+    for (resource_id, result) in resource_ids.zip(results) {
+        match result {
+            Ok(()) => changed.push(resource_id.clone()),
+            Err(error) => {
+                refused.push(RefusedResource {
+                    resource_id: resource_id.clone(),
+                    reason: error.to_string(),
+                });
+                first_refusal.get_or_insert(error);
+            }
+        }
+    }
+    match first_refusal {
+        Some(error) if changed.is_empty() => Err(SqliteLibraryBackendError::Index(error)),
+        _ => Ok((changed, refused)),
+    }
 }
 
 /// Digest of a create payload, so a reused idempotency key with other content is detectable.
@@ -660,40 +703,41 @@ impl SqliteLibraryBackend {
                     effective_at_ms,
                 }
             }
-            LibraryMutation::KeepResource {
-                resource_id,
-                bundle_digest,
-            } => {
+            LibraryMutation::KeepResources { resources } => {
                 let kept_at_ms = storage::library_store::file_approvals::now_ms();
-                self.with_index_store(|store| {
-                    store.keep_resource(resource_id, bundle_digest, kept_at_ms)
-                })?;
-                MutationOutcome::ResourceKept {
-                    resource_id: resource_id.clone(),
-                    bundle_digest: Box::new(bundle_digest.clone()),
+                let results =
+                    self.with_index_store(|store| store.keep_resources(resources, kept_at_ms))?;
+                let (kept, refused) =
+                    each_resource(resources.iter().map(|kept| &kept.resource_id), results)?;
+                MutationOutcome::ResourcesKept { kept, refused }
+            }
+            LibraryMutation::UnkeepResources { resource_ids } => {
+                self.with_index_store(|store| store.unkeep_resources(resource_ids))?;
+                MutationOutcome::ResourcesUnkept {
+                    resource_ids: resource_ids.clone(),
                 }
             }
-            LibraryMutation::UnkeepResource { resource_id } => {
-                self.with_index_store(|store| store.unkeep_resource(resource_id))?;
-                MutationOutcome::ResourceUnkept {
-                    resource_id: resource_id.clone(),
-                }
-            }
-            // The copies leave after this commits (`SqliteLibraryBackend::remove_copies_of_off`),
-            // each as its own availability removal.
-            LibraryMutation::TurnOff { resource_id } => {
-                self.with_index_store(|store| store.turn_off(resource_id))?;
+            // The copies leave after this commits (`SqliteLibraryBackend::turn_off`), each as its
+            // own availability removal.
+            LibraryMutation::TurnOff { resource_ids } => {
+                let results = self.with_index_store(|store| store.turn_off(resource_ids))?;
+                let (turned_off, refused) = each_resource(resource_ids.iter(), results)?;
                 MutationOutcome::TurnedOff {
-                    resource_id: resource_id.clone(),
-                    removed: 0,
-                    left: Vec::new(),
+                    turned_off: turned_off
+                        .into_iter()
+                        .map(|resource_id| engine::mutations::TurnedOffResource {
+                            resource_id,
+                            removed: 0,
+                            left: Vec::new(),
+                        })
+                        .collect(),
+                    refused,
                 }
             }
-            LibraryMutation::TurnOn { resource_id } => {
-                self.with_index_store(|store| store.turn_on(resource_id))?;
-                MutationOutcome::TurnedOn {
-                    resource_id: resource_id.clone(),
-                }
+            LibraryMutation::TurnOn { resource_ids } => {
+                let results = self.with_index_store(|store| store.turn_on(resource_ids))?;
+                let (turned_on, refused) = each_resource(resource_ids.iter(), results)?;
+                MutationOutcome::TurnedOn { turned_on, refused }
             }
             LibraryMutation::ImportFolder {
                 path,
@@ -740,6 +784,11 @@ impl SqliteLibraryBackend {
             LibraryMutation::SyncCopies { .. } => {
                 return Err(SqliteLibraryBackendError::Index(LibraryError::Invalid(
                     "a synced copy is applied as its installs".into(),
+                )));
+            }
+            LibraryMutation::DeleteResources { .. } => {
+                return Err(SqliteLibraryBackendError::Index(LibraryError::Invalid(
+                    "a deletion run is applied as each Resource's deletion".into(),
                 )));
             }
             LibraryMutation::DismissAutoSyncNotice => {

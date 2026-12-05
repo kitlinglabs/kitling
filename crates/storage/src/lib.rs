@@ -7,6 +7,8 @@
 
 pub mod authoring;
 mod durability;
+#[cfg(all(unix, any(test, feature = "test-support")))]
+pub mod library_copy;
 pub mod library_location;
 pub mod library_store;
 #[cfg(any(test, feature = "test-support"))]

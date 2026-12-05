@@ -1352,15 +1352,19 @@ fn the_switch_reads_turn_on_once_off() {
     assert_eq!(turn_off_label(true), "Turn on");
 }
 
-/// A Turn off or Turn on that changed nothing names the Resource and the Library's reason.
+/// A Turn off or Turn on that changed nothing names the Resources and the Library's reason.
 #[test]
 fn a_failed_turn_off_says_what_and_why() {
     assert_eq!(
-        turn_off_failed(false, "Code Review", "the Library is read-only."),
+        turn_off_failed(
+            Switch::Off,
+            &["Code Review".to_owned()],
+            "the Library is read-only."
+        ),
         "Couldn’t turn off Code Review: the Library is read-only."
     );
     assert_eq!(
-        turn_off_failed(true, "Code Review", " "),
+        turn_off_failed(Switch::On, &["Code Review".to_owned()], " "),
         "Couldn’t turn on Code Review. Try again."
     );
 }
@@ -1368,24 +1372,41 @@ fn a_failed_turn_off_says_what_and_why() {
 /// Turn off from the selection or Usage names what it did: one or two by name, more by count.
 #[test]
 fn turning_off_several_names_them_or_counts_them() {
-    let names = |names: &[&str]| {
-        names
-            .iter()
-            .map(|name| (*name).to_owned())
-            .collect::<Vec<_>>()
-    };
     assert_eq!(
-        turned_off_notice(false, &names(&["Code Review"])),
+        turned_off_notice(Switch::Off, &names(&["Code Review"])),
         "Turned off Code Review"
     );
     assert_eq!(
-        turned_off_notice(true, &names(&["Code Review", "SQL Review"])),
+        turned_off_notice(Switch::On, &names(&["Code Review", "SQL Review"])),
         "Turned on Code Review and SQL Review"
     );
     assert_eq!(
-        turned_off_notice(false, &names(&["A", "B", "C"])),
+        turned_off_notice(Switch::Off, &names(&["A", "B", "C"])),
         "Turned off 3 resources"
     );
+}
+
+/// A Turn off that left some Resources as they were says, in one notice, which changed, which
+/// didn't, and why.
+#[test]
+fn a_partial_turn_off_names_both_sides_once() {
+    assert_eq!(
+        turn_off_report(
+            Switch::Off,
+            &names(&["A", "B", "C"]),
+            &names(&["House Rules"]),
+            "Instructions can't be turned off"
+        ),
+        "Turned off 3 resources. Couldn’t turn off House Rules: Instructions can't be turned off."
+    );
+    assert_eq!(
+        turn_off_report(Switch::On, &[], &names(&["A", "B"]), "gone"),
+        "Couldn’t turn on A and B: gone."
+    );
+}
+
+fn names(names: &[&str]) -> Vec<String> {
+    names.iter().map(|name| (*name).to_owned()).collect()
 }
 
 /// One banner per paused or waiting state, in words, with the actions that state offers; a

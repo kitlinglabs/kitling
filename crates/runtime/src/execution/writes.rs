@@ -162,7 +162,10 @@ fn execute_submitted_mutation(
     runtime: &LaneRuntime,
 ) -> ExecutionOutcome {
     let is_create = matches!(mutation, LibraryMutation::CreateResource { .. });
-    let mut update = execute_library_mutation(coordinator, mutation);
+    let mut update = {
+        let _commit = crate::timing::step(crate::timing::Step::Commit);
+        execute_library_mutation(coordinator, mutation)
+    };
     let mut inline_delivery = false;
     if let LibraryMutationUpdate::Completed {
         read_model,
@@ -216,7 +219,10 @@ fn execute_command_mutation(
     runtime: &LaneRuntime,
 ) -> ExecutionOutcome {
     let is_create = matches!(mutation, LibraryMutation::CreateResource { .. });
-    let mut result = execute_mutation_command(coordinator, mutation, actor);
+    let mut result = {
+        let _commit = crate::timing::step(crate::timing::Step::Commit);
+        execute_mutation_command(coordinator, mutation, actor)
+    };
     let delivery = match &mut result {
         Ok(CommandResult::Mutation {
             read_model,
@@ -301,11 +307,14 @@ fn await_committed_delivery(
     if read_model.attention_count == 0 || !scheduler.awaits_delivery() {
         return;
     }
-    let attention = runtime
-        .content_backend
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .attention();
+    let attention = {
+        let _recount = crate::timing::step(crate::timing::Step::AttentionRecount);
+        runtime
+            .content_backend
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .attention()
+    };
     match attention {
         Ok(attention) => {
             read_model.attention_count = attention.count;

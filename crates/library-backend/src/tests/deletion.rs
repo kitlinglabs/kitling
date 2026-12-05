@@ -1540,3 +1540,220 @@ fn a_deletion_plan_for_a_changed_resource_is_stale() -> Result<(), Box<dyn Error
     );
     Ok(())
 }
+
+/// A Library folder, its harness home, its coordinator, and each adopted Resource with its
+/// native folder, by name.
+type AdoptedSkills = (
+    tempfile::TempDir,
+    tempfile::TempDir,
+    LibraryCoordinator<SqliteLibraryBackend>,
+    Vec<(domain::resource::Resource, std::path::PathBuf)>,
+);
+
+/// A Library adopted from `count` skills in Cursor's folder.
+fn adopted_skills(count: usize) -> Result<AdoptedSkills, Box<dyn Error>> {
+    let library = tempdir()?;
+    let home = tempdir()?;
+    for index in 0..count {
+        let name = format!("run-skill-{index}");
+        let folder = home.path().join(".cursor/skills").join(&name);
+        fs::create_dir_all(&folder)?;
+        fs::write(
+            folder.join("SKILL.md"),
+            format!("---\nname: {name}\ndescription: Deletion run\n---\n\n# {name}\n"),
+        )?;
+    }
+    let environment = HarnessEnvironment::for_home(home.path());
+    let discovery = discover_native_resources(&environment, &[])?;
+    let coordinator = LibraryCoordinator::new(
+        LibraryId::from_u128(1),
+        SqliteLibraryBackend::new(library.path(), environment),
+        CoordinatorConfig::default(),
+    );
+    coordinator.execute(LibraryCommand::Mutate {
+        generation: coordinator.current_generation()?,
+        mutation: LibraryMutation::AdoptNativeResources {
+            candidates: discovery.candidates.into_boxed_slice(),
+        },
+    })?;
+    let mut resources = load_test_snapshot(library.path())?
+        .resources
+        .into_iter()
+        .map(|resource| {
+            let folder = home.path().join(".cursor/skills").join(&resource.name);
+            (resource, folder)
+        })
+        .collect::<Vec<_>>();
+    resources.sort_by(|(left, _), (right, _)| left.name.cmp(&right.name));
+    assert_eq!(resources.len(), count);
+    Ok((library, home, coordinator, resources))
+}
+
+fn deletion_plan(
+    coordinator: &LibraryCoordinator<SqliteLibraryBackend>,
+    resource: &domain::resource::Resource,
+) -> Result<engine::insights::deletion::ResourceDeletionPlan, Box<dyn Error>> {
+    let resource_id = storage::test_support::test_id::<ResourceId>(resource.id.clone());
+    let CommandResult::ResourceDeletionPlan { plan, .. } =
+        coordinator.execute(LibraryCommand::PrepareResourceDeletion {
+            generation: coordinator.current_generation()?,
+            precondition: current_precondition(coordinator, &resource_id)?,
+            resource_id,
+        })?
+    else {
+        return Err("deletion plan did not complete".into());
+    };
+    assert!(plan.is_executable(), "{:?}", plan.artifacts);
+    Ok(plan)
+}
+
+/// The `delete-resource` operations the ledger holds, by state.
+fn deletion_records(
+    library: &std::path::Path,
+) -> Result<Vec<storage::library_store::OperationRecord>, Box<dyn Error>> {
+    Ok(LibraryStore::open(library)?
+        .operations(None)?
+        .into_iter()
+        .filter(|record| record.kind == "delete-resource")
+        .collect())
+}
+
+/// A deletion run deletes every Resource with its native copy, and each one is recorded as its
+/// own completed deletion, as a lone Delete records it.
+#[test]
+fn a_deletion_run_deletes_each_resource_as_its_own_operation() -> Result<(), Box<dyn Error>> {
+    let (library, _home, coordinator, resources) = adopted_skills(3)?;
+    let plans = resources
+        .iter()
+        .map(|(resource, _)| deletion_plan(&coordinator, resource))
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let result = coordinator.execute(LibraryCommand::Mutate {
+        generation: coordinator.current_generation()?,
+        mutation: LibraryMutation::DeleteResources { plans },
+    })?;
+
+    let CommandResult::Mutation {
+        outcome: MutationOutcome::ResourcesDeleted { deleted, stopped },
+        ..
+    } = result
+    else {
+        return Err(format!("the run did not complete: {result:?}").into());
+    };
+    assert_eq!(
+        deleted
+            .iter()
+            .map(|deleted| (deleted.resource_id.as_str(), deleted.native_artifact_count))
+            .collect::<Vec<_>>(),
+        resources
+            .iter()
+            .map(|(resource, _)| (resource.id.as_str(), 1))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(stopped, None);
+    assert!(resources.iter().all(|(_, folder)| !folder.exists()));
+    assert_eq!(load_test_snapshot(library.path())?.resources, []);
+    let records = deletion_records(library.path())?;
+    assert_eq!(records.len(), 3);
+    assert!(
+        records
+            .iter()
+            .all(|record| record.state == OperationLedgerState::Complete),
+        "{records:?}"
+    );
+    Ok(())
+}
+
+/// A run stops at the first Resource that can't go (here it changed after its plan was read):
+/// the ones before it are deleted, it and the ones after it stay, untouched.
+#[test]
+fn a_deletion_run_stops_at_the_first_resource_that_cannot_go() -> Result<(), Box<dyn Error>> {
+    let (library, _home, coordinator, resources) = adopted_skills(3)?;
+    let plans = resources
+        .iter()
+        .map(|(resource, _)| deletion_plan(&coordinator, resource))
+        .collect::<Result<Vec<_>, _>>()?;
+    let (changed, _) = &resources[1];
+    coordinator.execute(LibraryCommand::Mutate {
+        generation: coordinator.current_generation()?,
+        mutation: LibraryMutation::UpdateResource {
+            input: UpdateResourceInput {
+                invocation_policy: changed.invocation_policy,
+                id: changed.id.clone(),
+                name: changed.name.clone(),
+                description: changed.description.clone(),
+                content: "# Changed after its plan was read\n".into(),
+                tags: changed.tags.clone(),
+            },
+            precondition: plans[1].precondition.clone(),
+        },
+    })?;
+
+    let result = coordinator.execute(LibraryCommand::Mutate {
+        generation: coordinator.current_generation()?,
+        mutation: LibraryMutation::DeleteResources { plans },
+    })?;
+
+    let CommandResult::Mutation {
+        outcome: MutationOutcome::ResourcesDeleted { deleted, stopped },
+        ..
+    } = result
+    else {
+        return Err(format!("the run did not complete: {result:?}").into());
+    };
+    assert_eq!(
+        deleted
+            .iter()
+            .map(|deleted| deleted.resource_id.as_str())
+            .collect::<Vec<_>>(),
+        [resources[0].0.id.as_str()]
+    );
+    assert_eq!(
+        stopped.map(|stopped| stopped.resource_id),
+        Some(changed.id.clone())
+    );
+    assert!(!resources[0].1.exists());
+    assert!(resources[1].1.exists() && resources[2].1.exists());
+    let left = load_test_snapshot(library.path())?
+        .resources
+        .into_iter()
+        .map(|resource| resource.id.clone())
+        .collect::<std::collections::HashSet<_>>();
+    assert_eq!(
+        left,
+        [resources[1].0.id.clone(), resources[2].0.id.clone()].into()
+    );
+    let mut states = deletion_records(library.path())?
+        .into_iter()
+        .map(|record| record.state)
+        .collect::<Vec<_>>();
+    states.sort_by_key(|state| state.wire_name());
+    assert_eq!(
+        states,
+        [OperationLedgerState::Complete, OperationLedgerState::Failed]
+    );
+    Ok(())
+}
+
+/// A run whose first Resource can't go deletes nothing and answers as a lone Delete would.
+#[test]
+fn a_deletion_run_that_deletes_nothing_fails_as_one_deletion() -> Result<(), Box<dyn Error>> {
+    let (library, _home, coordinator, resources) = adopted_skills(2)?;
+    let mut plans = resources
+        .iter()
+        .map(|(resource, _)| deletion_plan(&coordinator, resource))
+        .collect::<Result<Vec<_>, _>>()?;
+    // Older than any plan Delete may use.
+    plans[0].created_at_ms -=
+        i64::try_from(engine::insights::deletion::DEFAULT_DELETION_PLAN_MAX_AGE_MS)? + 1;
+
+    let result = coordinator.execute(LibraryCommand::Mutate {
+        generation: coordinator.current_generation()?,
+        mutation: LibraryMutation::DeleteResources { plans },
+    });
+
+    assert!(result.is_err(), "{result:?}");
+    assert!(resources.iter().all(|(_, folder)| folder.exists()));
+    assert_eq!(load_test_snapshot(library.path())?.resources.len(), 2);
+    Ok(())
+}

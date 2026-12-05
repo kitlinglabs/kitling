@@ -846,7 +846,6 @@ impl LibrarySessionController {
                         LibraryRoute::mutate(&this.library_route, cx, |route| {
                             route.accept_status(read_model);
                         });
-                        this.refresh_sources(cx);
                         if kind.answers_request
                             && let Some(handle) = &handle
                         {
@@ -873,7 +872,6 @@ impl LibrarySessionController {
                     // The Library already has this source: nothing changed.
                     Ok(LibraryMutationUpdate::Error(error)) if error.already_added().is_some() => {
                         tracing::info!(%error, "the source is already added");
-                        this.refresh_sources(cx);
                         (ALREADY_ADDED.to_owned(), None)
                     }
                     // Refused for a reason no retry changes (an untrusted Project, a request's
@@ -1026,7 +1024,6 @@ impl LibrarySessionController {
                         LibraryRoute::mutate(&this.library_route, cx, |route| {
                             route.accept_status(read_model);
                         });
-                        this.refresh_sources(cx);
                         this.submit_restores(restores, done, window, cx);
                     }
                     other => {

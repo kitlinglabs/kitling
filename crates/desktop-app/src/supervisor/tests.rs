@@ -128,9 +128,7 @@ fn delivery_registry(subscriber: SubscriberMailbox) -> LibraryRegistry {
                 root: PathBuf::from("/library"),
                 runtime,
                 queries: crate::library_queries::LibraryQueryStore::default(),
-                mutations: crate::resource_mutations::ResourceMutationJournal::new(
-                    MAX_PENDING_MUTATIONS,
-                ),
+                changes: crate::pending_changes::PendingChanges::new(MAX_PENDING_MUTATIONS),
                 subscribers: HashMap::from([(1, subscriber)]),
                 source_checks_enabled: false,
                 roots: registry::WatchRoots::default(),
@@ -1546,14 +1544,12 @@ impl TwoRevisionLibrary {
     }
 }
 
-/// Adding or removing a Resource wakes the window, which asks for the list again while the
-/// mutation still runs. That read has to wait for the mutation: an error here shows as the
-/// Library's "Couldn't load resources" state until the mutation settles.
+/// A page asked for while a change to Resources runs is read at once, not held back or failed
+/// (an error here shows as the Library's "Couldn't load resources" state); the views overlay the
+/// change on it, and the commit wakes every window showing a page to read it again.
 #[gpui::test]
 #[allow(clippy::needless_pass_by_ref_mut)]
-fn a_page_requested_while_a_resource_mutation_runs_waits_instead_of_failing(
-    cx: &mut TestAppContext,
-) {
+fn a_page_requested_while_a_resource_change_runs_is_read_at_once(cx: &mut TestAppContext) {
     use engine::read_models::ResourcePage;
 
     let root = tempdir().unwrap_or_else(|error| panic!("temporary library: {error}"));
@@ -1599,15 +1595,7 @@ fn a_page_requested_while_a_resource_mutation_runs_waits_instead_of_failing(
         let waiting = requests
             .page_snapshot_for_request::<ResourcePage>(request)
             .unwrap_or_else(|| panic!("registered Library"));
-        assert_eq!(
-            waiting.error, None,
-            "a read during a mutation must wait, not fail"
-        );
-        // The window re-requests a stale key, so waking it here would loop.
-        assert!(
-            mailbox.try_recv().is_none(),
-            "a waiting read must not wake the window"
-        );
+        assert_eq!(waiting.error, None, "a read during a change must not fail");
     }
 
     settle(cx);
@@ -1622,7 +1610,7 @@ fn a_page_requested_while_a_resource_mutation_runs_waits_instead_of_failing(
     for request in [&shown, &new_query] {
         assert!(
             woken.contains(&LibraryQueryStore::resource_key(request)),
-            "settling the mutation must wake a window waiting on {request:?}"
+            "the commit must wake a window showing {request:?}"
         );
     }
 
@@ -1808,10 +1796,13 @@ fn opening_a_library_looks_for_no_git(cx: &mut TestAppContext) {
     let (handle, subscription) = register(cx, root.path());
     cx.run_until_parked();
     let library = subscription.library_id().clone();
-    let sources = cx.update(|app| handle.read_sources(&library, app));
-    let read = cx.foreground_executor().block_test(sources);
-    assert_eq!(read.map(|sources| sources.len()), Ok(0));
+    cx.update(|app| handle.request_sources(&library, app));
     cx.run_until_parked();
+    let read = subscription
+        .request_handle()
+        .snapshot::<Vec<engine::upstream::UpstreamSourceStatus>>(&LibraryQueryKey::Sources)
+        .and_then(|snapshot| snapshot.data);
+    assert_eq!(read.map(|sources| sources.len()), Some(0));
     let git = cx
         .update(|app| crate::supervisor::sources::GitService::get(app))
         .unwrap_or_else(|| panic!("the app's git is installed"));

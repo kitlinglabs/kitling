@@ -194,7 +194,8 @@ impl PrimarySidebarView {
                 name: suggestion.name.clone(),
             })
             .collect::<Vec<_>>();
-        let tags = status.map_or_default(|status| status.tags.clone());
+        // A Delete in flight leaves its tags' counts from the click.
+        let tags = route.shown_tags().into_owned();
         let tag_page = route.tag_page().map(str::to_owned);
         if self.workspace == model.workspace_selection
             && self.projects == projects

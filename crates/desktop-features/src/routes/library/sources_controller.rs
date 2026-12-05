@@ -21,6 +21,8 @@ use crate::routes::settings::sources_settings::{
     REMOVE, RemovableMember, STOP_MEMBER_DETAIL, delete_members_label, keep_members_label,
     remove_detail, remove_members_detail, remove_title, stop_member_title,
 };
+use desktop_app::library_queries::LibraryQueryKey;
+use desktop_app::query_state::{QueryLoadState, QuerySnapshot};
 use desktop_app::supervisor::ApplicationSupervisor;
 use desktop_app::supervisor::sources::{FetchAuthority, FetchControls, GitService, SourceAccess};
 use domain::identifiers::{ResourceId, UpstreamSourceId};
@@ -28,6 +30,7 @@ use domain::upstream::{ProposedSource, UpstreamSourceKind};
 use engine::contexts::ContextMutation;
 use engine::ids::LibraryId;
 use engine::mutations::LibraryMutation;
+use engine::upstream::{LibrarySkill, UpstreamSourceStatus};
 use gpui::{App, AppContext as _, Context, Entity, Focusable as _, Window};
 use runtime::outcomes::LibraryMutationUpdate;
 use std::sync::Arc;
@@ -51,9 +54,11 @@ impl LibrarySessionController {
             .map(|subscription| subscription.library_id().clone())
     }
 
-    /// Keeps the sources current for `library`: read now, then whenever another window, the
-    /// command-line host, or the daily check changes them. Its eval runs are followed with
-    /// them, for an update that waits on its check.
+    /// Shows the sources of `library`, attached now: what the Library's query store holds, read
+    /// first if it holds nothing. The store reads them again whenever anyone changes them (this
+    /// or another window, the `kitling` command, an agent, an update check), and the window
+    /// shows each read as its query key arrives ([`Self::show_sources`]). Its eval runs are
+    /// followed with them, for an update that waits on its check.
     pub(super) fn watch_sources(&self, library: &LibraryId, cx: &mut Context<Self>) {
         self.sources.update(cx, SourcesState::reset);
         if let Some(handle) = self.request_handle() {
@@ -62,67 +67,69 @@ impl LibrarySessionController {
                 .update(cx, |sources, cx| sources.follow_eval_runs(runs, cx));
         }
         let supervisor = cx.global::<ApplicationSupervisor>().handle();
-        let Some(changes) = supervisor.watch_proposals(library) else {
-            return;
-        };
-        let task = cx.spawn(async move |this, cx| {
-            loop {
-                let Ok(()) = this.update(cx, |this, cx| this.refresh_sources(cx)) else {
-                    return;
-                };
-                if changes.recv().await.is_err() {
-                    return;
-                }
-            }
-        });
-        self.sources
-            .update(cx, |sources, _| sources.watch_task = Some(task));
+        supervisor.request_sources(library, cx);
+        supervisor.request_library_skills(library, cx);
+        self.show_sources(cx);
+        self.show_library_skills(cx);
     }
 
-    /// Reads the sources again, and the Library's Skills with them. The newest read wins: it
-    /// replaces any read still running.
-    pub(crate) fn refresh_sources(&self, cx: &mut Context<Self>) {
-        let Some(library) = self.library_id() else {
-            return;
-        };
-        let read = cx
-            .global::<ApplicationSupervisor>()
-            .handle()
-            .read_sources(&library, cx);
-        let sources = self.sources.clone();
-        // A read that lands after a switch to another Library is dropped.
-        let epoch = sources.read(cx).epoch();
-        let task = cx.spawn(async move |_, cx| {
-            let result = read.await.map_err(|error| error.to_string());
-            sources.update(cx, |sources, cx| sources.receive_at(epoch, result, cx));
-        });
-        self.sources
-            .update(cx, |sources, _| sources.read_task = Some(task));
-        self.refresh_library_skills(cx);
-        // A source added or removed changes what each harness's plugins came to.
-        self.read_harness_plugins(cx);
+    /// Retry on "Couldn't read sources": reads the sources again.
+    pub(crate) fn retry_sources(&self, cx: &mut Context<Self>) {
+        if let Some(library) = self.library_id() {
+            cx.global::<ApplicationSupervisor>()
+                .handle()
+                .request_sources(&library, cx);
+            self.show_sources(cx);
+        }
     }
 
-    /// Reads the Library's Skills by name again, for Discover's "In your Library": whenever the
-    /// sources or the Library's Resources change. The newest read wins.
-    pub(super) fn refresh_library_skills(&self, cx: &mut Context<Self>) {
-        let Some(library) = self.library_id() else {
+    /// Shows the sources the Library's query store holds, and asks for them again when they went
+    /// stale. A failed read keeps the list shown.
+    pub(super) fn show_sources(&self, cx: &mut Context<Self>) {
+        let Some((library, snapshot)) =
+            self.query_snapshot::<Vec<UpstreamSourceStatus>>(&LibraryQueryKey::Sources)
+        else {
             return;
         };
-        let read = cx
-            .global::<ApplicationSupervisor>()
-            .handle()
-            .read_library_skills(&library, cx);
-        let sources = self.sources.clone();
-        let epoch = sources.read(cx).epoch();
-        let task = cx.spawn(async move |_, cx| {
-            let result = read.await.map_err(|error| error.to_string());
-            sources.update(cx, |sources, cx| {
-                sources.receive_skills_at(epoch, result, cx);
-            });
-        });
+        if snapshot.state == QueryLoadState::Stale {
+            cx.global::<ApplicationSupervisor>()
+                .handle()
+                .request_sources(&library, cx);
+        }
         self.sources
-            .update(cx, |sources, _| sources.skills_task = Some(task));
+            .update(cx, |sources, cx| sources.show(snapshot, cx));
+    }
+
+    /// Shows the Library's Skills the query store holds, for Discover's "In your Library", as
+    /// [`Self::show_sources`] shows the sources.
+    pub(super) fn show_library_skills(&self, cx: &mut Context<Self>) {
+        let Some((library, snapshot)) =
+            self.query_snapshot::<Vec<LibrarySkill>>(&LibraryQueryKey::LibrarySkills)
+        else {
+            return;
+        };
+        if snapshot.state == QueryLoadState::Stale {
+            cx.global::<ApplicationSupervisor>()
+                .handle()
+                .request_library_skills(&library, cx);
+        }
+        if let Some(error) = &snapshot.error {
+            tracing::warn!(%error, "could not read the Library's skills");
+        }
+        if let Some(skills) = snapshot.data {
+            self.sources
+                .update(cx, |sources, cx| sources.show_skills(skills, cx));
+        }
+    }
+
+    /// The query store's `T` for `key` in the attached Library, with that Library.
+    pub(super) fn query_snapshot<T: desktop_app::library_queries::CachedQuery>(
+        &self,
+        key: &LibraryQueryKey,
+    ) -> Option<(LibraryId, QuerySnapshot<Arc<T>>)> {
+        let library = self.library_id()?;
+        let snapshot = self.request_handle()?.snapshot::<T>(key)?;
+        Some((library, snapshot))
     }
 
     /// Check Sources for Updates (⌥⌘R) for `None` (paused sources skipped), or Check now, Try
@@ -351,7 +358,6 @@ impl LibrarySessionController {
                 this.sources.update(cx, |sources, cx| {
                     sources.action_ended(source_id, (!completed).then_some(failure), cx);
                 });
-                this.refresh_sources(cx);
             });
         })
         .detach();
@@ -469,12 +475,11 @@ impl LibrarySessionController {
         .detach();
     }
 
-    /// Ends Update on `source_id` and reads the sources again, so the source line follows.
+    /// Ends Update on `source_id`; the source line follows once the sources are read again.
     fn finish_update(&self, source_id: UpstreamSourceId, failed: bool, cx: &mut Context<Self>) {
         self.sources.update(cx, |sources, cx| {
             sources.update_ended(source_id, failed, cx);
         });
-        self.refresh_sources(cx);
     }
 
     /// Pause updates or Resume updates on one source (S8a): machine-local, like its check row.
@@ -511,7 +516,6 @@ impl LibrarySessionController {
                 this.sources.update(cx, |sources, cx| {
                     sources.action_ended(source_id, result.is_err().then_some(failure), cx);
                 });
-                this.refresh_sources(cx);
             });
         })
         .detach();
@@ -1125,7 +1129,6 @@ impl LibrarySessionController {
                         failed(this, cx);
                     }
                 }
-                this.refresh_sources(cx);
             });
         })
         .detach();

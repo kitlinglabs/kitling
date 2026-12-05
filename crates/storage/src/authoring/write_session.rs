@@ -539,42 +539,58 @@ impl LibraryWriteSession {
         resource_id: &str,
         expected_bundle_digest: &str,
     ) -> Result<LibrarySnapshot, AuthoringError> {
-        validate_resource_id(resource_id)?;
+        self.remove_canonical_resources(&[(resource_id, expected_bundle_digest)])
+    }
+
+    /// [`Self::remove_canonical_resource`] for several Resources, each `(id, expected bundle
+    /// digest)`, in one journaled publication: every one leaves, or none does.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::remove_canonical_resource`], for any of `removals`.
+    pub fn remove_canonical_resources(
+        &mut self,
+        removals: &[(&str, &str)],
+    ) -> Result<LibrarySnapshot, AuthoringError> {
         let mut snapshot = load_for_write(self, false)?;
-        let index = snapshot
-            .resources
+        for &(resource_id, expected_bundle_digest) in removals {
+            validate_resource_id(resource_id)?;
+            let index = snapshot
+                .resources
+                .iter()
+                .position(|resource| resource.id == resource_id)
+                .ok_or_else(|| {
+                    NotFoundError::new("Resource was not found", "Resource", resource_id.to_owned())
+                })?;
+            let current = &snapshot.resources[index];
+            if current.bundle_digest != expected_bundle_digest {
+                return Err(ConflictError::new(
+                    "The resource changed since deletion was prepared",
+                    current.bundle_digest.clone(),
+                )
+                .into());
+            }
+            snapshot.resources.remove(index);
+            for project in &mut snapshot.projects {
+                project.remove_resource(resource_id);
+            }
+            snapshot
+                .installation_receipts
+                .retain(|installation| installation.resource_id != resource_id);
+        }
+        let bundles = removals
             .iter()
-            .position(|resource| resource.id == resource_id)
-            .ok_or_else(|| {
-                NotFoundError::new("Resource was not found", "Resource", resource_id.to_owned())
-            })?;
-        let current = &snapshot.resources[index];
-        if current.bundle_digest != expected_bundle_digest {
-            return Err(ConflictError::new(
-                "The resource changed since deletion was prepared",
-                current.bundle_digest.clone(),
+            .map(
+                |&(resource_id, expected_bundle_digest)| CanonicalBundleRemoval {
+                    resource_id,
+                    expected_bundle_digest,
+                },
             )
-            .into());
-        }
-        let resource = snapshot.resources.remove(index);
-        for project in &mut snapshot.projects {
-            project.remove_resource(resource_id);
-        }
-        snapshot
-            .installation_receipts
-            .retain(|installation| installation.resource_id != resource_id);
-        commit_authority_with_removals(
-            self,
-            &snapshot,
-            &[CanonicalBundleRemoval {
-                resource_id: &resource.id,
-                expected_bundle_digest,
-            }],
-            &SystemDependencies,
-        )?;
+            .collect::<Vec<_>>();
+        commit_authority_with_removals(self, &snapshot, &bundles, &SystemDependencies)?;
         // The publication replaces source and installation authority from `snapshot`, so the
-        // removed Resource's rows leave in the same transaction as its canonical bytes. Pruning
-        // is idempotent and only removes baseline capsules no upstream member refers to.
+        // removed Resources' rows leave in the same transaction as their canonical bytes.
+        // Pruning is idempotent and only removes baseline capsules no upstream member refers to.
         prune_capsules(self)?;
         Ok(snapshot)
     }

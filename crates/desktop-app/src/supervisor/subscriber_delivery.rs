@@ -69,13 +69,6 @@ pub(super) fn deliver_read_model(
     library: &LibraryId,
     update: LibraryStatusUpdate,
 ) {
-    if state
-        .libraries
-        .get(library)
-        .is_some_and(|registration| registration.mutations.has_pending())
-    {
-        return;
-    }
     if let Some(registration) = state.libraries.get_mut(library) {
         match &update {
             LibraryStatusUpdate::Updated(model) | LibraryStatusUpdate::ActivityUpdated(model) => {
@@ -106,10 +99,6 @@ pub(super) fn deliver_page(
     let Some(registration) = state.libraries.get_mut(library) else {
         return;
     };
-    if registration.mutations.has_pending() {
-        registration.queries.retire_read(admission);
-        return;
-    }
     let result = match update {
         LibraryPageUpdate::Updated(page) => Ok(CachedQueryValue::ResourcePage(Arc::new(page))),
         LibraryPageUpdate::Error { error } => Err(error.into()),
@@ -130,7 +119,7 @@ pub(super) fn deliver_resource(
         return;
     };
     if let LibraryQueryKey::ResourceDetail(resource_id) = admission.key()
-        && registration.mutations.has_pending_for(resource_id)
+        && registration.changes.is_writing(resource_id)
     {
         registration.queries.retire_read(admission);
         return;
@@ -154,45 +143,153 @@ pub(super) fn deliver_query_update(
     if let LibraryQueryKey::ResourceDetail(resource_id) = key
         && !state.energy_constrained
         && let Some(registration) = state.libraries.get(library)
-        && !registration.mutations.has_pending_for(resource_id)
+        && !registration.changes.is_writing(resource_id)
         && registration.shows_resource(resource_id)
         && registration.queries.needs_revalidation(key)
     {
         let _ = registration.scheduler.enqueue_resource(resource_id.clone());
     }
     deliver_to_subscribers(state, library, |mailbox| mailbox.post_query(key.clone()));
+    settle_caught_up_changes(state, library);
 }
 
-pub(super) fn settle_resource_mutation(
+/// Tells every window the changes to Resources in flight, after they moved.
+pub(super) fn post_pending_changes(registration: &LibraryRegistration) {
+    let pending = registration.changes.snapshot();
+    for mailbox in registration.subscribers.values() {
+        let _ = mailbox.post_pending_changes(std::sync::Arc::clone(&pending));
+    }
+}
+
+/// Settles every committed change whose reads have caught up with it, and tells every window
+/// when one did. A change that settled leaves its rows to the page read after it, which the
+/// window takes in with the same delivery.
+pub(super) fn settle_caught_up_changes(state: &mut LibraryRegistry, library: &LibraryId) {
+    let Some(registration) = state.libraries.get_mut(library) else {
+        return;
+    };
+    if !registration.changes.any_committed() {
+        return;
+    }
+    let (queries, subscribers) = (&registration.queries, &registration.subscribers);
+    let settled = registration
+        .changes
+        .settle(|change| reads_caught_up(queries, subscribers.values(), change));
+    if !settled.is_empty() {
+        post_pending_changes(registration);
+    }
+}
+
+/// Whether every read a committed change waits for shows it: the Resource page each window
+/// shows and the details a window shows of one of its Resources, read again since the commit
+/// made them stale; and the sources, once read again. A read in flight or stale still answers
+/// for the Library before the change; one that failed is not waited for (it is never retried
+/// on its own).
+fn reads_caught_up<'a>(
+    queries: &crate::library_queries::LibraryQueryStore,
+    mut subscribers: impl Iterator<Item = &'a super::subscriber_mailbox::SubscriberMailbox>,
+    change: &crate::pending_changes::PendingChange,
+) -> bool {
+    use crate::query_state::QueryLoadState;
+    let waiting = |key: &LibraryQueryKey| {
+        matches!(
+            queries.load_state(key),
+            QueryLoadState::Stale | QueryLoadState::Loading | QueryLoadState::Refreshing
+        )
+    };
+    !waiting(&LibraryQueryKey::Sources)
+        && subscribers.all(|mailbox| {
+            mailbox.shown_page.as_ref().is_none_or(|key| !waiting(key))
+                && mailbox.shown_resource.as_ref().is_none_or(|resource_id| {
+                    !change.resources().contains(resource_id)
+                        || !waiting(&LibraryQueryKey::ResourceDetail(resource_id.clone()))
+                })
+        })
+}
+
+/// Moves `change` on with its write's answer (committed, in part or whole, or failed), tells
+/// every window, then advances the query fences the answer makes stale: every Resource of the
+/// change is read again, done or not (a run that stopped names only the one it stopped at).
+pub(super) fn settle_resource_change(
     state: &mut LibraryRegistry,
     library: &LibraryId,
-    journal_id: ResourceMutationId,
+    change: ResourceMutationId,
     update: &LibraryMutationUpdate,
 ) {
     invalidate_and_deliver(state, library, None, |registration| {
-        let resource_id = registration.mutations.resource_id(journal_id).cloned();
-        if let Err(error) = registration.mutations.complete(journal_id) {
-            tracing::warn!(
-                %error,
-                "Resource mutation journal could not record its outcome"
-            );
+        let resources = registration
+            .changes
+            .get(change)
+            .map_or_default(|change| change.resources().iter().cloned().collect::<Vec<_>>());
+        let moved = match update {
+            LibraryMutationUpdate::Completed {
+                read_model,
+                outcome,
+                ..
+            } => registration
+                .changes
+                .committed(
+                    change,
+                    read_model.generation.get(),
+                    &done_resources(outcome, &resources),
+                )
+                .map(drop),
+            LibraryMutationUpdate::Error(_) => registration.changes.failed(change).map(drop),
+        };
+        if let Err(error) = moved {
+            tracing::warn!(%error, "a change to Resources could not move with its answer");
         }
+        post_pending_changes(registration);
         match update {
             LibraryMutationUpdate::Completed { outcome, .. } => {
-                // The watcher is about to report this write; see `drop_own_write_echo`.
-                if let Some(resource_id) = resource_id {
-                    registration
-                        .mutations
-                        .record_own_write(resource_id, std::time::Instant::now());
+                // The watcher is about to report these writes; see `drop_own_write_echo`.
+                registration
+                    .changes
+                    .record_own_writes(&resources, std::time::Instant::now());
+                let mut keys = invalidate_mutation_queries(registration, outcome);
+                for key in invalidate_resource_details(registration, Some(&resources)) {
+                    if !keys.contains(&key) {
+                        keys.push(key);
+                    }
                 }
-                invalidate_mutation_queries(registration, outcome)
+                keys
             }
-            LibraryMutationUpdate::Error(_) => invalidate_resource_ids(
-                registration,
-                resource_id.as_ref().map(std::slice::from_ref),
-            ),
+            LibraryMutationUpdate::Error(_) => {
+                invalidate_resource_ids(registration, Some(&resources))
+            }
         }
     });
+}
+
+/// The Resources of a change its committed `outcome` did: a Delete run stops at the first it
+/// can't delete; Turn off, Turn on and Keep leave only the ones they refused. Every other outcome
+/// did all of them.
+fn done_resources(
+    outcome: &engine::mutations::MutationOutcome,
+    resources: &[domain::identifiers::ResourceId],
+) -> std::collections::BTreeSet<domain::identifiers::ResourceId> {
+    use engine::mutations::MutationOutcome;
+    let refused = match outcome {
+        MutationOutcome::ResourcesDeleted { deleted, .. } => {
+            return deleted
+                .iter()
+                .map(|deleted| deleted.resource_id.clone())
+                .collect();
+        }
+        MutationOutcome::TurnedOff { refused, .. }
+        | MutationOutcome::TurnedOn { refused, .. }
+        | MutationOutcome::ResourcesKept { refused, .. } => refused.as_slice(),
+        _ => &[],
+    };
+    resources
+        .iter()
+        .filter(|resource| {
+            !refused
+                .iter()
+                .any(|refused| refused.resource_id == **resource)
+        })
+        .cloned()
+        .collect()
 }
 
 /// Advances the query fences `invalidate` selects, publishes the committed read model when one
@@ -260,54 +357,69 @@ pub(super) fn invalidate_resource_ids(
     keys
 }
 
+/// Advances the query fences a committed `outcome` makes stale, as its effects say: the status,
+/// the Resources it changed, and the sources when it changed them or one of those Resources is a
+/// member of a source the store holds (a rename, a new version, a delete).
 pub(super) fn invalidate_mutation_queries(
     registration: &mut LibraryRegistration,
     outcome: &engine::mutations::MutationOutcome,
 ) -> Vec<LibraryQueryKey> {
-    use engine::mutations::MutationOutcome;
-    match outcome {
-        MutationOutcome::Resource { resource_id }
-        | MutationOutcome::ResourceCommitted { resource_id, .. }
-        | MutationOutcome::AttemptSaved { resource_id, .. }
-        | MutationOutcome::SharedSourceUpdated { resource_id }
-        | MutationOutcome::AvailabilityRemoved { resource_id, .. }
-        | MutationOutcome::ResourceDeleted { resource_id, .. }
-        | MutationOutcome::TurnedOff { resource_id, .. }
-        | MutationOutcome::TurnedOn { resource_id } => {
-            invalidate_resource_ids(registration, Some(std::slice::from_ref(resource_id)))
-        }
-        MutationOutcome::Adoption { resource_ids, .. }
-        | MutationOutcome::Retagged { resource_ids } => {
-            invalidate_resource_ids(registration, Some(resource_ids))
-        }
-        MutationOutcome::ActivityHistoryCleared { .. } => invalidate_query_families(
+    use engine::mutation_effects::ChangedResources;
+    let effects = outcome.effects();
+    let sources_changed = effects.sources_changed
+        || registration
+            .queries
+            .sources_name_a_member(effects.resources.named());
+    let mut keys = match &effects.resources {
+        ChangedResources::None => invalidate_query_families(registration, [QueryFamily::Status]),
+        ChangedResources::Lists => invalidate_query_families(
             registration,
             [QueryFamily::Status, QueryFamily::ResourceCollection],
         ),
-        _ => {
-            let families = std::iter::once(QueryFamily::Status)
-                .chain(resource_query_families(outcome))
-                .collect::<Vec<_>>();
-            invalidate_query_families(registration, families)
+        ChangedResources::These(resource_ids) => {
+            invalidate_resource_ids(registration, Some(resource_ids))
+        }
+        ChangedResources::All => invalidate_query_families(
+            registration,
+            [
+                QueryFamily::Status,
+                QueryFamily::ResourceCollection,
+                QueryFamily::ResourceDetail,
+            ],
+        ),
+    };
+    if sources_changed {
+        for key in invalidate_query_families(registration, QueryFamily::SOURCES) {
+            if !keys.contains(&key) {
+                keys.push(key);
+            }
         }
     }
+    keys
 }
 
-fn resource_query_families(
-    outcome: &engine::mutations::MutationOutcome,
-) -> impl Iterator<Item = QueryFamily> {
-    // Resource-identity outcomes are matched by `invalidate_mutation_queries` before this.
-    let affects_resources = matches!(
-        outcome,
-        engine::mutations::MutationOutcome::Project { .. }
-            | engine::mutations::MutationOutcome::Installed { .. }
-            | engine::mutations::MutationOutcome::RecoveryResolved { .. }
-            | engine::mutations::MutationOutcome::PackageImported { .. }
-    );
-    affects_resources
-        .then_some(QueryFamily::ResourceCollection)
-        .into_iter()
-        .chain(affects_resources.then_some(QueryFamily::ResourceDetail))
+/// Reads the Library's sources again in every window that holds them, after a change no commit
+/// reports: a check, a pause, a plugin observation.
+pub(super) fn invalidate_sources(state: &mut LibraryRegistry, library: &LibraryId) {
+    invalidate_and_deliver(state, library, None, |registration| {
+        invalidate_query_families(registration, QueryFamily::SOURCES)
+    });
+}
+
+/// Publishes `statuses`, the sources as a check left them, to every window: the read the check
+/// made stale would bring nothing newer.
+pub(super) fn publish_sources(
+    state: &mut LibraryRegistry,
+    library: &LibraryId,
+    statuses: Vec<engine::upstream::UpstreamSourceStatus>,
+) {
+    invalidate_and_deliver(state, library, None, |registration| {
+        vec![
+            registration
+                .queries
+                .publish_read(CachedQueryValue::Sources(Arc::new(statuses))),
+        ]
+    });
 }
 
 fn invalidate_resource_details(
@@ -329,11 +441,18 @@ fn invalidate_resource_details(
     keys
 }
 
+/// Invalidates every key of `families`. The Library's Skills go with the Resource lists: a list
+/// read again is a Skill added, adopted, renamed or deleted.
 fn invalidate_query_families(
     registration: &mut LibraryRegistration,
     families: impl IntoIterator<Item = QueryFamily>,
 ) -> Vec<LibraryQueryKey> {
-    let families = families.into_iter().collect::<Vec<_>>();
+    let mut families = families.into_iter().collect::<Vec<_>>();
+    if families.contains(&QueryFamily::ResourceCollection)
+        && !families.contains(&QueryFamily::LibrarySkills)
+    {
+        families.push(QueryFamily::LibrarySkills);
+    }
     let keys = families
         .iter()
         .flat_map(|family| registration.queries.keys_for_family(*family))
@@ -594,25 +713,6 @@ pub(super) fn admit_initial_observation(state: &LibraryRegistry, library: &Libra
 #[cfg(test)]
 mod tests {
     use super::*;
-    use engine::mutations::MutationOutcome;
-
-    #[test]
-    fn mutation_outcomes_map_to_status_and_resource_query_families() {
-        assert_eq!(
-            resource_query_families(&MutationOutcome::Installed {
-                installation_id: "installation".to_owned(),
-            })
-            .collect::<Vec<_>>(),
-            vec![QueryFamily::ResourceCollection, QueryFamily::ResourceDetail]
-        );
-        assert!(
-            resource_query_families(&MutationOutcome::PackageExported {
-                destination: "package".to_owned(),
-            })
-            .next()
-            .is_none()
-        );
-    }
 
     #[test]
     fn watcher_failures_are_captured_without_registered_windows() -> std::io::Result<()> {

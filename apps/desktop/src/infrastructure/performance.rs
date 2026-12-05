@@ -223,6 +223,12 @@ const fn milestone_name(milestone: Milestone) -> &'static str {
         M::ResourceMutation => "resource_mutation",
         M::QueryEdited => "query_edited",
         M::PageFrame => "page_frame",
+        M::MutationCommit => "mutation_commit",
+        M::AttentionRecount => "attention_recount",
+        M::SourceReferencesAfterCommit => "source_references_after_commit",
+        M::MutationPublication => "mutation_publication",
+        M::SourcesCurrent => "sources_current",
+        M::ChangeShown => "change_shown",
     }
 }
 

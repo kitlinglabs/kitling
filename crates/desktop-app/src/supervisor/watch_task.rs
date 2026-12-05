@@ -527,7 +527,7 @@ fn drop_own_write_echo(
                     .libraries
                     .get_mut(library)
                     .is_some_and(|registration| {
-                        registration.mutations.wrote_all_recently(resource_ids, now)
+                        registration.changes.wrote_all_recently(resource_ids, now)
                     })
             })
     });

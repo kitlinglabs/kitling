@@ -116,26 +116,20 @@ pub(crate) fn reconciliation_read_stale(
     })
 }
 
-/// The Harness reconciliation a committed mutation implies, if any.
+/// The Harness reconciliation a committed mutation implies ([`MutationEffects::reconcile`]), if
+/// any.
+///
+/// [`MutationEffects::reconcile`]: engine::mutation_effects::MutationEffects::reconcile
 pub(crate) fn reconciliation_for_mutation(
     outcome: &MutationOutcome,
 ) -> Option<HarnessReconciliationRequest> {
-    match outcome {
-        // Turn on: automatic delivery puts the copies Turn off removed back.
-        MutationOutcome::Resource { resource_id }
-        | MutationOutcome::ResourceCommitted { resource_id, .. }
-        | MutationOutcome::TurnedOn { resource_id } => {
-            Some(HarnessReconciliationRequest::resource(resource_id.clone()))
+    use engine::mutation_effects::Reconcile;
+    match outcome.effects().reconcile? {
+        Reconcile::Resource(resource_id) => {
+            Some(HarnessReconciliationRequest::resource(resource_id))
         }
-        MutationOutcome::Adoption { resource_ids, .. }
-        | MutationOutcome::ProjectTrusted { resource_ids, .. }
-        | MutationOutcome::UpstreamCommitted { resource_ids, .. } => {
-            HarnessReconciliationRequest::resources(resource_ids.to_vec())
-        }
-        MutationOutcome::Project { .. } | MutationOutcome::PackageImported { .. } => {
-            Some(HarnessReconciliationRequest::all_active())
-        }
-        _ => None,
+        Reconcile::Resources(resource_ids) => HarnessReconciliationRequest::resources(resource_ids),
+        Reconcile::AllActive => Some(HarnessReconciliationRequest::all_active()),
     }
 }
 

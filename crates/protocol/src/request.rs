@@ -1828,17 +1828,22 @@ impl ResolvedAction {
                 },
                 then,
             ),
+            // A command turns one Resource off or on.
             Self::TurnOff => (
                 LibraryCommand::Mutate {
                     generation,
-                    mutation: LibraryMutation::TurnOff { resource_id },
+                    mutation: LibraryMutation::TurnOff {
+                        resource_ids: vec![resource_id],
+                    },
                 },
                 FollowUp::Report,
             ),
             Self::TurnOn => (
                 LibraryCommand::Mutate {
                     generation,
-                    mutation: LibraryMutation::TurnOn { resource_id },
+                    mutation: LibraryMutation::TurnOn {
+                        resource_ids: vec![resource_id],
+                    },
                 },
                 FollowUp::Report,
             ),

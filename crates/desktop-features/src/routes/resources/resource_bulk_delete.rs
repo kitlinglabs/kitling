@@ -1,185 +1,183 @@
-//! Deleting several Resources at once, from Usage's selection: after the Delete sheet, each
-//! Resource that can go is deleted in turn with the plan the sheet showed, so every Resource
-//! keeps its own safety check. The run stops at the first Resource that can't go and says
+//! Deleting several Resources at once, from Usage's selection or a source's Remove: after the
+//! Delete sheet, every Resource that can go is deleted with the plan the sheet showed, in one
+//! write ([`LibraryMutation::DeleteResources`]), so every Resource keeps its own safety check
+//! and the Library publishes once. The run stops at the first Resource that can't go and says
 //! which were deleted and which weren't.
 
-use super::{ResourceDeletionContext, deletion_removed_current_selection};
+use super::{LIBRARY_BUSY, ResourceDeletionContext, deletion_removed_current_selection};
 use crate::presenters::user_operation_error;
 use crate::routes::library::library_route::LibraryRoute;
-use crate::routes::library::library_session_controller::LibrarySessionController;
+use crate::routes::resource_editor::controller::submit_resource_mutation;
 use crate::routes::resources::resource_route::{ResourceRoute, ResourceRouteEvent};
 use crate::routes::usage::usage_presenters::deletion_report;
-use crate::shell::desktop_shell::MutationState;
+use domain::identifiers::ResourceId;
 use engine::insights::deletion::ResourceDeletionPlan;
 use engine::mutations::{LibraryMutation, MutationOutcome};
-use gpui::{AsyncWindowContext, Context, WeakEntity, Window};
+use gpui::{Context, Window};
 use gpui_component::{WindowExt as _, notification::Notification};
 use runtime::outcomes::LibraryMutationUpdate;
 
 const UNEXPECTED_RESULT: &str =
     "The Library returned an unexpected deletion result. Refresh and check the item.";
 
-/// Where a turn stands once its delete was submitted.
-enum Submitted {
-    Receiver(async_channel::Receiver<LibraryMutationUpdate>),
-    Stop(String),
-    Gone,
-}
-
-/// How one Resource's turn ended.
-enum Turn {
-    Deleted,
-    /// Not deleted, and why; the run stops here.
-    Stopped(String),
-    /// The window moved to another Library: the run ends without a word, as every answer of
-    /// the old Library does.
-    Gone,
-}
-
 /// One Resource of a run: its context, its name, and the plan the sheet showed.
 type Queued = (ResourceDeletionContext, String, ResourceDeletionPlan);
 
+/// How a run ended, from the Library's answer.
+struct RunEnd {
+    /// Each Resource of the run, in order, and whether it went.
+    deleted: Vec<bool>,
+    /// Why the rest stayed, when anything did.
+    reason: Option<String>,
+}
+
 impl ResourceRoute {
-    /// The confirmed run: holds every Resource, then plans and deletes each in turn.
+    /// The confirmed run: deletes every Resource that has no other change in flight, in one
+    /// write. The Library admits them as one change, all or nothing, and every view hides them
+    /// from the next frame until the run ends.
     pub(super) fn delete_in_turn(
         &self,
         queue: Vec<Queued>,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // Nothing may start on a Resource of the run until its turn ends.
-        let queue = queue
-            .into_iter()
-            .filter(|(context, _, _)| {
-                LibraryRoute::mutate(&self.library_route, cx, |route| {
-                    route.begin_resource_deletion(context.resource_id.clone())
-                })
-            })
-            .collect::<Vec<_>>();
-        let ticket = self.mutation_state.update(cx, MutationState::begin);
+        let queue = {
+            let route = self.library_route.read(cx);
+            queue
+                .into_iter()
+                .filter(|(context, _, _)| !route.resource_mutation_pending(&context.resource_id))
+                .collect::<Vec<_>>()
+        };
+        let Some((first, _, _)) = queue.first() else {
+            self.end_selecting(cx);
+            cx.emit(ResourceRouteEvent::DeletionsEnded);
+            return;
+        };
+        let context = first.clone();
+        let mut names = Vec::with_capacity(queue.len());
+        let mut resource_ids = Vec::with_capacity(queue.len());
+        let mut plans = Vec::with_capacity(queue.len());
+        for (context, name, plan) in queue {
+            names.push(name);
+            resource_ids.push(context.resource_id);
+            plans.push(plan);
+        }
+        let submitted = submit_resource_mutation(
+            &self.library,
+            LibraryMutation::DeleteResources { plans },
+            cx,
+        );
+        let Ok((_, receiver)) = submitted else {
+            let report = deletion_report(&[], &names, Some(LIBRARY_BUSY));
+            window.push_notification(Notification::error(report), cx);
+            self.end_selecting(cx);
+            cx.emit(ResourceRouteEvent::DeletionsEnded);
+            return;
+        };
+        // Its rows leave the list from the next frame, so nothing stays selected.
+        self.end_selecting(cx);
         cx.spawn_in(window, async move |view, cx| {
-            let mut deleted = Vec::new();
-            let mut not_deleted = Vec::new();
-            let mut reason = None;
-            let mut gone = false;
-            for (context, name, plan) in queue {
-                if reason.is_some() || gone {
-                    let _ = view.update(cx, |this, cx| {
-                        LibraryRoute::mutate(&this.library_route, cx, |route| {
-                            route.reject_resource_deletion(&context.resource_id);
-                        });
-                    });
-                    not_deleted.push(name);
-                    continue;
-                }
-                match Self::delete_turn(&view, &context, plan, cx).await {
-                    Turn::Deleted => deleted.push(name),
-                    Turn::Stopped(why) => {
-                        reason = Some(why);
-                        not_deleted.push(name);
-                    }
-                    Turn::Gone => gone = true,
-                }
-            }
+            let result = receiver.recv().await;
             let _ = view.update_in(cx, |this, window, cx| {
-                this.mutation_state
-                    .update(cx, |state, cx| state.finish(ticket, cx));
-                if gone {
+                // The window moved to another Library: the run ends without a word, as every
+                // answer of the old Library does.
+                if !context.session_matches(this, cx) {
                     return;
                 }
-                this.library
-                    .update(cx, LibrarySessionController::request_library_resource_page);
-                let report = deletion_report(&deleted, &not_deleted, reason.as_deref());
-                let notification = if not_deleted.is_empty() {
-                    Notification::success(report)
-                } else {
-                    Notification::error(report)
-                };
-                window.push_notification(notification, cx);
-                this.end_selecting(cx);
-                cx.emit(ResourceRouteEvent::DeletionsEnded);
+                let end = this.run_end(result, &resource_ids, cx);
+                this.finish_deletion_run(&resource_ids, names, &end, window, cx);
             });
         })
         .detach();
     }
 
-    /// One Resource's turn: its Delete with the plan the sheet showed.
-    #[allow(
-        clippy::future_not_send,
-        reason = "it runs on the window's foreground executor"
-    )]
-    async fn delete_turn(
-        view: &WeakEntity<Self>,
-        context: &ResourceDeletionContext,
-        plan: ResourceDeletionPlan,
-        cx: &mut AsyncWindowContext,
-    ) -> Turn {
-        let stop = |view: &WeakEntity<Self>, why: String, cx: &mut AsyncWindowContext| {
-            let _ = view.update(cx, |this, cx| {
-                LibraryRoute::mutate(&this.library_route, cx, |route| {
-                    route.reject_resource_deletion(&context.resource_id);
-                });
-            });
-            Turn::Stopped(why)
+    /// How the run ended, from the Library's answer; a completed run's status is taken in.
+    fn run_end(
+        &self,
+        result: Result<LibraryMutationUpdate, async_channel::RecvError>,
+        resource_ids: &[ResourceId],
+        cx: &mut Context<Self>,
+    ) -> RunEnd {
+        let none_deleted = |reason: String| RunEnd {
+            deleted: vec![false; resource_ids.len()],
+            reason: Some(reason),
         };
-        let submitted =
-            view.update(cx, |this, cx| {
-                if !context.session_matches(this, cx) {
-                    return Submitted::Gone;
+        match result {
+            Ok(LibraryMutationUpdate::Completed {
+                read_model,
+                outcome: MutationOutcome::ResourcesDeleted { deleted, stopped },
+                ..
+            }) => {
+                LibraryRoute::mutate(&self.library_route, cx, |route| {
+                    route.accept_status(read_model);
+                });
+                RunEnd {
+                    deleted: resource_ids
+                        .iter()
+                        .map(|resource_id| {
+                            deleted
+                                .iter()
+                                .any(|deleted| deleted.resource_id == *resource_id)
+                        })
+                        .collect(),
+                    reason: stopped
+                        .map(|stopped| user_operation_error("delete this item", &stopped.reason)),
                 }
-                let Ok(operation) = this.library.read(cx).session().submit_mutation(
-                    LibraryMutation::DeleteResource {
-                        plan: Box::new(plan),
-                    },
-                ) else {
-                    return Submitted::Stop(super::LIBRARY_BUSY.into());
-                };
-                LibraryRoute::mutate(&this.library_route, cx, |route| {
-                    route.submit_resource_deletion(context.resource_id.clone());
-                });
-                Submitted::Receiver(operation.into_parts().1)
-            });
-        let receiver = match submitted {
-            Ok(Submitted::Receiver(receiver)) => receiver,
-            Ok(Submitted::Stop(why)) => return stop(view, why, cx),
-            Ok(Submitted::Gone) | Err(_) => return Turn::Gone,
-        };
-        let result = receiver
-            .recv()
-            .await
-            .map_err(|_| "This action was cancelled".to_owned());
-        let turn = view.update(cx, |this, cx| {
-            if !context.session_matches(this, cx) {
-                return Turn::Gone;
             }
-            let failure = match result {
-                Ok(LibraryMutationUpdate::Completed {
-                    read_model,
-                    outcome: MutationOutcome::ResourceDeleted { resource_id, .. },
-                    ..
-                }) if resource_id == context.resource_id => {
-                    LibraryRoute::mutate(&this.library_route, cx, |route| {
-                        route.accept_status(read_model);
-                        route.commit_resource_deletion(&resource_id);
-                    });
-                    if deletion_removed_current_selection(this.selected_id(cx), &resource_id) {
-                        this.select(None, cx);
-                        this.set_inspector_visible(false, cx);
-                        this.clear_detail(cx);
-                    }
-                    return Turn::Deleted;
-                }
-                Ok(LibraryMutationUpdate::Completed { .. }) => UNEXPECTED_RESULT.to_owned(),
-                Ok(LibraryMutationUpdate::Error(error)) => {
-                    user_operation_error("delete this item", &error)
-                }
-                Err(error) => user_operation_error("delete this item", &error),
-            };
-            LibraryRoute::mutate(&this.library_route, cx, |route| {
-                route.reject_resource_deletion(&context.resource_id);
-            });
-            Turn::Stopped(failure)
+            Ok(LibraryMutationUpdate::Completed { .. }) => {
+                none_deleted(UNEXPECTED_RESULT.to_owned())
+            }
+            Ok(LibraryMutationUpdate::Error(error)) => {
+                none_deleted(user_operation_error("delete this item", &error))
+            }
+            Err(_) => none_deleted(user_operation_error(
+                "delete this item",
+                "This action was cancelled",
+            )),
+        }
+    }
+
+    /// Says which Resources of the run went and which stayed, in one notice: those that stayed
+    /// show again as the Library publishes them.
+    fn finish_deletion_run(
+        &mut self,
+        resource_ids: &[ResourceId],
+        names: Vec<String>,
+        end: &RunEnd,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (deleted_names, kept_names): (Vec<_>, Vec<_>) = names
+            .into_iter()
+            .zip(&end.deleted)
+            .partition(|(_, deleted)| **deleted);
+        let names_of = |names: Vec<(String, &bool)>| {
+            names.into_iter().map(|(name, _)| name).collect::<Vec<_>>()
+        };
+        let (deleted_names, kept_names) = (names_of(deleted_names), names_of(kept_names));
+        if resource_ids
+            .iter()
+            .zip(&end.deleted)
+            .any(|(resource_id, deleted)| {
+                *deleted && deletion_removed_current_selection(self.selected_id(cx), resource_id)
+            })
+        {
+            self.select(None, cx);
+            self.set_inspector_visible(false, cx);
+            self.clear_detail(cx);
+        }
+        // The Library's page; its sources follow the delete in every window (a deleted member
+        // leaves its source's count, and the last one takes the source with it).
+        self.library.update(cx, |library, cx| {
+            library.request_library_resource_page(cx);
         });
-        turn.unwrap_or(Turn::Gone)
+        let report = deletion_report(&deleted_names, &kept_names, end.reason.as_deref());
+        let notification = if kept_names.is_empty() {
+            Notification::success(report)
+        } else {
+            Notification::error(report)
+        };
+        window.push_notification(notification, cx);
+        cx.emit(ResourceRouteEvent::DeletionsEnded);
     }
 }

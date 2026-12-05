@@ -982,6 +982,15 @@ impl From<&MutationOutcome> for MutationDto {
             resource_id: Some(id.as_str().to_owned()),
             ..Self::named(name)
         };
+        // An action on several Resources names its one Resource as any change does (a command
+        // only ever sends one), or lists them all.
+        let several = |name: Name, ids: &[&domain::identifiers::ResourceId]| match ids {
+            [one] => resource(name, one),
+            many => Self {
+                resource_ids: many.iter().map(ToString::to_string).collect(),
+                ..Self::named(name)
+            },
+        };
         match outcome {
             MutationOutcome::Resource { resource_id } => resource(Name::Resource, resource_id),
             MutationOutcome::ResourceCommitted {
@@ -1016,11 +1025,15 @@ impl From<&MutationOutcome> for MutationDto {
                 project_id: Some(project_id.clone()),
                 ..Self::named(Name::ProjectTrusted)
             },
-            MutationOutcome::Installed { installation_id } => Self {
+            MutationOutcome::Installed {
+                installation_id, ..
+            } => Self {
                 installation_ids: vec![installation_id.clone()],
                 ..Self::named(Name::Installed)
             },
-            MutationOutcome::LinkedGroupInstalled { installation_ids } => Self {
+            MutationOutcome::LinkedGroupInstalled {
+                installation_ids, ..
+            } => Self {
                 installation_ids: installation_ids.clone(),
                 ..Self::named(Name::Installed)
             },
@@ -1033,6 +1046,13 @@ impl From<&MutationOutcome> for MutationDto {
             MutationOutcome::ResourceDeleted { resource_id, .. } => {
                 resource(Name::Deleted, resource_id)
             }
+            MutationOutcome::ResourcesDeleted { deleted, .. } => Self {
+                resource_ids: deleted
+                    .iter()
+                    .map(|deleted| deleted.resource_id.to_string())
+                    .collect(),
+                ..Self::named(Name::Deleted)
+            },
             MutationOutcome::RecoveryResolved { .. } => Self::named(Name::RecoveryResolved),
             MutationOutcome::PackageExported { .. } => Self::named(Name::PackageExported),
             MutationOutcome::PackageImported { resources, sources } => Self {
@@ -1040,8 +1060,12 @@ impl From<&MutationOutcome> for MutationDto {
                 imported_sources: Some(*sources),
                 ..Self::named(Name::PackageImported)
             },
-            MutationOutcome::ResourceKept { resource_id, .. } => resource(Name::Kept, resource_id),
-            MutationOutcome::ResourceUnkept { resource_id } => resource(Name::Unkept, resource_id),
+            MutationOutcome::ResourcesKept { kept, .. } => {
+                several(Name::Kept, &kept.iter().collect::<Vec<_>>())
+            }
+            MutationOutcome::ResourcesUnkept { resource_ids } => {
+                several(Name::Unkept, &resource_ids.iter().collect::<Vec<_>>())
+            }
             MutationOutcome::ActivityHistoryCleared { .. } => {
                 Self::named(Name::ActivityHistoryCleared)
             }
@@ -1065,17 +1089,27 @@ impl From<&MutationOutcome> for MutationDto {
                 resource_ids: resource_ids.iter().map(ToString::to_string).collect(),
                 ..Self::named(Name::SourceRemoved)
             },
-            MutationOutcome::Completed => Self::named(Name::Completed),
-            MutationOutcome::TurnedOff {
-                resource_id,
-                removed,
-                left,
-            } => Self {
-                removed_copies: Some(*removed),
-                copies_left: left.iter().map(CopyLeftDto::from).collect(),
-                ..resource(Name::TurnedOff, resource_id)
+            // Only the app pauses or resumes a member, so no reply names it.
+            MutationOutcome::UpstreamUpdatesSet { .. } | MutationOutcome::Completed => {
+                Self::named(Name::Completed)
+            }
+            MutationOutcome::TurnedOff { turned_off, .. } => Self {
+                removed_copies: Some(turned_off.iter().map(|off| off.removed).sum()),
+                copies_left: turned_off
+                    .iter()
+                    .flat_map(|off| off.left.iter().map(CopyLeftDto::from))
+                    .collect(),
+                ..several(
+                    Name::TurnedOff,
+                    &turned_off
+                        .iter()
+                        .map(|off| &off.resource_id)
+                        .collect::<Vec<_>>(),
+                )
             },
-            MutationOutcome::TurnedOn { resource_id } => resource(Name::TurnedOn, resource_id),
+            MutationOutcome::TurnedOn { turned_on, .. } => {
+                several(Name::TurnedOn, &turned_on.iter().collect::<Vec<_>>())
+            }
             MutationOutcome::Retagged { resource_ids } => Self {
                 resource_ids: resource_ids.iter().map(ToString::to_string).collect(),
                 ..Self::named(Name::Retagged)

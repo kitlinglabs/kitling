@@ -194,7 +194,7 @@ fn golden_turn_off_request_and_reply() -> TestResult {
         (
             request,
             LibraryMutation::TurnOff {
-                resource_id: resource_id.clone(),
+                resource_ids: vec![resource_id.clone()],
             },
         ),
         (
@@ -203,7 +203,7 @@ fn golden_turn_off_request_and_reply() -> TestResult {
                 selector: "code-review".to_owned(),
             },
             LibraryMutation::TurnOn {
-                resource_id: resource_id.clone(),
+                resource_ids: vec![resource_id.clone()],
             },
         ),
     ] {
@@ -222,18 +222,21 @@ fn golden_turn_off_request_and_reply() -> TestResult {
         assert_eq!(follow_up, FollowUp::Report);
     }
     let outcome = engine::mutations::MutationOutcome::TurnedOff {
-        resource_id,
-        removed: 2,
-        left: vec![
-            engine::mutations::CopyLeft {
-                harness: domain::harness::HarnessId::ClaudeCode,
-                reason: engine::mutations::CopyLeftReason::Own,
-            },
-            engine::mutations::CopyLeft {
-                harness: domain::harness::HarnessId::Cursor,
-                reason: engine::mutations::CopyLeftReason::Changed,
-            },
-        ],
+        turned_off: vec![engine::mutations::TurnedOffResource {
+            resource_id,
+            removed: 2,
+            left: vec![
+                engine::mutations::CopyLeft {
+                    harness: domain::harness::HarnessId::ClaudeCode,
+                    reason: engine::mutations::CopyLeftReason::Own,
+                },
+                engine::mutations::CopyLeft {
+                    harness: domain::harness::HarnessId::Cursor,
+                    reason: engine::mutations::CopyLeftReason::Changed,
+                },
+            ],
+        }],
+        refused: Vec::new(),
     };
     let response = Response::success(
         to_data(&protocol::response::MutationDto::from(&outcome))?,

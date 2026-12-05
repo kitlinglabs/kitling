@@ -1,5 +1,5 @@
 //! Resource paging for the Library route: starting, finishing, and accepting page requests, and
-//! the memo of the shown page with pending deletions hidden. The pure request transitions these
+//! the memo of the shown page with the changes in flight overlaid. The pure request transitions these
 //! apply live in `library_route_page_transitions.rs`.
 
 use std::borrow::Cow;
@@ -10,7 +10,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use super::page_transitions::PageRequest;
 use super::{LibraryRoute, ProjectedPageCache, ResourcePageAcceptance, ResourcePageFailure};
 use crate::routes::library::library_presenters::{ResourceRowLabels, resource_row_labels};
-use crate::routes::library::optimistic_projection::hide_pending_deletions;
+use crate::routes::library::pending_projection::project_page;
 use desktop_app::library_queries::{LibraryQueryKey, LibraryQueryStore};
 use desktop_app::paged_collection::PrefixRevalidation;
 use domain::harness::HarnessId;
@@ -113,8 +113,8 @@ impl LibraryRoute {
         self.page_request = PageRequest::None;
     }
 
-    /// The accepted page with pending deletions hidden. It is memoized until the page or a
-    /// pending deletion changes; with nothing to hide it is the accepted page itself.
+    /// The accepted page with the changes in flight overlaid. It is memoized until the page or
+    /// the pending changes change; with nothing to overlay it is the accepted page itself.
     #[cfg(test)]
     pub(crate) fn projected_resource_page(&self) -> Option<Arc<ResourcePage>> {
         self.projected_resource_rows().map(|(page, _)| page)
@@ -142,9 +142,7 @@ impl LibraryRoute {
                 }
                 Arc::clone(&cache.projected)
             }
-            _ => match hide_pending_deletions(Cow::Borrowed(base.as_ref()), |id| {
-                self.resource_deletions.state(id).is_some()
-            }) {
+            _ => match project_page(Cow::Borrowed(base.as_ref()), &self.pending_changes) {
                 Cow::Borrowed(_) => Arc::clone(base),
                 Cow::Owned(page) => Arc::new(page),
             },
@@ -167,7 +165,7 @@ impl LibraryRoute {
             .filter(|_| self.model.harness_operator == ResourceFilterOperator::Is)
     }
 
-    /// Drops the memo when the pending deletions change, and before in-place page edits so
+    /// Drops the memo when the pending changes change, and before in-place page edits so
     /// `Arc::make_mut` does not copy a page only the memo shares.
     pub(super) fn release_projected_page(&mut self) {
         self.projected_page.get_mut().take();
@@ -192,13 +190,6 @@ impl LibraryRoute {
         if self.model.activity_coverage_unavailable {
             self.mark_page_coverage_unavailable();
         }
-        self.settle_committed_deletions();
         acceptance
-    }
-
-    /// A committed deletion settles once an accepted page no longer lists the Resource.
-    fn settle_committed_deletions(&mut self) {
-        self.resource_deletions
-            .settle(self.model.library_resource_page.as_deref());
     }
 }

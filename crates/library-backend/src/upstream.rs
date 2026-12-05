@@ -1265,7 +1265,9 @@ impl SqliteLibraryBackend {
         updates: engine::upstream::FollowUpdates,
     ) -> Result<MutationOutcome, SqliteLibraryBackendError> {
         storage::authoring::upstream::set_upstream_updates(&self.data_root, resource_id, updates)?;
-        Ok(MutationOutcome::Completed)
+        Ok(MutationOutcome::UpstreamUpdatesSet {
+            resource_id: resource_id.clone(),
+        })
     }
 
     /// Takes the update one Resource did not take: its source's files at the pin.

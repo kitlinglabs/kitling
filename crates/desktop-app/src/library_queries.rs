@@ -14,6 +14,7 @@ use engine::{
     prompts::PromptPage,
     queries::ResourcePageRequest,
     read_models::{LibraryStatusReadModel, ResourceDetail, ResourcePage},
+    upstream::{LibrarySkill, UpstreamSourceStatus},
 };
 use runtime::errors::SupervisorError;
 use std::sync::Arc;
@@ -103,6 +104,16 @@ pub(crate) enum QueryFamily {
     ContextDocumentCollection,
     ContextDocument,
     ContextRendered,
+    Sources,
+    HarnessPlugins,
+    LibrarySkills,
+}
+
+impl QueryFamily {
+    /// What the Library's sources decide: the sources themselves, what the harnesses' plugins
+    /// came to, and the Library's Skills Discover matches (a source brings or takes them).
+    pub(crate) const SOURCES: [Self; 3] =
+        [Self::Sources, Self::HarnessPlugins, Self::LibrarySkills];
 }
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
@@ -125,6 +136,14 @@ pub enum LibraryQueryKey {
     ContextDocument(String),
     /// A Context, by id or slug, rendered for loading with its files' current status.
     ContextRendered(String),
+    /// Every source with its members and last update check, oldest first. Each read builds every
+    /// member's three-way plan, so it is read again only when the sources change.
+    Sources,
+    /// What Kitling did with the plugins the harnesses load, and what each plugin it brought in
+    /// left out.
+    HarnessPlugins,
+    /// Every Skill of the Library by name, for Discover's "In your Library".
+    LibrarySkills,
 }
 
 impl LibraryQueryKey {
@@ -140,6 +159,9 @@ impl LibraryQueryKey {
             Self::ContextDocumentCollection { .. } => QueryFamily::ContextDocumentCollection,
             Self::ContextDocument(_) => QueryFamily::ContextDocument,
             Self::ContextRendered(_) => QueryFamily::ContextRendered,
+            Self::Sources => QueryFamily::Sources,
+            Self::HarnessPlugins => QueryFamily::HarnessPlugins,
+            Self::LibrarySkills => QueryFamily::LibrarySkills,
         }
     }
 }
@@ -157,6 +179,9 @@ pub enum CachedQueryValue {
     ContextDocuments(Arc<ContextDocumentPage>),
     ContextDocument(Arc<ContextDocument>),
     ContextRendered(Arc<RenderedContext>),
+    Sources(Arc<Vec<UpstreamSourceStatus>>),
+    HarnessPlugins(Arc<HarnessPluginsRead>),
+    LibrarySkills(Arc<Vec<LibrarySkill>>),
 }
 
 impl CachedQueryValue {
@@ -187,6 +212,9 @@ impl CachedQueryValue {
             Self::ContextRendered(rendered) => {
                 LibraryQueryKey::ContextRendered(rendered.id.clone())
             }
+            Self::Sources(_) => LibraryQueryKey::Sources,
+            Self::HarnessPlugins(_) => LibraryQueryKey::HarnessPlugins,
+            Self::LibrarySkills(_) => LibraryQueryKey::LibrarySkills,
         }
     }
 }
@@ -241,6 +269,18 @@ cached_query! {
     ContextDocuments => ContextDocumentPage,
     ContextDocument => ContextDocument,
     ContextRendered => RenderedContext,
+    Sources => Vec<UpstreamSourceStatus>,
+    HarnessPlugins => HarnessPluginsRead,
+    LibrarySkills => Vec<LibrarySkill>,
+}
+
+/// What Kitling did with the plugins the harnesses load at user scope, from the last
+/// observation, and what each plugin it brought in left out, from the harnesses' installed
+/// copies.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct HarnessPluginsRead {
+    pub report: engine::plugin_provision::HarnessPluginsReport,
+    pub sources: Vec<runtime::sources::harness_plugins::HarnessPluginSource>,
 }
 
 pub(crate) struct QueryReadAdmission {
@@ -298,20 +338,6 @@ impl LibraryQueryStore {
         }
     }
 
-    /// Admits a read while a Resource mutation runs. The family's other entries stay, because
-    /// each may be a window waiting for that mutation to settle.
-    pub(crate) fn admit_read_beside_waiting(&mut self, key: LibraryQueryKey) -> QueryReadAdmission {
-        let attempt = self
-            .cache
-            .begin_attempt(key.clone())
-            .unwrap_or_else(|in_flight| in_flight);
-        QueryReadAdmission {
-            registration: self.registration,
-            attempt,
-            key,
-        }
-    }
-
     pub(crate) fn accepts_read(&self, admission: &QueryReadAdmission) -> bool {
         self.registration == admission.registration
             && self
@@ -358,6 +384,45 @@ impl LibraryQueryStore {
         let attempt = self.attempt(&key);
         self.cache
             .publish(&key, attempt, CachedQueryValue::Status(value));
+    }
+
+    /// Publishes `value` under its key as the newest read, settling any read of it in flight:
+    /// for an answer that already holds what such a read would (the sources a check read at its
+    /// end).
+    pub(crate) fn publish_read(&mut self, value: CachedQueryValue) -> LibraryQueryKey {
+        let key = value.key();
+        let attempt = self.attempt(&key);
+        self.cache.publish(&key, attempt, value);
+        key
+    }
+
+    /// Whether a window asking for `key` starts a read: nothing current is held and none runs.
+    /// A failed read is tried again only when asked, never when its failure is delivered.
+    pub(crate) fn wants_read(&self, key: &LibraryQueryKey) -> bool {
+        matches!(
+            self.cache.snapshot(key).state,
+            QueryLoadState::NeverLoaded
+                | QueryLoadState::Stale
+                | QueryLoadState::Failed
+                | QueryLoadState::RefreshFailed
+        )
+    }
+
+    /// Whether the sources held name one of `resource_ids` as a member. Sources not read yet
+    /// name none.
+    pub(crate) fn sources_name_a_member(&self, resource_ids: &[ResourceId]) -> bool {
+        !resource_ids.is_empty()
+            && self
+                .snapshot::<Vec<UpstreamSourceStatus>>(&LibraryQueryKey::Sources)
+                .data
+                .is_some_and(|sources| {
+                    sources.iter().any(|source| {
+                        source
+                            .members
+                            .iter()
+                            .any(|member| resource_ids.contains(&member.resource_id))
+                    })
+                })
     }
 
     /// Records that the Library's status could not be read, keeping any earlier status, so a
@@ -450,9 +515,16 @@ impl LibraryQueryStore {
             .collect()
     }
 
-    /// Keeps `key` in the store without reading it, so settling a mutation can wake its window.
-    pub(crate) fn retain_key(&mut self, key: &LibraryQueryKey) {
-        self.cache.retain_key(key.clone());
+    /// Where `key`'s read stands, without sharing its value.
+    pub(crate) fn load_state(&self, key: &LibraryQueryKey) -> QueryLoadState {
+        self.cache.snapshot(key).state
+    }
+
+    /// The generation of the status the store holds; 0 before the first.
+    pub(crate) fn status_generation(&self) -> u64 {
+        self.snapshot::<LibraryStatusReadModel>(&LibraryQueryKey::Status)
+            .data
+            .map_or(0, |status| status.generation.get())
     }
 
     pub(crate) fn begin_key(&mut self, key: &LibraryQueryKey) -> bool {

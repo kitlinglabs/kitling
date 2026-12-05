@@ -58,7 +58,8 @@ machines without a usable GPU still verify behavior.
 - Libraries open through a sandboxed supervisor (`ApplicationSupervisor::install_sandboxed`):
   Harness folders are looked for only under the sandbox `HOME`, no Harness receives deliveries,
   no `kitling.cli/1` socket is served, automatic source checks are off, and no native watch loop
-  runs (watcher events never reach the deterministic scheduler).
+  runs (watcher events never reach the deterministic scheduler). A library copy's run is the
+  one exception, inside its sandbox only (see Library copies below).
 - The process runs on the sandbox's ports (`apps/desktop/src/verify_app.rs`, `sandbox_host`,
   installed by `mount::prepare_app` as `desktop_app::host::Host`). Every app entry point that
   would reach the machine beyond the sandbox goes through a port, and the sandbox's adapter does
@@ -209,6 +210,10 @@ with setup complete.
   sandbox's `~/.claude/skills` already holds `deploy` and `standup-notes`. Automatic source
   checks are on for this frame only, as in a real first run (the sandbox otherwise keeps them
   off), so choosing Claude Code in Setup scans its folder and adds both skills.
+- `"library_copy"`: a copy of a person's own Library, made by
+  `cargo xtask verify --library-copy` (below). Only ad hoc scenarios use it: they name the
+  person's Resources, so no registered scenario may (`no_registered_scenario_opens_a_library_copy`),
+  and a frame refuses it in any sandbox the copy did not make.
 
 ### Faults
 
@@ -235,7 +240,10 @@ be put into its loading, error, and busy states:
   faulted draft fails with the fault's words, or never answers for `hold`. A Resource's version
   list (`read_resource_revisions`, the details' Versions fact and the version history) and a
   version's files (`read_revision_files`, the version history's comparison) answer through
-  their own reply.
+  their own reply. `mutate` is not a read: it is any change a window submits to the Library
+  (a Delete, Turn off, Keep, a save); `busy` and `fail` refuse it as a write that failed (the
+  view shows the Library as it is again, with the change's own notice), and `hold` leaves it
+  submitted, so its expected result (a row gone, a row Off) stays on screen.
   An unknown name makes the scenario invalid, as an unknown route does.
 - `answer`: `busy` (the read fails with `FailureClass::Busy`, as when admission is full),
   `fail` (`FailureClass::Storage`), or `hold` (the read never answers; its task parks without
@@ -259,8 +267,9 @@ supervisor's lanes for the query store: `ControllerLane::fault_query`
 (`supervisor/controller/query_admission.rs`) answers a faulted one before it runs, settling its
 query with the busy or failed error through `LibraryQueryStore::complete_read`, or never
 settling it for `hold`. `ControllerLane::fault_work` (`supervisor/controller.rs`) answers a
-faulted version's files read through its reply and publishes a faulted `refresh` as a failed
-reconcile's status. The catalog refresh consults them in `CatalogService::refresh`.
+faulted version's files read through its reply, publishes a faulted `refresh` as a failed
+reconcile's status, and publishes a faulted `mutate` as a failed write. The catalog refresh
+consults them in `CatalogService::refresh`.
 
 Count from what the route really does: a route may read more than once as it opens (Usage reads
 again on every Library status update), and how many of those land before the first frame
@@ -500,6 +509,70 @@ cargo xtask verify --full [--update-baselines] [--no-shots] [--no-cache] [--json
 Exit codes: `0` pass, `2` usage (or a refused cold build), `4` a gate or frame failed or a
 baseline regressed, `6` an artifact could not be written, `7` a scenario or the runner could not
 run.
+
+### Library copies (`--library-copy`)
+
+```
+cargo xtask verify --library-copy <library> --adhoc <scenario.json>
+                   [--runs N] [--release] [--fresh-snapshot] [--json]
+```
+
+Runs one ad hoc scenario whose seed is `"library_copy"` on a copy of a real Library (a
+person's own, such as `~/Library/Application Support/Kitling/Library`), `N` times (default 5),
+each on a fresh copy, and reports the app's own timings (see
+[performance.md](performance.md#library-copy-timing-runs)). The Library stores absolute paths
+into its person's home (Installation receipts, Targets' install roots, Native sources, a
+symlink a link-only source left), and the sandbox's `HOME` does not change paths already in
+the database, so a plain copy would let a frame delete the person's real harness files. The
+rules:
+
+1. **Only read the real Library and home.** The database is snapshotted with SQLite's online
+   backup from a read-only connection (consistent while the app writes), the rest of the
+   Library folder is cloned (`cp -c`, APFS clones), once, into
+   `target/verify/library-snapshot/` (git-ignored). Other databases in the folder (an
+   upgrade's backup) and lock files stay behind. `--fresh-snapshot` takes it again.
+2. **Clone only the harness folders the Library names**: each Installation receipt's
+   artifact root and each Native source, the symlinks beside them, and the folders those
+   links point into (a link-only source into `~/.claude/plugins/...`), followed until none is
+   left; Targets' install roots are made empty. Never a whole harness home. A copy never
+   writes through a copied link: a destination under a symlink is skipped, and one that exists
+   is refused.
+3. **Point every path at the sandbox.** Each run clones the snapshot into
+   `target/verify/library-copy-<time>/run-<n>/`, then rewrites every text value of every
+   ordinary table (`storage::library_copy::rewrite_database`; triggers set aside and put back
+   in one transaction; length-prefixed usage keys keep their lengths) and every symlink's
+   target: the Library's own folder to the copy, the real home to the sandbox's home. Plans
+   are read after the rewrite (artifact ids are digests of their paths), never reused.
+4. **Fail closed.** `storage::library_copy::scan` trusts no list of columns: it reads every
+   text and blob value of every table, and every symlink in the copy and its home. Any mention
+   of the real home (in any letter case, JSON-escaped or not) that does not continue into the
+   sandbox, any value, JSON string, or length-prefixed segment that is an absolute or `~`
+   path outside the sandbox, any `..` climbing out of it, any other database file in the
+   copy: one hit refuses the run with exit 2 before the runner starts, listing the first 20.
+   The runner checks again before every frame (it points the frame's own copy at its folder,
+   then scans it, and the frame never mounts if anything is outside), and refuses a
+   `"library_copy"` scenario in any sandbox without the copy's `library-copy.json`.
+5. **Keep it local.** Shots and reports show the person's Resource names: a copy run never
+   compares or records baselines, never stamps `last-pass`, never runs in CI, and nothing from
+   it is committed. After each run only its `out/` (shots) and `performance.jsonl` stay; the
+   copied Library and home are removed.
+
+What differs from the other runs, so the copy behaves as the app does:
+
+- The harnesses the copy has Targets for are chosen (configured as the person had), so
+  deletes and Turn off reach the copied harness folders in the sandbox's home.
+- The native `FSEvents` watcher runs (`ApplicationSupervisor::install_sandboxed_watching`),
+  but only on the sandbox's folders: it refuses a root outside the sandbox.
+- The app's performance ledger is written to `<run>/performance.jsonl`.
+- One frame per run: the light theme at the regular width.
+- `--release` builds the runner in release (a cold build of its own the first time); timings
+  from a debug build mislead.
+
+The copy's first open reconciles its harness folders before the first frame settles, which
+takes a while on a large Library, so start a timing scenario with a `wait_ms` long enough for
+that to finish. If the rewrite cannot be made safe for some Library, Export Library → Import
+into a sandbox Library is the fallback: safe by construction, but without receipts, so
+removing harness copies goes unmeasured.
 
 ### Two speeds
 

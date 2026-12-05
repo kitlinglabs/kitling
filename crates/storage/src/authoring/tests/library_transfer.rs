@@ -128,7 +128,9 @@ fn off_travels_with_the_library_and_makes_no_revision() -> Result<(), Box<dyn st
     let own_id = ResourceId::try_new(own.id.clone())?;
     let history_before = history(source.path())?;
     let authority_before = load_authority_snapshot(source.path())?;
-    LibraryStore::open(source.path())?.turn_off(&own_id)?;
+    for turned_off in LibraryStore::open(source.path())?.turn_off(std::slice::from_ref(&own_id))? {
+        turned_off?;
+    }
     assert_eq!(history(source.path())?, history_before, "no revision");
     assert_eq!(load_authority_snapshot(source.path())?, authority_before);
 
@@ -145,8 +147,9 @@ fn off_travels_with_the_library_and_makes_no_revision() -> Result<(), Box<dyn st
         input.kind = domain::resource::ResourceKind::Instruction;
         input
     })?;
-    let refused =
-        LibraryStore::open(source.path())?.turn_off(&ResourceId::try_new(instruction.id.clone())?);
+    let refused = LibraryStore::open(source.path())?
+        .turn_off(&[ResourceId::try_new(instruction.id.clone())?])?
+        .remove(0);
     assert!(
         matches!(&refused, Err(crate::LibraryError::Validation(error))
             if error.downcast_ref::<engine::mutations::InstructionStaysOn>().is_some()),

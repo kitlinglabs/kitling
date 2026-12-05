@@ -212,12 +212,13 @@ impl ResourceCreation {
     }
 }
 
-/// Submits a Resource mutation. Both the editor sheet and the inspector (on the Resources route)
-/// save here; the completed mutation invalidates the Resource page, which re-reads itself.
+/// Submits a change to Resources ([`LibrarySessionController::submit_resource_change`]). The
+/// editor sheet, the inspector, Delete, Turn off and Usage submit here; the window shows the
+/// change's expected result from the next frame, and its commit invalidates the reads it changed.
 pub(crate) fn submit_resource_mutation(
     library: &Entity<LibrarySessionController>,
     mutation: LibraryMutation,
-    cx: &App,
+    cx: &mut App,
 ) -> Result<
     (
         LibraryOperationAdmission,
@@ -226,9 +227,9 @@ pub(crate) fn submit_resource_mutation(
     LibraryMutationSubmissionError,
 > {
     Ok(library
-        .read(cx)
-        .session()
-        .submit_mutation(mutation)?
+        .update(cx, |library, cx| {
+            library.submit_resource_change(mutation, cx)
+        })?
         .into_parts())
 }
 

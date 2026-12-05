@@ -11,6 +11,7 @@
 use super::LibrarySubscriptionInterest;
 use crate::library_queries::LibraryQueryKey;
 use crate::library_watch::{PendingWatch, WatchMessage};
+use crate::pending_changes::PendingResources;
 use async_channel::{Receiver, Sender, TrySendError};
 use runtime::outcomes::{LibrarySourceUpdate, LibraryStatusUpdate};
 use std::cell::RefCell;
@@ -26,6 +27,7 @@ struct PendingDelivery {
     queries: HashSet<LibraryQueryKey>,
     usage_history_reading: Option<Vec<domain::harness::HarnessId>>,
     usage_history_read: bool,
+    pending_changes: Option<Arc<PendingResources>>,
 }
 
 /// Everything delivered to a subscriber since its previous drain.
@@ -41,6 +43,9 @@ pub struct SubscriberDelivery {
     pub usage_history_reading: Option<Vec<domain::harness::HarnessId>>,
     /// The first read of usage history finished: verdicts that rest on "no use found" hold.
     pub usage_history_read: bool,
+    /// The changes to Resources in flight, newest; drained with the reads they wait for, so a
+    /// change that settled and the page read after it arrive together.
+    pub pending_changes: Option<Arc<PendingResources>>,
 }
 
 impl SubscriberDelivery {
@@ -51,6 +56,7 @@ impl SubscriberDelivery {
             && self.queries.is_empty()
             && self.usage_history_reading.is_none()
             && !self.usage_history_read
+            && self.pending_changes.is_none()
     }
 }
 
@@ -62,6 +68,9 @@ pub(super) struct SubscriberMailbox {
     /// The Resource detail the subscriber's window shows. A stale detail is re-read only while a
     /// window shows it.
     pub(super) shown_resource: Option<domain::identifiers::ResourceId>,
+    /// The Resource page the subscriber's window shows. A change settles only once it has been
+    /// read again after the change committed.
+    pub(super) shown_page: Option<LibraryQueryKey>,
 }
 
 /// The subscriber's side: one wake channel and the mailbox it drains.
@@ -82,6 +91,7 @@ impl SubscriberMailbox {
                 wake,
                 interest,
                 shown_resource: None,
+                shown_page: None,
             },
             SubscriberMailboxReceiver {
                 pending,
@@ -120,6 +130,11 @@ impl SubscriberMailbox {
     /// Usage history has been read once through; only windows show usage.
     pub(super) fn post_usage_history_read(&self) -> Option<bool> {
         self.post_window(|pending| pending.usage_history_read = true)
+    }
+
+    /// The changes to Resources in flight; only windows show them.
+    pub(super) fn post_pending_changes(&self, pending: Arc<PendingResources>) -> Option<bool> {
+        self.post_window(|delivery| delivery.pending_changes = Some(pending))
     }
 
     /// Posts a kind only Library windows receive. `None` when the subscription is not
@@ -179,6 +194,7 @@ impl SubscriberMailboxReceiver {
             queries: std::mem::take(&mut pending.queries),
             usage_history_reading: pending.usage_history_reading.take(),
             usage_history_read: std::mem::take(&mut pending.usage_history_read),
+            pending_changes: pending.pending_changes.take(),
         }
     }
 }

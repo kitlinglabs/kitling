@@ -162,6 +162,44 @@ fn a_stale_plan_is_read_again_before_delete(cx: &mut gpui::TestAppContext) {
     assert!(!sheet_state(&view, cx, sheet::DeleteSheet::is_open));
 }
 
+/// Remove › Delete N everywhere on a source with more members than the Library's revision-read
+/// queue holds at once: every member is read and offered, not only the first ones admitted.
+#[gpui::test]
+fn a_large_source_offers_every_member_for_deletion(cx: &mut gpui::TestAppContext) {
+    const MEMBERS: usize = 40;
+    let library = TempLibrary::new().unwrap_or_else(|error| panic!("{error}"));
+    let members = (0..MEMBERS)
+        .map(|index| {
+            let name = format!("member-{index}");
+            let resource_id = library
+                .create_skill(&name, "# Member")
+                .unwrap_or_else(|error| panic!("{error}"));
+            SourceMemberTarget {
+                resource_id,
+                name,
+                kind: ResourceKind::Skill,
+            }
+        })
+        .collect::<Vec<_>>();
+    let (view, cx) = open_library(cx, &library);
+    view.update_in(cx, |view, window, cx| {
+        view.resource_route.update(cx, |route, cx| {
+            route.request_source_deletion(members, window, cx);
+        });
+    });
+    settle_library(cx);
+    assert_eq!(
+        notice_count(cx),
+        0,
+        "a notice said the members couldn't be read"
+    );
+    assert!(sheet_state(&view, cx, sheet::DeleteSheet::is_open));
+    assert_eq!(
+        sheet_state(&view, cx, |sheet| sheet.members().len()),
+        MEMBERS
+    );
+}
+
 /// A plan that differs when read again is shown with "This changed since you opened it.", and
 /// nothing goes until Delete is pressed again.
 #[gpui::test]
@@ -418,7 +456,7 @@ fn a_delete_answered_while_detached_settles_on_the_next_page(cx: &mut gpui::Test
         !view.read_with(cx, |view, cx| view
             .library_route
             .read(cx)
-            .has_resource_mutations()),
+            .resource_changes_writing()),
         "refreshes wait for a delete that already ended"
     );
     assert_eq!(visible_rows(&view, cx), 0);
@@ -454,7 +492,10 @@ fn a_delete_answered_after_a_reopen_ends(cx: &mut gpui::TestAppContext) {
                             cx,
                         );
                         assert!(
-                            route.mutation_state.read(cx).is_busy(),
+                            route
+                                .library_route
+                                .read(cx)
+                                .resource_mutation_pending(&context.resource_id),
                             "the delete was not submitted"
                         );
                         route
@@ -475,10 +516,6 @@ fn a_delete_answered_after_a_reopen_ends(cx: &mut gpui::TestAppContext) {
     assert!(
         library.head(&resource_id).is_err(),
         "the delete did not commit"
-    );
-    assert!(
-        !view.read_with(cx, |view, cx| view.mutation_state.read(cx).is_busy()),
-        "the shell stayed busy after the delete answered"
     );
     assert_eq!(notice_count(cx), 1, "the delete's notice was dropped");
     assert!(
@@ -537,19 +574,99 @@ fn a_delete_refused_after_a_reopen_says_so(cx: &mut gpui::TestAppContext) {
         view.resource_route.update(cx, |route, cx| {
             route.confirm_resource_deletion(plan, "Review".into(), &context, window, cx);
         });
-        assert!(view.mutation_state.read(cx).is_busy());
+        assert!(
+            view.library_route
+                .read(cx)
+                .resource_mutation_pending(&resource_id),
+            "the delete was not submitted"
+        );
         view.library
             .update(cx, |library, cx| library.open_library(window, cx));
     });
     settle_library(cx);
 
-    assert!(
-        !view.read_with(cx, |view, cx| view.mutation_state.read(cx).is_busy()),
-        "the shell stayed busy after the delete answered"
-    );
     assert!(!pending(&view, &resource_id, cx));
     assert_eq!(visible_rows(&view, cx), 1, "the row stayed hidden");
     assert_eq!(notice_count(cx), 1, "the refused delete said nothing");
+}
+
+/// Whether the Library list draws the "Review" Skill's row now.
+fn review_row_drawn(cx: &mut gpui::VisualTestContext) -> bool {
+    crate::test_harness::drawn_option_labels(cx)
+        .iter()
+        .any(|label| label.starts_with("Review, Skill"))
+}
+
+/// The frame after the click no longer draws the row, before the write has run; once the
+/// Resource is gone the row stays gone, never coming back for a frame.
+#[gpui::test]
+fn the_list_hides_a_deleted_row_before_the_write_commits(cx: &mut gpui::TestAppContext) {
+    let (library, resource_id, view, cx) = open_with_selected_skill(cx);
+    let (plan, context) = planned_deletion(&view, cx);
+    assert!(review_row_drawn(cx));
+
+    view.update_in(cx, |view, window, cx| {
+        view.resource_route.update(cx, |route, cx| {
+            route.confirm_resource_deletion(plan, "Review".into(), &context, window, cx);
+        });
+    });
+    assert!(!review_row_drawn(cx), "the row shows after the click");
+    assert!(
+        library.head(&resource_id).is_ok(),
+        "the write ran before the frame"
+    );
+
+    let shown = std::rc::Rc::new(std::cell::Cell::new(false));
+    let seen = std::rc::Rc::clone(&shown);
+    let observed = resource_id.clone();
+    let _subscription = cx.update(|_, cx| {
+        let route = view.read(cx).library_route.clone();
+        cx.observe(&route, move |route, cx| {
+            let page = project_library_route_resources(route.read(cx)).page;
+            if page.is_some_and(|page| page.entries.iter().any(|entry| entry.id == observed)) {
+                seen.set(true);
+            }
+        })
+    });
+    settle_library(cx);
+    assert!(library.head(&resource_id).is_err(), "the delete committed");
+    assert!(
+        !shown.get(),
+        "the row came back between the commit and the re-read"
+    );
+    assert!(!review_row_drawn(cx));
+    assert!(!pending(&view, &resource_id, cx), "the delete settled");
+}
+
+/// A delete the Library refuses brings its row back, with one notice saying so.
+#[gpui::test]
+fn a_refused_delete_restores_its_row_with_one_notice(cx: &mut gpui::TestAppContext) {
+    let (library, resource_id, view, cx) = open_with_selected_skill(cx);
+    let (plan, context) = planned_deletion(&view, cx);
+    // The plan read the old head, so the delete is refused.
+    let head = library
+        .head(&resource_id)
+        .unwrap_or_else(|error| panic!("{error}"));
+    library
+        .update_skill(&resource_id, "Review", "# Theirs", &head)
+        .unwrap_or_else(|error| panic!("{error}"));
+    let before = notice_count(cx);
+
+    view.update_in(cx, |view, window, cx| {
+        view.resource_route.update(cx, |route, cx| {
+            route.confirm_resource_deletion(plan, "Review".into(), &context, window, cx);
+        });
+    });
+    assert!(!review_row_drawn(cx), "the row shows after the click");
+    settle_library(cx);
+
+    assert!(library.head(&resource_id).is_ok(), "the delete was refused");
+    assert!(
+        review_row_drawn(cx),
+        "the refused delete left its row hidden"
+    );
+    assert_eq!(notice_count(cx), before + 1, "one notice for the refusal");
+    assert!(!pending(&view, &resource_id, cx));
 }
 
 /// A delete of the old Library answers after a switch: nothing of it shows in the new one.
@@ -618,16 +735,17 @@ fn a_copy_removal_answered_after_a_reopen_shows_how_it_ended(cx: &mut gpui::Test
         view.resource_route.update(cx, |route, cx| {
             submit_refused_copy_removal(route, window, cx);
         });
-        assert!(view.mutation_state.read(cx).is_busy());
+        assert!(
+            view.library_route
+                .read(cx)
+                .resource_mutation_pending(&resource_id),
+            "the removal was not submitted"
+        );
         view.library
             .update(cx, |library, cx| library.open_library(window, cx));
     });
     settle_library(cx);
 
-    assert!(
-        !view.read_with(cx, |view, cx| view.mutation_state.read(cx).is_busy()),
-        "the shell stayed busy after the removal answered"
-    );
     assert!(
         !pending(&view, &resource_id, cx),
         "Delete stayed held after the removal answered"
@@ -686,8 +804,8 @@ fn assert_new_removal_still_runs(
         "the old Library's answer reached the new Library's line"
     );
     assert!(
-        pending(view, resource_id, cx),
-        "the old Library's answer ended the new Library's hold"
+        !pending(view, resource_id, cx),
+        "the old Library's removal holds the Resource in the new one"
     );
 }
 

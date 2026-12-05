@@ -21,6 +21,8 @@ use crate::routes::library::install_questions_presenters::plugins_title;
 use crate::routes::library::install_questions_view::{
     CancelAction, ReviewSheet, ReviewSheetFooter,
 };
+use desktop_app::library_queries::{HarnessPluginsRead, LibraryQueryKey};
+use desktop_app::query_state::QueryLoadState;
 use desktop_app::supervisor::ApplicationSupervisor;
 use desktop_app::supervisor::sources::GitService;
 use domain::harness::HarnessId;
@@ -340,35 +342,39 @@ impl LibrarySessionController {
         &self.harness_plugins
     }
 
-    /// Reads what Kitling did with the plugins the harnesses load, from the last observation,
-    /// and what each plugin it brought in left out, from the harnesses' installed copies. A
-    /// read in flight is replaced.
-    pub(crate) fn read_harness_plugins(&self, cx: &mut Context<Self>) {
+    /// Settings opened: reads what Kitling did with the plugins the harnesses load again, into
+    /// the Library's query store, since what the harnesses load changes without a commit. Every
+    /// window shows the answer ([`Self::show_harness_plugins`]).
+    pub(crate) fn settings_opened(&self, cx: &mut Context<Self>) {
         let (Some(library), Some(supervisor)) =
             (self.library_id(), cx.try_global::<ApplicationSupervisor>())
         else {
             return;
         };
-        let handle = supervisor.handle();
-        let report = handle.read_harness_plugins(&library, cx);
-        let sources = handle.read_harness_plugin_sources(&library, cx);
-        let plugins = self.harness_plugins.clone();
-        let task = cx.spawn(async move |_, cx| {
-            let report = match report.await {
-                Ok(report) => report,
-                Err(error) => {
-                    tracing::warn!(%error, "could not read the harnesses' plugins");
-                    return;
-                }
-            };
-            let sources = sources.await.unwrap_or_else(|error| {
-                tracing::warn!(%error, "could not read what brought-in plugins left out");
-                Vec::new()
-            });
-            plugins.update(cx, |plugins, cx| plugins.receive(report, sources, cx));
-        });
-        self.harness_plugins
-            .update(cx, |plugins, _| plugins.read_task = Some(task));
+        supervisor.handle().read_harness_plugins_again(&library, cx);
+        self.show_harness_plugins(cx);
+    }
+
+    /// Shows the harnesses' plugins the query store holds, and asks for them again when they
+    /// went stale. A failed read keeps what was shown.
+    pub(super) fn show_harness_plugins(&self, cx: &mut Context<Self>) {
+        let Some((library, snapshot)) =
+            self.query_snapshot::<HarnessPluginsRead>(&LibraryQueryKey::HarnessPlugins)
+        else {
+            return;
+        };
+        if snapshot.state == QueryLoadState::Stale {
+            cx.global::<ApplicationSupervisor>()
+                .handle()
+                .request_harness_plugins(&library, cx);
+        }
+        if let Some(error) = &snapshot.error {
+            tracing::warn!(%error, "could not read the harnesses' plugins");
+        }
+        if let Some(read) = snapshot.data {
+            self.harness_plugins
+                .update(cx, |plugins, cx| plugins.receive(read, cx));
+        }
     }
 
     /// Offers the plugins the selected Project's committed Claude Code settings enable to the

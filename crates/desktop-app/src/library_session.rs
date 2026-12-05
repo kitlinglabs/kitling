@@ -375,8 +375,14 @@ impl LibrarySession {
         self.generation.start();
     }
 
+    /// Records the Resource page the window shows, here and with the supervisor: a change to
+    /// Resources settles once that page was read again after it.
     pub fn bind_resource_query(&mut self, request: &engine::queries::ResourcePageRequest) {
-        self.resource_query = Some(LibraryQueryStore::resource_key(request));
+        let key = LibraryQueryStore::resource_key(request);
+        if let Some(subscription) = self.subscription.as_ref() {
+            subscription.show_resource_page(key.clone());
+        }
+        self.resource_query = Some(key);
     }
 
     /// The retained page for `request` when it is the query the route shows.

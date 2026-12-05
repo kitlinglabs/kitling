@@ -15,7 +15,7 @@ use super::{
 use crate::{
     library_queries::{LibraryQueryKey, LibraryQueryStore},
     library_watch::{LibraryWatch, LibraryWatchError, LibraryWatcher, ManualWatcher},
-    resource_mutations::ResourceMutationJournal,
+    pending_changes::PendingChanges,
 };
 use async_channel::Receiver;
 use domain::harness::HarnessId;
@@ -491,7 +491,7 @@ impl LibraryRegistry {
                 root: data_root,
                 runtime: Arc::clone(&runtime),
                 queries: LibraryQueryStore::default(),
-                mutations: ResourceMutationJournal::new(MAX_PENDING_MUTATIONS),
+                changes: PendingChanges::new(MAX_PENDING_MUTATIONS),
                 subscribers: HashMap::new(),
                 source_checks_enabled: !roots.sources.is_empty(),
                 roots,
@@ -937,9 +937,11 @@ impl LibraryRegistry {
     /// The lane and watch tasks drain rather than being cancelled, as at quit: the closed
     /// scheduler ends them, and the watch loop drops its native watcher off the foreground.
     fn retire(&mut self, library: &LibraryId) {
-        let Some(registration) = self.libraries.remove(library) else {
+        let Some(mut registration) = self.libraries.remove(library) else {
             return;
         };
+        // Its changes in flight end with it; a late answer finds no registration.
+        registration.changes.abandon_all();
         self.agent_hosts.remove(library);
         // Registrations without a host (unit tests) close their scheduler here; closing twice
         // is harmless.
@@ -1074,7 +1076,7 @@ impl LibraryRegistry {
                 && let LibraryQueryKey::ResourceDetail(id) = &key
                 && let Some(registration) = self.libraries.get(library)
                 && self.energy_constrained
-                && !registration.mutations.has_pending_for(id)
+                && !registration.changes.is_writing(id)
                 && registration.shows_resource(id)
                 && registration.queries.needs_revalidation(&key)
             {
@@ -1211,7 +1213,9 @@ pub(super) struct LibraryRegistration {
     /// The Library's runtime: its coordinator, scheduler and every one-off read go through it.
     pub(super) runtime: Arc<LibraryRuntime>,
     pub(super) queries: LibraryQueryStore,
-    pub(super) mutations: ResourceMutationJournal,
+    /// The changes to Resources windows asked for, from the click until every read shows them;
+    /// shared by every window on the Library.
+    pub(super) changes: PendingChanges,
     pub(super) subscribers: HashMap<SubscriberId, SubscriberMailbox>,
     pub(super) source_checks_enabled: bool,
     /// The normalized native source roots the watcher observes.

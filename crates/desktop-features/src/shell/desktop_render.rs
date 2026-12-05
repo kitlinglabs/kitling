@@ -278,11 +278,13 @@ pub(crate) fn sidebar_toggle(
     .into_any_element()
 }
 
-/// The mutation progress bar above the shell. The app frame hosts it beside the shell rather
+/// The mutation progress bar above the shell, while a mutation runs or a change to Resources is
+/// being written (its result already shows). The app frame hosts it beside the shell rather
 /// than inside it: GPUI re-renders every ancestor of a notifying view, so the bar's animation
 /// frames would otherwise re-render the whole shell.
 pub(crate) struct MutationProgressView {
     mutation_state: Entity<MutationState>,
+    library_route: Entity<crate::routes::library::library_route::LibraryRoute>,
     /// Setup has no progress bar; the view reads the route from here.
     shell_state: Entity<ShellState>,
     _subscriptions: Vec<Subscription>,
@@ -291,14 +293,24 @@ pub(crate) struct MutationProgressView {
 impl MutationProgressView {
     pub(crate) fn new(
         mutation_state: &Entity<MutationState>,
+        library_route: &Entity<crate::routes::library::library_route::LibraryRoute>,
         shell_state: Entity<ShellState>,
         cx: &mut Context<Self>,
     ) -> Self {
-        // `MutationState` notifies only when its busy flag changes. The shell state notifies on
-        // every route, sidebar, and history change; the bar reads only whether Setup shows.
+        // `MutationState` notifies only when its busy flag changes, and the Library route's
+        // changes are followed only for whether one is being written. The shell state notifies
+        // on every route, sidebar, and history change; the bar reads only whether Setup shows.
         let mut on_setup = shell_state.read(cx).route() == Route::Setup;
+        let mut writing = library_route.read(cx).resource_changes_writing();
         let subscriptions = vec![
             cx.observe(mutation_state, |_, _, cx| cx.notify()),
+            cx.observe(library_route, move |_, route, cx| {
+                let current = route.read(cx).resource_changes_writing();
+                if current != writing {
+                    writing = current;
+                    cx.notify();
+                }
+            }),
             cx.observe(&shell_state, move |_, state, cx| {
                 let current = state.read(cx).route() == Route::Setup;
                 if current != on_setup {
@@ -309,6 +321,7 @@ impl MutationProgressView {
         ];
         Self {
             mutation_state: mutation_state.clone(),
+            library_route: library_route.clone(),
             shell_state,
             _subscriptions: subscriptions,
         }
@@ -317,7 +330,8 @@ impl MutationProgressView {
 
 impl Render for MutationProgressView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if !self.mutation_state.read(cx).is_busy()
+        if !(self.mutation_state.read(cx).is_busy()
+            || self.library_route.read(cx).resource_changes_writing())
             || self.shell_state.read(cx).route() == Route::Setup
         {
             return div().into_any_element();
