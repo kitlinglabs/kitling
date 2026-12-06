@@ -258,6 +258,14 @@ fn optional_body(file: Option<&Path>) -> Outcome<Option<String>> {
     file.map(read_body).transpose()
 }
 
+fn required_name(name: Option<String>) -> Outcome<String> {
+    name.ok_or_else(|| usage("create needs --name"))
+}
+
+fn required_body(file: Option<&Path>) -> Outcome<String> {
+    optional_body(file)?.ok_or_else(|| usage("create needs --file <path> or --file -"))
+}
+
 fn format(value: Option<&str>) -> Outcome<Option<ContentFormat>> {
     value
         .map(|value| {
@@ -274,14 +282,6 @@ fn require_precondition(precondition: &Precondition) -> Outcome<()> {
     Ok(())
 }
 
-fn chosen_etag(precondition: &Precondition, current: &Response) -> Outcome<String> {
-    precondition
-        .if_match
-        .clone()
-        .or_else(|| current.etag.clone())
-        .ok_or_else(|| usage("the current entity has no etag"))
-}
-
 fn etag_for_change(
     session: &mut Session,
     precondition: &Precondition,
@@ -290,7 +290,10 @@ fn etag_for_change(
     require_precondition(precondition)?;
     match &precondition.if_match {
         Some(etag) => Ok(etag.clone()),
-        None => chosen_etag(precondition, &session.require(get)?),
+        None => session
+            .require(get)?
+            .etag
+            .ok_or_else(|| usage("the current entity has no etag")),
     }
 }
 
@@ -321,9 +324,8 @@ fn resource(
             project,
             idempotency_key,
         } => {
-            let name = fields.name.ok_or_else(|| usage("create needs --name"))?;
-            let content = optional_body(fields.file.as_deref())?
-                .ok_or_else(|| usage("create needs --file <path> or --file -"))?;
+            let name = required_name(fields.name)?;
+            let content = required_body(fields.file.as_deref())?;
             session.send(Request::ResourceCreate {
                 kind,
                 name,
@@ -630,10 +632,9 @@ fn prompt(session: &mut Session, action: PromptAction) -> Outcome<Response> {
                 file,
             } = fields;
             session.send(Request::PromptCreate {
-                name: name.ok_or_else(|| usage("create needs --name"))?,
+                name: required_name(name)?,
                 description: description.unwrap_or_default(),
-                content: optional_body(file.as_deref())?
-                    .ok_or_else(|| usage("create needs --file <path> or --file -"))?,
+                content: required_body(file.as_deref())?,
                 content_format: format(content_format.as_deref())?.unwrap_or_default(),
             })
         }
@@ -840,11 +841,10 @@ fn context_document(session: &mut Session, action: ContextDocAction) -> Outcome<
         } => session.send(Request::ContextDocumentCreate {
             collection_id: collection,
             relative_path: path,
-            name: fields.name.ok_or_else(|| usage("create needs --name"))?,
+            name: required_name(fields.name)?,
             description: fields.description.unwrap_or_default(),
             content_format: format(fields.format.as_deref())?.unwrap_or_default(),
-            body: optional_body(fields.file.as_deref())?
-                .ok_or_else(|| usage("create needs --file <path> or --file -"))?,
+            body: required_body(fields.file.as_deref())?,
         }),
         ContextDocAction::Update {
             id,

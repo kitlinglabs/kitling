@@ -122,8 +122,8 @@ pub fn run(arguments: &McpEvalArgs, json: bool) -> i32 {
             .effort
             .as_ref()
             .map(domain::eval_suite::EvalEffort::as_str),
-        timeout: Duration::from_secs(arguments.timeout),
-        budget_usd: arguments.budget_usd.as_deref(),
+        timeout: Duration::from_secs(arguments.limits.timeout),
+        budget_usd: arguments.limits.budget_usd.as_deref(),
         kitling: &kitling,
         scratch: scratch.path(),
     };

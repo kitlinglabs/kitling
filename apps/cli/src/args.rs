@@ -168,16 +168,8 @@ pub struct EvalArgs {
     /// Also run every case with nothing delivered, to measure uplift.
     #[arg(long)]
     pub uplift: bool,
-    /// Seconds before a trial is stopped.
-    #[arg(
-        long,
-        default_value_t = eval_runner::runner::DEFAULT_TRIAL_TIMEOUT.as_secs(),
-        value_parser = clap::value_parser!(u64).range(1..)
-    )]
-    pub timeout: u64,
-    /// The most a trial may spend, in USD (such as `0.50`), for a harness with a spending cap.
-    #[arg(long, value_name = "USD", value_parser = parse_usd)]
-    pub budget_usd: Option<String>,
+    #[command(flatten)]
+    pub limits: TrialLimits,
     /// Write the counts-only results to `evals/results/<revision>.json` in the folder.
     #[arg(long)]
     pub write_results: bool,
@@ -224,16 +216,8 @@ pub struct McpEvalArgs {
     /// Which cases to run: the tuning cases, the held-out ones, or all.
     #[arg(long, value_enum, default_value = "tuning")]
     pub split: SplitChoice,
-    /// Seconds before a trial is stopped.
-    #[arg(
-        long,
-        default_value_t = eval_runner::runner::DEFAULT_TRIAL_TIMEOUT.as_secs(),
-        value_parser = clap::value_parser!(u64).range(1..)
-    )]
-    pub timeout: u64,
-    /// The most a trial may spend, in USD (such as `0.50`).
-    #[arg(long, value_name = "USD", value_parser = parse_usd)]
-    pub budget_usd: Option<String>,
+    #[command(flatten)]
+    pub limits: TrialLimits,
     /// Write the counts-only report as JSON to this file.
     #[arg(long, value_name = "FILE")]
     pub out: Option<PathBuf>,
@@ -241,6 +225,21 @@ pub struct McpEvalArgs {
     /// out. This binary still seeds and grades, so the other one must open today's Library.
     #[arg(long, value_name = "BINARY")]
     pub server: Option<PathBuf>,
+}
+
+/// Time and spending caps shared by `kitling eval` and `kitling eval mcp`.
+#[derive(Debug, Args)]
+pub struct TrialLimits {
+    /// Seconds before a trial is stopped.
+    #[arg(
+        long,
+        default_value_t = eval_runner::runner::DEFAULT_TRIAL_TIMEOUT.as_secs(),
+        value_parser = clap::value_parser!(u64).range(1..)
+    )]
+    pub timeout: u64,
+    /// The most a trial may spend, in USD (such as `0.50`), for a harness with a spending cap.
+    #[arg(long, value_name = "USD", value_parser = parse_usd)]
+    pub budget_usd: Option<String>,
 }
 
 /// `--split`.
@@ -457,16 +456,25 @@ pub struct ModelChoice {
     pub model: runtime::preferences::eval_setup::EvalModel,
 }
 
+fn harness_prefixed<'a>(
+    value: &'a str,
+    example: &str,
+) -> Result<(Option<HarnessId>, &'a str), String> {
+    match value.split_once('=') {
+        Some((harness, rest)) => {
+            Ok((
+                Some(HarnessId::built_in(harness).ok_or_else(|| {
+                    format!("{harness} isn't a harness; use one such as {example}")
+                })?),
+                rest,
+            ))
+        }
+        None => Ok((None, value)),
+    }
+}
+
 fn parse_model(value: &str) -> Result<ModelChoice, String> {
-    let (harness, model) = match value.split_once('=') {
-        Some((harness, model)) => (
-            Some(HarnessId::built_in(harness).ok_or_else(|| {
-                format!("{harness} isn't a harness; use one such as claude-code=sonnet")
-            })?),
-            model,
-        ),
-        None => (None, value),
-    };
+    let (harness, model) = harness_prefixed(value, "claude-code=sonnet")?;
     let model = runtime::preferences::eval_setup::EvalModel::new(model)
         .map_err(|error| error.to_string())?;
     Ok(ModelChoice { harness, model })
@@ -479,15 +487,7 @@ pub struct EffortChoice {
 }
 
 fn parse_effort(value: &str) -> Result<EffortChoice, String> {
-    let (harness, effort) = match value.split_once('=') {
-        Some((harness, effort)) => (
-            Some(HarnessId::built_in(harness).ok_or_else(|| {
-                format!("{harness} isn't a harness; use one such as claude-code=high")
-            })?),
-            effort,
-        ),
-        None => (None, value),
-    };
+    let (harness, effort) = harness_prefixed(value, "claude-code=high")?;
     Ok(EffortChoice {
         harness,
         effort: parse_effort_level(effort)?,

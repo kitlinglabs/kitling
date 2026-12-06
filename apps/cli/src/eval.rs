@@ -332,8 +332,8 @@ fn options(
             .trials
             .and_then(NonZeroU32::new)
             .map_or(RunDepth::Standard, RunDepth::Trials),
-        timeout: Duration::from_secs(arguments.timeout),
-        budget_usd: arguments.budget_usd.clone(),
+        timeout: Duration::from_secs(arguments.limits.timeout),
+        budget_usd: arguments.limits.budget_usd.clone(),
         parallelism: engine::eval_estimate::Parallelism::ONE_PER_HARNESS,
     })
 }
@@ -654,7 +654,7 @@ mod tests {
     fn arguments_are_validated_when_parsed_never_clamped() {
         let defaults = parse(&[]).unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(
-            (defaults.trials, defaults.timeout),
+            (defaults.trials, defaults.limits.timeout),
             (None, eval_runner::runner::DEFAULT_TRIAL_TIMEOUT.as_secs())
         );
         let parsed = parse(&[
@@ -667,7 +667,7 @@ mod tests {
         ])
         .unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(parsed.harnesses, [HarnessId::Codex]);
-        assert_eq!(parsed.budget_usd.as_deref(), Some("0.50"));
+        assert_eq!(parsed.limits.budget_usd.as_deref(), Some("0.50"));
         for refused in [
             ["--trials", "0"],
             ["--timeout", "0"],
