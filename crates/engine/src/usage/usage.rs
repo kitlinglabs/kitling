@@ -778,10 +778,7 @@ const MAX_CATALOG_HARNESSES: usize = 64;
 mod tests {
     use super::*;
     use proptest::prelude::*;
-    use std::sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    };
+    use std::sync::{Arc, Mutex, PoisonError};
 
     fn source(harness: HarnessId, id: &str) -> UsageSourceKey {
         UsageSourceKey::new(
@@ -810,7 +807,7 @@ mod tests {
     }
 
     struct TestRepository {
-        commits: Arc<AtomicUsize>,
+        commits: Arc<Mutex<Vec<UsageSourceCoverage>>>,
     }
 
     impl UsageRepository for TestRepository {
@@ -822,9 +819,12 @@ mod tests {
 
         fn commit_usage_batch(
             &mut self,
-            _batch: &UsageObservationBatch,
+            batch: &UsageObservationBatch,
         ) -> Result<usize, Self::Error> {
-            self.commits.fetch_add(1, Ordering::Relaxed);
+            self.commits
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(batch.checkpoint.coverage.clone());
             Ok(0)
         }
     }
@@ -1203,7 +1203,7 @@ mod tests {
 
     #[test]
     fn source_failure_does_not_block_another_harness() {
-        let commits = Arc::new(AtomicUsize::new(0));
+        let commits = Arc::<Mutex<Vec<_>>>::default();
         let mut application = UsageObservationApplication::new(
             TestRepository {
                 commits: Arc::clone(&commits),
@@ -1222,12 +1222,29 @@ mod tests {
         };
         assert_eq!(run.sources_attempted, 2);
         assert_eq!(run.failures.len(), 1);
-        assert_eq!(commits.load(Ordering::Relaxed), 2);
+        assert_eq!(run.failures[0].message, "fixture source failed");
+        let commits = commits
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        assert_eq!(commits.len(), 2);
+        // What the failed source keeps says why it has no coverage.
+        assert_eq!(
+            commits
+                .iter()
+                .filter(|coverage| **coverage
+                    == UsageSourceCoverage::Unavailable {
+                        reason: UsageCoverageReason::SourceUnreadable
+                    })
+                .count(),
+            1,
+            "{commits:?}"
+        );
     }
 
     #[test]
     fn cancelled_observation_stops_before_committing_any_source() {
-        let commits = Arc::new(AtomicUsize::new(0));
+        let commits = Arc::<Mutex<Vec<_>>>::default();
         let mut application = UsageObservationApplication::new(
             TestRepository {
                 commits: Arc::clone(&commits),
@@ -1242,7 +1259,10 @@ mod tests {
             .unwrap_or_else(|error| panic!("{error}"));
 
         assert!(matches!(run, OperationResult::Cancelled));
-        assert_eq!(commits.load(Ordering::Relaxed), 0);
+        assert_eq!(
+            *commits.lock().unwrap_or_else(PoisonError::into_inner),
+            Vec::new()
+        );
     }
 
     #[test]

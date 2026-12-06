@@ -33,16 +33,19 @@ use crate::fingerprint::sha256;
 
 pub const OPENCODE_DATABASE_FILE: &str = "opencode.db";
 
-const BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct OpenCodeLimits {
     pub max_rows: u32,
+    /// How long a read waits for `OpenCode` to let go of its database.
+    pub busy_timeout: std::time::Duration,
 }
 
 impl Default for OpenCodeLimits {
     fn default() -> Self {
-        Self { max_rows: 20_000 }
+        Self {
+            max_rows: 20_000,
+            busy_timeout: std::time::Duration::from_secs(2),
+        }
     }
 }
 
@@ -62,7 +65,7 @@ pub fn observe_opencode_database(
         database,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )?;
-    connection.busy_timeout(BUSY_TIMEOUT)?;
+    connection.busy_timeout(limits.busy_timeout)?;
     let since = since_ms.unwrap_or(i64::MIN);
     let paths = ActivityPathMatcher::new(resources);
     let names = NameMatcher::skills(resources);

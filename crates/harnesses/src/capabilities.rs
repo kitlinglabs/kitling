@@ -878,10 +878,19 @@ mod tests {
         prop_oneof![4 => block, 1 => flow]
     }
 
+    fn other_fields(
+        text: &str,
+        shape: YamlShape,
+    ) -> Result<Option<yaml_rust2::yaml::Hash>, StripRefused> {
+        yaml_span(text, shape)?
+            .map(|(start, end)| without_keys(&text[start..end], shape, &KEYS))
+            .transpose()
+    }
+
     proptest! {
         /// A file that names a capability is always flagged. Leaving the capabilities out yields a
-        /// file that names none, with its body as it was, or is refused because the file cannot be
-        /// read.
+        /// file that names none, with every other field and its body as they were, or is refused
+        /// because the file cannot be read.
         #[test]
         fn capabilities_are_flagged_and_left_out_or_the_file_is_unreadable(
             (names_one, yaml) in mappings(),
@@ -910,6 +919,11 @@ mod tests {
                 Ok(stripped) => {
                     prop_assert_eq!(read_capabilities(&stripped, shape, &KEYS), Capabilities::None);
                     prop_assert!(stripped.ends_with(&ending(body)), "{stripped:?}");
+                    prop_assert_eq!(
+                        other_fields(&stripped, shape),
+                        other_fields(&text, shape),
+                        "{:?}", text
+                    );
                 }
                 Err(StripRefused) => {
                     prop_assert_eq!(read, Capabilities::Unreadable, "refused but readable: {:?}", text);
@@ -986,6 +1000,15 @@ mod tests {
             "{stripped:?}"
         );
         assert!(stripped.contains("name: x"));
+        // Quoted keys are cut out of the text too, so comments stay.
+        assert_eq!(
+            strip_capabilities(
+                "---\n# Why\n\"name\" : x # this\n'allowed-tools': Bash\n---\n",
+                YamlShape::Frontmatter,
+                &KEYS,
+            )?,
+            "---\n# Why\n\"name\" : x # this\n---\n"
+        );
         Ok(())
     }
 

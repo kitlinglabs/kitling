@@ -702,6 +702,98 @@ fn empty_changed_files_do_not_starve_later_files_from_the_file_budget() -> Resul
     Ok(())
 }
 
+/// The byte bound stops a changed-file scan before the file that would pass it, but never before
+/// the first: one file larger than the whole bound is still read, or it would never be.
+#[test]
+fn changed_file_scan_stops_at_its_byte_bound_after_the_first_file() -> Result<()> {
+    let temporary = temporary()?;
+    let skill_path = temporary.path().join("skill/SKILL.md");
+    let changed = [0, 1, 2].map(|index| PathBuf::from(format!("2026/08/22/rollout-{index}.jsonl")));
+    for (index, path) in changed.iter().enumerate() {
+        write_rollout_at(
+            temporary.path(),
+            path.to_str().unwrap_or_default(),
+            &[exec_record(
+                "2026-08-22T00:00:00Z",
+                &format!("call-{index}"),
+                "completed",
+                &format!("cat {}", skill_path.to_string_lossy()),
+            )],
+        )?;
+    }
+    let first = temporary.path().join(&changed[0]);
+    let one_file = fs::metadata(&first)
+        .map_err(|source| HarnessError::Io {
+            path: first,
+            source,
+        })?
+        .len();
+    let resources = [ActivityResource::paths("skill", [skill_path])];
+    for (max_total_bytes, scanned) in [
+        (one_file - 1, 1),
+        (one_file * 2 - 1, 1),
+        (one_file * 2, 2),
+        (one_file * 3, 3),
+    ] {
+        let report = observe_activity_changes(
+            CODEX,
+            temporary.path(),
+            &resources,
+            None,
+            &changed,
+            &[],
+            ActivityLimits {
+                max_total_bytes,
+                ..ActivityLimits::default()
+            },
+        )?;
+        assert_eq!(
+            (report.files_scanned, report.truncated),
+            (scanned, scanned < 3),
+            "{max_total_bytes} bytes"
+        );
+    }
+    Ok(())
+}
+
+/// A transcript that is there but can't be read fails the scan: skipping it, as a deleted one is,
+/// would lose its loads without a word.
+#[cfg(unix)]
+#[test]
+fn changed_file_scan_fails_on_a_transcript_it_cannot_read() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let temporary = temporary()?;
+    let relative = PathBuf::from(ROLLOUT);
+    write_rollout_at(temporary.path(), ROLLOUT, &[])?;
+    let transcript = temporary.path().join(&relative);
+    fs::set_permissions(&transcript, fs::Permissions::from_mode(0o000)).map_err(|source| {
+        HarnessError::Io {
+            path: transcript.clone(),
+            source,
+        }
+    })?;
+    let scanned = observe_activity_changes(
+        CODEX,
+        temporary.path(),
+        &[],
+        None,
+        &[relative],
+        &[],
+        ActivityLimits::default(),
+    );
+    assert!(
+        matches!(
+            &scanned,
+            Err(HarnessError::Io { path, source })
+                if path.ends_with(ROLLOUT)
+                    && source.kind() == std::io::ErrorKind::PermissionDenied
+        ),
+        "{scanned:?}"
+    );
+    Ok(())
+}
+
 #[test]
 fn changed_file_scan_skips_rollouts_that_no_longer_exist() -> Result<()> {
     let temporary = temporary()?;

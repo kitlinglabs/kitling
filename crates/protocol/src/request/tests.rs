@@ -222,3 +222,16 @@ proptest! {
         );
     }
 }
+
+#[test]
+fn a_content_etag_names_both_a_digest_and_a_time() {
+    for etag in ["", "@", "digest", "digest@", "@2026-12-02T00:00:00Z"] {
+        assert_eq!(
+            parse_content_etag(etag),
+            Err(ErrorBody::usage(
+                "invalid if_match: expected <digest>@<updated_at>"
+            )),
+            "{etag:?}"
+        );
+    }
+}

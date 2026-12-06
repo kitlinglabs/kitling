@@ -877,3 +877,65 @@ fn context_document(session: &mut Session, action: ContextDocAction) -> Outcome<
         }
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn refusal<T: std::fmt::Debug>(outcome: Outcome<T>) -> (ErrorCode, String) {
+        match outcome.map_err(|response| response.error) {
+            Err(Some(error)) => (error.code, error.message),
+            other => panic!("not refused: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_body_file_that_cannot_be_read_is_a_usage_error_naming_it() -> std::io::Result<()> {
+        let folder = tempfile::tempdir()?;
+        let missing = folder.path().join("missing.md");
+        let binary = folder.path().join("binary.md");
+        std::fs::write(&binary, [0xff, 0xfe])?;
+        for (file, why) in [
+            (missing.as_path(), "No such file or directory (os error 2)"),
+            (folder.path(), "Is a directory (os error 21)"),
+            (binary.as_path(), "stream did not contain valid UTF-8"),
+        ] {
+            let expected = (
+                ErrorCode::Usage,
+                format!("could not read {}: {why}", file.display()),
+            );
+            assert_eq!(refusal(optional_body(Some(file))), expected);
+            assert_eq!(refusal(required_body(Some(file))), expected);
+        }
+        assert_eq!(optional_body(None), Ok(None));
+        assert_eq!(
+            refusal(required_body(None)),
+            (
+                ErrorCode::Usage,
+                "create needs --file <path> or --file -".to_owned()
+            )
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_content_format_is_its_wire_name_exactly() {
+        for (name, expected) in [
+            ("markdown", ContentFormat::Markdown),
+            ("text", ContentFormat::PlainText),
+            ("xml", ContentFormat::Xml),
+        ] {
+            assert_eq!(format(Some(name)), Ok(Some(expected)));
+        }
+        assert_eq!(format(None), Ok(None));
+        for unknown in ["", "Markdown", "html"] {
+            assert_eq!(
+                refusal(format(Some(unknown))),
+                (
+                    ErrorCode::Usage,
+                    format!("unknown content format {unknown:?}")
+                )
+            );
+        }
+    }
+}

@@ -105,7 +105,7 @@ mod tests {
 
     proptest::proptest! {
         /// Arrows move to the nearest enabled item in their direction, wrapping at the ends, and
-        /// Home and End to the first and last; with nothing enabled, focus goes nowhere.
+        /// Home and End to the first and last; arrows across a one-axis group do nothing, and with nothing enabled, focus goes nowhere.
         #[test]
         fn keys_move_to_the_nearest_enabled_item(
             disabled in proptest::collection::vec(proptest::bool::ANY, 1..8),
@@ -124,11 +124,18 @@ mod tests {
                 (["enter", "space"], None),
             ] {
                 for key in keys {
-                    proptest::prop_assert_eq!(
-                        next_index(key, None, from, &disabled),
-                        expected,
-                        "{}", key
-                    );
+                    for axis in [None, Some(Axis::Horizontal), Some(Axis::Vertical)] {
+                        let across = match key {
+                            "left" | "right" => axis == Some(Axis::Vertical),
+                            "up" | "down" => axis == Some(Axis::Horizontal),
+                            _ => false,
+                        };
+                        proptest::prop_assert_eq!(
+                            next_index(key, axis, from, &disabled),
+                            expected.filter(|_| !across),
+                            "{} {:?}", key, axis
+                        );
+                    }
                 }
             }
         }

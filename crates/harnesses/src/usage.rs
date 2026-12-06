@@ -434,9 +434,11 @@ impl UsageEvidenceGateway for NativeUsageEvidenceGateway {
             UsageParser::Transcripts(format) => {
                 observe_transcripts(format, scan, self.source_root(harness, source))
             }
-            UsageParser::OpenCodeDatabase => {
-                Ok(observe_opencode(scan, self.source_root(harness, source)))
-            }
+            UsageParser::OpenCodeDatabase => Ok(observe_opencode(
+                scan,
+                self.source_root(harness, source),
+                OpenCodeLimits::default(),
+            )),
         }
     }
 }
@@ -452,6 +454,7 @@ impl UsageEvidenceGateway for NativeUsageEvidenceGateway {
 fn observe_opencode(
     scan: &UsageSourceScan,
     fallback_root: Option<PathBuf>,
+    limits: OpenCodeLimits,
 ) -> UsageObservationBatch {
     let observing_since_ms = observing_since_ms(scan);
     let database = scan
@@ -478,9 +481,7 @@ fn observe_opencode(
         .and_then(|checkpoint| checkpoint.last_scan_at_ms)
         .filter(|_| stored_bindings.as_deref() == Some(bindings.as_str()));
     let since_ms = scan.history_start_ms.max(last_scan_ms);
-    let Ok(found) =
-        observe_opencode_database(&database, &resources, since_ms, OpenCodeLimits::default())
-    else {
+    let Ok(found) = observe_opencode_database(&database, &resources, since_ms, limits) else {
         return unavailable_batch(
             scan,
             observing_since_ms,
@@ -880,6 +881,48 @@ mod tests {
             UsageSourceCoverage::Complete { .. }
         ));
         batch.validate()?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_locked_opencode_database_is_unreadable_until_it_is_released() -> TestResult {
+        let (_home, _gateway, source, root) = usage_source(HarnessId::OpenCode)?;
+        fs::create_dir_all(&root)?;
+        let opencode = rusqlite::Connection::open(root.join(OPENCODE_DATABASE_FILE))?;
+        opencode.execute_batch(
+            "CREATE TABLE session_v2 (id TEXT PRIMARY KEY, parent_id TEXT,
+                 time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL);
+             CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, type TEXT,
+                 seq INTEGER, time_created INTEGER, time_updated INTEGER, data TEXT);
+             CREATE TABLE session_part (message_id TEXT, session_id TEXT, ordinal INTEGER,
+                 type TEXT, call_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT);
+             BEGIN EXCLUSIVE;",
+        )?;
+        let scan = full_scan(source, Vec::new(), 9_000);
+        let observe = || {
+            observe_opencode(
+                &scan,
+                None,
+                OpenCodeLimits {
+                    busy_timeout: std::time::Duration::ZERO,
+                    ..OpenCodeLimits::default()
+                },
+            )
+            .checkpoint
+            .coverage
+        };
+        assert_eq!(
+            observe(),
+            UsageSourceCoverage::Unavailable {
+                reason: UsageCoverageReason::SourceUnreadable
+            }
+        );
+        opencode.execute_batch("COMMIT;")?;
+        let released = observe();
+        assert!(
+            matches!(released, UsageSourceCoverage::Complete { .. }),
+            "{released:?}"
+        );
         Ok(())
     }
 

@@ -1912,6 +1912,8 @@ mod tests {
             "main:refs/heads/x",
             ":refs/heads/x",
             "mäin",
+            "/main",
+            "main/",
             "deadbee",
             "deadbeef",
             "abc1234",
@@ -1922,6 +1924,11 @@ mod tests {
         ] {
             refuses(&GitReference::parse(reference), "reference");
         }
+        assert!(GitReference::parse(&"v".repeat(MAX_REFERENCE_BYTES)).is_ok());
+        refuses(
+            &GitReference::parse(&"v".repeat(MAX_REFERENCE_BYTES + 1)),
+            "reference",
+        );
     }
 
     #[test]

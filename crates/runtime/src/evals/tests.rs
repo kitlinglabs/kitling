@@ -740,7 +740,8 @@ fn committed_results_are_read_and_anything_else_is_skipped() {
         a = "a".repeat(64),
         b = "b".repeat(64)
     );
-    let array = format!("[{record}]");
+    // One bad record in a file loses only itself, and a record listed twice is read twice.
+    let array = format!(r#"[{record}, {{"schema":"other"}}, 7, {record}]"#);
     let files: Vec<(String, &[u8])> = vec![
         ("evals/results/one.json".to_owned(), record.as_bytes()),
         ("evals/results/many.json".to_owned(), array.as_bytes()),
@@ -748,11 +749,23 @@ fn committed_results_are_read_and_anything_else_is_skipped() {
             "evals/results/bad.json".to_owned(),
             b"{\"schema\":\"other\"}",
         ),
+        (
+            "evals/results/cut.json".to_owned(),
+            &array.as_bytes()[..array.len() - 1],
+        ),
         ("evals/asks/prompt.md".to_owned(), b"not a result"),
     ];
     let read = committed_results(&files);
-    assert_eq!(read.len(), 2);
-    assert_eq!(read[0].1.model, "haiku");
+    assert_eq!(
+        read.iter()
+            .map(|(path, record)| (path.as_str(), record.model.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            ("evals/results/one.json", "haiku"),
+            ("evals/results/many.json", "haiku"),
+            ("evals/results/many.json", "haiku"),
+        ]
+    );
 }
 
 #[test]
@@ -909,6 +922,36 @@ fn a_head_the_library_could_not_read_is_read_again() {
         );
     }
     assert_eq!(reads.load(Ordering::SeqCst), 2);
+}
+
+/// Two overviews reading one head at once: neither waits for the other, both answer it, and the
+/// next one reads nothing.
+#[test]
+fn overviews_reading_one_head_at_once_both_answer_it() -> TestResult {
+    let fixture = library()?;
+    let cache = HeadCache::default();
+    let both_reading = std::sync::Barrier::new(2);
+    let answers = std::thread::scope(|scope| {
+        [(), ()]
+            .map(|()| {
+                scope.spawn(|| {
+                    cache.loaded(&fixture.head, || {
+                        both_reading.wait();
+                        read_revision(&fixture.runtime, &fixture.resource_id, &fixture.head)
+                    })
+                })
+            })
+            .map(std::thread::ScopedJoinHandle::join)
+    });
+    for answer in answers {
+        let head = answer.map_err(|_| "a reader panicked")?;
+        assert!(head.is_ok_and(|head| head.suite.is_some()));
+    }
+    let held = cache.loaded(&fixture.head, || {
+        Err(EvalError::Library("read again".to_owned()))
+    });
+    assert!(held.is_ok_and(|head| head.suite.is_some()));
+    Ok(())
 }
 
 #[test]

@@ -309,7 +309,10 @@ fn a_bounded_scan_reports_where_the_next_one_resumes() {
         &fixture.database,
         &resources,
         None,
-        OpenCodeLimits { max_rows: 2 },
+        OpenCodeLimits {
+            max_rows: 2,
+            ..OpenCodeLimits::default()
+        },
     )
     .unwrap_or_else(|error| panic!("observe: {error}"));
 

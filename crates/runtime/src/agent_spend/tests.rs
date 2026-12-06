@@ -104,6 +104,54 @@ fn remaining_today_refills_at_local_midnight() -> TestResult {
     Ok(())
 }
 
+/// Runs reporting at the same moment: each keeps its own last total, and the day holds them all.
+#[test]
+fn runs_recording_at_once_all_count() -> TestResult {
+    let (_folder, runtime) = library()?;
+    let now = chrono::Utc
+        .with_ymd_and_hms(2026, 11, 23, 12, 0, 0)
+        .single()
+        .ok_or("time")?;
+    let agent = Actor::agent("claude-code")?;
+    let runs = ["run-1", "run-2", "run-3", "run-4"]
+        .map(run_id)
+        .into_iter()
+        .collect::<TestResult<Vec<_>>>()?;
+    let together = std::sync::Barrier::new(runs.len());
+    let recorded = std::thread::scope(|scope| {
+        let threads = runs
+            .iter()
+            .map(|run| {
+                scope.spawn(|| {
+                    together.wait();
+                    (1..=10).try_for_each(|total| {
+                        let spent = AgentEvalSpend {
+                            tokens: total * 1_000,
+                            usd_micros: Some(total),
+                        };
+                        record_spend(&runtime, &agent, run, spent, &now)
+                    })
+                })
+            })
+            .collect::<Vec<_>>();
+        threads
+            .into_iter()
+            .map(std::thread::ScopedJoinHandle::join)
+            .collect::<Vec<_>>()
+    });
+    for run in recorded {
+        run.map_err(|_| "a run panicked")??;
+    }
+    assert_eq!(
+        spent_today(&runtime, &now)?,
+        AgentEvalSpend {
+            tokens: 40_000,
+            usd_micros: Some(40),
+        }
+    );
+    Ok(())
+}
+
 #[test]
 fn spend_is_recorded_only_for_agents() -> TestResult {
     let (_folder, runtime) = library()?;

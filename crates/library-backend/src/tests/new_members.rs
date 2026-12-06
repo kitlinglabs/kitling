@@ -560,3 +560,51 @@ fn deleting_a_skill_deletes_its_publications_and_leaves_the_clone() -> Result<()
     );
     Ok(())
 }
+
+/// Both ways a source gains members refuse the one past the cap, before reading any of them.
+#[test]
+fn a_source_never_holds_more_members_than_the_cap() -> Result<(), Box<dyn Error>> {
+    use domain::upstream::MAX_UPSTREAM_MEMBERS;
+    let over_cap = format!("A source may hold at most {MAX_UPSTREAM_MEMBERS} Resources");
+    let fixture = fixture()?;
+    let kind = git_kind()?;
+    let names = (0..=MAX_UPSTREAM_MEMBERS)
+        .map(|index| format!("skill-{index}"))
+        .collect::<Vec<_>>();
+    let names = names.iter().map(String::as_str).collect::<Vec<_>>();
+    let refused = preview(&fixture, &kind, &skills('a', &names)?)
+        .err()
+        .map(|error| error.to_string());
+    assert!(
+        refused
+            .as_ref()
+            .is_some_and(|refused| refused.contains(&over_cap)),
+        "{refused:?}"
+    );
+
+    let first = skills('a', &["deploy"])?;
+    let (source_id, _) = install(&fixture, &kind, &first, &[])?;
+    let adding = |count: usize| -> Result<String, Box<dyn Error>> {
+        let mut adding = add(&fixture, &source_id, &first, &[])?;
+        if let LibraryMutation::AddUpstreamMembers { reviewed, .. } = &mut adding {
+            reviewed.members = names[..count]
+                .iter()
+                .map(|name| {
+                    Ok(ReviewedMember {
+                        upstream_path: path(name)?,
+                        review: ReviewedInstall::default(),
+                        choice: MemberChoice::Install,
+                    })
+                })
+                .collect::<Result<_, Box<dyn Error>>>()?;
+        }
+        Ok(refusal(submit(&fixture, adding, Actor::app())))
+    };
+    // It holds one already. Up to the cap, what refuses these is that the source lacks them.
+    let at_cap = adding(MAX_UPSTREAM_MEMBERS - 1)?;
+    assert!(!at_cap.contains(&over_cap), "{at_cap}");
+    let past_cap = adding(MAX_UPSTREAM_MEMBERS)?;
+    assert!(past_cap.contains(&over_cap), "{past_cap}");
+    assert_eq!(status(&fixture, &source_id)?.members.len(), 1);
+    Ok(())
+}

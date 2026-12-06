@@ -790,6 +790,34 @@ fn fresh_full_reconciliation_replaces_stale_inflight_continuation() {
     );
 }
 
+/// Only a fresh full pass replaces the one under way: one Resource's delivery queued meanwhile
+/// leaves the rest of the pass to run.
+#[test]
+fn a_resource_reconciliation_leaves_the_inflight_pass_to_continue() {
+    let (scheduler, _read, _write, _maintenance) = LibraryScheduler::new();
+    let take = || match scheduler.take_next_scheduled(LibraryExecutionClass::Maintenance) {
+        Some(ScheduledLibraryWork::HarnessReconciliation(request)) => Some(request),
+        _ => None,
+    };
+    assert!(scheduler.enqueue_all_harness_reconciliation());
+    let Some(mut running) = take() else {
+        panic!("expected reconciliation");
+    };
+    let edited = test_id::<domain::identifiers::ResourceId>("edited");
+    assert!(
+        scheduler
+            .enqueue_harness_reconciliation_request(HarnessReconciliationRequest::resource(edited))
+    );
+    assert!(take().is_some(), "the edited Resource's delivery");
+    let visited = Some(test_id::<domain::identifiers::ResourceId>("visited"));
+    running.after_resource_id.clone_from(&visited);
+    assert!(scheduler.enqueue_harness_reconciliation_request(running));
+    assert_eq!(
+        take().map(|request| request.after_resource_id),
+        Some(visited)
+    );
+}
+
 #[test]
 fn replacement_full_scan_rejects_late_write_continuation() {
     let (scheduler, _read, _write, _maintenance) = LibraryScheduler::new();

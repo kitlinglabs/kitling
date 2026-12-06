@@ -3,8 +3,14 @@
 use super::{Failure, Library, call, window};
 
 use crate::mcp::tools::TOOLS;
-use domain::{content_proposal::NoteChange, prompt_context::ContentFormat, resource::ResourceKind};
+use domain::{
+    content_proposal::NoteChange,
+    harness::HarnessId,
+    prompt_context::ContentFormat,
+    resource::{ResourceKind, Scope},
+};
 use protocol::{
+    install_target::TargetQuery,
     request::{ContextSaveFields, Request},
     response::{ErrorBody, ErrorCode, Response},
 };
@@ -480,6 +486,32 @@ fn a_call_with_a_wrong_argument_names_it() {
     ] {
         assert_eq!(refusal(tool, asked.clone()), expected, "{asked}");
     }
+}
+
+#[test]
+fn install_asks_for_the_whole_target_it_was_given() {
+    let (requests, _) = sent(
+        "install",
+        json!({
+            "kind": "skill", "slug_or_id": "keeper", "harness": "codex", "scope": "project",
+            "project": "site", "dry_run": true
+        }),
+    );
+    assert_eq!(
+        requests,
+        [Request::InstallApply {
+            kind: ResourceKind::Skill,
+            selector: "keeper".to_owned(),
+            target: TargetQuery {
+                harness: Some(HarnessId::Codex),
+                scope: Some(Scope::Project),
+                project: Some("site".to_owned()),
+                ..TargetQuery::default()
+            },
+            if_match: None,
+            dry_run: true,
+        }]
+    );
 }
 
 #[test]

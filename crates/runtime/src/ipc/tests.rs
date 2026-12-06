@@ -211,6 +211,69 @@ fn malformed_requests_get_usage_errors_and_the_session_continues() -> TestResult
 }
 
 #[test]
+fn an_oversized_frame_is_refused_and_ends_the_session() -> TestResult {
+    use protocol::framing::{DEFAULT_MAX_FRAME_BYTES, read_frame, write_frame};
+    use std::io::Write as _;
+    let directory = tempfile::tempdir()?;
+    let socket = directory.path().join("run").join("k.sock");
+    let server = IpcServer::start(ServerConfig::new(socket.clone()), Arc::new(Echo))?;
+    let mut stream = std::os::unix::net::UnixStream::connect(&socket)?;
+    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+    let mut reader = std::io::BufReader::new(stream.try_clone()?);
+    write_frame(&mut stream, &Hello::new(None), DEFAULT_MAX_FRAME_BYTES)?;
+    let welcome: Option<Response> = read_frame(&mut reader, DEFAULT_MAX_FRAME_BYTES)?;
+    assert!(welcome.is_some_and(|welcome| welcome.ok));
+
+    let mut frame = vec![b' '; DEFAULT_MAX_FRAME_BYTES + 1];
+    frame.push(b'\n');
+    stream.write_all(&frame)?;
+    let refused: Option<Response> = read_frame(&mut reader, DEFAULT_MAX_FRAME_BYTES)?;
+    assert_eq!(
+        refused.and_then(|refused| refused.error),
+        Some(ErrorBody::new(
+            ErrorCode::Usage,
+            format!("frame exceeds the {DEFAULT_MAX_FRAME_BYTES}-byte limit"),
+        ))
+    );
+    let after: Option<Response> = read_frame(&mut reader, DEFAULT_MAX_FRAME_BYTES)?;
+    assert_eq!(after, None, "the host closes the session");
+    // Only that session ends.
+    assert!(IpcClient::connect(&socket, &Hello::new(None)).is_ok());
+    server.shutdown(Duration::from_secs(2));
+    Ok(())
+}
+
+#[test]
+fn a_session_over_the_limit_is_refused_as_busy() -> TestResult {
+    use protocol::framing::{DEFAULT_MAX_FRAME_BYTES, read_frame};
+    let directory = tempfile::tempdir()?;
+    let socket = directory.path().join("run").join("k.sock");
+    let config = ServerConfig {
+        max_connections: 1,
+        ..ServerConfig::new(socket.clone())
+    };
+    let server = IpcServer::start(config, Arc::new(Echo))?;
+    let mut session = IpcClient::connect(&socket, &Hello::new(None))?;
+
+    // The host answers before any hello, so this one sends none: a hello would race the close.
+    let over = std::os::unix::net::UnixStream::connect(&socket)?;
+    over.set_read_timeout(Some(Duration::from_secs(5)))?;
+    let refused: Option<Response> =
+        read_frame(&mut std::io::BufReader::new(over), DEFAULT_MAX_FRAME_BYTES)?;
+    assert_eq!(
+        refused.and_then(|refused| refused.error),
+        Some(ErrorBody::new(
+            ErrorCode::Busy,
+            "the Kitling host is serving too many sessions",
+        ))
+    );
+    assert!(session.request(&RequestEnvelope::new(Request::Status))?.ok);
+    drop(session);
+    server.shutdown(Duration::from_secs(2));
+    Ok(())
+}
+
+#[test]
 fn a_host_directory_routes_real_requests_through_the_socket() -> TestResult {
     use crate::host::{Host, HostDirectory, LaneDriver};
     use crate::preferences::AgentWritePolicy;
