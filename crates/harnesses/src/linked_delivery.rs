@@ -852,10 +852,7 @@ pub fn inspect_linked_installation(
         .linked_alias
         .as_ref()
         .ok_or(HarnessError::ReceiptTargetMismatch)?;
-    if receipt.target_id != target.id {
-        return Err(HarnessError::ReceiptTargetMismatch);
-    }
-    if receipt.harness != target.harness || receipt.scope != target.scope {
+    if !crate::receipt_targets(receipt, target) {
         return Err(HarnessError::ReceiptTargetMismatch);
     }
     let alias = Path::new(&receipt.artifact_root);
@@ -944,10 +941,7 @@ pub fn remove_link_to_changed_copy(
     target: &HarnessTarget,
     receipt: &InstallationReceipt,
 ) -> Result<()> {
-    if receipt.target_id != target.id {
-        return Err(HarnessError::ReceiptTargetMismatch);
-    }
-    if receipt.harness != target.harness || receipt.scope != target.scope {
+    if !crate::receipt_targets(receipt, target) {
         return Err(HarnessError::ReceiptTargetMismatch);
     }
     let link = receipt

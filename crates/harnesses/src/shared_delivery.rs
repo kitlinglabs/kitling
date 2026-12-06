@@ -480,9 +480,7 @@ fn validate_existing_receipt(
 ) -> Result<()> {
     if existing.is_some_and(|receipt| {
         receipt.resource_id != resource.id
-            || receipt.target_id != target.id
-            || receipt.harness != target.harness
-            || receipt.scope != target.scope
+            || !crate::receipt_targets(receipt, target)
             || !paths_equivalent(
                 Path::new(&receipt.artifact_root),
                 Path::new(&shared.artifact_path),

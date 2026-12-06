@@ -91,6 +91,16 @@ pub(super) enum AppendOutcome {
     LimitReached,
 }
 
+impl AppendOutcome {
+    pub(super) const fn merge(self, next: Self) -> Self {
+        match (self, next) {
+            (Self::LimitReached, _) | (_, Self::LimitReached) => Self::LimitReached,
+            (Self::Added, _) | (_, Self::Added) => Self::Added,
+            _ => Self::Ignored,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum SessionStart {
     NotTracked,
@@ -127,6 +137,29 @@ impl EventSink<'_> {
         AppendOutcome::Added
     }
 
+    pub(super) fn append_keyed(
+        &mut self,
+        key_parts: &[&str],
+        resource_key: &str,
+        observed_at_ms: i64,
+        confidence: ActivityConfidence,
+        detection_method: ActivityDetectionMethod,
+    ) -> AppendOutcome {
+        let mut key = String::new();
+        for part in key_parts {
+            key.push_str(part);
+            key.push('\0');
+        }
+        key.push_str(resource_key);
+        self.append_event(ActivityEvent {
+            resource_key: resource_key.to_owned(),
+            observed_at_ms,
+            event_key: sha256(key),
+            confidence,
+            detection_method,
+        })
+    }
+
     fn discard_from(&mut self, index: usize) {
         for event in self.events.drain(index..) {
             self.seen.remove(&event.event_key);
@@ -136,7 +169,9 @@ impl EventSink<'_> {
 
 pub(super) trait RecordInterpreter<'scan> {
     fn append(&mut self, line: &[u8], line_start: u64) -> AppendOutcome;
-    fn replay_offset(&self) -> Option<u64>;
+    fn replay_offset(&self) -> Option<u64> {
+        None
+    }
     fn sink(&mut self) -> &mut EventSink<'scan>;
 }
 
@@ -269,17 +304,13 @@ impl CodexRolloutCollector<'_, '_> {
         let Some(call_id) = payload.call_id.as_deref() else {
             return AppendOutcome::Ignored;
         };
-        let event_key = sha256(format!(
-            "{}\0{call_id}\0{resource_key}",
-            self.rollout_relative_path
-        ));
-        self.sink.append_event(ActivityEvent {
-            resource_key: resource_key.to_owned(),
+        self.sink.append_keyed(
+            &[self.rollout_relative_path, call_id],
+            resource_key,
             observed_at_ms,
-            event_key,
-            confidence: ActivityConfidence::Inferred,
-            detection_method: ActivityDetectionMethod::CompletedExecInputPath,
-        })
+            ActivityConfidence::Inferred,
+            ActivityDetectionMethod::CompletedExecInputPath,
+        )
     }
 
     fn append_confirmed_skill_events(
@@ -331,21 +362,16 @@ impl CodexRolloutCollector<'_, '_> {
             let Some(resource_key) = self.path_matcher.matched_resource(&reference.path) else {
                 continue;
             };
-            let event_key = sha256(format!(
-                "{}\0{turn_id}\0{resource_key}",
-                self.rollout_relative_path
-            ));
-            outcome = match self.sink.append_event(ActivityEvent {
-                resource_key: resource_key.to_owned(),
+            outcome = outcome.merge(self.sink.append_keyed(
+                &[self.rollout_relative_path, turn_id],
+                resource_key,
                 observed_at_ms,
-                event_key,
-                confidence: ActivityConfidence::Confirmed,
-                detection_method: ActivityDetectionMethod::CodexInjectedSkillBlock,
-            }) {
-                AppendOutcome::LimitReached => return AppendOutcome::LimitReached,
-                AppendOutcome::Added => AppendOutcome::Added,
-                AppendOutcome::Ignored => outcome,
-            };
+                ActivityConfidence::Confirmed,
+                ActivityDetectionMethod::CodexInjectedSkillBlock,
+            ));
+            if outcome == AppendOutcome::LimitReached {
+                return AppendOutcome::LimitReached;
+            }
         }
         outcome
     }

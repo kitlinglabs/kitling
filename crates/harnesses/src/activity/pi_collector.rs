@@ -22,8 +22,7 @@ use super::event_collector::{
     AppendOutcome, EventSink, RecordInterpreter, RolloutTimestamp, SessionStart,
 };
 use super::path_matcher::ActivityPathMatcher;
-use super::{ActivityConfidence, ActivityDetectionMethod, ActivityEvent};
-use crate::fingerprint::sha256;
+use super::{ActivityConfidence, ActivityDetectionMethod};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 use std::borrow::Cow;
@@ -130,10 +129,6 @@ impl<'scan> RecordInterpreter<'scan> for PiSessionCollector<'scan, '_> {
         }
     }
 
-    fn replay_offset(&self) -> Option<u64> {
-        None
-    }
-
     fn sink(&mut self) -> &mut EventSink<'scan> {
         &mut self.sink
     }
@@ -197,17 +192,14 @@ impl PiSessionCollector<'_, '_> {
                 || Cow::Owned(format!("{record_id}#{index}")),
                 |id| Cow::Owned(format!("{record_id}#{id}")),
             );
-            outcome = merge(
-                outcome,
-                self.append_path_event(
-                    &call_id,
-                    index,
-                    text,
-                    observed_at_ms,
-                    ActivityConfidence::Inferred,
-                    method,
-                ),
-            );
+            outcome = outcome.merge(self.append_path_event(
+                &call_id,
+                index,
+                text,
+                observed_at_ms,
+                ActivityConfidence::Inferred,
+                method,
+            ));
             if outcome == AppendOutcome::LimitReached {
                 break;
             }
@@ -227,17 +219,14 @@ impl PiSessionCollector<'_, '_> {
         let Some(resource_key) = self.path_matcher.matched_resource(text) else {
             return AppendOutcome::Ignored;
         };
-        let event_key = sha256(format!(
-            "{}\0{record_id}\0{index}\0{resource_key}",
-            self.transcript_relative_path
-        ));
-        self.sink.append_event(ActivityEvent {
-            resource_key: resource_key.to_owned(),
+        let index_part = index.to_string();
+        self.sink.append_keyed(
+            &[self.transcript_relative_path, record_id, &index_part],
+            resource_key,
             observed_at_ms,
-            event_key,
             confidence,
             detection_method,
-        })
+        )
     }
 }
 
@@ -248,16 +237,6 @@ fn skill_block_location(text: &str) -> Option<&str> {
     location
         .strip_suffix(SKILL_BLOCK_SUFFIX)
         .filter(|location| !location.is_empty())
-}
-
-const fn merge(current: AppendOutcome, next: AppendOutcome) -> AppendOutcome {
-    match (current, next) {
-        (AppendOutcome::LimitReached, _) | (_, AppendOutcome::LimitReached) => {
-            AppendOutcome::LimitReached
-        }
-        (AppendOutcome::Added, _) | (_, AppendOutcome::Added) => AppendOutcome::Added,
-        _ => AppendOutcome::Ignored,
-    }
 }
 
 pub(super) const PI_SESSION_DEPTH: usize = 2;

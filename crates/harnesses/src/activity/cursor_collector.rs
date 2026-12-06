@@ -15,8 +15,7 @@
 
 use super::event_collector::{AppendOutcome, EventSink, RecordInterpreter, SessionStart};
 use super::path_matcher::ActivityPathMatcher;
-use super::{ActivityConfidence, ActivityDetectionMethod, ActivityEvent};
-use crate::fingerprint::sha256;
+use super::{ActivityConfidence, ActivityDetectionMethod};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 use std::borrow::Cow;
@@ -104,27 +103,20 @@ impl<'scan> RecordInterpreter<'scan> for CursorTranscriptCollector<'scan, '_> {
             let Some(resource_key) = self.path_matcher.matched_resource(path) else {
                 continue;
             };
-            let event_key = sha256(format!(
-                "{}\0{line_start}\0{index}\0{resource_key}",
-                self.transcript_relative_path
+            let line_part = line_start.to_string();
+            let index_part = index.to_string();
+            outcome = outcome.merge(self.sink.append_keyed(
+                &[self.transcript_relative_path, &line_part, &index_part],
+                resource_key,
+                self.dated_ms,
+                ActivityConfidence::Inferred,
+                ActivityDetectionMethod::CursorReadToolPath,
             ));
-            outcome = match self.sink.append_event(ActivityEvent {
-                resource_key: resource_key.to_owned(),
-                observed_at_ms: self.dated_ms,
-                event_key,
-                confidence: ActivityConfidence::Inferred,
-                detection_method: ActivityDetectionMethod::CursorReadToolPath,
-            }) {
-                AppendOutcome::LimitReached => return AppendOutcome::LimitReached,
-                AppendOutcome::Added => AppendOutcome::Added,
-                AppendOutcome::Ignored => outcome,
-            };
+            if outcome == AppendOutcome::LimitReached {
+                return AppendOutcome::LimitReached;
+            }
         }
         outcome
-    }
-
-    fn replay_offset(&self) -> Option<u64> {
-        None
     }
 
     fn sink(&mut self) -> &mut EventSink<'scan> {

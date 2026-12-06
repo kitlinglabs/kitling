@@ -196,6 +196,28 @@ pub enum ActivityDetectionMethod {
     PiBashInputPath,
 }
 
+impl ActivityDetectionMethod {
+    #[must_use]
+    pub const fn wire_id(self) -> &'static str {
+        match self {
+            Self::CodexInjectedSkillBlock => "codex-injected-skill-block-v1",
+            Self::CompletedExecInputPath => "completed-exec-input-path",
+            Self::ClaudeSkillBaseDirectory => "claude-skill-base-directory-v1",
+            Self::ClaudeInstructionsAttachment => "claude-instructions-attachment-v1",
+            Self::ClaudeSkillTool => "claude-skill-tool-v1",
+            Self::ClaudeAgentSubagentType => "claude-agent-subagent-type-v1",
+            Self::ClaudeBashInputPath => "claude-bash-input-path-v1",
+            Self::CursorReadToolPath => "cursor-read-tool-path-v1",
+            Self::OpenCodeSkillTool => "opencode-skill-tool-v1",
+            Self::OpenCodeSkillCommand => "opencode-skill-command-v1",
+            Self::OpenCodeReadToolPath => "opencode-read-tool-path-v1",
+            Self::PiSkillBlock => "pi-skill-block-v1",
+            Self::PiReadToolPath => "pi-read-tool-path-v1",
+            Self::PiBashInputPath => "pi-bash-input-path-v1",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ActivityEvent {
     pub resource_key: String,

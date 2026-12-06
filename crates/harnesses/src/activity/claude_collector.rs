@@ -21,8 +21,7 @@ use super::event_collector::{
     AppendOutcome, EventSink, RecordInterpreter, RolloutTimestamp, SessionStart,
 };
 use super::path_matcher::{ActivityPathMatcher, NameMatcher};
-use super::{ActivityConfidence, ActivityDetectionMethod, ActivityEvent, MAX_OFFERED_PER_SESSION};
-use crate::fingerprint::sha256;
+use super::{ActivityConfidence, ActivityDetectionMethod, MAX_OFFERED_PER_SESSION};
 use serde::Deserialize;
 use serde::de::{Deserializer, SeqAccess, Visitor};
 use std::borrow::Cow;
@@ -179,10 +178,6 @@ impl<'scan> RecordInterpreter<'scan> for ClaudeSessionCollector<'scan, '_> {
         }
     }
 
-    fn replay_offset(&self) -> Option<u64> {
-        None
-    }
-
     fn sink(&mut self) -> &mut EventSink<'scan> {
         &mut self.sink
     }
@@ -235,16 +230,13 @@ impl<'resources> ClaudeSessionCollector<'_, 'resources> {
         };
         let mut outcome = AppendOutcome::Ignored;
         for base_directory in texts.into_iter().filter_map(skill_base_directory) {
-            outcome = merge(
-                outcome,
-                self.append_path_event(
-                    load_id,
-                    base_directory,
-                    observed_at_ms,
-                    ActivityConfidence::Confirmed,
-                    ActivityDetectionMethod::ClaudeSkillBaseDirectory,
-                ),
-            );
+            outcome = outcome.merge(self.append_path_event(
+                load_id,
+                base_directory,
+                observed_at_ms,
+                ActivityConfidence::Confirmed,
+                ActivityDetectionMethod::ClaudeSkillBaseDirectory,
+            ));
             if outcome == AppendOutcome::LimitReached {
                 break;
             }
@@ -272,16 +264,13 @@ impl<'resources> ClaudeSessionCollector<'_, 'resources> {
             .iter()
             .filter_map(|file| file.path.as_deref())
         {
-            outcome = merge(
-                outcome,
-                self.append_path_event(
-                    uuid,
-                    path,
-                    observed_at_ms,
-                    ActivityConfidence::Confirmed,
-                    ActivityDetectionMethod::ClaudeInstructionsAttachment,
-                ),
-            );
+            outcome = outcome.merge(self.append_path_event(
+                uuid,
+                path,
+                observed_at_ms,
+                ActivityConfidence::Confirmed,
+                ActivityDetectionMethod::ClaudeInstructionsAttachment,
+            ));
             if outcome == AppendOutcome::LimitReached {
                 break;
             }
@@ -351,7 +340,7 @@ impl<'resources> ClaudeSessionCollector<'_, 'resources> {
                     }),
                 _ => AppendOutcome::Ignored,
             };
-            outcome = merge(outcome, appended);
+            outcome = outcome.merge(appended);
             if outcome == AppendOutcome::LimitReached {
                 break;
             }
@@ -387,27 +376,13 @@ impl<'resources> ClaudeSessionCollector<'_, 'resources> {
         confidence: ActivityConfidence,
         detection_method: ActivityDetectionMethod,
     ) -> AppendOutcome {
-        let event_key = sha256(format!(
-            "{}\0{record_id}\0{resource_key}",
-            self.transcript_relative_path
-        ));
-        self.sink.append_event(ActivityEvent {
-            resource_key: resource_key.to_owned(),
+        self.sink.append_keyed(
+            &[self.transcript_relative_path, record_id],
+            resource_key,
             observed_at_ms,
-            event_key,
             confidence,
             detection_method,
-        })
-    }
-}
-
-const fn merge(current: AppendOutcome, next: AppendOutcome) -> AppendOutcome {
-    match (current, next) {
-        (AppendOutcome::LimitReached, _) | (_, AppendOutcome::LimitReached) => {
-            AppendOutcome::LimitReached
-        }
-        (AppendOutcome::Added, _) | (_, AppendOutcome::Added) => AppendOutcome::Added,
-        _ => AppendOutcome::Ignored,
+        )
     }
 }
 

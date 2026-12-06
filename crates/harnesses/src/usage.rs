@@ -8,7 +8,7 @@
 //! ([`CURSOR_AGENT_TRANSCRIPTS_JSONL_PARSER`]) and `OpenCode`'s session database
 //! ([`OPENCODE_SQLITE_PARSER`]) are the registered parsers.
 
-use std::{cmp::max, path::PathBuf};
+use std::path::PathBuf;
 
 use domain::{harness::HarnessId, resource::ResourceKind};
 use engine::{
@@ -26,9 +26,8 @@ use crate::activity::opencode_database::{
     OPENCODE_DATABASE_FILE, OpenCodeLimits, observe_opencode_database,
 };
 use crate::activity::{
-    ActivityContinuation, ActivityDetectionMethod, ActivityFileCursor, ActivityLimits,
-    ActivityReport, ActivityResource, TranscriptFormat, observe_activity_changes,
-    observe_activity_page,
+    ActivityContinuation, ActivityFileCursor, ActivityLimits, ActivityReport, ActivityResource,
+    TranscriptFormat, observe_activity_changes, observe_activity_page,
 };
 use crate::spec::{UsageSourceSpec, registry::HarnessRegistry, spec};
 use crate::{
@@ -221,7 +220,7 @@ fn observe_transcripts(
     // none is kept until its cycle completes, so its later pages read the same history.
     let checkpoint_scan_ms = last_scan_ms.filter(|_| !rematch);
     let since_ms = if scan.changed_paths.is_empty() {
-        clamped_since_ms(scan.history_start_ms, checkpoint_scan_ms)
+        scan.history_start_ms.max(checkpoint_scan_ms)
     } else {
         scan.history_start_ms
     };
@@ -365,27 +364,7 @@ fn batch_evidence(
             observed_at_ms: event.observed_at_ms,
             bundle_digest: None,
             confidence: event.confidence,
-            detection_method: match event.detection_method {
-                ActivityDetectionMethod::CodexInjectedSkillBlock => "codex-injected-skill-block-v1",
-                ActivityDetectionMethod::CompletedExecInputPath => "completed-exec-input-path",
-                ActivityDetectionMethod::ClaudeSkillBaseDirectory => {
-                    "claude-skill-base-directory-v1"
-                }
-                ActivityDetectionMethod::ClaudeInstructionsAttachment => {
-                    "claude-instructions-attachment-v1"
-                }
-                ActivityDetectionMethod::ClaudeSkillTool => "claude-skill-tool-v1",
-                ActivityDetectionMethod::ClaudeAgentSubagentType => "claude-agent-subagent-type-v1",
-                ActivityDetectionMethod::ClaudeBashInputPath => "claude-bash-input-path-v1",
-                ActivityDetectionMethod::CursorReadToolPath => "cursor-read-tool-path-v1",
-                ActivityDetectionMethod::OpenCodeSkillTool => "opencode-skill-tool-v1",
-                ActivityDetectionMethod::OpenCodeSkillCommand => "opencode-skill-command-v1",
-                ActivityDetectionMethod::OpenCodeReadToolPath => "opencode-read-tool-path-v1",
-                ActivityDetectionMethod::PiSkillBlock => "pi-skill-block-v1",
-                ActivityDetectionMethod::PiReadToolPath => "pi-read-tool-path-v1",
-                ActivityDetectionMethod::PiBashInputPath => "pi-bash-input-path-v1",
-            }
-            .to_owned(),
+            detection_method: event.detection_method.wire_id().to_owned(),
             instruction_tokens: None,
         })
         .collect();
@@ -498,7 +477,7 @@ fn observe_opencode(
         .as_ref()
         .and_then(|checkpoint| checkpoint.last_scan_at_ms)
         .filter(|_| stored_bindings.as_deref() == Some(bindings.as_str()));
-    let since_ms = clamped_since_ms(scan.history_start_ms, last_scan_ms);
+    let since_ms = scan.history_start_ms.max(last_scan_ms);
     let Ok(found) =
         observe_opencode_database(&database, &resources, since_ms, OpenCodeLimits::default())
     else {
@@ -724,15 +703,6 @@ fn activity_resources(
             )
         })
         .collect()
-}
-
-fn clamped_since_ms(history_start_ms: Option<i64>, cursor_ms: Option<i64>) -> Option<i64> {
-    match (history_start_ms, cursor_ms) {
-        (Some(history), Some(cursor)) => Some(max(history, cursor)),
-        (Some(history), None) => Some(history),
-        (None, Some(cursor)) => Some(cursor),
-        (None, None) => None,
-    }
 }
 
 #[cfg(test)]

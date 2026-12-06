@@ -254,10 +254,7 @@ impl HarnessTargetGateway for NativeHarnessTargetGateway {
         // Routing between managed and shared destinations must not weaken
         // receipt identity checks on either path.
         if existing.is_some_and(|receipt| {
-            receipt.resource_id != resource.id
-                || receipt.target_id != target.id
-                || receipt.harness != target.harness
-                || receipt.scope != target.scope
+            receipt.resource_id != resource.id || !crate::receipt_targets(receipt, target)
         }) {
             return Err(HarnessError::ReceiptTargetMismatch);
         }

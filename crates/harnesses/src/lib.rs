@@ -38,6 +38,14 @@ pub mod upstream_archive;
 pub mod usage;
 pub mod workflow;
 
+pub(crate) fn receipt_targets(
+    receipt: &domain::installation::InstallationReceipt,
+    target: &domain::installation::HarnessTarget,
+) -> bool {
+    (&receipt.target_id, receipt.harness, receipt.scope)
+        == (&target.id, target.harness, target.scope)
+}
+
 #[cfg(test)]
 pub(crate) fn test_id<T>(value: impl Into<String>) -> T
 where
