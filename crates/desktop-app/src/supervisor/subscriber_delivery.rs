@@ -468,24 +468,16 @@ fn invalidate_stale_list(state: &mut LibraryRegistry, library: &LibraryId, famil
     });
 }
 
-pub(super) fn publish_prompt_command(
+fn publish_query(
     state: &mut LibraryRegistry,
     library: &LibraryId,
     admission: &QueryReadAdmission,
-    result: Result<engine::prompts::PromptCommandResult, SupervisorError>,
+    result: Result<CachedQueryValue, SupervisorError>,
 ) {
     let stale_list = stale_list_after(admission.key(), &result);
     let Some(registration) = state.libraries.get_mut(library) else {
         return;
     };
-    let result = result.map(|result| match result {
-        engine::prompts::PromptCommandResult::Page(page) => {
-            CachedQueryValue::PromptPage(Arc::new(page))
-        }
-        engine::prompts::PromptCommandResult::Prompt(prompt) => {
-            CachedQueryValue::Prompt(Arc::new(prompt))
-        }
-    });
     if registration.queries.complete_read(admission, result) {
         deliver_query_update(state, library, admission.key());
     }
@@ -494,16 +486,29 @@ pub(super) fn publish_prompt_command(
     }
 }
 
+pub(super) fn publish_prompt_command(
+    state: &mut LibraryRegistry,
+    library: &LibraryId,
+    admission: &QueryReadAdmission,
+    result: Result<engine::prompts::PromptCommandResult, SupervisorError>,
+) {
+    let result = result.map(|result| match result {
+        engine::prompts::PromptCommandResult::Page(page) => {
+            CachedQueryValue::PromptPage(Arc::new(page))
+        }
+        engine::prompts::PromptCommandResult::Prompt(prompt) => {
+            CachedQueryValue::Prompt(Arc::new(prompt))
+        }
+    });
+    publish_query(state, library, admission, result);
+}
+
 pub(super) fn publish_context_command(
     state: &mut LibraryRegistry,
     library: &LibraryId,
     admission: &QueryReadAdmission,
     result: Result<engine::contexts::ContextCommandResult, SupervisorError>,
 ) {
-    let stale_list = stale_list_after(admission.key(), &result);
-    let Some(registration) = state.libraries.get_mut(library) else {
-        return;
-    };
     let result = result.and_then(|result| match result {
         engine::contexts::ContextCommandResult::Collections(page) => {
             Ok(CachedQueryValue::ContextCollections(Arc::new(page)))
@@ -523,12 +528,7 @@ pub(super) fn publish_context_command(
             Err(SupervisorError::MismatchedQuery)
         }
     });
-    if registration.queries.complete_read(admission, result) {
-        deliver_query_update(state, library, admission.key());
-    }
-    if let Some(family) = stale_list {
-        invalidate_stale_list(state, library, family);
-    }
+    publish_query(state, library, admission, result);
 }
 
 pub(super) fn invalidate_prompt_queries(state: &mut LibraryRegistry, library: &LibraryId) {

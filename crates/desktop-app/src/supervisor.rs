@@ -163,20 +163,14 @@ impl ApplicationSupervisor {
     /// enablement loaded at startup) and the source-check preference. Later changes arrive
     /// through `SupervisorHandle`.
     pub fn install(cx: &mut App, harness_host: HarnessHost, automatic_source_checks: bool) {
-        if cx.has_global::<Self>() {
-            return;
-        }
-        Self::install_registry(
-            cx,
-            LibraryRegistry {
-                harness_host,
-                automatic_source_checks,
-                library_watcher: crate::host::Host::get(cx).library_watcher,
-                #[cfg(not(any(test, feature = "test-support")))]
-                agent_socket_path: runtime::ipc::default_socket_path(),
-                ..LibraryRegistry::default()
-            },
-        );
+        Self::install_registry(cx, |cx| LibraryRegistry {
+            harness_host,
+            automatic_source_checks,
+            library_watcher: crate::host::Host::get(cx).library_watcher,
+            #[cfg(not(any(test, feature = "test-support")))]
+            agent_socket_path: runtime::ipc::default_socket_path(),
+            ..LibraryRegistry::default()
+        });
     }
 
     /// Installs a supervisor for `kitling-desktop verify` and the scenario tests: Harness folders
@@ -186,19 +180,13 @@ impl ApplicationSupervisor {
     /// already installed.
     #[cfg(any(test, feature = "test-support", feature = "verify"))]
     pub fn install_sandboxed(cx: &mut App, home: &std::path::Path) {
-        if cx.has_global::<Self>() {
-            return;
-        }
         // The registry's default watcher watches manually: no native watch loop runs.
-        Self::install_registry(
-            cx,
-            LibraryRegistry {
-                harness_host: HarnessHost::at_home(home, true, []),
-                automatic_source_checks: false,
-                agent_socket_path: None,
-                ..LibraryRegistry::default()
-            },
-        );
+        Self::install_registry(cx, |_| LibraryRegistry {
+            harness_host: HarnessHost::at_home(home, true, []),
+            automatic_source_checks: false,
+            agent_socket_path: None,
+            ..LibraryRegistry::default()
+        });
     }
 
     /// [`Self::install_sandboxed`], but with `enabled` Harnesses turned on and each Library's
@@ -214,22 +202,20 @@ impl ApplicationSupervisor {
         enabled: impl IntoIterator<Item = domain::harness::HarnessId>,
         watcher: std::sync::Arc<dyn crate::library_watch::LibraryWatcher>,
     ) {
+        Self::install_registry(cx, |_| LibraryRegistry {
+            harness_host: HarnessHost::at_home(home, true, enabled),
+            automatic_source_checks: false,
+            agent_socket_path: None,
+            library_watcher: watcher,
+            ..LibraryRegistry::default()
+        });
+    }
+
+    fn install_registry(cx: &mut App, build: impl FnOnce(&App) -> LibraryRegistry) {
         if cx.has_global::<Self>() {
             return;
         }
-        Self::install_registry(
-            cx,
-            LibraryRegistry {
-                harness_host: HarnessHost::at_home(home, true, enabled),
-                automatic_source_checks: false,
-                agent_socket_path: None,
-                library_watcher: watcher,
-                ..LibraryRegistry::default()
-            },
-        );
-    }
-
-    fn install_registry(cx: &mut App, mut registry: LibraryRegistry) {
+        let mut registry = build(cx);
         let read_model = registry.current_harness_read_model();
         let plugin_name = registry.harness_host.plugin_name();
         let harness_availability = cx.new(|_| HarnessAvailability {
