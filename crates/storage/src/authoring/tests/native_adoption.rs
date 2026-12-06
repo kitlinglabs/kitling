@@ -122,14 +122,7 @@ fn source_delivery_updates_source_baseline_without_changing_canonical_resource()
     let adopted = service.adopt_native_resource(root.path(), original)?;
     let updated = service.update_resource_at_current_head(
         root.path(),
-        UpdateResourceInput {
-            invocation_policy: adopted.invocation_policy,
-            id: adopted.id.clone(),
-            name: adopted.name.clone(),
-            description: adopted.description.clone(),
-            content: "# Delivered\n".into(),
-            tags: adopted.tags.clone(),
-        },
+        UpdateResourceInput::of(&adopted, "# Delivered\n"),
     )?;
     let canonical = crate::load_resource_files(root.path(), &updated)?;
     let delivery_files = canonical
@@ -286,14 +279,7 @@ fn adoption_links_same_name_variants_without_replacing_canonical()
 
     service.update_resource_at_current_head(
         root.path(),
-        UpdateResourceInput {
-            id: original.id.clone(),
-            name: original.name.clone(),
-            description: original.description.clone(),
-            invocation_policy: original.invocation_policy,
-            content: "# Canonical edited\n".into(),
-            tags: original.tags.clone(),
-        },
+        UpdateResourceInput::of(&original, "# Canonical edited\n"),
     )?;
     let mut third = adopted_input("Shared", "# Later native variant\n", "third");
     third.linked_resource_id = Some(original.id.to_string());
@@ -502,14 +488,7 @@ fn an_etag_survives_adopting_the_delivered_copy() -> Result<(), Box<dyn std::err
 
     let updated = service.update_resource(
         root.path(),
-        UpdateResourceInput {
-            id: created.id.clone(),
-            name: created.name.clone(),
-            description: created.description.clone(),
-            content: "# Review, updated\n".into(),
-            tags: created.tags.clone(),
-            invocation_policy: created.invocation_policy,
-        },
+        UpdateResourceInput::of(&created, "# Review, updated\n"),
         &read_etag,
     );
 
@@ -568,12 +547,8 @@ fn an_etag_is_stale_after_an_authored_change() -> Result<(), Box<dyn std::error:
     let created = service.create_resource(root.path(), input)?;
     let read_etag = agent_etag(&created);
     let edit = |description: &str, content: &str| UpdateResourceInput {
-        id: created.id.clone(),
-        name: created.name.clone(),
         description: description.into(),
-        content: content.into(),
-        tags: created.tags.clone(),
-        invocation_policy: created.invocation_policy,
+        ..UpdateResourceInput::of(&created, content)
     };
     service.update_resource(
         root.path(),

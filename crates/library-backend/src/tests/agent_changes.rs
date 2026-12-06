@@ -22,14 +22,7 @@ fn update_as(
     let current = detail(fixture, resource_id)?;
     Ok(fixture.coordinator.mutate_as(
         LibraryMutation::UpdateResource {
-            input: UpdateResourceInput {
-                id: resource_id.clone(),
-                name: current.resource.name.clone(),
-                description: current.resource.description.clone(),
-                content: content.to_owned(),
-                tags: current.resource.tags.clone(),
-                invocation_policy: current.resource.invocation_policy,
-            },
+            input: UpdateResourceInput::of(&current.resource, content.to_owned()),
             precondition: current.precondition(),
         },
         actor,
@@ -158,14 +151,7 @@ fn an_agent_update_is_refused_when_its_permissions_cannot_be_compared() -> Resul
     fs::write(&canonical, "tampered\n")?;
     let result = fixture.coordinator.mutate_as(
         LibraryMutation::UpdateResource {
-            input: UpdateResourceInput {
-                id: resource_id.clone(),
-                name: current.resource.name.clone(),
-                description: current.resource.description.clone(),
-                content: SKILL_ADDING_TOOLS.to_owned(),
-                tags: current.resource.tags.clone(),
-                invocation_policy: current.resource.invocation_policy,
-            },
+            input: UpdateResourceInput::of(&current.resource, SKILL_ADDING_TOOLS.to_owned()),
             precondition: current.precondition(),
         },
         Actor::agent("claude-code")?,

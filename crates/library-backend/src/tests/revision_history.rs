@@ -46,14 +46,10 @@ fn every_revision_creation_path_records_its_origin() -> Result<(), Box<dyn Error
         .ok_or("adopted resource has no head")?
         .revision_id;
     coordinator.mutate(LibraryMutation::UpdateResource {
-        input: UpdateResourceInput {
-            invocation_policy: resolved.invocation_policy,
-            id: resolved.id.clone(),
-            name: resolved.name.clone(),
-            description: resolved.description.clone(),
-            content: "---\nname: review\ndescription: Review code\n---\n\n# Canonical\n".into(),
-            tags: resolved.tags.clone(),
-        },
+        input: UpdateResourceInput::of(
+            &resolved,
+            "---\nname: review\ndescription: Review code\n---\n\n# Canonical\n",
+        ),
         precondition: domain::lineage::Precondition::Head(head),
     })?;
     assert_eq!(

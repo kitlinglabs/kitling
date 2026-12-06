@@ -32,17 +32,6 @@ fn review(
     service.create_resource(root, skill_input("Review", "# Review\n"))
 }
 
-fn change(resource: &Resource, content: &str) -> UpdateResourceInput {
-    UpdateResourceInput {
-        id: resource.id.clone(),
-        name: resource.name.clone(),
-        description: resource.description.clone(),
-        content: content.to_owned(),
-        tags: resource.tags.clone(),
-        invocation_policy: resource.invocation_policy,
-    }
-}
-
 fn authored(resource: &Resource) -> Precondition {
     Precondition::Authored(AuthoredDigest::of(resource))
 }
@@ -69,7 +58,7 @@ fn an_attempt_is_a_revision_on_the_head_that_leaves_the_head_and_bundle_alone() 
 
     let attempt = service.save_attempt(
         root.path(),
-        change(&created, "# Review\n\nTry harder.\n"),
+        UpdateResourceInput::of(&created, "# Review\n\nTry harder.\n"),
         &authored(&created),
         "agent:claude-code",
     )?;
@@ -126,12 +115,12 @@ fn an_attempt_with_a_stale_etag_is_a_conflict() -> TestResult {
     let created = review(root.path(), &service)?;
     service.update_resource(
         root.path(),
-        change(&created, "# Review\n\nEdited.\n"),
+        UpdateResourceInput::of(&created, "# Review\n\nEdited.\n"),
         &authored(&created),
     )?;
     let result = service.save_attempt(
         root.path(),
-        change(&created, "# Review\n\nTry.\n"),
+        UpdateResourceInput::of(&created, "# Review\n\nTry.\n"),
         &authored(&created),
         "agent:claude-code",
     );
@@ -160,7 +149,7 @@ fn publishing_fast_forwards_the_head_and_reads_as_the_agents_change() -> TestRes
     let head = head_revision_id(root.path(), &created.id)?;
     let attempt = service.save_attempt(
         root.path(),
-        change(&created, "# Review\n\nTry harder.\n"),
+        UpdateResourceInput::of(&created, "# Review\n\nTry harder.\n"),
         &authored(&created),
         "agent:claude-code",
     )?;
@@ -230,13 +219,13 @@ fn publishing_after_the_head_moved_is_a_conflict_and_changes_nothing() -> TestRe
     let created = review(root.path(), &service)?;
     let attempt = service.save_attempt(
         root.path(),
-        change(&created, "# Review\n\nTry.\n"),
+        UpdateResourceInput::of(&created, "# Review\n\nTry.\n"),
         &authored(&created),
         "agent:claude-code",
     )?;
     let edited = service.update_resource(
         root.path(),
-        change(&created, "# Review\n\nThe user's edit.\n"),
+        UpdateResourceInput::of(&created, "# Review\n\nThe user's edit.\n"),
         &authored(&created),
     )?;
     let head = head_revision_id(root.path(), &created.id)?;
@@ -287,19 +276,19 @@ fn publishing_deletes_the_same_agents_sibling_attempts_and_their_files() -> Test
     let created = review(root.path(), &service)?;
     let first = service.save_attempt(
         root.path(),
-        change(&created, "# Review\n\nOne.\n"),
+        UpdateResourceInput::of(&created, "# Review\n\nOne.\n"),
         &authored(&created),
         "agent:claude-code",
     )?;
     let second = service.save_attempt(
         root.path(),
-        change(&created, "# Review\n\nTwo.\n"),
+        UpdateResourceInput::of(&created, "# Review\n\nTwo.\n"),
         &authored(&created),
         "agent:claude-code",
     )?;
     let other_agents = service.save_attempt(
         root.path(),
-        change(&created, "# Review\n\nCodex.\n"),
+        UpdateResourceInput::of(&created, "# Review\n\nCodex.\n"),
         &authored(&created),
         "agent:codex",
     )?;
@@ -333,7 +322,7 @@ fn a_published_revision_is_not_an_attempt_to_publish() -> TestResult {
     let first = head_revision_id(root.path(), &created.id)?;
     let edited = service.update_resource(
         root.path(),
-        change(&created, "# Review\n\nEdited.\n"),
+        UpdateResourceInput::of(&created, "# Review\n\nEdited.\n"),
         &authored(&created),
     )?;
     let result = service.publish_attempt(

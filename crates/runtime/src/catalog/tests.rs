@@ -251,7 +251,7 @@ fn rename_installed(library: &Library) -> TestResult {
             let CommandResult::Resource { detail } =
                 library.runtime.execute(LibraryCommand::ReadResource {
                     generation,
-                    resource_id: member.resource_id.clone(),
+                    resource_id: member.resource_id,
                 })?
             else {
                 return Err("the skill was not read".into());
@@ -264,12 +264,11 @@ fn rename_installed(library: &Library) -> TestResult {
                 generation,
                 mutation: LibraryMutation::UpdateResource {
                     input: domain::inputs::UpdateResourceInput {
-                        id: member.resource_id,
                         name: format!("release-notes-{}", status.source.id),
-                        description: detail.resource.description.clone(),
-                        content: detail.resource.entrypoint_content.clone(),
-                        tags: detail.resource.tags.clone(),
-                        invocation_policy: detail.resource.invocation_policy,
+                        ..domain::inputs::UpdateResourceInput::of(
+                            &detail.resource,
+                            detail.resource.entrypoint_content.clone(),
+                        )
                     },
                     precondition: detail.precondition(),
                 },

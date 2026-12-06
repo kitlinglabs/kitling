@@ -1255,17 +1255,13 @@ fn add_test_plan_line(
     drop(store);
     authoring.update_resource(
         library,
-        domain::inputs::UpdateResourceInput {
-            id: resource_id.clone(),
-            name: resource.name.clone(),
-            description: resource.description.clone(),
-            content: format!(
+        domain::inputs::UpdateResourceInput::of(
+            &resource,
+            format!(
                 "{}\n\nOnly plan tests when asked for a plan.\n",
                 resource.entrypoint_content
             ),
-            tags: resource.tags.clone(),
-            invocation_policy: resource.invocation_policy,
-        },
+        ),
         &domain::lineage::Precondition::HeadAndBundle {
             head: before.clone(),
             bundle_digest: resource.bundle_digest.clone(),
@@ -1548,14 +1544,7 @@ fn seed_saved_copy(library: &Path) -> Result<(), HookError> {
     );
     authoring.update_resource(
         library,
-        domain::inputs::UpdateResourceInput {
-            id: resource.id.clone(),
-            name: resource.name.clone(),
-            description: resource.description.clone(),
-            content: v2_content.clone(),
-            tags: resource.tags.clone(),
-            invocation_policy: resource.invocation_policy,
-        },
+        domain::inputs::UpdateResourceInput::of(&resource, v2_content.clone()),
         &Precondition::Head(first_head),
     )?;
     let revision = head(
@@ -1626,14 +1615,10 @@ fn seed_agent_evals(library: &Path) -> Result<(), HookError> {
     for attempt in 1..=4 {
         attempts.push(authoring.save_attempt(
             library,
-            domain::inputs::UpdateResourceInput {
-                id: resource_id.clone(),
-                name: resource.name.clone(),
-                description: resource.description.clone(),
-                content: format!("{}\n\nAttempt {attempt}.\n", resource.entrypoint_content),
-                tags: resource.tags.clone(),
-                invocation_policy: resource.invocation_policy,
-            },
+            domain::inputs::UpdateResourceInput::of(
+                &resource,
+                format!("{}\n\nAttempt {attempt}.\n", resource.entrypoint_content),
+            ),
             &Precondition::Head(published_head.clone()),
             AGENT,
         )?);

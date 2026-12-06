@@ -181,14 +181,7 @@ impl CopyFixture {
     fn edit_library(&self, content: &str) -> Result<(), Box<dyn Error>> {
         let resource = self.resource()?;
         self.coordinator.mutate(LibraryMutation::UpdateResource {
-            input: UpdateResourceInput {
-                id: resource.id.clone(),
-                name: resource.name.clone(),
-                description: resource.description.clone(),
-                content: content.to_owned(),
-                tags: resource.tags.clone(),
-                invocation_policy: resource.invocation_policy,
-            },
+            input: UpdateResourceInput::of(&resource, content.to_owned()),
             precondition: current_precondition(&self.coordinator, &resource.id)?,
         })?;
         Ok(())

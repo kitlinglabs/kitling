@@ -68,14 +68,7 @@ impl SharedFixture {
         let resource = self.resource()?;
         ResourceAuthoring::default().update_resource_at_current_head(
             self.library.path(),
-            UpdateResourceInput {
-                id: resource.id.clone(),
-                name: resource.name.clone(),
-                description: resource.description.clone(),
-                content: "# Updated from Library\n".into(),
-                tags: resource.tags.clone(),
-                invocation_policy: resource.invocation_policy,
-            },
+            UpdateResourceInput::of(&resource, "# Updated from Library\n"),
         )?;
         Ok(())
     }

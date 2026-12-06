@@ -302,14 +302,7 @@ fn a_grant_for_files_that_changed_since_review_is_refused() -> Result<(), Box<dy
     let skill = project_skill(&fixture)?;
     ResourceAuthoring::default().update_resource_at_current_head(
         fixture.library.path(),
-        UpdateResourceInput {
-            id: skill.id.clone(),
-            name: skill.name.clone(),
-            description: skill.description.clone(),
-            content: "# Deploy everywhere\n".into(),
-            tags: skill.tags.clone(),
-            invocation_policy: skill.invocation_policy,
-        },
+        UpdateResourceInput::of(&skill, "# Deploy everywhere\n"),
     )?;
     let current = summary(&fixture)?;
     assert_eq!(current.scripts, reviewed.scripts);

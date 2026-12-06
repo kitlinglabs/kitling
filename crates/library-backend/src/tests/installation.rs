@@ -529,14 +529,7 @@ fn check_linked_instruction_recovery(
         1
     );
     let update = repairing.mutate(LibraryMutation::UpdateResource {
-        input: UpdateResourceInput {
-            invocation_policy: resource.invocation_policy,
-            id: resource.id.clone(),
-            name: resource.name.clone(),
-            description: resource.description.clone(),
-            content: "# Updated shared content\n".into(),
-            tags: resource.tags.clone(),
-        },
+        input: UpdateResourceInput::of(&resource, "# Updated shared content\n"),
         precondition: current_precondition(&repairing, &resource.id)?,
     })?;
     assert!(matches!(

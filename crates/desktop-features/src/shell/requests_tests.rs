@@ -269,14 +269,10 @@ fn agent_widened() -> Result<(TempLibrary, ResourceId), Box<dyn std::error::Erro
         LibraryCommand::Mutate {
             generation: coordinator.current_generation()?,
             mutation: LibraryMutation::UpdateResource {
-                input: domain::inputs::UpdateResourceInput {
-                    id: resource_id.clone(),
-                    name: detail.resource.name.clone(),
-                    description: detail.resource.description.clone(),
-                    content: RELEASE_NOTES_WITH_TOOLS.to_owned(),
-                    tags: detail.resource.tags.clone(),
-                    invocation_policy: detail.resource.invocation_policy,
-                },
+                input: domain::inputs::UpdateResourceInput::of(
+                    &detail.resource,
+                    RELEASE_NOTES_WITH_TOOLS.to_owned(),
+                ),
                 precondition: detail.precondition(),
             },
         },

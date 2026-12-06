@@ -27,14 +27,7 @@ fn harness_instructions_keep_scope_and_identity_after_edit_and_reload()
     );
     let updated = service.update_resource_at_current_head(
         root.path(),
-        UpdateResourceInput {
-            id: codex.id.clone(),
-            name: codex.name.clone(),
-            description: codex.description.clone(),
-            content: "Run relevant tests.".into(),
-            tags: codex.tags.clone(),
-            invocation_policy: codex.invocation_policy,
-        },
+        UpdateResourceInput::of(&codex, "Run relevant tests."),
     )?;
     assert_eq!(
         updated
@@ -308,12 +301,8 @@ fn tags_are_kept_out_of_version_history() -> Result<(), Box<dyn std::error::Erro
     let id = ResourceId::try_new(created.id.clone())?;
     let first_head = head_revision_id(root.path(), &created.id)?;
     let edit = |content: &str, tags: &[&str]| UpdateResourceInput {
-        invocation_policy: created.invocation_policy,
-        id: created.id.clone(),
-        name: created.name.clone(),
-        description: created.description.clone(),
-        content: content.to_owned(),
         tags: tags.iter().map(|tag| (*tag).to_owned()).collect(),
+        ..UpdateResourceInput::of(&created, content.to_owned())
     };
     let versions = || -> Result<usize, Box<dyn std::error::Error>> {
         Ok(LibraryStore::open(root.path())?

@@ -2891,14 +2891,10 @@ fn git_committed_project_file_is_left_alone_by_automatic_sync() -> TestResult {
             LibraryCommand::Mutate {
                 generation,
                 mutation: engine::mutations::LibraryMutation::UpdateResource {
-                    input: domain::inputs::UpdateResourceInput {
-                        id: resource_id.clone(),
-                        name: detail.resource.name.clone(),
-                        description: detail.resource.description.clone(),
-                        content: "# Agent rewrite\n".into(),
-                        tags: detail.resource.tags.clone(),
-                        invocation_policy: detail.resource.invocation_policy,
-                    },
+                    input: domain::inputs::UpdateResourceInput::of(
+                        &detail.resource,
+                        "# Agent rewrite\n",
+                    ),
                     precondition: detail.precondition(),
                 },
             },

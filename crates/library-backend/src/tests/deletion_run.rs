@@ -239,14 +239,7 @@ fn a_deletion_run_skips_a_resource_that_changed_after_its_plan() -> Result<(), B
     let plans = plans_of(&coordinator, &resources)?;
     let (changed, _) = &resources[1];
     coordinator.mutate(LibraryMutation::UpdateResource {
-        input: UpdateResourceInput {
-            invocation_policy: changed.invocation_policy,
-            id: changed.id.clone(),
-            name: changed.name.clone(),
-            description: changed.description.clone(),
-            content: "# Changed after its plan was read\n".into(),
-            tags: changed.tags.clone(),
-        },
+        input: UpdateResourceInput::of(changed, "# Changed after its plan was read\n"),
         precondition: plans[1].precondition.clone(),
     })?;
 

@@ -142,12 +142,8 @@ impl KitlingSkillStatus {
         let resource = &detail.resource;
         Some(LibraryMutation::UpdateResource {
             input: UpdateResourceInput {
-                id: resource.id.clone(),
-                name: resource.name.clone(),
                 description: description(SKILL_MD),
-                content: SKILL_MD.to_owned(),
-                tags: resource.tags.clone(),
-                invocation_policy: resource.invocation_policy,
+                ..UpdateResourceInput::of(resource, SKILL_MD)
             },
             precondition: detail.precondition(),
         })

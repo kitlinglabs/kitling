@@ -1173,14 +1173,8 @@ fn eval_versions_skip_unpublished_attempts() -> Result<(), Box<dyn std::error::E
     let authoring = crate::authoring::ResourceAuthoring::default();
     let authored =
         domain::lineage::Precondition::Authored(domain::lineage::AuthoredDigest::of(&resource));
-    let input = |content: &str| domain::inputs::UpdateResourceInput {
-        id: resource.id.clone(),
-        name: resource.name.clone(),
-        description: resource.description.clone(),
-        content: content.to_owned(),
-        tags: resource.tags.clone(),
-        invocation_policy: resource.invocation_policy,
-    };
+    let input =
+        |content: &str| domain::inputs::UpdateResourceInput::of(&resource, content.to_owned());
     let first_head = crate::test_support::head_revision_id(root.path(), &resource.id)?;
     authoring.save_attempt(
         root.path(),

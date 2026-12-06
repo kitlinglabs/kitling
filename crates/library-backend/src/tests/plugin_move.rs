@@ -170,14 +170,7 @@ fn a_copy_of_an_older_revision_stays_the_users_own() -> Result<(), Box<dyn Error
         .clone();
     storage::authoring::ResourceAuthoring::default().update_resource_at_current_head(
         fixture.library.path(),
-        domain::inputs::UpdateResourceInput {
-            id: resource.id.clone(),
-            name: resource.name.clone(),
-            description: resource.description.clone(),
-            content: "# Edited in Kitling\n".to_owned(),
-            tags: resource.tags.clone(),
-            invocation_policy: resource.invocation_policy,
-        },
+        domain::inputs::UpdateResourceInput::of(&resource, "# Edited in Kitling\n"),
     )?;
     assert_eq!(fixture.own_copy_targets()?, [fixture.claude_target()?]);
     let store = storage::library_store::LibraryStore::open(fixture.library.path())?;

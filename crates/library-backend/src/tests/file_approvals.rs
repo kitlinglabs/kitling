@@ -400,14 +400,10 @@ fn capability_fields_left_unanswered_are_dropped_without_approval() -> Result<()
     let current = detail(&fixture, &resource_id)?;
     fixture.coordinator.mutate_as(
         LibraryMutation::UpdateResource {
-            input: UpdateResourceInput {
-                id: resource_id.clone(),
-                name: current.resource.name.clone(),
-                description: current.resource.description.clone(),
-                content: format!("{}\nOne more line.\n", current.resource.entrypoint_content),
-                tags: current.resource.tags.clone(),
-                invocation_policy: current.resource.invocation_policy,
-            },
+            input: UpdateResourceInput::of(
+                &current.resource,
+                format!("{}\nOne more line.\n", current.resource.entrypoint_content),
+            ),
             precondition: current.precondition(),
         },
         Actor::cli("terminal")?,
@@ -724,12 +720,8 @@ fn update_as(
     fixture.coordinator.mutate_as(
         LibraryMutation::UpdateResource {
             input: UpdateResourceInput {
-                id: resource_id.clone(),
                 name: name.to_owned(),
-                description: current.resource.description.clone(),
-                content: content.to_owned(),
-                tags: current.resource.tags.clone(),
-                invocation_policy: current.resource.invocation_policy,
+                ..UpdateResourceInput::of(&current.resource, content.to_owned())
             },
             precondition: current.precondition(),
         },

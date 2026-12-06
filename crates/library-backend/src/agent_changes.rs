@@ -190,14 +190,7 @@ impl SqliteLibraryBackend {
         })?;
         let updated = ResourceAuthoring::default().update_resource_as(
             &self.data_root,
-            UpdateResourceInput {
-                id: resource.id.clone(),
-                name: resource.name.clone(),
-                description: resource.description.clone(),
-                content,
-                tags: resource.tags.clone(),
-                invocation_policy: resource.invocation_policy,
-            },
+            UpdateResourceInput::of(&resource, content),
             &Precondition::HeadAndBundle {
                 head,
                 bundle_digest: resource.bundle_digest.clone(),

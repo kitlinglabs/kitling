@@ -1063,14 +1063,7 @@ fn delete_resource_reports_a_plan_for_a_changed_resource_as_a_conflict()
         return Err("deletion precondition plan did not complete".into());
     };
     coordinator.mutate(LibraryMutation::UpdateResource {
-        input: UpdateResourceInput {
-            invocation_policy: resource.invocation_policy,
-            id: resource.id.clone(),
-            name: resource.name.clone(),
-            description: resource.description.clone(),
-            content: "# Changed after the deletion plan\n".into(),
-            tags: resource.tags.clone(),
-        },
+        input: UpdateResourceInput::of(&resource, "# Changed after the deletion plan\n"),
         precondition: current_precondition(&coordinator, &resource.id)?,
     })?;
 
@@ -1388,14 +1381,7 @@ fn a_deletion_plan_for_a_changed_resource_is_stale() -> Result<(), Box<dyn Error
     let (_library, _home, resource, _target, coordinator) = setup_installed_cursor_resource()?;
     let seen = current_precondition(&coordinator, &resource.id)?;
     coordinator.mutate(LibraryMutation::UpdateResource {
-        input: UpdateResourceInput {
-            invocation_policy: resource.invocation_policy,
-            id: resource.id.clone(),
-            name: resource.name.clone(),
-            description: resource.description.clone(),
-            content: "# Changed after Usage read it\n".into(),
-            tags: resource.tags.clone(),
-        },
+        input: UpdateResourceInput::of(&resource, "# Changed after Usage read it\n"),
         precondition: seen.clone(),
     })?;
 

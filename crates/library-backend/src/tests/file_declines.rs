@@ -89,14 +89,10 @@ fn agent_edit(fixture: &Fixture, resource_id: &ResourceId) -> Result<(), Box<dyn
     let current = detail(fixture, resource_id)?;
     fixture.coordinator.mutate_as(
         LibraryMutation::UpdateResource {
-            input: UpdateResourceInput {
-                id: resource_id.clone(),
-                name: current.resource.name.clone(),
-                description: current.resource.description.clone(),
-                content: format!("{}\nOne more line.\n", current.resource.entrypoint_content),
-                tags: current.resource.tags.clone(),
-                invocation_policy: current.resource.invocation_policy,
-            },
+            input: UpdateResourceInput::of(
+                &current.resource,
+                format!("{}\nOne more line.\n", current.resource.entrypoint_content),
+            ),
             precondition: current.precondition(),
         },
         Actor::agent("claude-code")?,

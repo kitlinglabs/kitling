@@ -301,17 +301,6 @@ fn authoring_at(
     )
 }
 
-fn edit(resource: &Resource, content: &str) -> UpdateResourceInput {
-    UpdateResourceInput {
-        id: resource.id.clone(),
-        name: resource.name.clone(),
-        description: resource.description.clone(),
-        content: content.to_owned(),
-        tags: resource.tags.clone(),
-        invocation_policy: resource.invocation_policy,
-    }
-}
-
 fn authored(resource: &Resource) -> domain::lineage::Precondition {
     domain::lineage::Precondition::Authored(domain::lineage::AuthoredDigest::of(resource))
 }
@@ -337,25 +326,25 @@ fn abandoned_attempts_are_pruned_with_their_files_after_seven_days() -> TestResu
     let resource = service.create_resource(root.path(), skill_input("Review", "# Review\n"))?;
     let old = service.save_attempt(
         root.path(),
-        edit(&resource, "# Old try\n"),
+        UpdateResourceInput::of(&resource, "# Old try\n"),
         &authored(&resource),
         "agent:claude-code",
     )?;
     let recent = service.save_attempt(
         root.path(),
-        edit(&resource, "# Recent try\n"),
+        UpdateResourceInput::of(&resource, "# Recent try\n"),
         &authored(&resource),
         "agent:claude-code",
     )?;
     let scored = service.save_attempt(
         root.path(),
-        edit(&resource, "# Scored try\n"),
+        UpdateResourceInput::of(&resource, "# Scored try\n"),
         &authored(&resource),
         "agent:codex",
     )?;
     let published = service.save_attempt(
         root.path(),
-        edit(&resource, "# Published try\n"),
+        UpdateResourceInput::of(&resource, "# Published try\n"),
         &authored(&resource),
         "agent:cursor",
     )?;
@@ -415,7 +404,7 @@ fn retention_never_prunes_a_revision_with_children() -> TestResult {
     let first = crate::test_support::head_revision_id(root.path(), &resource.id)?;
     service.update_resource(
         root.path(),
-        edit(&resource, "# Second\n"),
+        UpdateResourceInput::of(&resource, "# Second\n"),
         &authored(&resource),
     )?;
     let mut store = LibraryStore::open(root.path())?;
@@ -441,7 +430,7 @@ fn retention_keeps_saved_copies_and_their_files_past_seven_days() -> TestResult 
     let head = crate::test_support::head_revision_id(root.path(), &resource.id)?;
     let old_attempt = service.save_attempt(
         root.path(),
-        edit(&resource, "# Old try\n"),
+        UpdateResourceInput::of(&resource, "# Old try\n"),
         &authored(&resource),
         "agent:claude-code",
     )?;

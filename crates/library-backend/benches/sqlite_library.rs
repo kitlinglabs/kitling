@@ -446,12 +446,11 @@ fn resource_search_index(c: &mut Criterion) {
                 .update_resource(
                     fixture.root.path(),
                     domain::inputs::UpdateResourceInput {
-                        id: resource.id.clone(),
                         name: format!("Renamed benchmark resource {generation}"),
-                        description: resource.description.clone(),
-                        content: resource.entrypoint_content.clone(),
-                        tags: resource.tags.clone(),
-                        invocation_policy: resource.invocation_policy,
+                        ..domain::inputs::UpdateResourceInput::of(
+                            &resource,
+                            resource.entrypoint_content.clone(),
+                        )
                     },
                     &domain::lineage::Precondition::Head(head),
                 )

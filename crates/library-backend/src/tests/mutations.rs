@@ -81,12 +81,8 @@ fn typed_resource_mutations_publish_an_updated_indexed_read_model() -> Result<()
         .revision_id;
     let updated = coordinator.mutate(LibraryMutation::UpdateResource {
         input: UpdateResourceInput {
-            invocation_policy: initial_resource.invocation_policy,
-            id: initial_resource.id.clone(),
-            name: initial_resource.name.clone(),
             description: "Updated through the coordinator".into(),
-            content: "# Updated engine\n".into(),
-            tags: initial_resource.tags.clone(),
+            ..UpdateResourceInput::of(&initial_resource, "# Updated engine\n")
         },
         precondition: domain::lineage::Precondition::Head(initial_head.clone()),
     })?;
@@ -121,12 +117,11 @@ fn typed_resource_mutations_publish_an_updated_indexed_read_model() -> Result<()
 
     let stale = coordinator.mutate(LibraryMutation::UpdateResource {
         input: UpdateResourceInput {
-            invocation_policy: updated_resource.invocation_policy,
-            id: updated_resource.id.clone(),
-            name: updated_resource.name.clone(),
             description: "Stale update must not commit".into(),
-            content: updated_resource.entrypoint_content.clone(),
-            tags: updated_resource.tags.clone(),
+            ..UpdateResourceInput::of(
+                &updated_resource,
+                updated_resource.entrypoint_content.clone(),
+            )
         },
         precondition: domain::lineage::Precondition::Head(initial_head),
     });

@@ -49,17 +49,6 @@ fn cursor_source(real_path: &str) -> NativeSourceRef {
     source_ref("source-cursor", HarnessId::Cursor, real_path)
 }
 
-fn update_input(resource: &Resource, content: &str) -> UpdateResourceInput {
-    UpdateResourceInput {
-        id: resource.id.clone(),
-        name: resource.name.clone(),
-        description: resource.description.clone(),
-        content: content.to_owned(),
-        tags: resource.tags.clone(),
-        invocation_policy: resource.invocation_policy,
-    }
-}
-
 fn authored(resource: &Resource) -> Precondition {
     Precondition::Authored(AuthoredDigest::of(resource))
 }
@@ -101,7 +90,7 @@ fn a_saved_copy_leaves_head_and_bundle_alone_and_joins_history_mode() -> TestRes
 
     let attempt = service.save_attempt(
         root.path(),
-        update_input(&created, "# Review\n\nAgent try.\n"),
+        UpdateResourceInput::of(&created, "# Review\n\nAgent try.\n"),
         &authored(&created),
         "agent:claude-code",
     )?;
@@ -228,7 +217,7 @@ fn saved_copy_rejects_a_stale_expected_head() -> TestResult {
     let stale_head = head_revision_id(root.path(), &created.id)?;
     service.update_resource(
         root.path(),
-        update_input(&created, "# Review\n\nUpdated.\n"),
+        UpdateResourceInput::of(&created, "# Review\n\nUpdated.\n"),
         &authored(&created),
     )?;
     let source = cursor_source("/Users/ada/.cursor/skills/review");
@@ -259,7 +248,7 @@ fn saved_copy_deduplicates_against_recoverable_revisions_and_not_attempts() -> T
     let id = resource_id(&v1)?;
     let v2 = service.update_resource(
         root.path(),
-        update_input(&v1, "# Version 2\n"),
+        UpdateResourceInput::of(&v1, "# Version 2\n"),
         &authored(&v1),
     )?;
     let head = head_revision_id(root.path(), &v2.id)?;
@@ -323,7 +312,7 @@ fn saved_copy_deduplicates_against_recoverable_revisions_and_not_attempts() -> T
     // saved permanently.
     service.save_attempt(
         root.path(),
-        update_input(&v2, "# Attempt text\n"),
+        UpdateResourceInput::of(&v2, "# Attempt text\n"),
         &authored(&v2),
         "agent:claude-code",
     )?;
@@ -354,7 +343,7 @@ fn saved_copy_counts_in_recoverable_digests_and_revision_holds_file() -> TestRes
     let head = head_revision_id(root.path(), &created.id)?;
     let attempt = service.save_attempt(
         root.path(),
-        update_input(&created, "# Attempt only\n"),
+        UpdateResourceInput::of(&created, "# Attempt only\n"),
         &authored(&created),
         "agent:claude-code",
     )?;
@@ -424,7 +413,7 @@ fn saved_copy_is_excluded_from_eval_versions_and_portable_export() -> TestResult
     };
     service.update_resource(
         root.path(),
-        update_input(&v1, "# Version 2\n"),
+        UpdateResourceInput::of(&v1, "# Version 2\n"),
         &authored(&v1),
     )?;
     let second_head = head_revision_id(root.path(), &v1.id)?;
@@ -557,7 +546,7 @@ fn recent_saved_copies_lists_current_head_backups_and_clears_when_head_moves() -
     // Moving the head to v2 clears recent_saved_copies automatically.
     let updated = service.update_resource(
         root.path(),
-        update_input(&created, "# Review v2\n"),
+        UpdateResourceInput::of(&created, "# Review v2\n"),
         &authored(&created),
     )?;
     let v2 = head_revision_id(root.path(), &updated.id)?;
