@@ -454,10 +454,14 @@ impl HostError {
         Self::Failed(ErrorBody::new(ErrorCode::Internal, detail))
     }
 
+    fn unexpected(what: &str) -> Self {
+        Self::internal(format!("the engine answered {what} with another result"))
+    }
+
     fn into_response(self) -> Response {
         match self {
             Self::Failed(error) | Self::Spent(error) | Self::StaleResource(error) => {
-                Response::failure(error, None)
+                Response::from(error)
             }
             Self::Answered(response) => *response,
         }
@@ -768,9 +772,7 @@ impl Host {
                         id: patch.id.clone(),
                     })?
                 else {
-                    return Err(HostError::internal(
-                        "the engine answered a Prompt read with another result",
-                    ));
+                    return Err(HostError::unexpected("a Prompt read"));
                 };
                 self.prompt_mutation(patch.into_mutation(&current), actor)?
             }
@@ -790,9 +792,7 @@ impl Host {
                         id: patch.id.clone(),
                     })?
                 else {
-                    return Err(HostError::internal(
-                        "the engine answered a Context read with another result",
-                    ));
+                    return Err(HostError::unexpected("a Context read"));
                 };
                 self.context_mutation(patch.into_mutation(&current), actor)?
             }
@@ -802,9 +802,7 @@ impl Host {
                         id: patch.id.clone(),
                     })?
                 else {
-                    return Err(HostError::internal(
-                        "the engine answered a Context Document read with another result",
-                    ));
+                    return Err(HostError::unexpected("a Context Document read"));
                 };
                 self.context_mutation(patch.into_mutation(&current), actor)?
             }
@@ -822,17 +820,13 @@ impl Host {
                 let CommandResult::ResourceDrafts { drafts, .. } = &drafts.result else {
                     // A superseded or cancelled read fails with its own error.
                     command_data(&drafts.result)?;
-                    return Err(HostError::internal(
-                        "the engine answered a proposal read with another result",
-                    ));
+                    return Err(HostError::unexpected("a proposal read"));
                 };
                 let ContextCommandResult::Proposals(mut others) = self
                     .runtime
                     .read_contexts(ContextCommand::ReadProposals { limit })?
                 else {
-                    return Err(HostError::internal(
-                        "the engine answered a proposal read with another result",
-                    ));
+                    return Err(HostError::unexpected("a proposal read"));
                 };
                 hide_trust_requests_from_agents(&actor, &mut others);
                 let proposals = ProposalListDto {
@@ -953,9 +947,7 @@ impl Host {
             actor.clone(),
         )?;
         let ContextMutationOutcome::Proposed(proposal) = self.wait(response)? else {
-            return Err(HostError::internal(
-                "the engine answered a trust request with another result",
-            ));
+            return Err(HostError::unexpected("a trust request"));
         };
         self.proposals_changed();
         Ok(Response::failure(
@@ -982,11 +974,7 @@ impl Host {
         };
         match self.runtime.coordinator().execute_maintenance(read_status) {
             Ok(CommandResult::Completed { read_model, .. }) => Ok(read_model),
-            Ok(result) => settled(result).and_then(|_| {
-                Err(HostError::internal(
-                    "the engine answered a status read with another result",
-                ))
-            }),
+            Ok(result) => settled(result).and_then(|_| Err(HostError::unexpected("a status read"))),
             Err(error) => Err(CommandFailure::from_coordinator(&error).into()),
         }
     }
@@ -1007,24 +995,31 @@ impl Host {
             .map_err(|error| CommandFailure::from(error).into())
     }
 
+    fn resolve_selector(
+        &self,
+        selector: ResourceSelector,
+        actor: &Actor,
+    ) -> Handled<engine::read_models::ResourceResolution> {
+        let resolution = self.command(
+            LibraryCommand::ResolveResource {
+                generation: self.generation()?,
+                selector,
+            },
+            actor,
+        )?;
+        let CommandResult::ResourceResolution { resolution, .. } = resolution else {
+            return Err(HostError::unexpected("a resolution"));
+        };
+        Ok(resolution)
+    }
+
     fn resolve(
         &self,
         selector: &ResourceSelector,
         then: ResolvedAction,
         actor: &Actor,
     ) -> Handled<(Value, Option<String>)> {
-        let resolution = self.command(
-            LibraryCommand::ResolveResource {
-                generation: self.generation()?,
-                selector: selector.clone(),
-            },
-            actor,
-        )?;
-        let CommandResult::ResourceResolution { resolution, .. } = resolution else {
-            return Err(HostError::internal(
-                "the engine answered a resolution with another result",
-            ));
-        };
+        let resolution = self.resolve_selector(selector.clone(), actor)?;
         let resolved = resolved(resolution, &selector.value)?;
         let then = self.discover_install_target(then, &resolved, actor)?;
         let then = if then.keeps_stored_fields() {
@@ -1116,21 +1111,14 @@ impl Host {
 
     fn fill_list_slugs(&self, entries: &mut [ResourceSummaryDto], actor: &Actor) -> Handled<()> {
         for entry in entries {
-            let resolution = self.command(
-                LibraryCommand::ResolveResource {
-                    generation: self.generation()?,
-                    selector: ResourceSelector {
-                        kind: entry.kind,
-                        value: entry.id.clone(),
-                    },
+            let resolution = self.resolve_selector(
+                ResourceSelector {
+                    kind: entry.kind,
+                    value: entry.id.clone(),
                 },
                 actor,
             )?;
-            if let CommandResult::ResourceResolution {
-                resolution: engine::read_models::ResourceResolution::Resolved(resolved),
-                ..
-            } = resolution
-            {
+            if let engine::read_models::ResourceResolution::Resolved(resolved) = resolution {
                 entry.slug = resolved.slug;
             }
         }
@@ -1164,9 +1152,7 @@ impl Host {
             actor,
         )?;
         let CommandResult::Revisions { revisions, .. } = revisions else {
-            return Err(HostError::internal(
-                "the engine answered a revision read with another result",
-            ));
+            return Err(HostError::unexpected("a revision read"));
         };
         let Some(head) = revisions.first() else {
             return Ok(None);
@@ -1193,9 +1179,7 @@ impl Host {
                 limit: engine::queries::MAX_RESOURCE_DRAFT_PAGE_SIZE,
             })?
         else {
-            return Err(HostError::internal(
-                "the engine answered a proposal read with another result",
-            ));
+            return Err(HostError::unexpected("a proposal read"));
         };
         let waiting = requests.into_iter().find(|request| {
             request.target_id.as_deref() == Some(resource_id.as_str())
@@ -1271,9 +1255,7 @@ impl Host {
             actor,
         )?;
         let CommandResult::Resource { detail, .. } = read else {
-            return Err(HostError::internal(
-                "the engine answered a Resource read with another result",
-            ));
+            return Err(HostError::unexpected("a Resource read"));
         };
         Ok(detail)
     }

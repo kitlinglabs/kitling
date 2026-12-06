@@ -821,7 +821,7 @@ fn subscribing_to_an_existing_library_admits_no_work_and_delivers_no_placeholder
     assert!(matches!(
         scheduler.take_next_maintenance(),
         Some(BackgroundLibraryMaintenance::Reconcile(request))
-            if request.refresh && !request.sources
+            if request.refresh && request.sources.is_none()
     ));
     assert!(scheduler.take_next_maintenance().is_none());
 
@@ -2347,7 +2347,10 @@ fn a_watcher_replaced_twice_still_hands_over_its_debounced_events(cx: &mut TestA
         matches!(
             watched.scheduler.take_next_maintenance(),
             Some(BackgroundLibraryMaintenance::Reconcile(request))
-                if request.sources && request.source_request.dirty_roots == vec![source]
+                if request
+                    .sources
+                    .as_ref()
+                    .is_some_and(|sources| sources.dirty_roots == vec![source])
         ),
         "the first watcher's debounced events were dropped by the second replacement"
     );

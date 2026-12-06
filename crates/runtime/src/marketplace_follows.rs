@@ -7,20 +7,19 @@ use std::sync::atomic::Ordering;
 use domain::upstream::ProposedSource;
 use engine::commands::{CommandResult, LibraryCommand};
 use engine::marketplace_follow::{FollowedMarketplace, MarketplaceFollowWrite};
-use engine::operation::Actor;
 use engine::upstream::{UpstreamAnswer, UpstreamQuery};
 
 use crate::errors::CommandFailure;
 use crate::git::sources::{Caller, GitSources};
 use crate::library::LibraryRuntime;
-use crate::sources::{read_marketplace, read_upstream, source_statuses, unexpected};
+use crate::sources::{read_marketplace, read_upstream, source_statuses};
 
 pub fn followed_marketplaces(
     runtime: &LibraryRuntime,
 ) -> Result<Vec<FollowedMarketplace>, CommandFailure> {
     match read_upstream(runtime, UpstreamQuery::FollowedMarketplaces)? {
         UpstreamAnswer::FollowedMarketplaces(followed) => Ok(followed),
-        _ => Err(unexpected("followed marketplaces")),
+        _ => Err(CommandFailure::unexpected("followed marketplaces")),
     }
 }
 
@@ -28,13 +27,12 @@ pub fn record_marketplace_follow(
     runtime: &LibraryRuntime,
     write: MarketplaceFollowWrite,
 ) -> Result<(), CommandFailure> {
-    let generation = runtime.coordinator().current_generation()?;
-    match runtime.execute_direct(
-        LibraryCommand::RecordMarketplaceFollow { generation, write },
-        Actor::app(),
-    )? {
+    match runtime.execute_current(|generation| LibraryCommand::RecordMarketplaceFollow {
+        generation,
+        write,
+    })? {
         CommandResult::MarketplaceFollowRecorded {} => Ok(()),
-        _ => Err(unexpected("a marketplace follow")),
+        _ => Err(CommandFailure::unexpected("a marketplace follow")),
     }
 }
 

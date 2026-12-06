@@ -774,11 +774,13 @@ impl LibraryRegistry {
             runtime::reconciliation_request::readers_to_recheck(&previous_active, &current_active);
         for registration in self.libraries.values() {
             if newly_active.is_empty() || !self.automatic_source_checks {
-                let _ = registration.scheduler.enqueue_reconcile(true, false);
+                let _ = registration.scheduler.enqueue_refresh();
             } else {
-                let _ = registration
-                    .scheduler
-                    .enqueue_reconcile_with_sources(true, SourceRefreshRequest::full_scan());
+                let _ = registration.scheduler.enqueue_reconcile(
+                    engine::library_runtime::ReconcileRequest::refresh_and_sources(
+                        SourceRefreshRequest::full_scan(),
+                    ),
+                );
             }
             let _ = registration
                 .scheduler
@@ -949,7 +951,7 @@ impl LibraryRegistry {
         let _span = observation_span("startup", Some(library)).entered();
         self.libraries
             .get(library)
-            .is_some_and(|registration| registration.scheduler.enqueue_reconcile(true, false))
+            .is_some_and(|registration| registration.scheduler.enqueue_refresh())
     }
 
     pub(super) fn request_initial_background_work(&self, library: &LibraryId) -> bool {
@@ -982,9 +984,11 @@ impl LibraryRegistry {
         let Some(registration) = self.libraries.get(library) else {
             return false;
         };
-        let reconcile_queued = registration
-            .scheduler
-            .enqueue_reconcile_with_sources(true, SourceRefreshRequest::full_scan());
+        let reconcile_queued = registration.scheduler.enqueue_reconcile(
+            engine::library_runtime::ReconcileRequest::refresh_and_sources(
+                SourceRefreshRequest::full_scan(),
+            ),
+        );
         let activity_queued = registration
             .scheduler
             .enqueue_activity(ActivityScanRequest::full_scan());

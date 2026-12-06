@@ -61,7 +61,7 @@ impl SupervisorHandle {
         state
             .libraries
             .get(library)
-            .is_some_and(|registration| registration.scheduler.enqueue_reconcile(true, false))
+            .is_some_and(|registration| registration.scheduler.enqueue_refresh())
     }
 
     pub(super) fn respond<T, E>(

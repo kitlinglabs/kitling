@@ -210,8 +210,17 @@ fn load_agent_eval_settings_from(path: &Path) -> AgentEvalSettings {
 }
 
 pub fn save_agent_eval_settings(settings: AgentEvalSettings) -> Result<(), PreferenceError> {
-    let path = settings_file(AGENT_EVALS_FILE_NAME)?;
-    let written = save_agent_eval_settings_to(&path, settings);
+    save_setting(AGENT_EVALS_FILE_NAME, |path| {
+        save_agent_eval_settings_to(path, settings)
+    })
+}
+
+fn save_setting(
+    name: &str,
+    write: impl FnOnce(&Path) -> io::Result<()>,
+) -> Result<(), PreferenceError> {
+    let path = settings_file(name)?;
+    let written = write(&path);
     written_to(path, written)
 }
 
@@ -272,9 +281,9 @@ fn load_agent_write_policy_from(path: &Path) -> AgentWritePolicy {
 }
 
 pub fn save_agent_write_policy(policy: AgentWritePolicy) -> Result<(), PreferenceError> {
-    let path = settings_file(AGENT_WRITES_FILE_NAME)?;
-    let written = save_agent_write_policy_to(&path, policy);
-    written_to(path, written)
+    save_setting(AGENT_WRITES_FILE_NAME, |path| {
+        save_agent_write_policy_to(path, policy)
+    })
 }
 
 fn save_agent_write_policy_to(path: &Path, policy: AgentWritePolicy) -> io::Result<()> {
@@ -301,9 +310,9 @@ fn load_daily_update_checks_from(path: &Path) -> bool {
 }
 
 pub fn save_daily_update_checks(enabled: bool) -> Result<(), PreferenceError> {
-    let path = settings_file(DAILY_UPDATE_CHECKS_FILE_NAME)?;
-    let written = write_private_file(&path, if enabled { b"on" } else { b"off" });
-    written_to(path, written)
+    save_setting(DAILY_UPDATE_CHECKS_FILE_NAME, |path| {
+        write_private_file(path, if enabled { b"on" } else { b"off" })
+    })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -351,9 +360,9 @@ fn load_window_frame_from(path: &Path) -> Option<WindowFrame> {
 }
 
 pub fn save_window_frame(frame: WindowFrame) -> Result<(), PreferenceError> {
-    let path = settings_file(WINDOW_FRAME_FILE_NAME)?;
-    let written = write_private_file(&path, frame.to_stored().as_bytes());
-    written_to(path, written)
+    save_setting(WINDOW_FRAME_FILE_NAME, |path| {
+        write_private_file(path, frame.to_stored().as_bytes())
+    })
 }
 
 /// The Kitling version whose What's new was last seen (or skipped, on a first install);
@@ -369,9 +378,9 @@ fn load_whats_new_seen_from(path: &Path) -> Option<String> {
 }
 
 pub fn save_whats_new_seen(version: &str) -> Result<(), PreferenceError> {
-    let path = settings_file(WHATS_NEW_SEEN_FILE_NAME)?;
-    let written = write_private_file(&path, version.as_bytes());
-    written_to(path, written)
+    save_setting(WHATS_NEW_SEEN_FILE_NAME, |path| {
+        write_private_file(path, version.as_bytes())
+    })
 }
 
 /// The name the user chose for Kitling's plugin in Claude Code (Settings, "Plugin name"), or
@@ -390,15 +399,15 @@ fn load_plugin_name_from(path: &Path) -> Option<String> {
 }
 
 pub fn save_plugin_name(name: Option<&str>) -> Result<(), PreferenceError> {
-    let path = settings_file(PLUGIN_NAME_FILE_NAME)?;
-    let written = name.map_or_else(
-        || match fs::remove_file(&path) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-            _ => Ok(()),
-        },
-        |name| write_private_file(&path, name.as_bytes()),
-    );
-    written_to(path, written)
+    save_setting(PLUGIN_NAME_FILE_NAME, |path| {
+        name.map_or_else(
+            || match fs::remove_file(path) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+                _ => Ok(()),
+            },
+            |name| write_private_file(path, name.as_bytes()),
+        )
+    })
 }
 
 /// The folders the user asked Kitling not to suggest as Projects again ("Don't suggest").
@@ -424,9 +433,9 @@ fn load_dismissed_project_suggestions_from(path: &Path) -> Vec<PathBuf> {
 }
 
 pub fn save_dismissed_project_suggestions(paths: &[PathBuf]) -> Result<(), PreferenceError> {
-    let path = settings_file(DISMISSED_SUGGESTIONS_FILE_NAME)?;
-    let written = save_dismissed_project_suggestions_to(&path, paths);
-    written_to(path, written)
+    save_setting(DISMISSED_SUGGESTIONS_FILE_NAME, |path| {
+        save_dismissed_project_suggestions_to(path, paths)
+    })
 }
 
 fn save_dismissed_project_suggestions_to(path: &Path, paths: &[PathBuf]) -> io::Result<()> {

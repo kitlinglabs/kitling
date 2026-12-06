@@ -19,7 +19,6 @@ use domain::identifiers::{ResourceId, RevisionId};
 use domain::resource::{Resource, ResourceKind};
 use engine::commands::{CommandResult, LibraryCommand};
 use engine::marketplace_follow::FollowedMarketplace;
-use engine::operation::Actor;
 use engine::publication::{
     OnChangedThere, Publication, PublicationLayout, PublicationState, PublicationWrite,
     publication_state,
@@ -36,7 +35,7 @@ use crate::errors::CommandFailure;
 use crate::library::LibraryRuntime;
 use crate::marketplace_follows::followed_marketplaces;
 use crate::project_suggestions::ProjectSuggestion;
-use crate::sources::{read_upstream, unexpected};
+use crate::sources::read_upstream;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CandidateReason {
@@ -209,7 +208,7 @@ pub fn candidates_from(
 pub fn publications(runtime: &LibraryRuntime) -> Result<Vec<Publication>, CommandFailure> {
     match read_upstream(runtime, UpstreamQuery::Publications)? {
         UpstreamAnswer::Publications(publications) => Ok(publications),
-        _ => Err(unexpected("publications")),
+        _ => Err(CommandFailure::unexpected("publications")),
     }
 }
 
@@ -223,7 +222,7 @@ pub fn candidates(
 ) -> Result<Vec<Candidate>, CommandFailure> {
     let UpstreamAnswer::Projects(registered) = read_upstream(runtime, UpstreamQuery::Projects)?
     else {
-        return Err(unexpected("projects"));
+        return Err(CommandFailure::unexpected("projects"));
     };
     let projects = registered
         .iter()
@@ -241,43 +240,28 @@ fn head(
     runtime: &LibraryRuntime,
     resource_id: &ResourceId,
 ) -> Result<(Resource, RevisionId, Vec<RevisionFile>), CommandFailure> {
-    let generation = runtime.coordinator().current_generation()?;
-    let CommandResult::Resource { detail } = runtime.execute_direct(
-        LibraryCommand::ReadResource {
+    let CommandResult::Resource { detail } =
+        runtime.execute_current(|generation| LibraryCommand::ReadResource {
             generation,
             resource_id: resource_id.clone(),
-        },
-        Actor::app(),
-    )?
+        })?
     else {
-        return Err(unexpected("a Resource"));
+        return Err(CommandFailure::unexpected("a Resource"));
     };
-    let generation = runtime.coordinator().current_generation()?;
-    let CommandResult::RevisionFiles { files } = runtime.execute_direct(
-        LibraryCommand::ReadRevisionFiles {
+    let CommandResult::RevisionFiles { files } =
+        runtime.execute_current(|generation| LibraryCommand::ReadRevisionFiles {
             generation,
             resource_id: resource_id.clone(),
             revision_id: detail.head_revision_id.clone(),
-        },
-        Actor::app(),
-    )?
+        })?
     else {
-        return Err(unexpected("a Revision's files"));
+        return Err(CommandFailure::unexpected("a Revision's files"));
     };
     Ok((detail.resource, detail.head_revision_id, files.files))
 }
 
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| {
-            i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX)
-        })
-}
-
 fn record(runtime: &LibraryRuntime, write: PublicationWrite) -> Result<(), CommandFailure> {
-    let generation = runtime.coordinator().current_generation()?;
-    let command = match write {
+    let command = |generation| match write {
         PublicationWrite::Record(publication) => LibraryCommand::RecordPublication {
             generation,
             publication,
@@ -291,9 +275,9 @@ fn record(runtime: &LibraryRuntime, write: PublicationWrite) -> Result<(), Comma
             clone_path,
         },
     };
-    match runtime.execute_direct(command, Actor::app())? {
+    match runtime.execute_current(command)? {
         CommandResult::PublicationRecorded {} => Ok(()),
-        _ => Err(unexpected("a publication")),
+        _ => Err(CommandFailure::unexpected("a publication")),
     }
 }
 
@@ -354,7 +338,7 @@ fn publish_into(
             || recorded.is_some_and(|publication| publication.created_by_kitling),
         revision_id,
         files_digest: files_digest.clone(),
-        published_at_ms: now_ms(),
+        published_at_ms: crate::now_ms(),
     };
     let written = apply(&plan)?;
     record(

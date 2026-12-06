@@ -857,23 +857,23 @@ impl LibraryScheduler {
     }
 
     #[must_use]
-    pub fn enqueue_reconcile(&self, refresh: bool, sources: bool) -> bool {
-        self.admit(LibraryExecutionClass::Maintenance, |mailbox| {
-            mailbox.pending.enqueue_reconcile(refresh, sources);
-            true
-        })
+    pub fn enqueue_refresh(&self) -> bool {
+        self.enqueue_reconcile(engine::library_runtime::ReconcileRequest::refresh())
     }
 
     #[must_use]
-    pub fn enqueue_reconcile_with_sources(
-        &self,
-        refresh: bool,
-        source_request: SourceRefreshRequest,
-    ) -> bool {
+    pub fn enqueue_reconcile_sources(&self, source_request: SourceRefreshRequest) -> bool {
+        self.enqueue_reconcile(engine::library_runtime::ReconcileRequest::sources(
+            source_request,
+        ))
+    }
+
+    #[must_use]
+    pub fn enqueue_reconcile(&self, request: engine::library_runtime::ReconcileRequest) -> bool {
         self.admit(LibraryExecutionClass::Maintenance, |mailbox| {
             mailbox
                 .pending
-                .enqueue_reconcile_with_sources(refresh, source_request);
+                .enqueue_reconcile(request.refresh, request.sources);
             true
         })
     }

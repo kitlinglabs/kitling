@@ -8,17 +8,12 @@ use engine::mutations::{LibraryMutation, MutationOutcome};
 use gpui::{Context, PromptButton, PromptLevel, Window};
 use gpui_component::{WindowExt as _, notification::Notification};
 use runtime::outcomes::{LibraryMutationError, LibraryMutationUpdate};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 const USAGE_HISTORY_CLEAR_CONFIRMATION: &str =
     "Library sorting and usage summaries start fresh. No skills or harness files are removed.";
 
 fn current_epoch_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .ok()
-        .and_then(|duration| i64::try_from(duration.as_millis()).ok())
-        .unwrap_or(i64::MAX)
+    runtime::now_ms()
 }
 
 impl SettingsView {

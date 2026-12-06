@@ -16,6 +16,7 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::test_support::TestResult;
+use engine::operation::Actor;
 
 const SKILL: &str = "---\nname: ui-ux-review\ndescription: Reviews a screen.\n---\n# Review\n";
 

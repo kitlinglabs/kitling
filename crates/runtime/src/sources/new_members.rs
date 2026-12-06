@@ -17,7 +17,7 @@ use engine::upstream::{
 
 use super::{
     SourceError, UpdateAccess, read_update, read_upstream, record_update_check, resolve_update,
-    source_status, unexpected,
+    source_status,
 };
 use crate::errors::CommandFailure;
 use crate::git::sources::Caller;
@@ -83,7 +83,7 @@ pub fn add_new_members(
         },
     )?
     else {
-        return Err(unexpected("a plan").into());
+        return Err(CommandFailure::unexpected("a plan").into());
     };
     let members = added_member_reviews(&plan, paths)
         .map_err(|refusal| SourceError::Library(remote_text(&refusal.to_string())))?;

@@ -333,6 +333,15 @@ impl LibraryRuntime {
             .map_err(|error| CommandFailure::from_coordinator(&error))
     }
 
+    /// Executes a direct app command at the coordinator's current generation.
+    pub fn execute_current(
+        &self,
+        command: impl FnOnce(engine::ids::Generation) -> LibraryCommand,
+    ) -> Result<CommandResult, CommandFailure> {
+        let generation = self.coordinator.current_generation()?;
+        self.execute_direct(command(generation), Actor::app())
+    }
+
     pub fn submit_mutation<T: SubmittedMutation>(
         &self,
         mutation: T,

@@ -59,3 +59,13 @@ pub mod sources;
 mod test_support;
 pub mod timing;
 pub(crate) mod upstream_access;
+
+/// Current wall-clock time as milliseconds since the Unix epoch.
+#[must_use]
+pub fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| {
+            i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX)
+        })
+}

@@ -79,11 +79,7 @@ impl EvalLibrary for LibraryRequestHandle {
             std::collections::BTreeMap::new(),
             engine::eval_reuse::RunContext::default(),
             // The checks use no loads, so the system clock serves.
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |elapsed| {
-                    i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX)
-                }),
+            runtime::now_ms(),
             cx,
         )
     }

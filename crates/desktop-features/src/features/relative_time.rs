@@ -13,16 +13,8 @@ pub struct PinnedClock(pub i64);
 impl Global for PinnedClock {}
 
 pub(crate) fn now_ms(cx: &App) -> i64 {
-    cx.try_global::<PinnedClock>().map_or_else(
-        || {
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |elapsed| {
-                    i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX)
-                })
-        },
-        |clock| clock.0,
-    )
+    cx.try_global::<PinnedClock>()
+        .map_or_else(runtime::now_ms, |clock| clock.0)
 }
 
 pub(crate) fn zone(cx: &App) -> chrono::FixedOffset {

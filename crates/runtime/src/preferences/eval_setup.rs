@@ -15,7 +15,7 @@ use std::{fs, io};
 use domain::eval_suite::EvalEffort;
 use domain::harness::HarnessId;
 
-use super::{PreferenceError, preference_file_path, settings_file, write_private_file, written_to};
+use super::{PreferenceError, preference_file_path, write_private_file};
 
 const EVAL_SETUP_FILE_NAME: &str = "eval-setup";
 
@@ -287,9 +287,7 @@ fn load_eval_setup_from(path: &Path) -> Option<EvalSetup> {
 }
 
 pub fn save_eval_setup(setup: &EvalSetup) -> Result<(), PreferenceError> {
-    let path = settings_file(EVAL_SETUP_FILE_NAME)?;
-    let written = save_eval_setup_to(&path, setup);
-    written_to(path, written)
+    super::save_setting(EVAL_SETUP_FILE_NAME, |path| save_eval_setup_to(path, setup))
 }
 
 fn save_eval_setup_to(path: &Path, setup: &EvalSetup) -> io::Result<()> {

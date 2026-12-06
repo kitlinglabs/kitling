@@ -29,7 +29,7 @@ fn a_plugin_record_write_enqueues_a_plugin_observation_and_no_source_scan() {
     assert!(matches!(
         scheduler.take_next_maintenance(),
         Some(engine::library_runtime::BackgroundLibraryMaintenance::Reconcile(request))
-            if request.plugins && !request.sources && !request.refresh
+            if request.plugins && request.sources.is_none() && !request.refresh
     ));
     assert!(scheduler.take_next_maintenance().is_none());
 }
@@ -86,7 +86,7 @@ fn a_plugin_root_presence_change_rearms_and_enqueues_a_plugin_observation() {
     assert!(matches!(
         scheduler.take_next_maintenance(),
         Some(engine::library_runtime::BackgroundLibraryMaintenance::Reconcile(request))
-            if request.plugins && !request.sources && !request.refresh
+            if request.plugins && request.sources.is_none() && !request.refresh
     ));
 }
 
@@ -110,8 +110,11 @@ fn debounced_batch_retains_late_root_replacement_and_source_changes() {
     assert!(matches!(
         scheduler.take_next_maintenance(),
         Some(engine::library_runtime::BackgroundLibraryMaintenance::Reconcile(request))
-            if request.refresh && request.sources
-                && request.source_request.dirty_roots == vec![source]
+            if request.refresh
+                && request
+                    .sources
+                    .as_ref()
+                    .is_some_and(|sources| sources.dirty_roots == vec![source])
     ));
     assert!(scheduler.take_next_maintenance().is_none());
 }
@@ -156,8 +159,10 @@ fn source_invalidation_does_not_admit_unrelated_usage_work() {
         scheduler.take_next_maintenance(),
         Some(engine::library_runtime::BackgroundLibraryMaintenance::Reconcile(request))
             if !request.refresh
-                && request.sources
-                && request.source_request.dirty_roots == vec![root]
+                && request
+                    .sources
+                    .as_ref()
+                    .is_some_and(|sources| sources.dirty_roots == vec![root])
     ));
     assert!(scheduler.take_next_maintenance().is_none());
 }
@@ -255,8 +260,10 @@ fn an_own_write_echo_keeps_the_source_part_of_its_batch(cx: &gpui::TestAppContex
         watch.scheduler.take_next_maintenance(),
         Some(engine::library_runtime::BackgroundLibraryMaintenance::Reconcile(request))
             if !request.refresh
-                && request.sources
-                && request.source_request.dirty_roots == vec![source]
+                && request
+                    .sources
+                    .as_ref()
+                    .is_some_and(|sources| sources.dirty_roots == vec![source])
     ));
 }
 
@@ -400,7 +407,7 @@ fn an_own_harness_write_echo_drops_the_source_part(cx: &gpui::TestAppContext) {
     assert!(matches!(
         watch.scheduler.take_next_maintenance(),
         Some(engine::library_runtime::BackgroundLibraryMaintenance::Reconcile(request))
-            if request.sources
+            if request.sources.is_some()
     ));
 }
 
@@ -441,7 +448,7 @@ fn source_changes_during_a_reconciliation_release_one_trailing_observation(
         watch.scheduler.take_next_maintenance(),
         None | Some(
             engine::library_runtime::BackgroundLibraryMaintenance::Reconcile(
-                engine::library_runtime::ReconcileRequest { sources: false, .. }
+                engine::library_runtime::ReconcileRequest { sources: None, .. }
             )
         )
     ));

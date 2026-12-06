@@ -33,6 +33,7 @@ use crate::host::{Host, LaneDriver};
 use crate::preferences::AgentWritePolicy;
 use crate::test_support::git::{hermetic_git, real_git, search_path};
 use crate::test_support::{TestResult, test_library};
+use engine::errors::FailureClass;
 
 const URL: &str = "https://github.com/acme/skills";
 const NOTES: &str = "---\nname: release-notes\ndescription: Writes release notes.\n---\n# Notes\n";

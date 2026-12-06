@@ -56,7 +56,6 @@ use domain::upstream::{
 };
 use engine::commands::{CommandResult, LibraryCommand};
 use engine::coordinator::LibraryCoordinator;
-use engine::errors::FailureClass;
 use engine::marketplace::{CatalogPlugin, MarketplaceCatalog, plugin_location};
 use engine::marketplace::{LossyReason, NotImported, lossy_reason};
 use engine::mutations::{LibraryMutation, MutationOutcome};
@@ -238,20 +237,11 @@ pub(crate) fn read_upstream(
     runtime: &LibraryRuntime,
     query: UpstreamQuery,
 ) -> Result<UpstreamAnswer, CommandFailure> {
-    let generation = runtime.coordinator().current_generation()?;
-    match runtime.execute_direct(
-        LibraryCommand::ReadUpstream { generation, query },
-        Actor::app(),
-    )? {
+    match runtime
+        .execute_current(|generation| LibraryCommand::ReadUpstream { generation, query })?
+    {
         CommandResult::Upstream { answer } => Ok(*answer),
-        _ => Err(unexpected("an upstream read")),
-    }
-}
-
-pub(crate) fn unexpected(what: &str) -> CommandFailure {
-    CommandFailure {
-        class: FailureClass::Unexpected,
-        detail: format!("the Library answered {what} with another result"),
+        _ => Err(CommandFailure::unexpected("an upstream read")),
     }
 }
 
@@ -757,7 +747,7 @@ pub fn preview_install(
         },
     )? {
         UpstreamAnswer::PreviewInstall(preview) => Ok(preview),
-        _ => Err(unexpected("a preview")),
+        _ => Err(CommandFailure::unexpected("a preview")),
     }
 }
 
@@ -802,7 +792,7 @@ pub fn library_skills(
 ) -> Result<Vec<engine::upstream::LibrarySkill>, CommandFailure> {
     match read_upstream(runtime, UpstreamQuery::LibrarySkills)? {
         UpstreamAnswer::LibrarySkills(skills) => Ok(skills),
-        _ => Err(unexpected("library skills")),
+        _ => Err(CommandFailure::unexpected("library skills")),
     }
 }
 
@@ -820,7 +810,7 @@ pub(crate) fn statuses_in_pages(
             },
         )?
         else {
-            return Err(unexpected("sources"));
+            return Err(CommandFailure::unexpected("sources"));
         };
         let full = page.len() == page_size;
         sources.extend(page);
@@ -841,7 +831,7 @@ pub fn source_status(
         },
     )? {
         UpstreamAnswer::Source(status) => Ok(status),
-        _ => Err(unexpected("a source")),
+        _ => Err(CommandFailure::unexpected("a source")),
     }
 }
 
@@ -850,17 +840,13 @@ pub fn record_update_check(
     source_id: &UpstreamSourceId,
     write: UpdateCheckWrite,
 ) -> Result<(), CommandFailure> {
-    let generation = runtime.coordinator().current_generation()?;
-    match runtime.execute_direct(
-        LibraryCommand::RecordUpdateCheck {
-            generation,
-            source_id: source_id.clone(),
-            write,
-        },
-        Actor::app(),
-    )? {
+    match runtime.execute_current(|generation| LibraryCommand::RecordUpdateCheck {
+        generation,
+        source_id: source_id.clone(),
+        write,
+    })? {
         CommandResult::UpdateCheckRecorded { .. } => Ok(()),
-        _ => Err(unexpected("an update check")),
+        _ => Err(CommandFailure::unexpected("an update check")),
     }
 }
 
@@ -1007,7 +993,7 @@ fn answer_folders_at_pin(
         },
     )?
     else {
-        return Err(unexpected("the known members").into());
+        return Err(CommandFailure::unexpected("the known members").into());
     };
     if !known.is_empty() {
         return Ok(());
@@ -1174,7 +1160,7 @@ fn plan_update(
         },
     )?
     else {
-        return Err(unexpected("a plan").into());
+        return Err(CommandFailure::unexpected("a plan").into());
     };
     Ok(UpdateRead {
         kind,
@@ -1402,16 +1388,12 @@ pub struct UpdatedMember {
 
 /// The head version of `resource_id`; `None` when it has none or cannot be read.
 fn head_revision(runtime: &LibraryRuntime, resource_id: &ResourceId) -> Option<RevisionId> {
-    let generation = runtime.coordinator().current_generation().ok()?;
-    match runtime.execute_direct(
-        LibraryCommand::ReadResourceRevisions {
-            generation,
-            resource_id: resource_id.clone(),
-            limit: 1,
-            include_unpublished: false,
-        },
-        Actor::app(),
-    ) {
+    match runtime.execute_current(|generation| LibraryCommand::ReadResourceRevisions {
+        generation,
+        resource_id: resource_id.clone(),
+        limit: 1,
+        include_unpublished: false,
+    }) {
         Ok(CommandResult::Revisions { revisions, .. }) => revisions
             .first()
             .map(|revision| revision.revision_id().clone()),
@@ -1556,7 +1538,7 @@ fn git_urls(
             offset,
         })?
         else {
-            return Err(unexpected("sources"));
+            return Err(CommandFailure::unexpected("sources"));
         };
         offset += page.len();
         let full = page.len() == page_size;
@@ -1644,7 +1626,7 @@ impl SourceReferences {
                 .map_err(|error| CommandFailure::from_coordinator(&error))?
             {
                 CommandResult::Upstream { answer } => Ok(*answer),
-                _ => Err(unexpected("an upstream read")),
+                _ => Err(CommandFailure::unexpected("an upstream read")),
             }
         });
         let recorded = urls.map_err(|failure| failure.detail).and_then(|urls| {

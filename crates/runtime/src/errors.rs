@@ -109,6 +109,14 @@ impl CommandFailure {
             detail: error.message(),
         }
     }
+
+    #[must_use]
+    pub fn unexpected(what: &str) -> Self {
+        Self {
+            class: FailureClass::Unexpected,
+            detail: format!("the Library answered {what} with another result"),
+        }
+    }
 }
 
 impl From<RequestError> for CommandFailure {

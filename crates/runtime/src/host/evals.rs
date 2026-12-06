@@ -547,21 +547,13 @@ impl Host {
     }
 
     fn eval_skill(&self, selector: &str, actor: &Actor) -> Handled<ResolvedResource> {
-        let resolution = self.command(
-            LibraryCommand::ResolveResource {
-                generation: self.generation()?,
-                selector: ResourceSelector {
-                    kind: domain::resource::ResourceKind::Skill,
-                    value: selector.to_owned(),
-                },
+        let resolution = self.resolve_selector(
+            ResourceSelector {
+                kind: domain::resource::ResourceKind::Skill,
+                value: selector.to_owned(),
             },
             actor,
         )?;
-        let CommandResult::ResourceResolution { resolution, .. } = resolution else {
-            return Err(HostError::internal(
-                "the engine answered a resolution with another result",
-            ));
-        };
         Ok(resolved(resolution, selector)?)
     }
 
@@ -580,9 +572,7 @@ impl Host {
             actor,
         )? {
             CommandResult::EvalRevision { revision } => Ok(*revision),
-            _ => Err(HostError::internal(
-                "the engine answered a revision read with another result",
-            )),
+            _ => Err(HostError::unexpected("a revision read")),
         }
     }
 
@@ -884,9 +874,7 @@ impl Host {
         .map_err(Self::eval_error)?
         {
             CommandResult::EvalRuns { runs } => Ok(runs),
-            _ => Err(HostError::internal(
-                "the engine answered a run read with another result",
-            )),
+            _ => Err(HostError::unexpected("a run read")),
         }
     }
 
@@ -1046,9 +1034,7 @@ impl Host {
             })
             .map_err(Self::eval_error)?
         else {
-            return Err(HostError::internal(
-                "the engine answered a results read with another result",
-            ));
+            return Err(HostError::unexpected("a results read"));
         };
         let mut delivered: BTreeMap<Arm, Option<DeliveredDigest>> = BTreeMap::new();
         for cell in &record.reused {
@@ -1412,9 +1398,7 @@ impl Host {
         .map_err(Self::eval_error)?
         {
             CommandResult::EvalTranscript { transcript } => Ok(transcript),
-            _ => Err(HostError::internal(
-                "the engine answered a transcript read with another result",
-            )),
+            _ => Err(HostError::unexpected("a transcript read")),
         }
     }
 

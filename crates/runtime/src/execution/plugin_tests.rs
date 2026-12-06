@@ -110,7 +110,7 @@ impl PluginFixture {
         assert!(
             self.harness
                 .scheduler()
-                .enqueue_reconcile_with_sources(false, SourceRefreshRequest::full_scan())
+                .enqueue_reconcile_sources(SourceRefreshRequest::full_scan())
         );
         self.harness.runtime.run_until_idle();
     }
@@ -971,7 +971,7 @@ fn a_failing_observation_is_retried_and_then_stops_deferring_delivery() -> TestR
     assert!(
         harness
             .scheduler()
-            .enqueue_reconcile_with_sources(false, SourceRefreshRequest::full_scan())
+            .enqueue_reconcile_sources(SourceRefreshRequest::full_scan())
     );
     harness.runtime.request_plugin_observation();
     let started = std::time::Instant::now();

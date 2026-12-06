@@ -15,11 +15,7 @@ pub(crate) const fn plan_is_stale(created_at_ms: i64, now_ms: i64) -> bool {
 }
 
 pub(crate) fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()
-        .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok())
-        .unwrap_or(i64::MAX)
+    runtime::now_ms()
 }
 
 pub(crate) fn same_review(left: &ResourceDeletionPlan, right: &ResourceDeletionPlan) -> bool {

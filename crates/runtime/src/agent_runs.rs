@@ -86,18 +86,10 @@ impl AgentRun {
             | EvalRunEvent::Paused { .. }
             | EvalRunEvent::Resumed { .. } => return,
         }
-        progress.updated_at_ms = now_ms().max(progress.updated_at_ms);
+        progress.updated_at_ms = crate::now_ms().max(progress.updated_at_ms);
         drop(progress);
         self.moved.notify_all();
     }
-}
-
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| {
-            i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX)
-        })
 }
 
 type Kept = BTreeMap<EvalRunId, (u64, Arc<AgentRun>)>;
@@ -124,7 +116,7 @@ impl AgentRuns {
         versions: (RevisionId, Option<RevisionId>),
         on_finished: impl FnOnce(&Result<EvalRunFinished, EvalRunFailure>) + Send + 'static,
     ) -> std::io::Result<Arc<AgentRun>> {
-        let started_at_ms = now_ms();
+        let started_at_ms = crate::now_ms();
         let run = Arc::new(AgentRun {
             run_id: handle.run_id.clone(),
             skill,

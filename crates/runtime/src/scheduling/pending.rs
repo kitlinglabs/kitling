@@ -76,14 +76,16 @@ impl MaintenanceSlots {
         if let Some(existing) = self.reconcile.as_mut() {
             existing.refresh |= refresh;
             if let Some(sources) = sources {
-                existing.sources = true;
-                existing.source_request.merge(sources);
+                if let Some(current) = existing.sources.as_mut() {
+                    current.merge(sources);
+                } else {
+                    existing.sources = Some(sources);
+                }
             }
         } else {
             self.reconcile = Some(ReconcileRequest {
                 refresh,
-                sources: sources.is_some(),
-                source_request: sources.unwrap_or_default(),
+                sources,
                 plugins: false,
             });
         }
@@ -95,8 +97,7 @@ impl MaintenanceSlots {
         } else {
             self.reconcile = Some(ReconcileRequest {
                 refresh: false,
-                sources: false,
-                source_request: SourceRefreshRequest::default(),
+                sources: None,
                 plugins: true,
             });
         }
@@ -117,7 +118,7 @@ impl MaintenanceSlots {
     pub(super) fn has_pending_sources(&self) -> bool {
         self.reconcile
             .as_ref()
-            .is_some_and(|request| request.sources)
+            .is_some_and(|request| request.sources.is_some())
     }
 
     pub(super) const fn is_empty(&self) -> bool {
@@ -263,18 +264,12 @@ impl<M> PendingLibraryWork<M> {
         }
     }
 
-    pub(super) fn enqueue_reconcile(&mut self, refresh: bool, sources: bool) {
-        self.maintenance
-            .merge_reconcile(refresh, sources.then(SourceRefreshRequest::full_scan));
-    }
-
-    pub(super) fn enqueue_reconcile_with_sources(
+    pub(super) fn enqueue_reconcile(
         &mut self,
         refresh: bool,
-        source_request: SourceRefreshRequest,
+        sources: Option<SourceRefreshRequest>,
     ) {
-        self.maintenance
-            .merge_reconcile(refresh, Some(source_request));
+        self.maintenance.merge_reconcile(refresh, sources);
     }
 
     pub(super) fn enqueue_plugin_observation(&mut self) {
@@ -510,8 +505,8 @@ mod tests {
     #[test]
     fn coalesces_refreshes_and_keeps_writes_in_an_independent_lane() {
         let mut queue = queue(1);
-        queue.enqueue_reconcile(false, true);
-        queue.enqueue_reconcile(true, false);
+        queue.enqueue_reconcile(false, Some(SourceRefreshRequest::full_scan()));
+        queue.enqueue_reconcile(true, None);
         assert!(queue.enqueue_mutation(7_u8));
         assert!(!queue.enqueue_mutation(8_u8));
 
@@ -523,7 +518,7 @@ mod tests {
             queue.take_background_maintenance(),
             Some(BackgroundLibraryMaintenance::Reconcile(ReconcileRequest {
                 refresh: true,
-                sources: true,
+                sources: Some(_),
                 ..
             }))
         ));
@@ -583,9 +578,11 @@ mod tests {
     #[test]
     fn interactive_read_can_be_taken_while_maintenance_remains_queued() {
         let mut queue = queue::<u8>(2);
-        queue.enqueue_reconcile_with_sources(
+        queue.enqueue_reconcile(
             false,
-            SourceRefreshRequest::dirty_roots(["/library/.cursor".into()]),
+            Some(SourceRefreshRequest::dirty_roots([
+                "/library/.cursor".into()
+            ])),
         );
         queue.enqueue_activity(ActivityScanRequest::full_scan());
         assert!(queue.enqueue_resource(test_id::<ResourceId>("first")));
@@ -607,7 +604,7 @@ mod tests {
         assert!(matches!(
             queue.take_background_maintenance(),
             Some(BackgroundLibraryMaintenance::Reconcile(request))
-                if request.sources && !request.refresh
+                if request.sources.is_some() && !request.refresh
         ));
         assert!(matches!(
             queue.take_background_maintenance(),
@@ -985,13 +982,13 @@ mod tests {
     #[test]
     fn coalesced_source_requests_union_dirty_roots_and_preserve_locality() {
         let mut queue = queue::<u8>(1);
-        queue.enqueue_reconcile_with_sources(
+        queue.enqueue_reconcile(
             false,
-            SourceRefreshRequest::dirty_roots(["/home/.cursor".into()]),
+            Some(SourceRefreshRequest::dirty_roots(["/home/.cursor".into()])),
         );
-        queue.enqueue_reconcile_with_sources(
+        queue.enqueue_reconcile(
             true,
-            SourceRefreshRequest::dirty_roots(["/home/.codex".into()]),
+            Some(SourceRefreshRequest::dirty_roots(["/home/.codex".into()])),
         );
         assert!(queue.has_pending_sources());
         let Some(BackgroundLibraryMaintenance::Reconcile(request)) =
@@ -1000,10 +997,12 @@ mod tests {
             panic!("coalesced source request was not retained");
         };
         assert!(request.refresh);
-        assert!(request.sources);
-        assert!(!request.source_request.full_scan);
+        let Some(sources) = request.sources else {
+            panic!("source request was not retained");
+        };
+        assert!(!sources.full_scan);
         assert_eq!(
-            request.source_request.dirty_roots,
+            sources.dirty_roots,
             vec![
                 std::path::PathBuf::from("/home/.codex"),
                 std::path::PathBuf::from("/home/.cursor")

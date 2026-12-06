@@ -444,11 +444,39 @@ impl SourceRefreshRequest {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ReconcileRequest {
     pub refresh: bool,
-    pub sources: bool,
-    pub source_request: SourceRefreshRequest,
+    pub sources: Option<SourceRefreshRequest>,
     /// Whether the harness plugin records should be read again. A source observation reads
-    /// them too, so this matters only when `sources` is off.
+    /// them too, so this matters only when `sources` is `None`.
     pub plugins: bool,
+}
+
+impl ReconcileRequest {
+    #[must_use]
+    pub const fn refresh() -> Self {
+        Self {
+            refresh: true,
+            sources: None,
+            plugins: false,
+        }
+    }
+
+    #[must_use]
+    pub const fn sources(request: SourceRefreshRequest) -> Self {
+        Self {
+            refresh: false,
+            sources: Some(request),
+            plugins: false,
+        }
+    }
+
+    #[must_use]
+    pub const fn refresh_and_sources(request: SourceRefreshRequest) -> Self {
+        Self {
+            refresh: true,
+            sources: Some(request),
+            plugins: false,
+        }
+    }
 }
 
 pub enum InteractiveLibraryRead {

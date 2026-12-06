@@ -115,9 +115,11 @@ impl SupervisorHandle {
         state.refresh_harness_source_roots(self, cx, &active, true);
         if enabled {
             for registration in state.libraries.values() {
-                let _ = registration
-                    .scheduler
-                    .enqueue_reconcile_with_sources(true, SourceRefreshRequest::full_scan());
+                let _ = registration.scheduler.enqueue_reconcile(
+                    engine::library_runtime::ReconcileRequest::refresh_and_sources(
+                        SourceRefreshRequest::full_scan(),
+                    ),
+                );
             }
         }
     }

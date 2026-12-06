@@ -5,7 +5,6 @@
 use std::borrow::Cow;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::page_transitions::PageRequest;
 use super::{LibraryRoute, ProjectedPageCache, ResourcePageAcceptance, ResourcePageFailure};
@@ -120,11 +119,7 @@ impl LibraryRoute {
     ) -> Option<(Arc<ResourcePage>, Rc<[ResourceRowLabels]>)> {
         let base = self.model.library_resource_page.as_ref()?;
         let lens = self.row_harness_lens();
-        let now_ms = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |elapsed| {
-                i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX)
-            });
+        let now_ms = runtime::now_ms();
         let recency_minute = now_ms / 60_000;
         let mut cache = self.projected_page.borrow_mut();
         let projected = match cache.as_ref() {

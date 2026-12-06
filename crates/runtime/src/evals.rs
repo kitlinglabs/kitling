@@ -66,7 +66,6 @@ use engine::eval_run::{
 use engine::eval_statistics::RunOn;
 use engine::eval_summary::{EvalSummary, SummaryInput, case_measures, summarize};
 use engine::eval_trial::TryStep;
-use engine::operation::Actor;
 use eval_runner::arm::{
     SkillLoadError, SkillUnderEval, from_revision, revision_arm_and_suite, revision_facts,
 };
@@ -1491,7 +1490,7 @@ impl<'a> RunRecorder<'a> {
         target: &'a LibraryRun,
         run_id: EvalRunId,
     ) -> Result<Self, EvalError> {
-        let started_at_ms = now_ms();
+        let started_at_ms = crate::now_ms();
         let begin = EvalRunBegin {
             run_id: run_id.clone(),
             resource_id: target.resource_id.clone(),
@@ -1542,7 +1541,7 @@ impl<'a> RunRecorder<'a> {
         let steps = engine::eval_trial::try_steps(&trial.events);
         let write = EvalTrialWrite {
             run_id: self.run_id.clone(),
-            ended_at_ms: now_ms().max(self.started_at_ms),
+            ended_at_ms: crate::now_ms().max(self.started_at_ms),
             arm: EvalArmKey {
                 arm: trial.arm.clone(),
                 harness: trial.harness,
@@ -1598,7 +1597,7 @@ impl<'a> RunRecorder<'a> {
     }
 
     fn finish(self, outcome: &EvalRunOutcome) -> Result<EvalRunFinished, EvalError> {
-        let finished_at_ms = now_ms().max(self.started_at_ms);
+        let finished_at_ms = crate::now_ms().max(self.started_at_ms);
         let ran = outcome.report.ran();
         let finished = EvalRunFinished {
             status: outcome.status,
@@ -2003,17 +2002,13 @@ pub(crate) fn execute(
     runtime: &LibraryRuntime,
     command: impl FnOnce(engine::ids::Generation) -> LibraryCommand,
 ) -> Result<CommandResult, EvalError> {
-    let generation = runtime
-        .coordinator()
-        .current_generation()
-        .map_err(|error| EvalError::Library(error.to_string()))?;
     runtime
-        .execute_direct(command(generation), Actor::app())
+        .execute_current(command)
         .map_err(|failure| EvalError::Library(failure.detail))
 }
 
 pub(crate) fn unexpected(what: &str) -> EvalError {
-    EvalError::Library(format!("the Library answered {what} with another result"))
+    EvalError::Library(crate::errors::CommandFailure::unexpected(what).detail)
 }
 
 fn read_revision(
@@ -2054,14 +2049,6 @@ fn read_incoming(
         incoming.baseline_digest.as_str(),
         &incoming.files,
     )?)
-}
-
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| {
-            i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX)
-        })
 }
 
 #[cfg(test)]

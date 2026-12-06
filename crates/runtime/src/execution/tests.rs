@@ -867,8 +867,7 @@ fn stale_combined_reconcile_readmits_its_source_observation() {
         SourceRefreshRequest::dirty_roots([std::path::PathBuf::from("/library/.cursor")]);
     let stale = ReconcileRequest {
         refresh: true,
-        sources: true,
-        source_request: source_request.clone(),
+        sources: Some(source_request.clone()),
         plugins: false,
     };
     let ExecutionOutcome::Maintenance(MaintenanceOutcome::SourceObservationSuperseded(retry)) =
@@ -884,8 +883,7 @@ fn stale_combined_reconcile_readmits_its_source_observation() {
         scheduler.take_next_maintenance(),
         Some(BackgroundLibraryMaintenance::Reconcile(ReconcileRequest {
             refresh: false,
-            sources: true,
-            source_request: actual,
+            sources: Some(actual),
             plugins: false,
         })) if actual == source_request
     ));
@@ -898,10 +896,9 @@ fn stale_combined_reconcile_readmits_its_source_observation() {
 fn a_stale_combined_reconcile_readmits_its_plugin_observation() {
     let stale = ReconcileRequest {
         refresh: false,
-        sources: true,
-        source_request: SourceRefreshRequest::dirty_roots([std::path::PathBuf::from(
-            "/library/.cursor",
-        )]),
+        sources: Some(SourceRefreshRequest::dirty_roots([
+            std::path::PathBuf::from("/library/.cursor"),
+        ])),
         plugins: true,
     };
     let ExecutionOutcome::Maintenance(MaintenanceOutcome::SourceObservationSuperseded(retry)) =

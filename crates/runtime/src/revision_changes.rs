@@ -6,35 +6,26 @@
 
 use domain::identifiers::{ResourceId, RevisionId};
 use engine::commands::{CommandResult, LibraryCommand};
-use engine::operation::Actor;
 use engine::revision_changes::{RevisionChanges, compare_revisions, upstream_revision_files};
 use engine::upstream::UpstreamSourceStatus;
 
 use crate::errors::CommandFailure;
 use crate::git::sources::Caller;
 use crate::library::LibraryRuntime;
-use crate::sources::{SourceError, UpdateAccess, read_update, unexpected};
-
-fn execute(
-    runtime: &LibraryRuntime,
-    command: impl FnOnce(engine::ids::Generation) -> LibraryCommand,
-) -> Result<CommandResult, CommandFailure> {
-    let generation = runtime.coordinator().current_generation()?;
-    runtime.execute_direct(command(generation), Actor::app())
-}
+use crate::sources::{SourceError, UpdateAccess, read_update};
 
 pub fn revision_changes(
     runtime: &LibraryRuntime,
     resource_id: &ResourceId,
     revision_id: &RevisionId,
 ) -> Result<RevisionChanges, CommandFailure> {
-    match execute(runtime, |generation| LibraryCommand::ReadRevisionChanges {
+    match runtime.execute_current(|generation| LibraryCommand::ReadRevisionChanges {
         generation,
         resource_id: resource_id.clone(),
         revision_id: revision_id.clone(),
     })? {
         CommandResult::RevisionChanges { changes } => Ok(*changes),
-        _ => Err(unexpected("a version's changes")),
+        _ => Err(CommandFailure::unexpected("a version's changes")),
     }
 }
 
@@ -52,12 +43,12 @@ pub fn waiting_update_changes(
     caller: Caller<'_>,
 ) -> Result<Option<RevisionChanges>, SourceError> {
     let CommandResult::EvalIncoming { incoming } =
-        execute(runtime, |generation| LibraryCommand::ReadEvalIncoming {
+        runtime.execute_current(|generation| LibraryCommand::ReadEvalIncoming {
             generation,
             resource_id: resource_id.clone(),
         })?
     else {
-        return Err(unexpected("a waiting update").into());
+        return Err(CommandFailure::unexpected("a waiting update").into());
     };
     let incoming = if let Some(kept) = incoming {
         kept.files
@@ -79,13 +70,13 @@ pub fn waiting_update_changes(
             .member_files(member.upstream_path.as_ref())
     };
     let CommandResult::RevisionFiles { files } =
-        execute(runtime, |generation| LibraryCommand::ReadRevisionFiles {
+        runtime.execute_current(|generation| LibraryCommand::ReadRevisionFiles {
             generation,
             resource_id: resource_id.clone(),
             revision_id: head.clone(),
         })?
     else {
-        return Err(unexpected("the current version's files").into());
+        return Err(CommandFailure::unexpected("the current version's files").into());
     };
     Ok(Some(compare_revisions(
         resource_id.clone(),

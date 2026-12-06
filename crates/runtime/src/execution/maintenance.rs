@@ -252,11 +252,11 @@ fn execute_reconcile(
             }
         }
     }
-    if request.sources {
-        let retry_source = request.source_request.clone();
+    if let Some(source_request) = request.sources {
+        let retry_source = source_request.clone();
         match coordinator.execute(LibraryCommand::ObserveSources {
             generation,
-            request: request.source_request,
+            request: source_request,
         }) {
             Ok(CommandResult::SourceRefresh {
                 read_model: updated,
@@ -319,17 +319,17 @@ fn execute_reconcile(
 }
 
 pub(crate) fn superseded_reconcile(request: &ReconcileRequest) -> ExecutionOutcome {
-    if request.sources {
-        ExecutionOutcome::Maintenance(MaintenanceOutcome::SourceObservationSuperseded(
-            SupersededSources {
-                request: request.source_request.clone(),
-                plugins: request.plugins,
-            },
-        ))
-    } else if request.plugins {
-        ExecutionOutcome::Maintenance(MaintenanceOutcome::PluginObservationSuperseded)
-    } else {
-        ExecutionOutcome::Superseded
+    match (&request.sources, request.plugins) {
+        (Some(source_request), plugins) => ExecutionOutcome::Maintenance(
+            MaintenanceOutcome::SourceObservationSuperseded(SupersededSources {
+                request: source_request.clone(),
+                plugins,
+            }),
+        ),
+        (None, true) => {
+            ExecutionOutcome::Maintenance(MaintenanceOutcome::PluginObservationSuperseded)
+        }
+        (None, false) => ExecutionOutcome::Superseded,
     }
 }
 

@@ -264,12 +264,7 @@ fn long_usage_observation_does_not_hold_the_writer_gate() {
     );
     assert!(
         ScheduledLibraryWork::Maintenance(BackgroundLibraryMaintenance::Reconcile(
-            engine::library_runtime::ReconcileRequest {
-                refresh: false,
-                sources: true,
-                source_request: SourceRefreshRequest::full_scan(),
-                plugins: false,
-            }
+            engine::library_runtime::ReconcileRequest::sources(SourceRefreshRequest::full_scan()),
         ))
         .requires_writer_gate(true)
     );
@@ -383,7 +378,11 @@ fn queued_work_retains_request_context_after_admission_scope_ends() -> std::io::
         {
             let _request =
                 tracing::info_span!("test.request", request_id = "retained-request").entered();
-            assert!(scheduler.enqueue_reconcile(true, true));
+            assert!(scheduler.enqueue_reconcile(
+                engine::library_runtime::ReconcileRequest::refresh_and_sources(
+                    SourceRefreshRequest::full_scan(),
+                ),
+            ));
         }
         assert!(
             scheduler
@@ -419,7 +418,7 @@ fn source_progress_ignores_older_completion_and_preserves_pending_work() {
     let second = scheduler.begin_source_check();
     scheduler.finish_source_check(first, SourceCheckOutcome::Completed);
     assert!(scheduler.source_check_progress().running);
-    let _ = scheduler.enqueue_reconcile(false, true);
+    let _ = scheduler.enqueue_reconcile_sources(SourceRefreshRequest::full_scan());
     scheduler.finish_source_check(second, SourceCheckOutcome::Failed);
     let progress = scheduler.source_check_progress();
     assert!(!progress.running);
@@ -449,19 +448,28 @@ fn pause_retains_automatic_scope_and_manual_checks_still_run() {
             .take_next_scheduled(LibraryExecutionClass::Maintenance)
             .is_none()
     );
-    let _ = scheduler.enqueue_reconcile_with_sources(false, SourceRefreshRequest::full_scan());
-    assert!(
-        matches!(scheduler.take_next_scheduled(LibraryExecutionClass::Maintenance), Some(ScheduledLibraryWork::Maintenance(BackgroundLibraryMaintenance::Reconcile(request))) if request.source_request.full_scan)
-    );
+    let _ = scheduler.enqueue_reconcile_sources(SourceRefreshRequest::full_scan());
+    assert!(matches!(
+        scheduler.take_next_scheduled(LibraryExecutionClass::Maintenance),
+        Some(ScheduledLibraryWork::Maintenance(
+            BackgroundLibraryMaintenance::Reconcile(request),
+        )) if request.sources.as_ref().is_some_and(|sources| sources.full_scan)
+    ));
     assert!(
         scheduler
             .take_next_scheduled(LibraryExecutionClass::Maintenance)
             .is_none()
     );
     scheduler.set_automatic_paused(false);
-    assert!(
-        matches!(scheduler.take_next_scheduled(LibraryExecutionClass::Maintenance), Some(ScheduledLibraryWork::Maintenance(BackgroundLibraryMaintenance::Reconcile(request))) if request.source_request.dirty_roots == vec![first, second])
-    );
+    assert!(matches!(
+        scheduler.take_next_scheduled(LibraryExecutionClass::Maintenance),
+        Some(ScheduledLibraryWork::Maintenance(
+            BackgroundLibraryMaintenance::Reconcile(request),
+        )) if request
+            .sources
+            .as_ref()
+            .is_some_and(|sources| sources.dirty_roots == vec![first, second])
+    ));
     assert!(matches!(
         scheduler.take_next_scheduled(LibraryExecutionClass::Maintenance),
         Some(ScheduledLibraryWork::Maintenance(
@@ -1051,8 +1059,18 @@ fn refresh_reconcile_and_page_admission_use_independent_lanes() {
 
     assert!(scheduler.enqueue_page(first_page.clone()));
     assert!(scheduler.enqueue_page(latest_page.clone()));
-    assert!(scheduler.enqueue_reconcile(false, false));
-    assert!(scheduler.enqueue_reconcile(true, true));
+    assert!(
+        scheduler.enqueue_reconcile(engine::library_runtime::ReconcileRequest {
+            refresh: false,
+            sources: None,
+            plugins: false,
+        })
+    );
+    assert!(scheduler.enqueue_reconcile(
+        engine::library_runtime::ReconcileRequest::refresh_and_sources(
+            SourceRefreshRequest::full_scan(),
+        ),
+    ));
 
     assert_eq!(wake_receiver.try_recv(), Ok(()));
     assert_eq!(
@@ -1074,7 +1092,7 @@ fn refresh_reconcile_and_page_admission_use_independent_lanes() {
             reconcile,
         ))) => {
             assert!(reconcile.refresh);
-            assert!(reconcile.sources);
+            assert!(reconcile.sources.is_some());
         }
         Some(_) => panic!("unexpected work was admitted before reconcile"),
         None => panic!("reconcile work was not admitted"),
@@ -1107,10 +1125,11 @@ fn page_admission_does_not_enter_the_serialized_observation_lane() {
     let page = ResourcePageRequest::new(0, 10, "first", None);
 
     assert!(scheduler.enqueue_page(page.clone()));
-    assert!(scheduler.enqueue_reconcile_with_sources(
-        false,
-        SourceRefreshRequest::dirty_roots(["/library/.cursor".into()]),
-    ));
+    assert!(
+        scheduler.enqueue_reconcile_sources(SourceRefreshRequest::dirty_roots([
+            "/library/.cursor".into()
+        ]),)
+    );
 
     assert_eq!(wake_receiver.try_recv(), Ok(()));
     assert_eq!(
@@ -1135,7 +1154,7 @@ fn page_admission_does_not_enter_the_serialized_observation_lane() {
     assert!(matches!(
         scheduler.take_next_maintenance(),
         Some(BackgroundLibraryMaintenance::Reconcile(reconcile))
-            if !reconcile.refresh && reconcile.sources
+            if !reconcile.refresh && reconcile.sources.is_some()
     ));
     assert!(scheduler.take_next_maintenance().is_none());
 }
@@ -1256,7 +1275,7 @@ fn initial_observation_keeps_source_and_usage_work_in_separate_lanes() {
     assert!(matches!(
         scheduler.take_next_maintenance(),
         Some(BackgroundLibraryMaintenance::Reconcile(request))
-            if request.sources && request.source_request.full_scan
+            if request.sources.as_ref().is_some_and(|sources| sources.full_scan)
     ));
     assert!(scheduler.take_next_maintenance().is_none());
     assert!(scheduler.admit_initial_background_work());

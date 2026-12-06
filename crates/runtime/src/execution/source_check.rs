@@ -15,7 +15,7 @@ impl SourceCheck {
         matches!(
             work,
             ScheduledLibraryWork::Maintenance(BackgroundLibraryMaintenance::Reconcile(request))
-                if request.sources
+                if request.sources.is_some()
         )
         .then(|| Self(scheduler.begin_source_check()))
     }

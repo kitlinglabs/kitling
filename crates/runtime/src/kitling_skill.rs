@@ -16,7 +16,6 @@ use domain::resource::{InvocationPolicy, ResourceKind};
 use engine::commands::{CommandResult, LibraryCommand};
 use engine::ids::Generation;
 use engine::mutations::LibraryMutation;
-use engine::operation::Actor;
 use engine::queries::ResourceSelector;
 use engine::read_models::{ResourceDetail, ResourceResolution};
 
@@ -220,12 +219,8 @@ fn run(
     runtime: &LibraryRuntime,
     command: impl FnOnce(Generation) -> LibraryCommand,
 ) -> Result<CommandResult, String> {
-    let generation = runtime
-        .coordinator()
-        .current_generation()
-        .map_err(|error| error.to_string())?;
     match runtime
-        .execute_direct(command(generation), Actor::app())
+        .execute_current(command)
         .map_err(|failure| failure.detail)?
     {
         CommandResult::Stale => Err("Your Library changed meanwhile. Try again.".to_owned()),

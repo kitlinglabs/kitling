@@ -22,7 +22,6 @@ use engine::upstream::{
 
 use super::{
     Catalogs, SourceError, preview_plugin, read_upstream, record_update_check, source_status,
-    unexpected,
 };
 use crate::errors::CommandFailure;
 use crate::git::sources::{Caller, GitSources};
@@ -42,7 +41,7 @@ pub fn harness_plugins(runtime: &LibraryRuntime) -> Result<HarnessPluginsReport,
         },
     )? {
         UpstreamAnswer::HarnessPlugins(report) => Ok(report),
-        _ => Err(unexpected("the harness plugins")),
+        _ => Err(CommandFailure::unexpected("the harness plugins")),
     }
 }
 
@@ -176,7 +175,7 @@ pub fn harness_plugin_sources(
     let UpstreamAnswer::HarnessPluginCopies(copies) =
         read_upstream(runtime, UpstreamQuery::HarnessPluginCopies)?
     else {
-        return Err(unexpected("the harness plugin copies"));
+        return Err(CommandFailure::unexpected("the harness plugin copies"));
     };
     let mut sources = Vec::new();
     for (source_id, copy) in copies {
@@ -210,7 +209,7 @@ pub fn harness_plugin_sources(
             },
         )?
         else {
-            return Err(unexpected("a preview"));
+            return Err(CommandFailure::unexpected("a preview"));
         };
         let kept = preview
             .members

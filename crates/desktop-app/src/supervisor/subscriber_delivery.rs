@@ -312,7 +312,7 @@ pub(super) fn recount_attention_after_delivery(state: &mut LibraryRegistry, libr
     if !waited_on_delivery || registration.scheduler.awaits_delivery() {
         return;
     }
-    if !registration.scheduler.enqueue_reconcile(true, false) {
+    if !registration.scheduler.enqueue_refresh() {
         tracing::warn!(%library, "the status could not be read again after delivery");
     }
     invalidate_and_deliver(state, library, None, |registration| {
