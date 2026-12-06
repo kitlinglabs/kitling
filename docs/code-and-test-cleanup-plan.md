@@ -82,6 +82,20 @@ drops its always-`true` argument (`crates/desktop-ui/README.md` updated). P3.8 b
 `used_recency_label` replaced by `relative_time::ago(AgoStyle::Short)` taking `now_ms`, with
 a boundary test across 24–48 hours. All 1,112 verify scenarios and baselines pass.
 
+Phase 4 built (2026-12-06). P4.1 built: `editor_open`, `open_resource`, `navigate`,
+`navigate_held`, and `enter_route` in `shell/navigation_controller.rs` (replacing the 10
+`open_global_search_target(LibraryResource(..))` sites and navigation wrappers), `on_library`
+listener factory in `shell/desktop_render.rs`, and `wake_on` in `shell/editor_lifecycle.rs`. P4.2
+built: `list_navigation(context)` (keeping `space` out of the shared group) and
+`multi_select(context)` in `keymap.rs`, preserving each context's binding order. P4.3 built:
+`UsageOpen::{View, Edit}` replaces `edit: bool` on `open_from_usage`, `SetupLifecycle` replaces
+`first_run: bool` on `test_shell`, and `with_dot` reuses `attention_dot`. P4.4 built:
+`publish_query` in `desktop-app`'s `subscriber_delivery.rs` for the prompt and context tails, and
+the `has_global` guard moved into `ApplicationSupervisor::install_registry`. P4.5 built: `head`,
+`loaded_eval`, `eval_case_files`, and `seeded_run` in `apps/desktop/src/verify_app.rs`. Verified
+with `cargo xtask verify --changed=origin/main` (1,763 nextest tests across `desktop-app`,
+`desktop-features`, and `kitling`; 1,112/1,112 verify scenarios and baselines matching).
+
 Starting point:
 
 - About 470k lines of Rust and 4,227 tests (`#[test]` and `#[gpui::test]`).
