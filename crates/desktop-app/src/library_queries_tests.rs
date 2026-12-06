@@ -187,7 +187,16 @@ fn failed_resource_continuation_retains_prefix_and_can_restart() {
     let failed = store.snapshot::<ResourcePage>(&key);
     assert_eq!(failed.state, QueryLoadState::RefreshFailed);
     assert_eq!(failed.data.as_deref(), Some(&first));
-    assert!(failed.error.is_some());
+    assert!(
+        matches!(
+            &failed.error,
+            Some(SupervisorError::Request(
+                engine::errors::RequestError::Stale { .. }
+            ))
+        ),
+        "a page past the retained prefix is a stale continuation: {:?}",
+        failed.error
+    );
     assert!(store.begin_key(&LibraryQueryStore::resource_key(&request)));
     let replacement = test_resource_page(&request, Vec::new());
     publish(

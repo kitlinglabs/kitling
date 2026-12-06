@@ -220,7 +220,10 @@ fn failed_scans_still_report_a_refresh_failure_and_keep_last_checked() {
     let mut session = SetupSession::restored(true, false);
     session.receive_scan(Some(diagnostics_scan("first", &[])), Ok(summary(0, 0, 0)));
     session.receive_scan(None, Err(SetupError::ScanFailed("unavailable".into())));
-    assert!(session.source_scan_error().is_some());
+    assert_eq!(
+        session.source_scan_error(),
+        Some(&SetupError::ScanFailed("unavailable".into()))
+    );
     assert_eq!(
         crate::library_status::library_data_error_kind(
             false,
