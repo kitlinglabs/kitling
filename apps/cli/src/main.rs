@@ -142,15 +142,16 @@ fn policy_change_refusal(
             Actor::parse(actor.trim()).is_ok_and(|actor| actor.kind() == ActorKind::Agent)
         })
     {
-        return Some(
-            "agents cannot change the agent write policy; change it in the Kitling app settings",
-        );
+        return Some(AGENT_POLICY_REFUSAL);
     }
-    (!interactive).then_some(
-        "changing the agent write policy needs an interactive terminal and a typed \
-         confirmation; change it in the Kitling app settings instead",
-    )
+    (!interactive).then_some(NON_INTERACTIVE_POLICY_REFUSAL)
 }
+
+const AGENT_POLICY_REFUSAL: &str =
+    "agents cannot change the agent write policy; change it in the Kitling app settings";
+
+const NON_INTERACTIVE_POLICY_REFUSAL: &str = "changing the agent write policy needs an \
+     interactive terminal and a typed confirmation; change it in the Kitling app settings instead";
 
 fn confirmed_at_terminal(policy: AgentWritePolicy) -> bool {
     use std::io::{BufRead as _, Write as _};
@@ -214,7 +215,7 @@ fn policy(action: Option<PolicyAction>, actor: &engine::operation::Actor, json: 
 
 #[cfg(test)]
 mod tests {
-    use super::policy_change_refusal;
+    use super::{AGENT_POLICY_REFUSAL, NON_INTERACTIVE_POLICY_REFUSAL, policy_change_refusal};
     use engine::operation::Actor;
 
     #[test]
@@ -223,9 +224,18 @@ mod tests {
         let cli = Actor::cli("terminal")?;
         let agent = Actor::agent("codex")?;
         assert_eq!(policy_change_refusal(&cli, None, true), None);
-        assert!(policy_change_refusal(&cli, None, false).is_some());
-        assert!(policy_change_refusal(&agent, None, true).is_some());
-        assert!(policy_change_refusal(&cli, Some("agent:codex"), true).is_some());
+        assert_eq!(
+            policy_change_refusal(&cli, None, false),
+            Some(NON_INTERACTIVE_POLICY_REFUSAL)
+        );
+        assert_eq!(
+            policy_change_refusal(&agent, None, true),
+            Some(AGENT_POLICY_REFUSAL)
+        );
+        assert_eq!(
+            policy_change_refusal(&cli, Some("agent:codex"), true),
+            Some(AGENT_POLICY_REFUSAL)
+        );
         assert_eq!(policy_change_refusal(&cli, Some("cli:me"), true), None);
         Ok(())
     }

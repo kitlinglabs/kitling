@@ -1264,16 +1264,19 @@ mod tests {
                 );
             }
         }
-        for verb in ["discover", "search"] {
-            assert!(
-                crate::args::Cli::try_parse_from(["kitling", verb, "release notes"]).is_err(),
-                "kitling {verb}"
+        for arguments in [
+            &["kitling", "discover", "release notes"][..],
+            &["kitling", "search", "release notes"],
+            &["kitling", "source", "search", "notes"],
+        ] {
+            assert_eq!(
+                crate::args::Cli::try_parse_from(arguments)
+                    .map(drop)
+                    .map_err(|error| error.kind()),
+                Err(clap::error::ErrorKind::InvalidSubcommand),
+                "{arguments:?}"
             );
         }
-        assert!(
-            crate::args::Cli::try_parse_from(["kitling", "source", "search", "notes"]).is_err(),
-            "kitling source search"
-        );
     }
 
     #[test]

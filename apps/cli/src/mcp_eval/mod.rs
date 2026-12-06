@@ -587,13 +587,27 @@ mod tests {
         sandbox::seed(&sandbox, &suite.seed)?;
         let library = sandbox.open()?;
         let write_cases = [
-            "dedupe-api-design",
-            "save-project-notes",
-            "install-docs-writer-opencode",
+            (
+                "dedupe-api-design",
+                "api-design's content has \"# API design\" 2 times, not 1",
+            ),
+            (
+                "save-project-notes",
+                "no Context in a Project mentions \"refreshed every Monday at 06:00 UTC\"",
+            ),
+            (
+                "install-docs-writer-opencode",
+                "docs-writer isn't installed for opencode (installed for [\"claude-code\", \
+                 \"codex\"])",
+            ),
         ];
-        for id in write_cases {
+        for (id, unmet) in write_cases {
             let result = grade::check_state(&library, checks(&suite, id)?);
-            assert!(result.is_err(), "{id} passes before any change");
+            assert_eq!(
+                result.err().as_deref(),
+                Some(unmet),
+                "{id} passes before any change"
+            );
         }
 
         // What an agent does for each case, through the same protocol.
@@ -641,7 +655,7 @@ mod tests {
         }))?;
         library.data(save.request)?;
 
-        for id in write_cases {
+        for (id, _) in write_cases {
             assert_eq!(
                 grade::check_state(&library, checks(&suite, id)?),
                 Ok(()),

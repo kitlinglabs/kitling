@@ -183,7 +183,7 @@ fn create_get_update_and_actor_flag_in_process() -> TestResult {
         "--file",
         &proposal.to_string_lossy(),
     ])?;
-    assert_ne!(refused.status.code(), Some(0), "{refused:?}");
+    assert_eq!(refused.status.code(), Some(7), "{refused:?}");
     assert!(String::from_utf8_lossy(&refused.stderr).contains("approval_denied"));
 
     let status = envelope(&fixture.run(&["--json", "status"])?)?;
@@ -498,7 +498,7 @@ fn prompt_get_reads_by_slug_and_prints_the_body() -> TestResult {
     let read = envelope(&fixture.run(&["--json", "prompt", "get", "code-review"])?)?;
     assert_eq!(read["data"]["name"], "Code review");
     let missing = fixture.run(&["prompt", "get", "missing", "--body"])?;
-    assert_ne!(missing.status.code(), Some(0));
+    assert_eq!(missing.status.code(), Some(3), "{missing:?}");
     assert_eq!(missing.stdout, [] as [u8; 0]);
     Ok(())
 }
