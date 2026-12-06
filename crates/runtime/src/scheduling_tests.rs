@@ -698,27 +698,6 @@ fn replacement_query_is_admitted_when_the_content_lane_is_full() {
 }
 
 #[test]
-fn full_reconciliation_subsumes_queued_resource_requests() {
-    let (scheduler, _read, _write, _maintenance) = LibraryScheduler::new();
-    assert!(scheduler.enqueue_harness_reconciliation_request(
-        HarnessReconciliationRequest::resource(test_id::<domain::identifiers::ResourceId>(
-            "changed"
-        ))
-    ));
-    assert!(scheduler.enqueue_all_harness_reconciliation());
-    assert!(matches!(
-        scheduler.take_next_scheduled(LibraryExecutionClass::Maintenance),
-        Some(ScheduledLibraryWork::HarnessReconciliation(request))
-            if request.subsumes(&HarnessReconciliationRequest::all_active())
-    ));
-    assert!(
-        scheduler
-            .take_next_scheduled(LibraryExecutionClass::Maintenance)
-            .is_none()
-    );
-}
-
-#[test]
 fn selected_resources_are_bounded_to_the_selection_and_not_conflated() -> TestResult {
     let first = test_id::<domain::identifiers::ResourceId>("a");
     let second = test_id::<domain::identifiers::ResourceId>("b");
@@ -761,7 +740,7 @@ fn selected_resources_are_bounded_to_the_selection_and_not_conflated() -> TestRe
 }
 
 #[test]
-fn selected_reconciliation_subsumes_single_resource_in_either_admission_order() -> TestResult {
+fn an_unstarted_selection_subsumes_only_its_own_resources() -> TestResult {
     let selected = HarnessReconciliationRequest::resources(vec![
         test_id::<domain::identifiers::ResourceId>("a"),
         test_id::<domain::identifiers::ResourceId>("b"),
@@ -780,24 +759,6 @@ fn selected_reconciliation_subsumes_single_resource_in_either_admission_order() 
         .next_resource(test_id::<domain::identifiers::ResourceId>("a"))
         .ok_or("continuation missing")?;
     assert!(!continued.subsumes(&single));
-    for requests in [
-        [selected.clone(), single.clone()],
-        [single, selected.clone()],
-    ] {
-        let (scheduler, _read, _write, _maintenance) = LibraryScheduler::new();
-        for request in requests {
-            assert!(scheduler.enqueue_harness_reconciliation_request(request));
-        }
-        assert!(
-            matches!(scheduler.take_next_scheduled(LibraryExecutionClass::Maintenance),
-            Some(ScheduledLibraryWork::HarnessReconciliation(request)) if request.scope == selected.scope)
-        );
-        assert!(
-            scheduler
-                .take_next_scheduled(LibraryExecutionClass::Maintenance)
-                .is_none()
-        );
-    }
     Ok(())
 }
 
@@ -911,144 +872,6 @@ fn harness_reconciliation_requests_are_deduplicated() {
             .take_next_scheduled(LibraryExecutionClass::Maintenance)
             .is_none()
     );
-}
-
-#[test]
-fn resource_prompt_and_context_mutations_share_one_fifo_lane() {
-    let (scheduler, _read_receiver, _write_receiver, _maintenance_receiver) =
-        LibraryScheduler::new();
-    let (library_sender, _library_receiver) = async_channel::bounded(1);
-    let (prompt_sender, _prompt_receiver) = engine::responder::channel();
-    let (context_sender, _context_receiver) = engine::responder::channel();
-    assert!(scheduler.enqueue_mutation(MutationRequest::Library {
-        mutation: LibraryMutation::ExportPortablePackage {
-            destination: "library".into(),
-        },
-        result_sender: library_sender,
-        journal_id: None,
-    }));
-    assert!(scheduler.enqueue_mutation(MutationRequest::Prompt {
-        mutation: PromptMutation::Create {
-            input: domain::inputs::CreatePromptInput {
-                name: "Prompt".into(),
-                description: String::new(),
-                content: "Body".into(),
-                content_format: domain::prompt_context::ContentFormat::Markdown,
-            },
-        },
-        actor: Actor::app(),
-        result_sender: prompt_sender,
-    }));
-    assert!(scheduler.enqueue_mutation(MutationRequest::Context {
-        mutation: ContextMutation::CreateCollection {
-            title: "Context".into(),
-            description: String::new(),
-            project_id: None,
-        },
-        actor: Actor::app(),
-        result_sender: context_sender,
-    }));
-    assert!(matches!(
-        scheduler.take_next_scheduled(LibraryExecutionClass::SerializedWrite),
-        Some(ScheduledLibraryWork::SerializedWrite(
-            SerializedLibraryWrite::Mutation(MutationRequest::Library { .. })
-        ))
-    ));
-    assert!(matches!(
-        scheduler.take_next_scheduled(LibraryExecutionClass::SerializedWrite),
-        Some(ScheduledLibraryWork::SerializedWrite(
-            SerializedLibraryWrite::Mutation(MutationRequest::Prompt { .. })
-        ))
-    ));
-    assert!(matches!(
-        scheduler.take_next_scheduled(LibraryExecutionClass::SerializedWrite),
-        Some(ScheduledLibraryWork::SerializedWrite(
-            SerializedLibraryWrite::Mutation(MutationRequest::Context { .. })
-        ))
-    ));
-}
-
-#[test]
-fn user_writes_overtake_queued_automatic_mutations() {
-    let (scheduler, _read_receiver, _write_receiver, _maintenance_receiver) =
-        LibraryScheduler::new();
-    let automatic = LibraryMutation::ExportPortablePackage {
-        destination: "automatic".into(),
-    };
-    assert!(scheduler.enqueue_automatic_harness_mutation(
-        automatic,
-        HarnessReconciliationRequest::resource(test_id::<domain::identifiers::ResourceId>(
-            "resource"
-        )),
-        "target".to_owned(),
-    ));
-    let (result_sender, _result_receiver) = async_channel::bounded(1);
-    assert!(scheduler.enqueue_mutation(MutationRequest::Library {
-        mutation: LibraryMutation::ExportPortablePackage {
-            destination: "user".into(),
-        },
-        result_sender,
-        journal_id: None,
-    }));
-
-    assert!(matches!(
-        scheduler.take_next_scheduled(LibraryExecutionClass::SerializedWrite),
-        Some(ScheduledLibraryWork::SerializedWrite(
-            SerializedLibraryWrite::Mutation(MutationRequest::Library { .. })
-        ))
-    ));
-    let Some(ScheduledLibraryWork::AutomaticHarnessMutation(request)) =
-        scheduler.take_next_scheduled(LibraryExecutionClass::SerializedWrite)
-    else {
-        panic!("automatic Harness mutation was not retained");
-    };
-    assert_eq!(request.target_id, "target");
-}
-
-#[test]
-fn automatic_mutation_is_served_during_continuously_replenished_primary_writes() {
-    let (scheduler, _read_receiver, _write_receiver, _maintenance_receiver) =
-        LibraryScheduler::new();
-    assert!(scheduler.enqueue_automatic_harness_mutation(
-        LibraryMutation::ExportPortablePackage {
-            destination: "automatic".into(),
-        },
-        HarnessReconciliationRequest::resource(test_id::<domain::identifiers::ResourceId>(
-            "resource"
-        )),
-        "target".to_owned(),
-    ));
-    let (result_sender, _result_receiver) = async_channel::bounded(16);
-    for index in 0..pending::MAX_CONSECUTIVE_PRIMARY_TURNS {
-        assert!(scheduler.enqueue_mutation(MutationRequest::Library {
-            mutation: LibraryMutation::ExportPortablePackage {
-                destination: format!("primary-{index}").into(),
-            },
-            result_sender: result_sender.clone(),
-            journal_id: None,
-        }));
-    }
-
-    for index in 0..pending::MAX_CONSECUTIVE_PRIMARY_TURNS {
-        assert!(matches!(
-            scheduler.take_next_scheduled(LibraryExecutionClass::SerializedWrite),
-            Some(ScheduledLibraryWork::SerializedWrite(
-                SerializedLibraryWrite::Mutation(MutationRequest::Library { .. })
-            ))
-        ));
-        assert!(scheduler.enqueue_mutation(MutationRequest::Library {
-            mutation: LibraryMutation::ExportPortablePackage {
-                destination: format!("replacement-{index}").into(),
-            },
-            result_sender: result_sender.clone(),
-            journal_id: None,
-        }));
-    }
-
-    assert!(matches!(
-        scheduler.take_next_scheduled(LibraryExecutionClass::SerializedWrite),
-        Some(ScheduledLibraryWork::AutomaticHarnessMutation(_))
-    ));
 }
 
 #[test]

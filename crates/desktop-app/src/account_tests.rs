@@ -54,12 +54,32 @@ fn a_bare_stored_token_from_an_earlier_build_loads_as_a_session() {
     );
 }
 
+proptest::proptest! {
+    #[test]
+    fn a_credential_round_trips_through_its_stored_form(
+        session in "[^{].*",
+        access in ".+",
+        refresh in ".+",
+        expires_at: u64,
+    ) {
+        for credential in [
+            Credential::Session(session.as_str().into()),
+            Credential::OAuth(OAuthTokens {
+                access_token: access.as_str().into(),
+                refresh_token: refresh.as_str().into(),
+                expires_at,
+            }),
+        ] {
+            proptest::prop_assert_eq!(
+                Credential::from_stored(&credential.to_stored()),
+                Ok(credential)
+            );
+        }
+    }
+}
+
 #[test]
-fn oauth_tokens_round_trip_through_the_stored_form() {
-    let credential = Credential::OAuth(fakes::oauth("access-1", "refresh-1", 1_700_000_000));
-    let stored = credential.to_stored();
-    assert!(stored.starts_with('{'), "{stored}");
-    assert_eq!(Credential::from_stored(&stored), Ok(credential));
+fn a_malformed_stored_credential_is_refused() {
     for malformed in [
         "{",
         r#"{"kind":"other","access_token":"a","refresh_token":"r","expires_at":1}"#,

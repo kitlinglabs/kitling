@@ -102,4 +102,44 @@ mod tests {
             assert_eq!(ago(then, NOW, AgoStyle::Days), days, "{minutes} Days");
         }
     }
+
+    /// The fewest minutes ago `text` can mean.
+    fn least_minutes(text: &str) -> Option<i64> {
+        let (count, unit) = match text {
+            "just now" | "today" => return Some(0),
+            "a minute ago" => return Some(1),
+            "an hour ago" => return Some(60),
+            "yesterday" => return Some(24 * 60),
+            _ => {
+                let amount = text.strip_suffix(" ago")?;
+                amount.split_at(amount.find(|digit: char| !digit.is_ascii_digit())?)
+            }
+        };
+        let minutes = match unit.trim_start() {
+            "m" | "minutes" => 1,
+            "h" | "hours" => 60,
+            "d" | "days" => 24 * 60,
+            _ => return None,
+        };
+        count.parse::<i64>().ok()?.checked_mul(minutes)
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn a_longer_wait_never_reads_as_a_shorter_one(
+            sooner in 0..200_000_000_000_i64,
+            more in 0..200_000_000_000_i64,
+            style in proptest::sample::select(vec![
+                AgoStyle::Short,
+                AgoStyle::Words,
+                AgoStyle::Days,
+            ]),
+        ) {
+            let least = |elapsed: i64| least_minutes(&ago(NOW - elapsed, NOW, style));
+            let (shorter, longer) = (least(sooner), least(sooner + more));
+            proptest::prop_assert!(shorter.is_some() && shorter <= longer);
+            proptest::prop_assert!(longer.is_some_and(|minutes| minutes * MINUTE <= sooner + more));
+            proptest::prop_assert_eq!(ago(NOW + sooner, NOW, style), ago(NOW, NOW, style));
+        }
+    }
 }

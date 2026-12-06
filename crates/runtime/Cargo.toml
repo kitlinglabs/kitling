@@ -32,6 +32,7 @@ uuid.workspace = true
 zip.workspace = true
 
 [dev-dependencies]
+proptest.workspace = true
 # The catalog tests' pick archives and the git tests' loose objects.
 flate2.workspace = true
 tar.workspace = true

@@ -809,6 +809,7 @@ pub fn strip_capabilities(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
 
     const KEYS: [&str; 3] = ["allowed-tools", "hooks", "model"];
 
@@ -819,45 +820,101 @@ mod tests {
         }
     }
 
-    fn assert_stripped(text: &str) {
-        let read = read_capabilities(text, YamlShape::Frontmatter, &KEYS);
-        assert!(read.needs_approval(), "{text:?} was not flagged");
-        match strip_capabilities(text, YamlShape::Frontmatter, &KEYS) {
-            Ok(stripped) => {
-                assert_eq!(
-                    read_capabilities(&stripped, YamlShape::Frontmatter, &KEYS),
-                    Capabilities::None,
-                    "{stripped:?}"
-                );
-                assert!(!stripped.contains("allowed-tools"), "{stripped:?}");
-            }
-            Err(StripRefused) => {
-                assert_eq!(
-                    read,
-                    Capabilities::Unreadable,
-                    "{text:?} refused but readable"
-                );
-            }
-        }
+    /// One frontmatter entry, in each form YAML spells one.
+    fn entries() -> impl Strategy<Value = (bool, String)> {
+        let key = prop_oneof![
+            Just("name"),
+            Just("description"),
+            Just("allowed-tools"),
+            Just("hooks"),
+            Just("model"),
+        ];
+        let value = proptest::sample::select(vec![
+            " Bash(*)",
+            " [Read, \"Bash(git push:*)\"]",
+            " {PreToolUse: [{command: ls}]}",
+            "\n  - Bash(*)\n  - Read",
+            "\n  PreToolUse:\n    - command: ls",
+            " |\n  some text\n  more",
+            "",
+            " *undefined",
+            " !!int abc",
+        ]);
+        (key, value, 0..6_u8).prop_map(|(key, value, form)| {
+            let text = match form {
+                0 | 1 => format!("{key}:{value}"),
+                2 => format!("\"{key}\":{value}"),
+                3 => format!("'{key}':{value}"),
+                4 => format!("? {key}\n: Bash(*)"),
+                _ => format!("base-{key}: &{key}\n  {key}: Bash(*)\n<<: *{key}"),
+            };
+            (KEYS.contains(&key), text)
+        })
     }
 
-    #[test]
-    fn every_key_form_is_read_and_stripped_or_refused() {
-        for text in [
-            "---\nname: x\nallowed-tools: Bash(*)\n---\n# Body\n",
-            "---\n name: x\n allowed-tools: Bash(*)\n---\n# Body\n",
-            "---\nname: x\n\"allowed-tools\": Bash(*)\n---\n# Body\n",
-            "---\nname: x\n'allowed-tools': Bash(*)\n---\n# Body\n",
-            "---\n{name: x, allowed-tools: Bash(*)}\n---\n# Body\n",
-            "---\nbase: &b\n  allowed-tools: Bash(*)\n<<: *b\nname: x\n---\n",
-            "---\n? allowed-tools\n: Bash(*)\nname: x\n---\n",
-            "---\nallowed-tools: Read\nallowed-tools: Bash(*)\n---\n",
-            "---\r\nname: x\r\nallowed-tools: Bash(*)\r\n---\r\n# Body\r\n",
-            "\u{feff}---\nname: x\nallowed-tools:\n  - Bash(*)\n  - Read\n---\n",
-            "---\nname: x\nallowed-tools: Bash(*)\n",
-            "---\nname: x\nallowed-tools: *tools\n---\n",
-        ] {
-            assert_stripped(text);
+    /// A mapping of entries, as a block (indented or not) or in flow form, and whether it names a
+    /// capability.
+    fn mappings() -> impl Strategy<Value = (bool, String)> {
+        let block = (proptest::collection::vec(entries(), 1..4), any::<bool>()).prop_map(
+            |(entries, indented)| {
+                let indent = if indented { " " } else { "" };
+                let text = entries
+                    .iter()
+                    .flat_map(|(_, entry)| entry.lines())
+                    .flat_map(|line| [indent, line, "\n"])
+                    .collect();
+                (entries.iter().any(|(names_one, _)| *names_one), text)
+            },
+        );
+        let flow = proptest::sample::subsequence(vec!["name", "allowed-tools", "model"], 1..=3)
+            .prop_map(|keys| {
+                let entries = keys
+                    .iter()
+                    .map(|key| format!("{key}: x"))
+                    .collect::<Vec<_>>();
+                let names_one = keys.iter().any(|key| KEYS.contains(key));
+                (names_one, format!("{{{}}}\n", entries.join(", ")))
+            });
+        prop_oneof![4 => block, 1 => flow]
+    }
+
+    proptest! {
+        /// A file that names a capability is always flagged. Leaving the capabilities out yields a
+        /// file that names none, with its body as it was, or is refused because the file cannot be
+        /// read.
+        #[test]
+        fn capabilities_are_flagged_and_left_out_or_the_file_is_unreadable(
+            (names_one, yaml) in mappings(),
+            frontmatter: bool,
+            closed in proptest::bool::weighted(0.9),
+            byte_order_mark: bool,
+            crlf: bool,
+            body in "(# Body\n|allowed-tools: in body\n|text\n|\n){0,3}",
+        ) {
+            let (shape, text, body) = if frontmatter {
+                let closing = if closed { "---\n" } else { "" };
+                let body = if closed { body } else { String::new() };
+                (YamlShape::Frontmatter, format!("---\n{yaml}{closing}{body}"), body)
+            } else {
+                (YamlShape::Document, yaml, String::new())
+            };
+            let ending = |text: String| if crlf { text.replace('\n', "\r\n") } else { text };
+            let mark = if byte_order_mark { "\u{feff}" } else { "" };
+            let text = format!("{mark}{}", ending(text));
+
+            let read = read_capabilities(&text, shape, &KEYS);
+            if names_one {
+                prop_assert!(read.needs_approval(), "not flagged: {text:?}");
+            }
+            match strip_capabilities(&text, shape, &KEYS) {
+                Ok(stripped) => {
+                    prop_assert_eq!(read_capabilities(&stripped, shape, &KEYS), Capabilities::None);
+                    prop_assert!(stripped.ends_with(&ending(body)), "{stripped:?}");
+                }
+                Err(StripRefused) => {
+                    prop_assert_eq!(read, Capabilities::Unreadable, "refused but readable: {:?}", text);
+                }
+            }
         }
     }
 
@@ -930,34 +987,6 @@ mod tests {
         );
         assert!(stripped.contains("name: x"));
         Ok(())
-    }
-
-    #[test]
-    fn codex_dependencies_are_read_in_every_form() {
-        let keys = ["dependencies"];
-        for text in [
-            "policy:\n  allow_implicit_invocation: true\ndependencies:\n  tools:\n    - type: mcp\n",
-            " dependencies:\n   tools: []\n",
-            "\"dependencies\": {tools: []}\n",
-            "{policy: {}, dependencies: {tools: []}}\n",
-            "base: &b\n  dependencies: {}\n<<: *b\n",
-            "dependencies: {}\ndependencies: {}\n",
-            "\u{feff}dependencies:\r\n  tools: []\r\n",
-        ] {
-            let read = read_capabilities(text, YamlShape::Document, &keys);
-            assert!(read.needs_approval(), "{text:?}");
-            match strip_capabilities(text, YamlShape::Document, &keys) {
-                Ok(stripped) => assert_eq!(
-                    read_capabilities(&stripped, YamlShape::Document, &keys),
-                    Capabilities::None
-                ),
-                Err(StripRefused) => assert_eq!(read, Capabilities::Unreadable, "{text:?}"),
-            }
-        }
-        assert_eq!(
-            read_capabilities("policy: {}\n", YamlShape::Document, &keys),
-            Capabilities::None
-        );
     }
 
     #[test]

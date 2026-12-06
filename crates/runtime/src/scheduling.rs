@@ -1292,3 +1292,7 @@ impl LibraryScheduler {
 #[cfg(test)]
 #[path = "scheduling_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "scheduling_properties.rs"]
+mod properties;

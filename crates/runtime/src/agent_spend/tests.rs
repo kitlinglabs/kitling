@@ -219,6 +219,32 @@ fn the_budget_check_names_the_limit_a_run_goes_over() {
     }
 }
 
+proptest::proptest! {
+    #[test]
+    fn a_larger_estimate_is_never_allowed_where_a_smaller_one_is_refused(
+        per_run in 0..1_000_u64,
+        left in 0..1_000_u64,
+        usd_left in proptest::option::of(0..3_u64),
+        smaller in 0..1_500_u64,
+        more in 0..1_500_u64,
+    ) {
+        let budget = AgentEvalBudget {
+            per_run: SpendLimit { tokens: per_run, usd_cents: None },
+            ..BUDGET
+        };
+        let allowed = |tokens: u64| {
+            let estimate = SpendEstimate { trials: 1, tokens, from_earlier_runs: false };
+            check_budget(&budget, SpendLeft { tokens: left, usd_micros: usd_left }, &estimate)
+                .is_ok()
+        };
+        proptest::prop_assert!(allowed(smaller) || !allowed(smaller + more));
+        proptest::prop_assert_eq!(
+            allowed(smaller),
+            smaller <= per_run.min(left) && usd_left != Some(0)
+        );
+    }
+}
+
 #[test]
 fn an_over_budget_run_waits_for_the_user() {
     let estimate = SpendEstimate::at_fallback(3);

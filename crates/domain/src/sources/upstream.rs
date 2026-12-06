@@ -1187,6 +1187,7 @@ mod tests {
     use super::*;
     use crate::identifiers::UpstreamSourceId;
     use crate::three_way::{ThreeWayFiles, plan_three_way};
+    use proptest::prelude::*;
 
     /// Asserts `result` refuses `field`, so a row cannot pass by failing on another field.
     #[track_caller]
@@ -1210,6 +1211,147 @@ mod tests {
         );
     }
 
+    /// A repository's URL up to its host, the host, and the path after it.
+    fn repositories() -> impl Strategy<Value = (String, String, String)> {
+        let before = prop_oneof![
+            Just(("https://".to_owned(), "/")),
+            "[a-z]{1,5}".prop_map(|user| (format!("ssh://{user}@"), "/")),
+            "[a-z]{1,5}".prop_map(|user| (format!("{user}@"), ":")),
+        ];
+        let host = r"[a-z][a-z0-9]{0,5}(-[a-z0-9]{1,3})?(\.[a-z]{2,4}){1,2}";
+        let segment = "[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,6}"
+            .prop_filter("the suffix is added later", |segment| {
+                segment.rsplit('.').next() != Some("git")
+            });
+        (
+            before,
+            host,
+            proptest::option::of(1..=65_535_u16),
+            proptest::collection::vec(segment, 1..4),
+        )
+            .prop_map(|((before, separator), host, port, segments)| {
+                let port = port
+                    .filter(|_| separator == "/")
+                    .map_or_else(String::new, |port| format!(":{port}"));
+                (
+                    before,
+                    host,
+                    format!("{port}{separator}{}", segments.join("/")),
+                )
+            })
+    }
+
+    /// git's own rules for a reference name (`git check-ref-format --allow-onelevel`), but for
+    /// its lock files, which [`kitling_refuses`] covers.
+    fn git_allows(value: &str) -> bool {
+        !value.is_empty()
+            && value != "@"
+            && !value.ends_with('.')
+            && !["..", "@{"].iter().any(|part| value.contains(part))
+            && !value
+                .bytes()
+                .any(|byte| byte < 0x20 || byte == 0x7f || b" ~^:?*[\\".contains(&byte))
+            && value
+                .split('/')
+                .all(|component| !component.is_empty() && !component.starts_with('.'))
+    }
+
+    /// Names git allows that Kitling refuses: an option or a forced refspec, a lock file on a
+    /// disk that ignores case, and a shortened commit.
+    fn kitling_refuses(value: &str) -> bool {
+        value.starts_with(['-', '+'])
+            || value
+                .to_ascii_lowercase()
+                .split('/')
+                .any(|component| component.strip_suffix(".lock").is_some())
+            || (value.len() >= 7
+                && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+                && value.bytes().any(|byte| byte.is_ascii_alphabetic()))
+    }
+
+    proptest! {
+        #[test]
+        fn every_spelling_of_a_repository_is_one_source(
+            (before, host, path) in repositories(),
+            suffix in proptest::sample::select(vec!["", "/", ".git", ".git/"]),
+            upper in proptest::collection::vec(any::<bool>(), 24),
+        ) {
+            let url = SourceUrl::parse(&format!("{before}{host}{path}"))?;
+            let shouted: String = host
+                .chars()
+                .zip(upper.into_iter().chain(std::iter::repeat(false)))
+                .map(|(letter, upper)| if upper { letter.to_ascii_uppercase() } else { letter })
+                .collect();
+            let written = format!("{before}{shouted}{path}{suffix}");
+            let spelling = SourceUrl::parse(&written)?;
+            prop_assert_eq!(spelling.as_str(), &written, "the URL git is given stays as written");
+            prop_assert!(spelling.is_same_repository(&url));
+            let key = |url: &SourceUrl| UpstreamSourceKind::Git {
+                url: url.clone(),
+                path: None,
+                reference: None,
+            }
+            .source_key();
+            prop_assert_eq!(key(&spelling), key(&url));
+            prop_assert_eq!(SourceUrl::parse(&url.web_page())?.identity(), url.identity());
+        }
+
+        #[test]
+        fn references_follow_git_and_kitlings_stricter_rules(
+            value in proptest::collection::vec(
+                proptest::sample::select(vec![
+                    "a", "F", "1", "main", ".", "/", "-", "+", "@", "{", "lock", ".lock", ".LOCK",
+                    "~", "^", ":", "?", "*", "[", "\\", " ", "\t", "\u{7f}",
+                ]),
+                1..9,
+            )
+            .prop_map(|parts| parts.concat()),
+        ) {
+            let parsed = GitReference::parse(&value);
+            if git_allows(&value) && !kitling_refuses(&value) {
+                prop_assert_eq!(parsed.map(String::from), Ok(value));
+            } else {
+                prop_assert!(
+                    matches!(&parsed, Err(error) if error.field == "reference"),
+                    "{parsed:?}"
+                );
+            }
+        }
+
+        #[test]
+        fn any_change_to_an_upstream_file_is_refused(
+            files in proptest::collection::btree_map(
+                "[a-z]{1,4}",
+                (proptest::collection::vec(any::<u8>(), 1..20), any::<bool>()),
+                1..4,
+            ),
+            which: proptest::sample::Index,
+            at: proptest::sample::Index,
+            flip in 1..=u8::MAX,
+        ) {
+            let files = files
+                .into_iter()
+                .map(|(path, (content, executable))| UpstreamFile { path, content, executable })
+                .collect();
+            let snapshot = UpstreamSnapshot::new(commit(), files)?;
+            snapshot.verify()?;
+            let which = which.index(snapshot.files.len());
+
+            let mut byte = snapshot.clone();
+            let content = &mut byte.files[which].content;
+            let at = at.index(content.len());
+            content[at] ^= flip;
+            let mut mode = snapshot.clone();
+            mode.files[which].executable ^= true;
+            let mut removed = snapshot;
+            removed.files.remove(which);
+            for changed in [byte, mode, removed] {
+                let verified = changed.verify();
+                prop_assert!(verified.is_err(), "{changed:?}");
+            }
+        }
+    }
+
     /// Asserts decoding `json` as an [`UpstreamSourceKind`] fails with `message`.
     #[track_caller]
     fn decoding_refuses(json: serde_json::Value, message: &str) {
@@ -1221,20 +1363,13 @@ mod tests {
     }
 
     #[test]
-    fn spellings_of_one_repository_share_a_source_key() -> Result<(), ValidationError> {
+    fn another_reference_or_path_case_is_another_source() -> Result<(), ValidationError> {
         let key = |url: &str, reference: Option<&str>| -> Result<String, ValidationError> {
             Ok(ProposedSource::parse(url, reference, Some("skills"))?
                 .kind()
                 .source_key())
         };
         let base = key("https://github.com/acme/skills", Some("main"))?;
-        for same in [
-            "https://github.com/acme/skills.git",
-            "https://github.com/acme/skills/",
-            "https://GitHub.COM/acme/skills",
-        ] {
-            assert_eq!(key(same, Some("main"))?, base, "{same}");
-        }
         assert_ne!(key("https://github.com/acme/skills", Some("dev"))?, base);
         assert_ne!(
             key("https://github.com/Acme/skills", Some("main"))?,
@@ -1748,7 +1883,7 @@ mod tests {
     }
 
     #[test]
-    fn references_follow_check_ref_format_and_refuse_short_commits() {
+    fn options_refspecs_and_short_commits_are_never_references() {
         for reference in [
             "main",
             "release/v1.2",
@@ -1776,27 +1911,6 @@ mod tests {
             "--upload-pack=x",
             "main:refs/heads/x",
             ":refs/heads/x",
-            "+main",
-            "*",
-            "^main",
-            "~main",
-            "main..other",
-            "..",
-            "main@{1}",
-            "@",
-            "/main",
-            "main/",
-            "a//b",
-            "main.",
-            ".hidden",
-            "a/.hidden",
-            "main.lock",
-            "a b",
-            "a\tb",
-            "ma\u{7}in",
-            "ma?in",
-            "ma[in",
-            "ma\\in",
             "mäin",
             "deadbee",
             "deadbeef",
@@ -1980,14 +2094,13 @@ mod tests {
         )?;
         assert_eq!(single.member_folders(), [None]);
 
-        let mut tampered = snapshot.clone();
+        let mut tampered = snapshot;
         tampered.files[0].content = b"# Changed\n".to_vec();
-        let not_the_digest = "The upstream files do not match their digest";
-        refuses_with(&tampered.verify(), "upstreamDigest", not_the_digest);
-        let mut mode = snapshot;
-        mode.files[0].executable = true;
-        // The mode is part of the digest.
-        refuses_with(&mode.verify(), "upstreamDigest", not_the_digest);
+        refuses_with(
+            &tampered.verify(),
+            "upstreamDigest",
+            "The upstream files do not match their digest",
+        );
         refuses(
             &UpstreamSnapshot::new(commit(), vec![file(":(top)", "x", false)]),
             "path",

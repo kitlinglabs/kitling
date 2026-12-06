@@ -637,20 +637,23 @@ mod tests {
     use desktop_ui::rendered_node;
     use gpui::{IntoElement, Render};
 
-    #[test]
-    fn list_moves_stay_within_the_loaded_rows() {
-        assert_eq!(ListMove::Previous.target(0, 10), Some(0));
-        assert_eq!(ListMove::Previous.target(4, 10), Some(3));
-        assert_eq!(ListMove::Next.target(4, 10), Some(5));
-        assert_eq!(ListMove::Next.target(9, 10), Some(9));
-        assert_eq!(ListMove::First.target(8, 10), Some(0));
-        assert_eq!(ListMove::Last.target(1, 10), Some(9));
-    }
-
-    #[test]
-    fn list_moves_ignore_a_stale_or_empty_list() {
-        assert_eq!(ListMove::Last.target(10, 10), None);
-        assert_eq!(ListMove::Next.target(0, 0), None);
+    proptest::proptest! {
+        /// A stale focus past the loaded rows (or an empty list) moves nowhere.
+        #[test]
+        fn list_moves_stay_within_the_loaded_rows(current in 0..12_usize, count in 0..12_usize) {
+            let within = |target: usize| (current < count).then_some(target);
+            for (movement, expected) in [
+                (ListMove::Previous, within(if current == 0 { 0 } else { current - 1 })),
+                (
+                    ListMove::Next,
+                    within(if current + 1 == count { current } else { current + 1 }),
+                ),
+                (ListMove::First, within(0)),
+                (ListMove::Last, count.checked_sub(1).and_then(within)),
+            ] {
+                proptest::prop_assert_eq!(movement.target(current, count), expected);
+            }
+        }
     }
 
     #[test]

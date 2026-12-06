@@ -1500,6 +1500,7 @@ dependencies = [
  "gpui-pre",
  "gpui-updater-pre",
  "harnesses",
+ "proptest",
  "protocol",
  "runtime",
  "serde",
@@ -1561,6 +1562,7 @@ dependencies = [
  "gpui-component",
  "gpui-pre",
  "markdown",
+ "proptest",
  "serde_json",
 ]
 
@@ -1678,6 +1680,7 @@ dependencies = [
 name = "domain"
 version = "0.1.0"
 dependencies = [
+ "proptest",
  "regex",
  "ring",
  "serde",
@@ -1775,6 +1778,7 @@ dependencies = [
  "async-channel",
  "domain",
  "ignore",
+ "proptest",
  "serde",
  "similar",
  "tempfile",
@@ -3504,6 +3508,7 @@ dependencies = [
  "domain",
  "engine",
  "flate2",
+ "proptest",
  "rusqlite",
  "rustix",
  "serde",
@@ -4354,6 +4359,7 @@ dependencies = [
  "engine",
  "eval-runner",
  "harnesses",
+ "proptest",
  "protocol",
  "runtime",
  "serde",
@@ -6067,6 +6073,7 @@ version = "0.1.0"
 dependencies = [
  "domain",
  "engine",
+ "proptest",
  "serde",
  "serde_json",
  "thiserror 2.0.20",
@@ -6620,6 +6627,7 @@ dependencies = [
  "flate2",
  "harnesses",
  "library-backend",
+ "proptest",
  "protocol",
  "rusqlite",
  "rustix",

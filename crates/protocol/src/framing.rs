@@ -149,3 +149,57 @@ pub fn accept_hello(
         actor,
     ))
 }
+
+#[cfg(test)]
+mod tests {
+    use std::io::Cursor;
+
+    use proptest::collection::vec;
+    use proptest::prelude::*;
+
+    use super::*;
+
+    proptest! {
+        #[test]
+        fn frames_read_back_in_order(messages in vec(vec(any::<String>(), 0..3), 0..5)) {
+            let mut stream = Vec::new();
+            for message in &messages {
+                write_frame(&mut stream, message, DEFAULT_MAX_FRAME_BYTES)?;
+            }
+            let mut reader = Cursor::new(stream);
+            for message in &messages {
+                let read: Option<Vec<String>> = read_frame(&mut reader, DEFAULT_MAX_FRAME_BYTES)?;
+                prop_assert_eq!(read.as_ref(), Some(message));
+            }
+            prop_assert!(read_frame::<_, Vec<String>>(&mut reader, DEFAULT_MAX_FRAME_BYTES)?.is_none());
+        }
+
+        #[test]
+        fn a_frame_fits_its_exact_size_and_no_less(message: String, cut: prop::sample::Index) {
+            let mut frame = Vec::new();
+            write_frame(&mut frame, &message, DEFAULT_MAX_FRAME_BYTES)?;
+            let size = frame.len() - 1;
+            write_frame(&mut Vec::new(), &message, size)?;
+            let read: Option<String> = read_frame(&mut Cursor::new(&frame), size)?;
+            prop_assert_eq!(read, Some(message.clone()));
+
+            let small = size - 1;
+            for refused in [
+                write_frame(&mut Vec::new(), &message, small),
+                read_frame::<_, String>(&mut Cursor::new(&frame), small).map(|_| ()),
+            ] {
+                let too_large = matches!(
+                    refused,
+                    Err(FrameError::TooLarge { max_bytes }) if max_bytes == small
+                );
+                prop_assert!(too_large, "{refused:?}");
+            }
+
+            let cut = 1 + cut.index(size);
+            prop_assert!(matches!(
+                read_frame::<_, String>(&mut Cursor::new(&frame[..cut]), size),
+                Err(FrameError::Truncated)
+            ));
+        }
+    }
+}

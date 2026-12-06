@@ -449,25 +449,9 @@ fn provenance_names_where_the_current_content_came_from() -> TestResult {
 }
 
 #[test]
-fn resource_etags_round_trip_and_accept_head_forms() -> TestResult {
-    let authored = AuthoredDigest::try_new(DIGEST)?;
-    let etag = resource_etag(&authored);
+fn an_authored_etag_is_marked_and_a_malformed_one_is_refused() -> TestResult {
+    let etag = resource_etag(&AuthoredDigest::try_new(DIGEST)?);
     assert_eq!(etag, format!("authored:{DIGEST}"));
-    assert_eq!(
-        parse_resource_etag(&etag).map_err(|e| e.message)?,
-        Precondition::Authored(authored)
-    );
-    assert_eq!(
-        parse_resource_etag(&format!("rev-0001@{DIGEST}")).map_err(|e| e.message)?,
-        Precondition::HeadAndBundle {
-            head: RevisionId::try_new("rev-0001")?,
-            bundle_digest: BundleDigest::try_new(DIGEST)?,
-        }
-    );
-    assert_eq!(
-        parse_resource_etag("rev-0001").map_err(|e| e.message)?,
-        Precondition::Head(RevisionId::try_new("rev-0001")?)
-    );
     for malformed in ["authored:", "authored:rev-0001", "authored:sha256:00"] {
         assert!(
             matches!(
@@ -524,36 +508,13 @@ fn omitted_request_fields_take_their_documented_defaults() -> TestResult {
 }
 
 #[test]
-fn frames_round_trip_and_enforce_the_size_limit() -> TestResult {
-    let mut buffer = Vec::new();
+fn blank_lines_between_frames_are_skipped_and_other_text_is_refused() -> TestResult {
     let hello = Hello::new(Some("cli:kitling".to_owned()));
+    let mut buffer = b"\n\r\n".to_vec();
     write_frame(&mut buffer, &hello, DEFAULT_MAX_FRAME_BYTES)?;
-    buffer.extend_from_slice(b"\n\r\n");
-    write_frame(&mut buffer, &hello, DEFAULT_MAX_FRAME_BYTES)?;
-    assert_eq!(String::from_utf8(buffer.clone())?.lines().count(), 4);
+    let read: Option<Hello> = read_frame(&mut Cursor::new(buffer), DEFAULT_MAX_FRAME_BYTES)?;
+    assert_eq!(read, Some(hello));
 
-    let mut reader = Cursor::new(buffer);
-    for _ in 0..2 {
-        let read: Option<Hello> = read_frame(&mut reader, DEFAULT_MAX_FRAME_BYTES)?;
-        assert_eq!(read.as_ref(), Some(&hello));
-    }
-    assert_eq!(
-        read_frame::<_, Hello>(&mut reader, DEFAULT_MAX_FRAME_BYTES)?,
-        None
-    );
-
-    let oversized = format!("{{\"schema\":\"{}\"}}\n", "x".repeat(64));
-    let result = read_frame::<_, Value>(&mut Cursor::new(oversized.into_bytes()), 32);
-    assert!(matches!(
-        result,
-        Err(FrameError::TooLarge { max_bytes: 32 })
-    ));
-    assert!(matches!(
-        write_frame(&mut Vec::new(), &"x".repeat(64), 32),
-        Err(FrameError::TooLarge { .. })
-    ));
-    let truncated = read_frame::<_, Value>(&mut Cursor::new(b"{\"a\":1}".to_vec()), 32);
-    assert!(matches!(truncated, Err(FrameError::Truncated)));
     let garbage = read_frame::<_, Value>(&mut Cursor::new(b"nope\n".to_vec()), 32);
     assert!(matches!(garbage, Err(FrameError::Json(_))));
     Ok(())

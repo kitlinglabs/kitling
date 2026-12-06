@@ -489,8 +489,29 @@ fn a_merged_page_interleaves_the_kinds_by_rank() {
         window(&totals, 0, 10),
         [(0, 0), (2, 0), (3, 0), (0, 1), (3, 1), (3, 2)]
     );
-    assert_eq!(window(&totals, 2, 2), [(3, 0), (0, 1)]);
-    assert_eq!(window(&totals, 5, 10), [(3, 2)]);
-    assert_eq!(window(&totals, 6, 10), [] as [(usize, usize); 0]);
-    assert_eq!(window(&[], 0, 10), [] as [(usize, usize); 0]);
+}
+
+proptest::proptest! {
+    #[test]
+    fn the_pages_of_a_merged_list_join_into_all_of_it(
+        totals in proptest::collection::vec(0..6_usize, 0..5),
+        limit in 1..8_usize,
+    ) {
+        let count: usize = totals.iter().sum();
+        let mut joined = Vec::new();
+        for offset in (0..count).step_by(limit) {
+            let page = window(&totals, offset, limit);
+            proptest::prop_assert_eq!(page.len(), limit.min(count - offset));
+            joined.extend(page);
+        }
+        proptest::prop_assert!(window(&totals, count, limit).is_empty());
+        proptest::prop_assert!(joined.is_sorted_by_key(|(kind, rank)| (*rank, *kind)));
+        joined.sort_unstable();
+        let every: Vec<_> = totals
+            .iter()
+            .enumerate()
+            .flat_map(|(kind, total)| (0..*total).map(move |rank| (kind, rank)))
+            .collect();
+        proptest::prop_assert_eq!(joined, every);
+    }
 }

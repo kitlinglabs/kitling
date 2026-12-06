@@ -777,6 +777,7 @@ const MAX_CATALOG_HARNESSES: usize = 64;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
     use std::sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -957,11 +958,71 @@ mod tests {
         }
     }
 
-    #[test]
-    fn source_selection_merge_cannot_mix_full_and_partial_state() {
-        let mut request = ActivityScanRequest::dirty_harnesses([HarnessId::Codex]);
-        request.merge(ActivityScanRequest::full_scan());
-        assert_eq!(request.selection(), &UsageScanSelection::All);
+    const MERGED_SOURCES: [(HarnessId, &str); 4] = [
+        (HarnessId::Codex, "a"),
+        (HarnessId::Codex, "b"),
+        (HarnessId::ClaudeCode, "a"),
+        (HarnessId::ClaudeCode, "b"),
+    ];
+
+    fn scan_requests() -> impl Strategy<Value = ActivityScanRequest> {
+        let change = (
+            proptest::sample::select(&MERGED_SOURCES[..]),
+            proptest::collection::btree_set(0..4_u8, 0..3),
+        )
+            .prop_map(|((harness, id), paths)| {
+                let paths = paths.into_iter().map(|path| {
+                    UsageChangedPath::try_new(format!("{path}.jsonl"))
+                        .unwrap_or_else(|error| panic!("{error}"))
+                });
+                UsageSourceChange::new(source(harness, id), paths)
+                    .unwrap_or_else(|error| panic!("{error}"))
+            });
+        prop_oneof![
+            1 => Just(ActivityScanRequest::full_scan()),
+            2 => proptest::sample::subsequence(vec![HarnessId::Codex, HarnessId::ClaudeCode], 0..=2)
+                .prop_map(ActivityScanRequest::dirty_harnesses),
+            4 => proptest::collection::vec(change, 0..4)
+                .prop_map(ActivityScanRequest::dirty_sources),
+        ]
+    }
+
+    fn merged(left: &ActivityScanRequest, right: &ActivityScanRequest) -> ActivityScanRequest {
+        let mut merged = left.clone();
+        merged.merge(right.clone());
+        merged
+    }
+
+    proptest! {
+        /// No changed paths for a selected source means all of it is scanned.
+        #[test]
+        fn a_merged_scan_covers_both_requests_in_any_order(
+            first in scan_requests(),
+            second in scan_requests(),
+            third in scan_requests(),
+        ) {
+            let both = merged(&first, &second);
+            prop_assert_eq!(&both, &merged(&second, &first));
+            prop_assert_eq!(merged(&both, &third), merged(&first, &merged(&second, &third)));
+            prop_assert_eq!(both.is_full_scan(), first.is_full_scan() || second.is_full_scan());
+
+            for (harness, id) in MERGED_SOURCES {
+                let key = source(harness, id);
+                for request in [&first, &second] {
+                    if !request.selects(&key) {
+                        continue;
+                    }
+                    prop_assert!(both.selects(&key));
+                    let scanned = both.changed_paths(&key);
+                    let asked = request.changed_paths(&key);
+                    prop_assert!(
+                        scanned.is_empty()
+                            || (!asked.is_empty()
+                                && asked.iter().all(|path| scanned.contains(path)))
+                    );
+                }
+            }
+        }
     }
 
     #[test]
@@ -999,20 +1060,6 @@ mod tests {
         let request = ActivityScanRequest::dirty_sources(vec![change]);
         assert!(request.selects(&key));
         assert_eq!(request.changed_paths(&key).len(), 1);
-    }
-
-    #[test]
-    fn source_resume_dominates_exact_dirty_paths() {
-        let key = source(HarnessId::Codex, "sessions-jsonl-v1");
-        let resume =
-            UsageSourceChange::new(key.clone(), []).unwrap_or_else(|error| panic!("{error}"));
-        let path = UsageChangedPath::try_new("2026/08/rollout.jsonl")
-            .unwrap_or_else(|error| panic!("{error}"));
-        let dirty =
-            UsageSourceChange::new(key.clone(), [path]).unwrap_or_else(|error| panic!("{error}"));
-        let mut request = ActivityScanRequest::dirty_sources(vec![resume]);
-        request.merge(ActivityScanRequest::dirty_sources(vec![dirty]));
-        assert!(request.changed_paths(&key).is_empty());
     }
 
     #[test]

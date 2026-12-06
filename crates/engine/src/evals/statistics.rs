@@ -487,6 +487,7 @@ pub fn is_stale(ran: &RunOn, now: &RunOn) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
 
     #[test]
     fn every_case_change_has_a_stable_wire_word() {
@@ -525,6 +526,28 @@ mod tests {
         assert_eq!(wilson(0, 3).map(pct), Some((0, 56)));
         assert_eq!(wilson(2, 3).map(pct), Some((21, 94)));
         assert_eq!(wilson(0, 0), None);
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn an_interval_holds_the_measured_rate((passes, tries) in (1..2_000_u32).prop_flat_map(
+            |tries| (0..=tries, Just(tries)),
+        )) {
+            let Some(interval) = wilson(passes, tries) else {
+                return Err(TestCaseError::fail("no interval for a measured rate"));
+            };
+            let measured = (f64::from(passes) / f64::from(tries) * 1000.0).round();
+            prop_assert!(f64::from(interval.low_permille) <= measured, "{interval:?}");
+            prop_assert!(measured <= f64::from(interval.high_permille), "{interval:?}");
+            prop_assert!(interval.high_permille <= 1000, "{interval:?}");
+        }
+
+        #[test]
+        fn the_sign_test_is_a_probability_either_way_round(down in 0..1_000_u32, up in 0..1_000_u32) {
+            let p = sign_test(down, up);
+            prop_assert!((0.0..=1.0).contains(&p), "{p}");
+            prop_assert_eq!(p.to_bits(), sign_test(up, down).to_bits());
+        }
     }
 
     #[test]
@@ -603,10 +626,9 @@ mod tests {
 
     #[test]
     fn the_sign_test_is_exact() {
-        let table: [(u32, u32, f64); 8] = [
+        let table: [(u32, u32, f64); 7] = [
             (0, 0, 1.0),
             (6, 0, 0.031_25),
-            (0, 6, 0.031_25),
             (5, 0, 0.0625),
             (8, 1, 0.039_062_5),
             (10, 2, 0.038_574_218_75),

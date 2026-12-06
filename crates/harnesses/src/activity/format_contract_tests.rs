@@ -5,8 +5,11 @@
 use super::test_support::{io, lines, millis, observe, temporary, write_jsonl};
 use super::*;
 use crate::error::Result;
+use proptest::{prop_assert, prop_assert_eq};
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::fs;
+use std::io::Write as _;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// How one format is written. Records are dated on [`DAY`].
@@ -30,6 +33,21 @@ pub(super) const DAY: &str = "2026-01-20";
 
 pub(super) fn at(minute: u32) -> String {
     format!("{DAY}T10:{minute:02}:00Z")
+}
+
+/// What `report` says of each load. One dated by its file moves with the file's time.
+fn by_key(
+    report: &ActivityReport,
+    dated_by_file: bool,
+) -> BTreeMap<String, (ActivityConfidence, Option<i64>)> {
+    report
+        .events
+        .iter()
+        .map(|event| {
+            let at_ms = (!dated_by_file).then_some(event.observed_at_ms);
+            (event.event_key.clone(), (event.confidence, at_ms))
+        })
+        .collect()
 }
 
 struct Transcripts {
@@ -116,6 +134,57 @@ impl FormatContract {
             "only the appended tail is read"
         );
         assert_eq!(appended.file_cursors[0].offset, content.len() as u64);
+        Ok(())
+    }
+
+    /// However a transcript's bytes arrive, reading each change reports what one full scan does.
+    #[allow(clippy::unnecessary_wraps)] // The macro calls every promise the same way.
+    pub(super) fn changes_add_up_to_a_full_scan(&self) -> Result<()> {
+        let arrivals = (
+            proptest::collection::vec(1..30_u32, 0..5),
+            proptest::collection::vec(proptest::arbitrary::any::<proptest::sample::Index>(), 0..5),
+        );
+        proptest::test_runner::TestRunner::default()
+            .run(&arrivals, |(minutes, cuts)| {
+                let transcripts = self.written(&[])?;
+                let path = transcripts.root().join(self.session);
+                let content = lines(&self.records(&transcripts, &minutes));
+                let mut cuts = cuts
+                    .iter()
+                    .map(|cut| cut.index(content.len()))
+                    .chain([content.len()])
+                    .collect::<Vec<_>>();
+                cuts.sort_unstable();
+
+                let mut cursors = Vec::new();
+                let mut events = BTreeMap::new();
+                let mut sessions = Vec::new();
+                let mut file = fs::File::create(&path).map_err(io(&path))?;
+                let mut written = 0;
+                for cut in cuts {
+                    file.write_all(&content.as_bytes()[written..cut])
+                        .map_err(io(&path))?;
+                    written = cut;
+                    let changed = self.changes(&transcripts, &[self.session], &cursors)?;
+                    prop_assert!(!changed.truncated);
+                    events.extend(by_key(&changed, self.dated_by_file));
+                    for session in &changed.sessions {
+                        if !sessions.contains(session) {
+                            sessions.push(session.clone());
+                        }
+                    }
+                    cursors = changed.file_cursors;
+                }
+                let full = self.scan(&transcripts, None)?;
+                prop_assert_eq!(events, by_key(&full, self.dated_by_file));
+                if self.dated_by_file {
+                    prop_assert_eq!(sessions.is_empty(), full.sessions.is_empty());
+                } else {
+                    prop_assert_eq!(sessions, full.sessions);
+                }
+                Ok(())
+            })
+            .unwrap_or_else(|error| panic!("{error}"));
         Ok(())
     }
 
@@ -232,6 +301,7 @@ macro_rules! format_contract_tests {
 
             format_contract_tests!(@promises $contract:
                 an_appended_load_is_reported_once,
+                changes_add_up_to_a_full_scan,
                 other_files_are_not_read,
                 malformed_lines_are_skipped,
                 only_undated_loads_are_reported_from_before_the_window,

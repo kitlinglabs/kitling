@@ -84,11 +84,18 @@ impl Generation {
 mod tests {
     use super::*;
 
-    #[test]
-    fn library_identity_round_trips_through_its_canonical_text() {
-        let id = LibraryId::from_u128(0x0123_4567_89ab_cdef_0123_4567_89ab_cdef);
-        assert_eq!(id.to_string(), "01234567-89ab-cdef-0123-456789abcdef");
-        assert_eq!(LibraryId::parse(&id.to_string()), Ok(id));
+    proptest::proptest! {
+        #[test]
+        fn library_identity_round_trips_through_its_canonical_text(value: u128) {
+            let id = LibraryId::from_u128(value);
+            let text = id.to_string();
+            proptest::prop_assert_eq!(text.replace('-', ""), format!("{value:032x}"));
+            proptest::prop_assert_eq!(
+                text.split('-').map(str::len).collect::<Vec<_>>(),
+                [8, 4, 4, 4, 12]
+            );
+            proptest::prop_assert_eq!(LibraryId::parse(&text), Ok(id));
+        }
     }
 
     #[test]

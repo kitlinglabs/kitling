@@ -665,79 +665,6 @@ fn event_pages_resume_at_the_file_rolled_back_from_a_full_page() -> Result<()> {
 }
 
 #[test]
-fn changed_file_scan_reads_only_the_safe_appended_tail() -> Result<()> {
-    use std::io::Write;
-
-    let temporary = temporary()?;
-    let relative = PathBuf::from(ROLLOUT);
-    let rollout = temporary.path().join(&relative);
-    let skill_path = temporary.path().join("skill/SKILL.md");
-    write_rollout_at(
-        temporary.path(),
-        relative.to_str().unwrap_or_default(),
-        &[exec_record(
-            "2026-08-22T00:00:00Z",
-            "first",
-            "completed",
-            &format!("cat {}", skill_path.to_string_lossy()),
-        )],
-    )?;
-    fs::OpenOptions::new()
-        .append(true)
-        .open(&rollout)
-        .and_then(|mut file| file.write_all(b"\n"))
-        .map_err(|source| HarnessError::Io {
-            path: rollout.clone(),
-            source,
-        })?;
-    let resources = [ActivityResource::paths("skill", [skill_path.clone()])];
-    let first = observe_activity_changes(
-        CODEX,
-        temporary.path(),
-        &resources,
-        None,
-        std::slice::from_ref(&relative),
-        &[],
-        ActivityLimits::default(),
-    )?;
-    let appended = format!(
-        "{}\n",
-        exec_record(
-            "2026-08-22T01:00:00Z",
-            "second",
-            "completed",
-            &format!("cat {}", skill_path.to_string_lossy()),
-        )
-    );
-    fs::OpenOptions::new()
-        .append(true)
-        .open(&rollout)
-        .and_then(|mut file| file.write_all(appended.as_bytes()))
-        .map_err(|source| HarnessError::Io {
-            path: rollout,
-            source,
-        })?;
-    let second = observe_activity_changes(
-        CODEX,
-        temporary.path(),
-        &resources,
-        None,
-        &[relative],
-        &first.file_cursors,
-        ActivityLimits::default(),
-    )?;
-    assert_eq!(second.files_scanned, 1);
-    assert_eq!(second.bytes_scanned, appended.len() as u64);
-    assert_eq!(second.events.len(), 1);
-    assert_eq!(
-        second.events[0].observed_at_ms,
-        millis("2026-08-22T01:00:00Z"),
-        "only the appended read is reported"
-    );
-    Ok(())
-}
-
-#[test]
 fn empty_changed_files_do_not_starve_later_files_from_the_file_budget() -> Result<()> {
     let temporary = temporary()?;
     let empty = PathBuf::from("2026/08/22/empty.jsonl");
@@ -913,56 +840,6 @@ fn changed_file_scan_replays_the_open_turn_when_skill_evidence_is_split() -> Res
     )?;
     assert_eq!(second.events.len(), 1);
     assert_eq!(second.events[0].confidence, ActivityConfidence::Confirmed);
-    Ok(())
-}
-
-#[test]
-fn changed_file_scan_retries_an_incomplete_final_record() -> Result<()> {
-    use std::io::Write;
-
-    let temporary = temporary()?;
-    let relative = PathBuf::from(ROLLOUT);
-    let rollout = temporary.path().join(&relative);
-    let skill_path = temporary.path().join("skill/SKILL.md");
-    let record = exec_record(
-        "2026-08-22T00:00:00Z",
-        "partial",
-        "completed",
-        &format!("cat {}", skill_path.to_string_lossy()),
-    )
-    .to_string();
-    let split = record.len() / 2;
-    write_rollout_raw(temporary.path(), &record.as_bytes()[..split])?;
-    let resources = [ActivityResource::paths("skill", [skill_path])];
-    let first = observe_activity_changes(
-        CODEX,
-        temporary.path(),
-        &resources,
-        None,
-        std::slice::from_ref(&relative),
-        &[],
-        ActivityLimits::default(),
-    )?;
-    assert!(first.events.is_empty());
-    assert_eq!(first.file_cursors[0].offset, 0);
-    fs::OpenOptions::new()
-        .append(true)
-        .open(&rollout)
-        .and_then(|mut file| file.write_all(&record.as_bytes()[split..]))
-        .map_err(|source| HarnessError::Io {
-            path: rollout,
-            source,
-        })?;
-    let second = observe_activity_changes(
-        CODEX,
-        temporary.path(),
-        &resources,
-        None,
-        &[relative],
-        &first.file_cursors,
-        ActivityLimits::default(),
-    )?;
-    assert_eq!(second.events.len(), 1);
     Ok(())
 }
 

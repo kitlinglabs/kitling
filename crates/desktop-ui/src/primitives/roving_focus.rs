@@ -103,16 +103,35 @@ fn next_index(key: &str, axis: Option<Axis>, current: usize, disabled: &[bool]) 
 mod tests {
     use super::*;
 
-    #[test]
-    fn arrows_wrap_and_skip_disabled_items() {
-        let disabled = [false, true, false, false];
-        assert_eq!(next_index("right", None, 0, &disabled), Some(2));
-        assert_eq!(next_index("down", None, 3, &disabled), Some(0));
-        assert_eq!(next_index("left", None, 0, &disabled), Some(3));
-        assert_eq!(next_index("up", None, 2, &disabled), Some(0));
-        assert_eq!(next_index("home", None, 3, &disabled), Some(0));
-        assert_eq!(next_index("end", None, 0, &disabled), Some(3));
-        assert_eq!(next_index("enter", None, 0, &disabled), None);
+    proptest::proptest! {
+        /// Arrows move to the nearest enabled item in their direction, wrapping at the ends, and
+        /// Home and End to the first and last; with nothing enabled, focus goes nowhere.
+        #[test]
+        fn keys_move_to_the_nearest_enabled_item(
+            disabled in proptest::collection::vec(proptest::bool::ANY, 1..8),
+            from: proptest::sample::Index,
+        ) {
+            let len = disabled.len();
+            let from = from.index(len);
+            let enabled = |ix: &usize| !disabled[*ix];
+            let after = (from + 1..len).chain(0..=from).find(enabled);
+            let before = (0..from).rev().chain((from..len).rev()).find(enabled);
+            for (keys, expected) in [
+                (["right", "down"], after),
+                (["left", "up"], before),
+                (["home"; 2], (0..len).find(enabled)),
+                (["end"; 2], (0..len).rev().find(enabled)),
+                (["enter", "space"], None),
+            ] {
+                for key in keys {
+                    proptest::prop_assert_eq!(
+                        next_index(key, None, from, &disabled),
+                        expected,
+                        "{}", key
+                    );
+                }
+            }
+        }
     }
 
     #[test]
@@ -134,11 +153,5 @@ mod tests {
             next_index("down", Some(Axis::Vertical), 0, &disabled),
             Some(1)
         );
-    }
-
-    #[test]
-    fn a_single_enabled_item_stays_put() {
-        assert_eq!(next_index("right", None, 1, &[true, false]), Some(1));
-        assert_eq!(next_index("right", None, 0, &[true]), None);
     }
 }

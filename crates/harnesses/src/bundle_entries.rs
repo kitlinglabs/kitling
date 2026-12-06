@@ -261,6 +261,7 @@ pub fn collision_key(path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
 
     fn file(size: u64) -> EntryKind {
         EntryKind::File {
@@ -313,6 +314,69 @@ mod tests {
                 second: "docs".to_owned(),
             })
         );
+    }
+
+    /// Names one disk folds together, among others it keeps apart.
+    fn folding_names() -> impl Strategy<Value = String> {
+        let letters = vec![
+            "a", "A", "s", "S", "\u{17F}", "\u{e9}", "e\u{301}", "fi", "\u{FB01}", "\u{3C2}",
+            "\u{3C3}", "\u{3A3}",
+        ];
+        proptest::collection::vec(proptest::sample::select(letters), 1..3)
+            .prop_map(|letters| letters.concat())
+    }
+
+    proptest! {
+        #[test]
+        fn admitted_entries_never_fold_together_or_pass_the_limits(
+            entries in proptest::collection::vec(
+                (folding_names(), proptest::option::of(0..8_u64)),
+                0..12,
+            ),
+            files in 0..10_usize,
+            total_bytes in 0..30_u64,
+            more_files in 0..4_usize,
+            more_bytes in 0..10_u64,
+        ) {
+            let limits = BundleLimits { file_bytes: 6, total_bytes, files };
+            // The entries admitted before the first refusal, and the refusal.
+            let admit = |limits: BundleLimits| {
+                let mut checks = EntryChecks::new(limits, EntryOptions::default());
+                let mut admitted = Vec::new();
+                for (name, size) in &entries {
+                    match checks.admit(name, size.map_or(EntryKind::Directory, file)) {
+                        Ok(decision) => admitted.push((name, *size, decision)),
+                        Err(refusal) => return (admitted, Some((name, refusal))),
+                    }
+                }
+                (admitted, None)
+            };
+            let (admitted, refusal) = admit(limits);
+
+            let mut folded = HashMap::new();
+            for (name, ..) in &admitted {
+                let first = folded.entry(collision_key(name)).or_insert(*name);
+                prop_assert_eq!(*first, *name);
+            }
+            let read: u64 = admitted
+                .iter()
+                .filter(|(.., decision)| *decision == EntryDecision::Read)
+                .filter_map(|(_, size, _)| *size)
+                .sum();
+            prop_assert!(read <= total_bytes);
+            prop_assert!(admitted.iter().filter(|(_, size, _)| size.is_some()).count() <= files);
+            if let Some((name, BundleRefusal::PathsCollide { first, second })) = &refusal {
+                prop_assert_eq!(*name, second);
+                prop_assert_eq!(folded.get(&collision_key(second)), Some(&first));
+            }
+
+            let (admitted_with_more, _) = admit(BundleLimits {
+                file_bytes: 6,
+                total_bytes: total_bytes + more_bytes,
+                files: files + more_files,
+            });
+            prop_assert!(admitted_with_more.starts_with(&admitted), "raising a limit refused more");
+        }
     }
 
     #[test]

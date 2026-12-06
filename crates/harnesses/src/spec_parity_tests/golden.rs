@@ -294,3 +294,41 @@ pub(super) fn check(path: &str, output: &str) {
         }
     );
 }
+
+proptest::proptest! {
+    #[test]
+    fn a_rendered_golden_reads_back_as_its_cases(
+        texts in proptest::collection::btree_map(
+            "(static|env-a|shared|skill-a|agent)/[a-z]{1,3}/(x|y)",
+            proptest::collection::vec("[ -~]{0,8}", 0..4),
+            0..8,
+        ),
+    ) {
+        let cases = texts
+            .iter()
+            .map(|(id, lines)| Case {
+                id,
+                text: lines.iter().flat_map(|line| [line.as_str(), "\n"]).collect(),
+            })
+            .collect::<Vec<_>>();
+        for expand in [false, true] {
+            let rendered = render_golden(&cases, &BTreeMap::new(), expand);
+            // An editor may strip the indentation of a blank text line.
+            let stripped = rendered
+                .lines()
+                .map(|line| if line == "  " { "\n".to_owned() } else { format!("{line}\n") })
+                .collect::<String>();
+            for golden in [rendered, stripped] {
+                let entries = parse_golden(&golden)
+                    .map_err(proptest::test_runner::TestCaseError::fail)?;
+                proptest::prop_assert_eq!(entries.len(), cases.len());
+                for ((id, expected), case) in entries.iter().zip(&cases) {
+                    proptest::prop_assert_eq!(id, case.id);
+                    proptest::prop_assert!(matches_expected(expected, &case.text), "{}", golden);
+                    let full = matches!(expected, Expected::Full(_));
+                    proptest::prop_assert!(full || !expand, "{} is not in full", id);
+                }
+            }
+        }
+    }
+}
