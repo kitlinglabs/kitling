@@ -334,8 +334,13 @@ impl AgentEvalBudgetView {
         v_flex()
             .gap_2()
             .child(
-                super::settings_view::settings_row(id, title, description, div().children(field))
-                    .layout(layout),
+                crate::features::settings_layout::settings_row(
+                    id,
+                    title,
+                    description,
+                    div().children(field),
+                )
+                .layout(layout),
             )
             .children(error)
     }

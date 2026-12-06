@@ -7,7 +7,8 @@
 //! skill already has the name) says why under the row.
 
 use super::agents_settings::{KITLING_SKILL_DESCRIPTION, KITLING_SKILL_LABEL, kitling_skill_on};
-use super::settings_view::{settings_error, settings_row};
+use super::settings_view::settings_error;
+use crate::features::settings_layout::settings_row;
 use crate::routes::library::library_session_controller::{
     LibrarySessionController, LibrarySessionEvent,
 };

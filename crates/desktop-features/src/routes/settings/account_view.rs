@@ -1,7 +1,7 @@
 //! The Account settings page as its own GPUI view.
 
+use crate::features::settings_layout::settings_group;
 use crate::routes::settings::settings_route::SettingsRoute;
-use crate::routes::settings::settings_view::settings_group;
 use desktop_app::account::{
     AccountClientError, AccountSessionState, BrowserAuthMode, CredentialStoreError,
     service::SignOutError,

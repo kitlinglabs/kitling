@@ -11,6 +11,7 @@ use desktop_app::preference_writer;
 use desktop_app::supervisor::LibraryRequestHandle;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
 use desktop_ui::primitives::heading::heading;
+use desktop_ui::primitives::setting_row::SettingRow;
 use desktop_ui::primitives::status::{Tone, busy_line, status_line};
 use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, FontWeight, IntoElement, Render, Role,
@@ -34,9 +35,7 @@ use super::eval_setup::{
 };
 use super::model_picker::{ModelCatalog, ModelPicker, ModelValue};
 use crate::features::harness_icons::icon;
-use crate::routes::settings::settings_view::{
-    settings_panel, settings_panel_with_action, settings_row_with_leading,
-};
+use crate::features::settings_layout::settings_panel;
 use domain::harness::HarnessId;
 use runtime::harness_catalog::display_name;
 use runtime::preferences::eval_setup::EvalSetup;
@@ -326,7 +325,8 @@ impl EvalSetupView {
             .disabled(self.refreshing)
             .accessibility_label(copy::REFRESH_LABEL)
             .on_click(cx.listener(|view, _, _, cx| view.refresh(cx)));
-        let harnesses = settings_panel_with_action(harnesses_title, refresh)
+        let harnesses = settings_panel(harnesses_title)
+            .action(refresh)
             .children(form.rows.iter().map(|row| {
                 self.render_harness_row(
                     row,
@@ -339,7 +339,7 @@ impl EvalSetupView {
                 this.child(problem_line("eval-setup-problem-harnesses", message, cx))
             });
         let drafting =
-            settings_panel(copy::DRAFTING, None).child(form.drafting_menu.as_ref().map_or_else(
+            settings_panel(copy::DRAFTING).child(form.drafting_menu.as_ref().map_or_else(
                 || {
                     div()
                         .id("eval-setup-no-claude-code")
@@ -355,21 +355,21 @@ impl EvalSetupView {
                         drafting_button(label.into(), self.mode, menu, &form.drafting, &view)
                     };
                     let row = match self.mode {
-                        SetupMode::Gate => drafting_row(
-                            form.drafting_line(&typed).into(),
-                            change(copy::CHANGE.to_owned()),
-                            cx,
-                        ),
-                        SetupMode::Settings => settings_row_with_leading(
+                        SetupMode::Gate => {
+                            SettingRow::new("eval-setup-drafting", form.drafting_line(&typed))
+                                .wide_description(true)
+                        }
+                        SetupMode::Settings => SettingRow::new(
                             "eval-setup-drafting",
                             display_name(HarnessId::ClaudeCode),
-                            Some(copy::DRAFTING_DETAIL.into()),
-                            icon(HarnessId::ClaudeCode, cx.theme().mode.is_dark()),
-                            change(form.drafting_label()),
-                            cx,
                         )
-                        .into_any_element(),
-                    };
+                        .leading(icon(HarnessId::ClaudeCode, cx.theme().mode.is_dark())),
+                    }
+                    .described(copy::DRAFTING_DETAIL)
+                    .field(change(match self.mode {
+                        SetupMode::Gate => copy::CHANGE.to_owned(),
+                        SetupMode::Settings => form.drafting_label(),
+                    }));
                     v_flex()
                         .gap_2()
                         .child(row)
@@ -440,15 +440,18 @@ impl EvalSetupView {
         };
         v_flex()
             .gap_2()
-            .child(settings_row_with_leading(
-                SharedString::from(format!("eval-setup-harness-{}", harness.wire_value())),
-                row.name,
+            .child(
+                SettingRow::new(
+                    SharedString::from(format!("eval-setup-harness-{}", harness.wire_value())),
+                    row.name,
+                )
+                .leading(leading)
                 // A saved setup shows before its harnesses are probed, without versions.
-                (!row.version.is_empty()).then(|| row.version.clone().into()),
-                leading,
-                trailing,
-                cx,
-            ))
+                .when(!row.version.is_empty(), |this| {
+                    this.described(row.version.clone())
+                })
+                .field(trailing),
+            )
             .when(row.ticked, |this| {
                 this.children(self.render_typed(slot, &row.model))
             })
@@ -498,11 +501,11 @@ impl EvalSetupView {
             .aria_label(copy::CHECKING)
             .gap_6()
             .child(
-                settings_panel(harnesses_title, None)
+                settings_panel(harnesses_title)
                     .child(busy_line("eval-setup-checking-line", copy::CHECKING, cx))
                     .child(placeholder(2)),
             )
-            .child(settings_panel(copy::DRAFTING, None).child(placeholder(1)))
+            .child(settings_panel(copy::DRAFTING).child(placeholder(1)))
             .into_any_element()
     }
 
@@ -527,33 +530,6 @@ impl EvalSetupView {
             SetupPage::Form(form) => self.render_form(form, cx),
         }
     }
-}
-
-fn drafting_row(line: SharedString, change: impl IntoElement, cx: &App) -> AnyElement {
-    h_flex()
-        .id("eval-setup-drafting")
-        .test_support()
-        .role(Role::Group)
-        .aria_label(line.clone())
-        .aria_description(copy::DRAFTING_DETAIL)
-        .w_full()
-        .items_center()
-        .justify_between()
-        .gap_3()
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .child(div().text_sm().child(line))
-                .child(
-                    div()
-                        .text_sm()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(copy::DRAFTING_DETAIL),
-                ),
-        )
-        .child(div().flex_none().child(change))
-        .into_any_element()
 }
 
 /// An error under the control it is about, with an icon so it never reads by colour alone.

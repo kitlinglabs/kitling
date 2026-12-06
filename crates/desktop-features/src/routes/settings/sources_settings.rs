@@ -10,12 +10,12 @@
 //! a check that failed as a whole says "Couldn't check" with Retry, the list kept; a failed
 //! action says so on its row. Empty: "No sources yet" + Add from Git.
 
-use super::settings_view::{settings_group, settings_row_with_leading};
 use crate::actions::AddFromGit;
 use crate::features::github_connection::{
     self, CHOOSE_ORGANIZATIONS, DISCONNECT, DISCONNECT_AND_REVOKE, DISCONNECT_DETAIL,
     DISCONNECT_TITLE, GITHUB_ICON_PATH, GitHubAction, Place, code_chip, github_line, perform,
 };
+use crate::features::settings_layout::settings_group;
 use crate::routes::library::add_from_git::ADD_TITLE;
 use crate::routes::library::harness_plugins::HarnessPlugins;
 use crate::routes::library::install_sheet_presenters::RETRY;
@@ -392,15 +392,11 @@ impl SourcesSettingsView {
             ))
             .when(connected, |this| this.child(github_menu(&session, cx)));
         Some(
-            settings_row_with_leading(
-                "settings-github",
-                line.title.clone(),
-                Some(SharedString::from(line.status)),
-                Icon::empty().path(GITHUB_ICON_PATH).small(),
-                trailing,
-                cx,
-            )
-            .into_any_element(),
+            SettingRow::new("settings-github", line.title.clone())
+                .leading(Icon::empty().path(GITHUB_ICON_PATH).small())
+                .described(line.status)
+                .field(trailing)
+                .into_any_element(),
         )
     }
 
@@ -668,34 +664,33 @@ impl SourcesSettingsView {
                     .id(("source-row-group", index))
                     .tooltip(move |window, cx| Tooltip::new(identity.clone()).build(window, cx))
                     .child(
-                        settings_row_with_leading(
-                            ("source-row", index),
-                            text.title,
-                            text.detail.map(SharedString::from),
-                            Icon::new(IconName::Globe).small(),
-                            gpui_component::h_flex()
-                                .gap_2()
-                                .when_some(busy, |this, busy| {
-                                    this.child(busy_indicator(
-                                        ("source-row-busy", index),
-                                        busy,
-                                        Spinner::new().xsmall(),
-                                    ))
-                                })
-                                .children(fix)
-                                .children(new_members)
-                                .child(menu),
-                            cx,
-                        )
-                        .test_support()
-                        // Named without the title's mark (✓, ⚑, ‖), with the status it
-                        // stands for, so the status is read with the row.
-                        .aria_label(SharedString::from(text.name))
-                        // The full address reaches VoiceOver too, not only the tooltip.
-                        .aria_description(SharedString::from(source_row_description(
-                            &line.detail,
-                            &visible_text(&status.identity),
-                        ))),
+                        SettingRow::new(("source-row", index), text.title)
+                            .leading(Icon::new(IconName::Globe).small())
+                            .when_some(text.detail, |row, detail| {
+                                row.description(SharedString::from(detail))
+                            })
+                            .field(
+                                gpui_component::h_flex()
+                                    .gap_2()
+                                    .when_some(busy, |this, busy| {
+                                        this.child(busy_indicator(
+                                            ("source-row-busy", index),
+                                            busy,
+                                            Spinner::new().xsmall(),
+                                        ))
+                                    })
+                                    .children(fix)
+                                    .children(new_members)
+                                    .child(menu),
+                            )
+                            // Named without the title's mark (✓, ⚑, ‖), with the status it
+                            // stands for, so the status is read with the row.
+                            .accessibility_label(text.name)
+                            // The full address reaches VoiceOver too, not only the tooltip.
+                            .accessibility_description(source_row_description(
+                                &line.detail,
+                                &visible_text(&status.identity),
+                            )),
                     )
                     .children(members_link)
                     .children(plugin_lines)

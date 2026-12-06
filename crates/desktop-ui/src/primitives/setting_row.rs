@@ -59,6 +59,14 @@ impl SettingRow {
         self
     }
 
+    /// A plain-text description, which is also the row's accessible description.
+    #[must_use]
+    pub fn described(self, description: impl Into<SharedString>) -> Self {
+        let description = description.into();
+        self.description(description.clone())
+            .accessibility_description(description)
+    }
+
     #[must_use]
     pub const fn layout(mut self, layout: Axis) -> Self {
         self.layout = layout;
@@ -200,8 +208,7 @@ mod tests {
                 SettingRow::new("source-row", "✓ anthropics/skills")
                     .leading(gpui_component::Icon::new(IconName::Globe))
                     .accessibility_label("anthropics/skills, up to date")
-                    .description("Checked 5m ago")
-                    .accessibility_description("Checked 5m ago")
+                    .described("Checked 5m ago")
                     .field(
                         Button::new("source-check")
                             .label("Check")

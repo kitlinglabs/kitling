@@ -27,7 +27,7 @@ use runtime::preferences::eval_setup::{EvalSetup, TrialsAtOnce};
 use super::evals_settings::{
     self as copy, format_run_tokens, parse_run_tokens, settings_setup, trials_at_once_choices,
 };
-use super::settings_view::{settings_panel, settings_row};
+use crate::features::settings_layout::{settings_panel, settings_row};
 use crate::routes::evals::eval_setup::SetupMode;
 use crate::routes::evals::eval_setup_view::{EvalSetupEvent, EvalSetupView};
 
@@ -241,7 +241,7 @@ impl Render for EvalsSettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.budget_field(window, cx);
         v_flex().gap_6().child(self.setup.clone()).child(
-            settings_panel(copy::RUNS, None)
+            settings_panel(copy::RUNS)
                 .child(self.render_trials(cx))
                 .child(self.render_budget(cx)),
         )

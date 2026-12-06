@@ -9,9 +9,10 @@
 
 use crate::features::agent_facts::{self, AgentFacts};
 use crate::features::harness_icons::icon as harness_icon;
+use crate::features::settings_layout::settings_panel;
 use crate::routes::settings::agents_settings;
 use crate::routes::settings::settings_route::SettingsRoute;
-use crate::routes::settings::settings_view::{settings_error, settings_panel};
+use crate::routes::settings::settings_view::settings_error;
 use crate::shell::navigation::SettingsPage;
 use desktop_app::agent_setup::{self, CliInstall, McpClient, McpConnection};
 use desktop_ui::primitives::button::{
@@ -167,30 +168,28 @@ impl AgentSetupView {
         let action = install
             .as_ref()
             .and_then(agents_settings::cli_install_action);
-        settings_panel(
-            "Command-line tool",
-            Some("Agents and scripts reach your Library with the kitling command."),
-        )
-        .child(
-            SettingRow::new("cli-install-row", agent_setup::CLI_NAME)
-                .description(status)
-                .field(h_flex().when(action.is_some() || self.installing, |this| {
-                    this.child(
-                        app_button("install-cli", ButtonRole::Neutral)
-                            .label(action.unwrap_or("Install"))
-                            .loading(self.installing)
-                            .disabled(self.installing)
-                            .tooltip(format!(
-                                "Link the kitling command at {}",
-                                agent_setup::CLI_LINK_PATH
-                            ))
-                            .on_click(cx.listener(|this, _, _, cx| this.install_cli(cx))),
-                    )
-                })),
-        )
-        .when_some(self.install_error.clone(), |this, error| {
-            this.child(settings_error("cli-install-error", error))
-        })
+        settings_panel("Command-line tool")
+            .description("Agents and scripts reach your Library with the kitling command.")
+            .child(
+                SettingRow::new("cli-install-row", agent_setup::CLI_NAME)
+                    .description(status)
+                    .field(h_flex().when(action.is_some() || self.installing, |this| {
+                        this.child(
+                            app_button("install-cli", ButtonRole::Neutral)
+                                .label(action.unwrap_or("Install"))
+                                .loading(self.installing)
+                                .disabled(self.installing)
+                                .tooltip(format!(
+                                    "Link the kitling command at {}",
+                                    agent_setup::CLI_LINK_PATH
+                                ))
+                                .on_click(cx.listener(|this, _, _, cx| this.install_cli(cx))),
+                        )
+                    })),
+            )
+            .when_some(self.install_error.clone(), |this, error| {
+                this.child(settings_error("cli-install-error", error))
+            })
     }
 
     fn render_client_choice(&self, cx: &Context<Self>) -> RadioGroup {
@@ -352,10 +351,8 @@ impl AgentSetupView {
         } else {
             (Tone::Warning, IconName::TriangleAlert)
         };
-        settings_panel(
-            "Connect AI harnesses",
-            Some("Your AI harnesses use your Library through Kitling’s MCP server while Kitling is open."),
-        )
+        settings_panel("Connect AI harnesses")
+        .description("Your AI harnesses use your Library through Kitling’s MCP server while Kitling is open.")
         .child(
             v_flex()
                 .id("mcp-setup")

@@ -5,8 +5,8 @@
 //! the open Library, which must be new. Each shows what happened on one status line under its
 //! controls, in plain words.
 
+use crate::features::settings_layout::settings_row;
 use crate::routes::library::library_session_controller::LibrarySessionController;
-use crate::routes::settings::settings_view::settings_row;
 use crate::shell::desktop_shell::MutationState;
 use desktop_ui::primitives::button::ClaimActivationKeys as _;
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};

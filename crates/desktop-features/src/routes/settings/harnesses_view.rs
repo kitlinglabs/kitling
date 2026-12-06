@@ -2,9 +2,9 @@
 //! and skills-only alike, each with the same switch), those not installed, and the harnesses the
 //! person added.
 
-use super::settings_view::SettingsGroup;
 use crate::features::harness_icons::icon as harness_icon;
 use crate::features::harness_install::install_link;
+use crate::features::settings_layout::SettingsGroup;
 use crate::routes::library::harness_plugins::HarnessPlugins;
 use crate::routes::library::library_session_controller::LibrarySessionController;
 use crate::routes::paged_query_collection::{LOAD_FAILED_DESCRIPTION, TRY_AGAIN};
@@ -14,16 +14,14 @@ use crate::routes::settings::harness_presenters::{
     ON_THIS_MAC, ON_THIS_MAC_DETAIL, REMOVE, REMOVE_DETAIL, REMOVED_WAITS, RESTART_NOW, YOUR_OWN,
 };
 use crate::routes::settings::settings_route::SettingsRoute;
-use crate::routes::settings::settings_view::{
-    settings_action_button, settings_group, settings_row_with_leading,
-};
+use crate::routes::settings::settings_view::settings_action_button;
 use desktop_app::library_session::LibraryWatchStatus;
 use desktop_app::library_status::library_watch_needs_retry;
 use desktop_app::supervisor::{ApplicationSupervisor, HarnessAvailability};
 use desktop_ui::primitives::button::{ButtonRole, button as app_button, icon_button};
 use desktop_ui::primitives::error_state::ErrorState;
 use desktop_ui::primitives::feedback::loading_panel;
-use desktop_ui::primitives::heading::heading;
+use desktop_ui::primitives::setting_row::SettingRow;
 use domain::harness::HarnessId;
 use domain::resource::ResourceKind;
 use engine::harness_catalog::{DeviceHarnessState, HarnessConfigurationReadModel};
@@ -515,22 +513,22 @@ impl HarnessesView {
         let instructions = (has_controls
             && runtime::harness_catalog::supports_kind(harness, ResourceKind::Instruction))
         .then(|| Self::harness_instructions_button(harness, cx));
-        let row = settings_row_with_leading(
-            gpui::SharedString::from(format!("harness-settings-row-{}", harness.wire_value())),
+        let row = SettingRow::new(
+            SharedString::from(format!("harness-settings-row-{}", harness.wire_value())),
             harness_name,
-            status.map(Into::into),
-            Self::mark(harness, cx),
-            // A harness not on this Mac has nothing to switch on and no instructions file yet:
-            // its row offers only the way to get it.
+        )
+        .leading(Self::mark(harness, cx))
+        .when_some(status, SettingRow::described)
+        // A harness not on this Mac has nothing to switch on and no instructions file yet: its
+        // row offers only the way to get it.
+        .field(
             h_flex()
                 .items_center()
                 .gap_3()
                 .children(instructions)
                 .when(has_controls, |this| this.child(switch))
                 .children(install_url.map(|url| install_link("settings", harness, url))),
-            cx,
-        )
-        .test_support();
+        );
         let note = |id: String, line: String| Self::note(id, line, cx);
         v_flex()
             .child(row)
@@ -601,15 +599,6 @@ impl HarnessesView {
             .child(line)
     }
 
-    fn group(id: &'static str, title: &'static str, note: Option<AnyElement>) -> SettingsGroup {
-        settings_group(id).accessibility_label(title).title(
-            v_flex()
-                .gap_0p5()
-                .child(heading("title", title, 2))
-                .children(note),
-        )
-    }
-
     fn render_custom_row(&self, harness: &CustomHarness, cx: &Context<Self>) -> AnyElement {
         let id = harness.harness.wire_value();
         let waits = !self.catalog.ids().any(|loaded| loaded == harness.harness)
@@ -641,31 +630,34 @@ impl HarnessesView {
                     });
                 }))
         });
-        settings_row_with_leading(
+        SettingRow::new(
             SharedString::from(format!("harness-settings-row-{id}")),
             name,
-            Some(copy::your_own_description(&harness.draft.skills_folder, waits).into()),
-            Self::mark(harness.harness, cx),
+        )
+        .leading(Self::mark(harness.harness, cx))
+        .described(copy::your_own_description(
+            &harness.draft.skills_folder,
+            waits,
+        ))
+        .field(
             h_flex()
                 .items_center()
                 .gap_2()
                 .when(waits, |this| this.child(Self::restart_button(id, cx)))
                 .child(more),
-            cx,
         )
         .into_any_element()
     }
 
     fn render_removed_row(harness: HarnessId, cx: &Context<Self>) -> AnyElement {
         let id = harness.wire_value();
-        settings_row_with_leading(
+        SettingRow::new(
             SharedString::from(format!("harness-settings-row-{id}")),
             runtime::harness_catalog::display_name(harness),
-            Some(REMOVED_WAITS.into()),
-            Self::mark(harness, cx),
-            Self::restart_button(id, cx),
-            cx,
         )
+        .leading(Self::mark(harness, cx))
+        .described(REMOVED_WAITS)
+        .field(Self::restart_button(id, cx))
         .into_any_element()
     }
 
@@ -708,28 +700,28 @@ impl HarnessesView {
                     .into_any_element()
                 }
             });
-        let add = settings_row_with_leading(
-            "harness-add-row",
-            ADD_A_HARNESS,
-            Some(ADD_A_HARNESS_DETAIL.into()),
-            div()
-                .size_8()
-                .rounded_lg()
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(cx.theme().secondary)
-                .child(Icon::new(IconName::Plus).text_color(cx.theme().muted_foreground)),
-            settings_action_button("harness-add", ADD_HARNESS).on_click(cx.listener(
-                |view, _, window, cx| {
-                    view.open_sheet(None, window, cx);
-                },
-            )),
-            cx,
-        )
-        .into_any_element();
+        let add = SettingRow::new("harness-add-row", ADD_A_HARNESS)
+            .leading(
+                div()
+                    .size_8()
+                    .rounded_lg()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(cx.theme().secondary)
+                    .child(Icon::new(IconName::Plus).text_color(cx.theme().muted_foreground)),
+            )
+            .described(ADD_A_HARNESS_DETAIL)
+            .field(
+                settings_action_button("harness-add", ADD_HARNESS).on_click(cx.listener(
+                    |view, _, window, cx| {
+                        view.open_sheet(None, window, cx);
+                    },
+                )),
+            )
+            .into_any_element();
         let rows = listed.chain(loaded).chain([add]).collect::<Vec<_>>();
-        Self::group("harness-settings-your-own", YOUR_OWN, None).children(separated(rows))
+        SettingsGroup::titled("harness-settings-your-own", YOUR_OWN).children(separated(rows))
     }
 
     /// What Kitling did with the plugins `harness` loads, under its row: "22 plugins in your
@@ -899,22 +891,18 @@ impl HarnessesView {
         };
         let none_found = on_this_mac.is_empty();
         let on_this_mac = (!none_found).then(|| {
-            Self::group(
-                "harness-settings-list",
-                ON_THIS_MAC,
-                Some(Self::group_note(ON_THIS_MAC_DETAIL, cx)),
-            )
-            .children(separated(rows(on_this_mac)))
-            .into_any_element()
+            SettingsGroup::titled("harness-settings-list", ON_THIS_MAC)
+                .description(Self::group_note(ON_THIS_MAC_DETAIL, cx))
+                .children(separated(rows(on_this_mac)))
+                .into_any_element()
         });
         let not_installed = (!not_installed.is_empty()).then(|| {
-            Self::group(
-                "harness-settings-not-installed",
-                NOT_INSTALLED,
-                none_found.then(|| Self::group_note(NONE_FOUND_NOTE, cx)),
-            )
-            .children(separated(rows(not_installed)))
-            .into_any_element()
+            SettingsGroup::titled("harness-settings-not-installed", NOT_INSTALLED)
+                .when(none_found, |group| {
+                    group.description(Self::group_note(NONE_FOUND_NOTE, cx))
+                })
+                .children(separated(rows(not_installed)))
+                .into_any_element()
         });
         (on_this_mac, not_installed)
     }

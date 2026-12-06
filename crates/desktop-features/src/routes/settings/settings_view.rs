@@ -11,6 +11,9 @@
 
 use crate::actions::ShowSetup;
 use crate::features::library_file::{LibraryFileView, Placement as LibraryFilePlacement};
+use crate::features::settings_layout::{
+    SettingsGroup, settings_group, settings_panel, settings_row,
+};
 use crate::features::sidebar::{sidebar_frame, sidebar_labeled_section, sidebar_section};
 use crate::presenters::library_watch_error_message;
 use crate::presenters::{display_settings_scan_timestamp, settings_last_checked_label};
@@ -54,7 +57,6 @@ use gpui_component::{
     alert::Alert,
     button::{Button, ButtonVariants as _},
     clipboard::Clipboard,
-    group_box::{GroupBox, GroupBoxVariants as _},
     h_flex,
     notification::Notification,
     scroll::ScrollableElement as _,
@@ -161,110 +163,6 @@ pub(crate) fn settings_page(
         )
 }
 
-/// The filled box of rows every Settings group draws in. A page with only one group uses it
-/// bare; otherwise [`settings_panel`] adds a heading.
-pub(crate) fn settings_group(id: impl Into<SharedString>) -> SettingsGroup {
-    SettingsGroup {
-        id: id.into(),
-        label: None,
-        group: GroupBox::new().fill().gap_2().title_style(
-            gpui::StyleRefinement::default()
-                .px_1()
-                .text_sm()
-                .font_weight(gpui::FontWeight::SEMIBOLD),
-        ),
-    }
-}
-
-#[derive(IntoElement)]
-pub(crate) struct SettingsGroup {
-    id: SharedString,
-    label: Option<SharedString>,
-    group: GroupBox,
-}
-
-impl SettingsGroup {
-    pub(crate) fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
-        self.label = Some(label.into());
-        self
-    }
-
-    pub(crate) fn title(mut self, title: impl IntoElement) -> Self {
-        self.group = self.group.title(title);
-        self
-    }
-}
-
-impl ParentElement for SettingsGroup {
-    fn extend(&mut self, elements: impl IntoIterator<Item = gpui::AnyElement>) {
-        self.group.extend(elements);
-    }
-}
-
-impl gpui::Styled for SettingsGroup {
-    fn style(&mut self) -> &mut gpui::StyleRefinement {
-        self.group.style()
-    }
-}
-
-impl RenderOnce for SettingsGroup {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        div()
-            .id(self.id)
-            .test_support()
-            .when_some(self.label, |this, label| {
-                this.role(Role::Group).aria_label(label)
-            })
-            .w_full()
-            .child(self.group)
-    }
-}
-
-/// A titled settings group: a small, secondary heading just above its box of rows, as native
-/// grouped forms draw it, so the heading never outranks the rows it labels. It is a group named
-/// by its title, with the title as a level 2 heading.
-pub(crate) fn settings_panel(
-    title: &'static str,
-    description: Option<&'static str>,
-) -> SettingsGroup {
-    settings_group(format!("settings-section-{title}"))
-        .accessibility_label(title)
-        .title(
-            v_flex()
-                .gap_0p5()
-                .child(heading("title", title, 2))
-                .when_some(description, |this, description| {
-                    this.child(
-                        div()
-                            .font_weight(gpui::FontWeight::NORMAL)
-                            .child(description),
-                    )
-                }),
-        )
-}
-
-pub(crate) fn settings_panel_with_action(
-    title: &'static str,
-    action: impl IntoElement,
-) -> SettingsGroup {
-    settings_group(format!("settings-section-{title}"))
-        .accessibility_label(title)
-        .title(
-            h_flex()
-                .w_full()
-                .items_center()
-                .justify_between()
-                .gap_2()
-                .child(heading("title", title, 2))
-                .child(
-                    div()
-                        .flex_none()
-                        .font_weight(gpui::FontWeight::NORMAL)
-                        .child(action),
-                ),
-        )
-}
-
 pub(crate) fn plugin_name_row(
     description: String,
     field: impl IntoElement,
@@ -277,67 +175,6 @@ pub(crate) fn plugin_name_row(
         field,
     )
     .layout(layout)
-}
-
-pub(crate) fn settings_row(
-    id: &'static str,
-    title: &'static str,
-    description: impl Into<SharedString>,
-    trailing: impl IntoElement,
-) -> SettingRow {
-    let description = description.into();
-    SettingRow::new(id, title)
-        .description(description.clone())
-        .accessibility_description(description)
-        .field(trailing)
-}
-
-pub(crate) fn settings_row_with_leading(
-    id: impl Into<gpui::ElementId>,
-    title: impl Into<SharedString>,
-    description: Option<SharedString>,
-    leading: impl IntoElement,
-    trailing: impl IntoElement,
-    cx: &App,
-) -> Stateful<Div> {
-    let title = title.into();
-    h_flex()
-        .id(id)
-        .role(Role::Group)
-        .aria_label(title.clone())
-        .when_some(description.clone(), |this, description| {
-            this.aria_description(description)
-        })
-        .w_full()
-        .items_center()
-        .justify_between()
-        .gap_3()
-        .child(
-            h_flex()
-                .flex_1()
-                .min_w_0()
-                .items_center()
-                .gap_3()
-                .child(div().flex_none().child(leading))
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        // The title and description wrap: a generated title such as "19 plugins
-                        // could also work in Codex, Cursor and OpenCode", or a sentence of
-                        // description in a compact window, would lose its point to an ellipsis.
-                        .child(div().text_sm().child(title))
-                        .when_some(description, |this, description| {
-                            this.child(
-                                div()
-                                    .text_sm()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(description),
-                            )
-                        }),
-                ),
-        )
-        .child(div().flex_none().child(trailing))
 }
 
 /// A row whose description is a path in the monospace face, with an optional status line
@@ -1008,7 +845,7 @@ impl SettingsView {
 
     fn render_harness_checks_settings(&self, cx: &Context<Self>) -> SettingsGroup {
         let refresh_available = self.library.read(cx).data_root().is_some();
-        settings_panel("Harness checks", None)
+        settings_panel("Harness checks")
             .child(settings_row(
                 "automatic-source-checks-group",
                 "Check automatically",
@@ -1033,7 +870,7 @@ impl SettingsView {
 
     fn render_harness_plugins_settings(&self, cx: &Context<Self>) -> SettingsGroup {
         use super::harness_presenters::{BRING_IN_PLUGINS, BRING_IN_PLUGINS_DETAIL};
-        settings_panel("Plugins", None).child(settings_row(
+        settings_panel("Plugins").child(settings_row(
             "adopt-harness-plugins-group",
             BRING_IN_PLUGINS,
             BRING_IN_PLUGINS_DETAIL,
@@ -1077,11 +914,11 @@ impl SettingsView {
                         })),
                 ),
             )
-            .content(settings_panel("Claude Code plugin", None).child(self.plugin_name.clone()))
+            .content(settings_panel("Claude Code plugin").child(self.plugin_name.clone()))
     }
 
     fn render_launch_at_login_settings(&self, cx: &Context<Self>) -> SettingsGroup {
-        settings_panel("Startup", None)
+        settings_panel("Startup")
             .child(settings_row(
                 "launch-at-login-group",
                 "Open at login",
@@ -1163,7 +1000,7 @@ impl SettingsView {
     }
 
     fn render_library_settings(&self, cx: &Context<Self>) -> SettingsGroup {
-        settings_panel("Library", None)
+        settings_panel("Library")
             .child(
                 SettingRow::new("library-location-group", "Your Library")
                     .description(
@@ -1217,79 +1054,79 @@ impl SettingsView {
         let policy_error = preferences.agent_writes_error.clone();
         let evals = preferences.agent_evals;
         let evals_error = preferences.agent_evals_error.clone();
-        settings_panel(
-            "Permissions",
-            Some("Claude Code and other AI harnesses that work with your Library through Kitling."),
-        )
-        .child(settings_row(
-            "agent-writes-group",
-            agents_settings::AGENT_WRITES_LABEL,
-            agents_settings::AGENT_WRITES_DESCRIPTION,
-            Switch::new("agent-writes")
-                .checked(agents_settings::agent_writes_on(policy))
-                .accessibility_label(agents_settings::AGENT_WRITES_LABEL)
-                .tooltip("Toggle whether agents can change skills")
-                .on_click(cx.listener(|this, enabled: &bool, _, cx| {
-                    let policy = if *enabled {
-                        AgentWritePolicy::On
-                    } else {
-                        AgentWritePolicy::Off
-                    };
-                    this.set_agent_writes(policy, cx);
-                })),
-        ))
-        .when_some(policy_error, |this, error| {
-            this.child(settings_error("agent-writes-error", error))
-        })
-        .child(settings_row(
-            "agent-evals-group",
-            agents_settings::AGENT_EVALS_LABEL,
-            agents_settings::AGENT_EVALS_DESCRIPTION,
-            Switch::new("agent-evals")
-                .checked(evals.evals_on())
-                .accessibility_label(agents_settings::AGENT_EVALS_LABEL)
-                .tooltip("Toggle whether agents can run evals")
-                .on_click(cx.listener(|this, enabled: &bool, _, cx| {
-                    let enabled = *enabled;
-                    this.set_agent_evals(
-                        |settings| {
-                            settings.evals = if enabled {
-                                AgentEvalPolicy::On
-                            } else {
-                                AgentEvalPolicy::Off
-                            };
-                        },
-                        cx,
-                    );
-                })),
-        ))
-        .when(evals.evals_on(), |this| {
-            this.child(settings_row(
-                "agent-transcripts-group",
-                agents_settings::AGENT_TRANSCRIPTS_LABEL,
-                agents_settings::AGENT_TRANSCRIPTS_DESCRIPTION,
-                Switch::new("agent-transcripts")
-                    .checked(evals.transcripts_on())
-                    .accessibility_label(agents_settings::AGENT_TRANSCRIPTS_LABEL)
-                    .tooltip("Toggle whether agents can read eval transcripts")
+        settings_panel("Permissions")
+            .description(
+                "Claude Code and other AI harnesses that work with your Library through Kitling.",
+            )
+            .child(settings_row(
+                "agent-writes-group",
+                agents_settings::AGENT_WRITES_LABEL,
+                agents_settings::AGENT_WRITES_DESCRIPTION,
+                Switch::new("agent-writes")
+                    .checked(agents_settings::agent_writes_on(policy))
+                    .accessibility_label(agents_settings::AGENT_WRITES_LABEL)
+                    .tooltip("Toggle whether agents can change skills")
+                    .on_click(cx.listener(|this, enabled: &bool, _, cx| {
+                        let policy = if *enabled {
+                            AgentWritePolicy::On
+                        } else {
+                            AgentWritePolicy::Off
+                        };
+                        this.set_agent_writes(policy, cx);
+                    })),
+            ))
+            .when_some(policy_error, |this, error| {
+                this.child(settings_error("agent-writes-error", error))
+            })
+            .child(settings_row(
+                "agent-evals-group",
+                agents_settings::AGENT_EVALS_LABEL,
+                agents_settings::AGENT_EVALS_DESCRIPTION,
+                Switch::new("agent-evals")
+                    .checked(evals.evals_on())
+                    .accessibility_label(agents_settings::AGENT_EVALS_LABEL)
+                    .tooltip("Toggle whether agents can run evals")
                     .on_click(cx.listener(|this, enabled: &bool, _, cx| {
                         let enabled = *enabled;
                         this.set_agent_evals(
                             |settings| {
-                                settings.transcripts = if enabled {
-                                    AgentTranscriptPolicy::On
+                                settings.evals = if enabled {
+                                    AgentEvalPolicy::On
                                 } else {
-                                    AgentTranscriptPolicy::Off
+                                    AgentEvalPolicy::Off
                                 };
                             },
                             cx,
                         );
                     })),
             ))
-        })
-        .when_some(evals_error, |this, error| {
-            this.child(settings_error("agent-evals-error", error))
-        })
+            .when(evals.evals_on(), |this| {
+                this.child(settings_row(
+                    "agent-transcripts-group",
+                    agents_settings::AGENT_TRANSCRIPTS_LABEL,
+                    agents_settings::AGENT_TRANSCRIPTS_DESCRIPTION,
+                    Switch::new("agent-transcripts")
+                        .checked(evals.transcripts_on())
+                        .accessibility_label(agents_settings::AGENT_TRANSCRIPTS_LABEL)
+                        .tooltip("Toggle whether agents can read eval transcripts")
+                        .on_click(cx.listener(|this, enabled: &bool, _, cx| {
+                            let enabled = *enabled;
+                            this.set_agent_evals(
+                                |settings| {
+                                    settings.transcripts = if enabled {
+                                        AgentTranscriptPolicy::On
+                                    } else {
+                                        AgentTranscriptPolicy::Off
+                                    };
+                                },
+                                cx,
+                            );
+                        })),
+                ))
+            })
+            .when_some(evals_error, |this, error| {
+                this.child(settings_error("agent-evals-error", error))
+            })
     }
 
     fn render_troubleshooting_settings(cx: &Context<Self>) -> SettingsGroup {
@@ -1304,7 +1141,7 @@ impl SettingsView {
                     agents_settings::socket_state_label(&supervisor.cli_socket_status());
                 status_line("agent-socket-status", label, tone, tone.icon(), cx).into_any_element()
             });
-        settings_panel("Troubleshooting", None).child(settings_path_row(
+        settings_panel("Troubleshooting").child(settings_path_row(
             "agent-socket-row",
             "CLI socket",
             agents_settings::socket_path_label(socket.as_deref()),
@@ -1552,7 +1389,7 @@ impl SettingsView {
             )
             .accessibility_description(help::LOGS_DESCRIPTION)
             .field(field);
-        settings_panel(help::HELP, None)
+        settings_panel(help::HELP)
             .child(report)
             .child(settings_divider())
             .child(logs)
@@ -1593,8 +1430,7 @@ impl Render for SettingsView {
                         .evals_on(),
                     |this| {
                         this.child(
-                            settings_panel("Eval budget", None)
-                                .child(self.agent_eval_budget.clone()),
+                            settings_panel("Eval budget").child(self.agent_eval_budget.clone()),
                         )
                     },
                 )
@@ -1604,7 +1440,7 @@ impl Render for SettingsView {
                     cx,
                 ))
                 .child(self.agent_setup.clone())
-                .child(settings_panel("Teach your agents", None).child(self.kitling_skill.clone()))
+                .child(settings_panel("Teach your agents").child(self.kitling_skill.clone()))
                 .into_any_element(),
             // Built by the route observer before Evals first shows.
             SettingsPage::Evals => self

@@ -7,4 +7,5 @@ pub mod library_file;
 pub mod library_unavailable;
 pub mod relative_time;
 pub mod resource_components;
+pub mod settings_layout;
 pub mod sidebar;

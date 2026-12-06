@@ -4,8 +4,7 @@
 //! being lost once that notification is gone. Review opens the request's own review (Add from
 //! Git, or the install review); Dismiss or Don't allow removes it without running anything.
 
-use super::settings_view::SettingsGroup;
-use super::settings_view::{settings_panel, settings_row_with_leading};
+use crate::features::settings_layout::{SettingsGroup, settings_panel};
 use crate::routes::library::install_sheet_presenters::DONT_ALLOW;
 use crate::routes::library::library_requests::RequestKey;
 use crate::routes::library::library_session_controller::LibrarySessionController;
@@ -13,11 +12,11 @@ use crate::routes::library::request_presenters::{
     ANSWER_FAILED, DISMISS, REVIEW, request_line, review_label,
 };
 use desktop_ui::primitives::button::{ButtonRole, button as app_button};
+use desktop_ui::primitives::setting_row::SettingRow;
 use desktop_ui::primitives::status::{Tone, plain_status_line};
 use domain::content_proposal::ContentProposal;
 use domain::trust::visible_text;
 use gpui::{App, Entity, SharedString, prelude::*};
-use gpui_base::TestSupportExt as _;
 use gpui_component::{Disableable as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -70,7 +69,7 @@ pub(crate) fn request_rows(
         let failed = requests.answer_failed(&key);
         request_row(list, index, request, answering, failed, library, cx)
     });
-    Some(settings_panel(list.title(), None).children(rows.collect::<Vec<_>>()))
+    Some(settings_panel(list.title()).children(rows.collect::<Vec<_>>()))
 }
 
 /// One request: what it asks, then Review and Dismiss (or Don't allow).
@@ -125,19 +124,15 @@ fn request_row(
     v_flex()
         .gap_1()
         .child(
-            settings_row_with_leading(
-                SharedString::from(format!("{prefix}-{index}")),
-                line,
-                None,
-                Icon::new(match list {
-                    RequestList::Sources => IconName::Globe,
-                    RequestList::Trust => IconName::SquareTerminal,
-                })
-                .small(),
-                h_flex().gap_2().child(decline).child(review),
-                cx,
-            )
-            .test_support(),
+            SettingRow::new(SharedString::from(format!("{prefix}-{index}")), line)
+                .leading(
+                    Icon::new(match list {
+                        RequestList::Sources => IconName::Globe,
+                        RequestList::Trust => IconName::SquareTerminal,
+                    })
+                    .small(),
+                )
+                .field(h_flex().gap_2().child(decline).child(review)),
         )
         .when(failed, |this| {
             this.child(
