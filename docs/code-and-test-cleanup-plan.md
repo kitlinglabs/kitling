@@ -46,9 +46,22 @@ element, so callers keep their text size); Discover's `status_line` is gone; Sou
 check failures are `RefreshStatus::failed`; `Tone::text_color` is public. Each route's
 scenarios end on a frame with exactly one level 1 heading and no skipped level
 (`<route>_headings_outline_the_page` in `apps/desktop/src/verify_app_tests.rs`, from
-`gpui_verify::outline`). P3.2 started: `SettingRow::leading` and `accessibility_label` exist;
-the nine `settings_row_with_leading` sites, `drafting_row`, one `settings_panel` and the
-shared `features` module are still to do. P3.3 and P3.4 not started.
+`gpui_verify::outline`).
+
+P3.2 built: the nine `settings_row_with_leading` rows and Evals' `drafting_row` are `SettingRow`
+with `leading` (and the new `described`, a plain description that is also the accessible
+one); one `settings_panel(title)` with `.description(..)` and `.action(..)`, and
+`SettingsGroup::titled(id, title)` for the Harnesses groups that keep their ids;
+`settings_panel_with_action` and `HarnessesView::group` are gone; the shared helpers live in
+`features::settings_layout`. Intended visual change: led rows take `SettingRow`'s 20 px title
+line, a few px tighter. P3.3 built: `Notice` (project page, follow and update-check banners;
+the request banner stays a named group of stacked lines), `copy_button` with one
+`CopiedFeedback` and `COPIED_DURATION` (Prompts, Contexts, the inspector; each copy or leaving
+a Resource drops the earlier timer), `list_row_selection` (3 rows), `tab_moves_focus` (5
+pairs), `sheet_footer` (14 footers) and `warning_line` (share and delete sheets; the
+eval-setup problem line is a `status_line` and stays). No visual change. P3.4 not started.
+Discover's own `COPIED`/`mark_copied` (no timer) and the Resource editor sheet's
+space-between footer were left as they are.
 
 Starting point:
 
